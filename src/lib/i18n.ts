@@ -1,0 +1,400 @@
+import type {
+  AcademicClass,
+  ClassLevel,
+  DocStatus,
+  DocumentType,
+  LangMode,
+  StaffRole,
+  StudentAdmission,
+} from '../types/madrasa';
+
+export const DEFAULT_ALIA_CLASSES: Array<{
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  level: ClassLevel;
+  order: number;
+  targetSeats: number;
+  previousCount: number;
+}> = [
+  { id: 'play', nameBn: 'প্লে', nameEn: 'Play', level: 'pre_primary', order: 1, targetSeats: 35, previousCount: 0 },
+  { id: 'nursery', nameBn: 'নার্সারি', nameEn: 'Nursery', level: 'pre_primary', order: 2, targetSeats: 35, previousCount: 15 },
+  { id: 'class-1', nameBn: '১ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 1 (Ebtedayee)', level: 'ebtedayee', order: 3, targetSeats: 40, previousCount: 20 },
+  { id: 'class-2', nameBn: '২য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 2 (Ebtedayee)', level: 'ebtedayee', order: 4, targetSeats: 40, previousCount: 20 },
+  { id: 'class-3', nameBn: '৩য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 3 (Ebtedayee)', level: 'ebtedayee', order: 5, targetSeats: 40, previousCount: 20 },
+  { id: 'class-4', nameBn: '৪র্থ শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 4 (Ebtedayee)', level: 'ebtedayee', order: 6, targetSeats: 40, previousCount: 20 },
+  { id: 'class-5', nameBn: '৫ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 5 (Ebtedayee)', level: 'ebtedayee', order: 7, targetSeats: 45, previousCount: 20 },
+  { id: 'class-6', nameBn: '৬ষ্ঠ শ্রেণি (দাখিল)', nameEn: 'Class 6 (Dakhil)', level: 'dakhil', order: 8, targetSeats: 50, previousCount: 25 },
+  { id: 'class-7', nameBn: '৭ম শ্রেণি (দাখিল)', nameEn: 'Class 7 (Dakhil)', level: 'dakhil', order: 9, targetSeats: 50, previousCount: 25 },
+  { id: 'class-8', nameBn: '৮ম শ্রেণি (দাখিল)', nameEn: 'Class 8 (Dakhil)', level: 'dakhil', order: 10, targetSeats: 50, previousCount: 25 },
+  { id: 'class-9', nameBn: '৯ম শ্রেণি (দাখিল)', nameEn: 'Class 9 (Dakhil)', level: 'dakhil', order: 11, targetSeats: 50, previousCount: 25 },
+  { id: 'class-10', nameBn: '১০ম শ্রেণি (দাখিল)', nameEn: 'Class 10 (Dakhil)', level: 'dakhil', order: 12, targetSeats: 50, previousCount: 20 },
+];
+
+const UPPER_CLASS_IDS = [
+  'class-2',
+  'class-3',
+  'class-4',
+  'class-5',
+  'class-6',
+  'class-7',
+  'class-8',
+  'class-9',
+  'class-10',
+];
+
+export const DEFAULT_DOCUMENTS: Array<{
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  isRequired: boolean;
+  applicableClassIds: string[];
+  order: number;
+}> = [
+  {
+    id: 'doc-birth-cert',
+    nameBn: 'শিক্ষার্থীর জন্ম নিবন্ধন (অনলাইন কপি)',
+    nameEn: 'Student Birth Certificate (Online Copy)',
+    isRequired: true,
+    applicableClassIds: [],
+    order: 1,
+  },
+  {
+    id: 'doc-student-photo',
+    nameBn: 'পাসপোর্ট সাইজের ছবি (৪ কপি)',
+    nameEn: 'Passport Size Photos (4 Copies)',
+    isRequired: true,
+    applicableClassIds: [],
+    order: 2,
+  },
+  {
+    id: 'doc-parent-nid',
+    nameBn: 'পিতা-মাতার এনআইডি কার্ডের কপি',
+    nameEn: "Parents' NID Photocopy",
+    isRequired: true,
+    applicableClassIds: [],
+    order: 3,
+  },
+  {
+    id: 'doc-admission-form',
+    nameBn: 'স্বাক্ষরিত ভর্তি ফরম ও অঙ্গীকারনামা',
+    nameEn: 'Signed Admission Form & Undertaking',
+    isRequired: true,
+    applicableClassIds: [],
+    order: 4,
+  },
+  {
+    id: 'doc-tc',
+    nameBn: 'পূর্ববর্তী প্রতিষ্ঠানের ছাড়পত্র (টিসি)',
+    nameEn: 'Transfer Certificate (TC)',
+    isRequired: true,
+    applicableClassIds: UPPER_CLASS_IDS,
+    order: 5,
+  },
+  {
+    id: 'doc-marksheet',
+    nameBn: 'পূর্ববর্তী শ্রেণির নম্বরপত্র / প্রশংসাপত্র',
+    nameEn: 'Previous Marksheet / Testimonial',
+    isRequired: true,
+    applicableClassIds: UPPER_CLASS_IDS,
+    order: 6,
+  },
+  {
+    id: 'doc-blood-vaccine',
+    nameBn: 'টিকা কার্ড ও রক্তের গ্রুপ রিপোর্ট',
+    nameEn: 'Vaccine Card & Blood Group Report',
+    isRequired: false,
+    applicableClassIds: [],
+    order: 7,
+  },
+];
+
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+
+export function formatNumber(val: number | string, lang: LangMode): string {
+  const str = String(val);
+  if (lang === 'en') return str;
+  return str.replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d);
+}
+
+export function toLatinDigits(val: string): string {
+  return val.replace(/[০-৯]/g, (ch) => {
+    const idx = BN_DIGITS.indexOf(ch);
+    return idx >= 0 ? String(idx) : ch;
+  });
+}
+
+export const GUARDIAN_RELATION_OPTIONS: Array<{ bn: string; en: string }> = [
+  { bn: 'পিতা', en: 'Father' },
+  { bn: 'মাতা', en: 'Mother' },
+  { bn: 'বড় ভাই', en: 'Elder Brother' },
+  { bn: 'চাচা', en: 'Uncle (Paternal)' },
+  { bn: 'মামা', en: 'Uncle (Maternal)' },
+  { bn: 'দাদা / নানা', en: 'Grandfather' },
+  { bn: 'বোন / ফুফু / খালা', en: 'Sister / Aunt' },
+  { bn: 'আইনগত অভিভাবক', en: 'Legal Guardian' },
+];
+
+export const BLOOD_GROUP_OPTIONS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] as const;
+
+export function getNextClassRoll(
+  cls: AcademicClass | undefined,
+  classStudents: StudentAdmission[]
+): number {
+  const prevCount = cls?.previousCount ?? 0;
+  let maxRoll = prevCount;
+  for (const s of classStudents) {
+    if (typeof s.classRoll === 'number' && s.classRoll > maxRoll) {
+      maxRoll = s.classRoll;
+    }
+  }
+  return maxRoll + 1;
+}
+
+export function getClassCounts(
+  cls: AcademicClass,
+  classStudents: StudentAdmission[]
+): {
+  previousCount: number;
+  newAdmittedCount: number;
+  totalStudents: number;
+  nextRoll: number;
+  target: number;
+  pct: number;
+} {
+  const existingRows = classStudents.filter((s) => s.studentType === 'existing');
+  const newRows = classStudents.filter((s) => s.studentType !== 'existing');
+  const previousCount = Math.max(cls.previousCount ?? 0, existingRows.length);
+  const newAdmittedCount = newRows.length;
+  const totalStudents = previousCount + newAdmittedCount;
+  const nextRoll = getNextClassRoll(cls, classStudents);
+  const target = cls.targetSeats;
+  const pct = target > 0 ? Math.round((newAdmittedCount / target) * 100) : 100;
+
+  return {
+    previousCount,
+    newAdmittedCount,
+    totalStudents,
+    nextRoll,
+    target,
+    pct,
+  };
+}
+
+export function getApplicableDocs(
+  docTypes: DocumentType[],
+  classId: string
+): DocumentType[] {
+  return docTypes
+    .filter(
+      (docType) =>
+        docType.applicableClassIds.length === 0 ||
+        docType.applicableClassIds.includes(classId)
+    )
+    .sort((a, b) => a.order - b.order);
+}
+
+export function computeDocStatus(
+  submittedDocIds: string[],
+  applicableDocs: DocumentType[],
+  studentType: 'existing' | 'new' = 'new'
+): DocStatus {
+  if (studentType === 'existing') return 'complete';
+  const requiredDocs = applicableDocs.filter((d) => d.isRequired);
+  const checkDocs = requiredDocs.length > 0 ? requiredDocs : applicableDocs;
+  if (checkDocs.length === 0) return 'complete';
+
+  const submittedSet = new Set(submittedDocIds);
+  const submittedRequiredCount = checkDocs.filter((d) => submittedSet.has(d.id)).length;
+
+  if (submittedRequiredCount === 0) {
+    const anySubmitted = applicableDocs.some((d) => submittedSet.has(d.id));
+    return anySubmitted ? 'partial' : 'pending';
+  }
+  if (submittedRequiredCount >= checkDocs.length) return 'complete';
+  return 'partial';
+}
+
+export function getMissingDocs(
+  student: StudentAdmission,
+  docTypes: DocumentType[]
+): { missingRequired: DocumentType[]; missingOptional: DocumentType[] } {
+  if (student.studentType === 'existing') {
+    return { missingRequired: [], missingOptional: [] };
+  }
+  const applicable = getApplicableDocs(docTypes, student.classId);
+  const submittedSet = new Set(student.submittedDocIds);
+  const missingRequired: DocumentType[] = [];
+  const missingOptional: DocumentType[] = [];
+
+  for (const d of applicable) {
+    if (!submittedSet.has(d.id)) {
+      if (d.isRequired) missingRequired.push(d);
+      else missingOptional.push(d);
+    }
+  }
+  return { missingRequired, missingOptional };
+}
+
+export function buildGuardianReminderText(
+  student: StudentAdmission,
+  madrasaClass: AcademicClass | undefined,
+  missingDocs: DocumentType[],
+  madrasaName: string,
+  lang: LangMode
+): string {
+  const classLabel = madrasaClass
+    ? lang === 'bn'
+      ? madrasaClass.nameBn
+      : madrasaClass.nameEn
+    : student.classId;
+
+  if (lang === 'bn') {
+    const docList = missingDocs.map((d, i) => `${formatNumber(i + 1, 'bn')}. ${d.nameBn}`).join('\n');
+    return `আসসালামু আলাইকুম,\n${madrasaName}-এর অফিস থেকে জানানো যাচ্ছে যে, ${classLabel}-এর শিক্ষার্থী ${student.nameBn} (রোল: ${formatNumber(student.classRoll ?? student.admissionNo, 'bn')})-এর নিচের প্রয়োজনীয় কাগজপত্র এখনো অফিসে জমা হয়নি:\n${docList}\n\nঅনুগ্রহ করে দ্রুত অফিস কক্ষে ডকুমেন্টগুলো জমা দেওয়ার অনুরোধ করা হলো। জাযাকাল্লাহু খাইরান।`;
+  }
+
+  const docList = missingDocs.map((d, i) => `${i + 1}. ${d.nameEn}`).join('\n');
+  return `Assalamu Alaikum,\nThis is from ${madrasaName} Office. For ${student.nameEn || student.nameBn} (Roll: ${student.classRoll ?? student.admissionNo}, ${classLabel}), the following documents are still pending:\n${docList}\n\nPlease submit these documents to the office at your earliest convenience. JazakAllahu Khairan.`;
+}
+
+export const LEVEL_LABELS: Record<ClassLevel, { bn: string; en: string }> = {
+  pre_primary: { bn: 'প্রাক-প্রাথমিক (প্লে–নার্সারি)', en: 'Pre-Primary (Play–Nursery)' },
+  ebtedayee: { bn: 'ইবতেদায়ী স্তর (১ম–৫ম)', en: 'Ebtedayee (Class 1–5)' },
+  dakhil: { bn: 'দাখিল স্তর (৬ষ্ঠ–১০ম)', en: 'Dakhil (Class 6–10)' },
+};
+
+export const ROLE_LABELS: Record<StaffRole, { bn: string; en: string }> = {
+  admin: { bn: 'অ্যাডমিন', en: 'Admin' },
+  moderator: { bn: 'মডারেটর', en: 'Moderator' },
+  teacher: { bn: 'শ্রেণি শিক্ষক', en: 'Class Teacher' },
+};
+
+export const UI_TEXT = {
+  bn: {
+    appTagline: 'আলিয়া মাদ্রাসা ভর্তি, দৈনিক হিসাব ও ২০২৬ রেজাল্ট অফিস',
+    navOverview: 'অফিস ওভারভিউ',
+    navDailyLog: 'দৈনিক হিসাব (তারিখ)',
+    navClasses: 'শ্রেণি ও লক্ষ্যমাত্রা',
+    navStudents: 'শিক্ষার্থী ও রোল',
+    navMissing: 'বাকি ডকুমেন্ট',
+    navResults: 'বার্ষিক পরীক্ষা ২০২৬',
+    navSettings: 'সেটিংস ও রোল',
+    newAdmission: 'নতুন ভর্তি',
+    printReport: 'প্রিন্ট রিপোর্ট',
+    exportCsv: 'CSV ডাউনলোড',
+    signOut: 'লগআউট',
+    signInTitle: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
+    signInSubtitle: 'মোট শিক্ষার্থী, ধারাবাহিক রোল, দৈনিক ইংরেজি-আরবি হিসাব ও ২০২৬ বার্ষিক পরীক্ষার পূর্ণাঙ্গ ডিজিটাল অফিস',
+    signInBtn: 'Google দিয়ে অফিসে প্রবেশ করুন',
+    signInHelp: 'অ্যাডমিন, মডারেটর বা শ্রেণি শিক্ষক হিসেবে যেকোনো মোবাইল বা কম্পিউটার থেকে লগইন করুন।',
+    totalStudents: 'মোট শিক্ষার্থী',
+    newAdmissionVsTarget: 'নতুন ভর্তি বনাম লক্ষ্যমাত্রা',
+    docsComplete: 'ডকুমেন্ট সম্পূর্ণ',
+    docsIncomplete: 'নতুন ভর্তির ডকুমেন্ট বাকি',
+    quickAnswerTitle: 'তাৎক্ষণিক প্রশ্নোত্তর (Instant Office Briefing)',
+    quickAnswerSubtitle: 'কর্তৃপক্ষ কোনো প্রশ্ন করলে এখান থেকেই ২ সেকেন্ডে উত্তর দিন',
+    qWhichClass: 'কোন শ্রেণির হিসাব?',
+    qWhichDoc: 'কোন ডকুমেন্ট বাকি?',
+    allClasses: 'সকল শ্রেণি (প্লে–১০ম)',
+    anyMissingDoc: 'যেকোনো বাকি ডকুমেন্ট',
+    searchPlaceholder: 'নাম, রোল, পিতা/মাতা, জন্ম নিবন্ধন বা মোবাইল লিখুন...',
+    statusAll: 'সবাই (মোট)',
+    statusComplete: 'সম্পূর্ণ জমা',
+    statusIncomplete: 'ডকুমেন্ট বাকি',
+    colAdmissionNo: 'রোল / ভর্তি নং',
+    colStudent: 'শিক্ষার্থীর নাম',
+    colClass: 'শ্রেণি ও শাখা',
+    colGuardian: 'অভিভাবক, সম্পর্ক ও ঠিকানা',
+    colDocsProgress: 'ডকুমেন্ট অবস্থা',
+    colMissingList: 'কোন ডকুমেন্ট বাকি',
+    colActions: 'কার্যক্রম',
+    completeLabel: 'সম্পূর্ণ',
+    partialLabel: 'আংশিক জমা',
+    pendingLabel: 'বাকি আছে',
+    copyReminder: 'মেসেজ কপি',
+    copied: 'কপি হয়েছে',
+    edit: 'সম্পাদনা',
+    delete: 'মুছুন',
+    save: 'সংরক্ষণ করুন',
+    cancel: 'বাতিল',
+    noStudentsTitle: 'কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি',
+    noStudentsDesc: 'নতুন শিক্ষার্থী ভর্তি করতে "নতুন ভর্তি" বোতামে ক্লিক করুন অথবা পূর্ববর্তী রোল জেনারেট করুন।',
+    allClearTitle: 'মাশাআল্লাহ! এই ফিল্টারে কারো ডকুমেন্ট বাকি নেই',
+    allClearDesc: 'নতুন ভর্তিকৃত সকল শিক্ষার্থীর প্রয়োজনীয় কাগজপত্র অফিসে জমা হয়েছে।',
+    admissionTarget: 'ভর্তির লক্ষ্যমাত্রা',
+    previousStudents: 'পূর্ববর্তী শিক্ষার্থী',
+    newAdmitted: 'নতুন ভর্তি',
+    classRoll: 'শ্রেণি রোল',
+    nextRollLabel: 'পরবর্তী নতুন রোল',
+    incompleteCount: 'ডকুমেন্ট বাকি',
+    addNewDoc: 'নতুন ডকুমেন্ট যোগ করুন',
+    addNewClass: 'নতুন শ্রেণি যোগ করুন',
+    staffAccessTitle: 'অ্যাডমিন, মডারেটর ও শ্রেণি শিক্ষক ব্যবস্থাপনা',
+    staffAccessDesc: 'কাউকে অ্যাডমিন, কাউকে মডারেটর অথবা নির্দিষ্ট শ্রেণির দায়িত্ব দিয়ে শিক্ষক হিসেবে যুক্ত করুন। শিক্ষকরা কেবল নির্ধারিত শ্রেণি এডিট করতে পারবেন।',
+    setupWorkspace: 'মাদ্রাসার অফিস ওয়ার্কস্পেস প্রস্তুত হচ্ছে...',
+  },
+  en: {
+    appTagline: 'Alia Madrasa Admissions, Daily Log & 2026 Exam Office',
+    navOverview: 'Office Overview',
+    navDailyLog: 'Daily Log (Date)',
+    navClasses: 'Classes & Targets',
+    navStudents: 'Students & Rolls',
+    navMissing: 'Missing Docs',
+    navResults: 'Annual Exam 2026',
+    navSettings: 'Settings & Roles',
+    newAdmission: 'New Admission',
+    printReport: 'Print Report',
+    exportCsv: 'Export CSV',
+    signOut: 'Sign Out',
+    signInTitle: 'An-Nahda Global Model Madrasa',
+    signInSubtitle: 'Total students, sequential roll numbering, 24h Gregorian & Hijri daily register, and 2026 BMEB exam results',
+    signInBtn: 'Sign in with Google',
+    signInHelp: 'Sign in as Admin, Moderator, or Class Teacher from any mobile or computer.',
+    totalStudents: 'Total Students',
+    newAdmissionVsTarget: 'New Admissions vs Target',
+    docsComplete: 'Docs Complete',
+    docsIncomplete: 'New Docs Pending',
+    quickAnswerTitle: 'Instant Office Q&A Briefing',
+    quickAnswerSubtitle: 'Answer management questions in seconds without digging through paper registers',
+    qWhichClass: 'Filter by Class',
+    qWhichDoc: 'Who has not submitted?',
+    allClasses: 'All Classes (Play–10)',
+    anyMissingDoc: 'Any Missing Document',
+    searchPlaceholder: 'Search by name, roll, parents, birth reg, or phone...',
+    statusAll: 'All',
+    statusComplete: 'Complete',
+    statusIncomplete: 'Incomplete',
+    colAdmissionNo: 'Roll / Adm. No',
+    colStudent: 'Student Name',
+    colClass: 'Class & Section',
+    colGuardian: 'Guardian, Relation & Address',
+    colDocsProgress: 'Doc Progress',
+    colMissingList: 'Missing Documents',
+    colActions: 'Actions',
+    completeLabel: 'Complete',
+    partialLabel: 'Partial',
+    pendingLabel: 'Pending',
+    copyReminder: 'Copy Notice',
+    copied: 'Copied',
+    edit: 'Edit',
+    delete: 'Delete',
+    save: 'Save Record',
+    cancel: 'Cancel',
+    noStudentsTitle: 'No student records found',
+    noStudentsDesc: 'Click "New Admission" above or generate existing roll placeholders.',
+    allClearTitle: 'All clear! No missing documents match this filter',
+    allClearDesc: 'Every newly admitted student has submitted the required documents.',
+    admissionTarget: 'Admission Target',
+    previousStudents: 'Previous Students',
+    newAdmitted: 'New Admitted',
+    classRoll: 'Class Roll',
+    nextRollLabel: 'Next New Roll',
+    incompleteCount: 'Docs Pending',
+    addNewDoc: 'Add New Document Type',
+    addNewClass: 'Add Custom Class',
+    staffAccessTitle: 'Admin, Moderator & Class Teacher Access',
+    staffAccessDesc: 'Assign Admin, Moderator, or Teacher roles with specific assigned classes.',
+    setupWorkspace: 'Preparing your madrasa workspace...',
+  },
+} as const;

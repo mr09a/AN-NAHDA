@@ -1,0 +1,6 @@
+{
+  "name": "An-Nahda Madrasa Admission & Document Office",
+  "description": "Cloud-synced Alia madrasa admission tracker, class-wise seat counter, and student document checklist for An-Nahda Global Model Madrasa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

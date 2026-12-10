@@ -1,0 +1,254 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Madrasa Workspace",
+      "description": "Configuration and membership for a madrasa office workspace.",
+      "type": "object",
+      "properties": {
+        "madrasaNameBn": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "madrasaNameEn": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "hijriOffsetDays": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "staffEmails": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "madrasaNameBn",
+        "madrasaNameEn",
+        "academicYear",
+        "ownerId",
+        "ownerEmail",
+        "staffEmails",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AcademicClass": {
+      "title": "Academic Class",
+      "description": "Alia madrasa class (Play to Dakhil 10) with previous student count and admission target.",
+      "type": "object",
+      "properties": {
+        "nameBn": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "level": { "type": "string", "enum": ["pre_primary", "ebtedayee", "dakhil"] },
+        "order": { "type": "number" },
+        "targetSeats": { "type": "number" },
+        "previousCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nameBn", "nameEn", "level", "order", "targetSeats", "updatedAt"]
+    },
+    "DocumentType": {
+      "title": "Required Document Type",
+      "description": "Configurable admission document requirement.",
+      "type": "object",
+      "properties": {
+        "nameBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isRequired": { "type": "boolean" },
+        "applicableClassIds": { "type": "array" },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nameBn", "nameEn", "isRequired", "applicableClassIds", "order", "updatedAt"]
+    },
+    "StudentAdmission": {
+      "title": "Student Admission",
+      "description": "Existing or new student record with sequential class roll and document checklist.",
+      "type": "object",
+      "properties": {
+        "admissionNo": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "classRoll": { "type": "number" },
+        "studentType": { "type": "string", "enum": ["existing", "new"] },
+        "nameBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "fatherName": { "type": "string", "maxLength": 120 },
+        "motherName": { "type": "string", "maxLength": 120 },
+        "birthDate": { "type": "string", "maxLength": 30 },
+        "birthRegNo": { "type": "string", "maxLength": 40 },
+        "bloodGroup": { "type": "string", "maxLength": 10 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "section": { "type": "string", "maxLength": 40 },
+        "guardianName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "guardianRelation": { "type": "string", "maxLength": 60 },
+        "guardianPhone": { "type": "string", "minLength": 6, "maxLength": 25 },
+        "guardianPhone2": { "type": "string", "maxLength": 25 },
+        "address": { "type": "string", "maxLength": 300 },
+        "admissionDate": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "hijriDateLabel": { "type": "string", "maxLength": 100 },
+        "entryTime24": { "type": "string", "maxLength": 20 },
+        "submittedDocIds": { "type": "array" },
+        "docStatus": { "type": "string", "enum": ["complete", "partial", "pending"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "admissionNo",
+        "nameBn",
+        "nameEn",
+        "classId",
+        "section",
+        "guardianName",
+        "guardianPhone",
+        "admissionDate",
+        "submittedDocIds",
+        "docStatus",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceMember": {
+      "title": "Workspace Member",
+      "description": "Staff role (admin, moderator, or class-assigned teacher).",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "moderator", "teacher"] },
+        "assignedClassIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "assignedClassIds", "updatedAt"]
+    },
+    "ExamSubject": {
+      "title": "Exam Subject",
+      "description": "Bangladesh Madrasah Education Board subject and mark distribution.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 20 },
+        "nameBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fullMarks": { "type": "number" },
+        "writtenMarks": { "type": "number" },
+        "mcqMarks": { "type": "number" },
+        "oralPracticalMarks": { "type": "number" },
+        "passMarks": { "type": "number" },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "classId",
+        "code",
+        "nameBn",
+        "nameEn",
+        "fullMarks",
+        "writtenMarks",
+        "mcqMarks",
+        "oralPracticalMarks",
+        "passMarks",
+        "order",
+        "updatedAt"
+      ]
+    },
+    "ExamResult": {
+      "title": "Annual Exam Result",
+      "description": "Student subject-wise marks, GPA, and grade for annual exam.",
+      "type": "object",
+      "properties": {
+        "examYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "examTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "marksBySubject": { "type": "object" },
+        "totalObtained": { "type": "number" },
+        "totalFullMarks": { "type": "number" },
+        "gpa": { "type": "number" },
+        "letterGrade": { "type": "string", "enum": ["A+", "A", "A-", "B", "C", "D", "F"] },
+        "passed": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "examYear",
+        "examTitle",
+        "studentId",
+        "classId",
+        "marksBySubject",
+        "totalObtained",
+        "totalFullMarks",
+        "gpa",
+        "letterGrade",
+        "passed",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "DailyLog": {
+      "title": "Daily Activity Log",
+      "description": "Date-indexed office log with Gregorian 24h and Hijri calendar metadata.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "time24": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "hijriDateLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "weekdayBn": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "weekdayAr": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "actionType": { "type": "string", "enum": ["admission", "document", "exam", "settings"] },
+        "classId": { "type": "string", "maxLength": 64 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "summaryBn": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "summaryEn": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dateKey",
+        "time24",
+        "hijriDateLabel",
+        "weekdayBn",
+        "weekdayAr",
+        "actionType",
+        "classId",
+        "studentId",
+        "studentName",
+        "summaryBn",
+        "summaryEn",
+        "actorEmail",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Madrasa office workspace settings and authorized staff list."
+    },
+    "/workspaces/{workspaceId}/classes/{classId}": {
+      "schema": { "$ref": "#/entities/AcademicClass" },
+      "description": "Alia madrasa classes (Play to Dakhil 10)."
+    },
+    "/workspaces/{workspaceId}/documentTypes/{docId}": {
+      "schema": { "$ref": "#/entities/DocumentType" },
+      "description": "Configurable checklist of required admission documents."
+    },
+    "/workspaces/{workspaceId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentAdmission" },
+      "description": "Existing and newly admitted students with sequential class roll."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Staff roles (admin, moderator, teacher) and class assignments."
+    },
+    "/workspaces/{workspaceId}/examSubjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/ExamSubject" },
+      "description": "Board-approved subjects and mark split per class."
+    },
+    "/workspaces/{workspaceId}/examResults/{resultId}": {
+      "schema": { "$ref": "#/entities/ExamResult" },
+      "description": "Annual exam marks and GPA results per student."
+    },
+    "/workspaces/{workspaceId}/dailyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DailyLog" },
+      "description": "Daily activity logs indexed by Gregorian and Hijri dates."
+    }
+  }
+}

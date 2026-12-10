@@ -1,0 +1,1540 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  CalendarDays,
+  Check,
+  Edit3,
+  FileCheck2,
+  GraduationCap,
+  Plus,
+  Shield,
+  Smartphone,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { getDualCalendarSnapshot } from '../lib/calendar';
+import { formatNumber, LEVEL_LABELS, ROLE_LABELS, UI_TEXT } from '../lib/i18n';
+import {
+  FIELD_LIMITS,
+  type AcademicClass,
+  type ClassLevel,
+  type DocumentType,
+  type ExamSubject,
+  type LangMode,
+  type StaffRole,
+  type Workspace,
+  type WorkspaceMember,
+} from '../types/madrasa';
+import { PWAInstallButton } from './PWAInstallModal';
+
+export type SettingsSection = 'general' | 'roles' | 'documents' | 'classes' | 'subjects';
+
+interface SettingsViewProps {
+  workspace: Workspace;
+  classes: AcademicClass[];
+  docTypes: DocumentType[];
+  members: WorkspaceMember[];
+  examSubjects: ExamSubject[];
+  currentUserRole: StaffRole;
+  isOwner: boolean;
+  lang: LangMode;
+  initialSection?: SettingsSection;
+  sectionNonce?: number;
+  onUpdateProfile: (
+    nameBn: string,
+    nameEn: string,
+    year: string,
+    hijriOffsetDays: number
+  ) => Promise<void>;
+  onSaveMember: (payload: {
+    email: string;
+    displayName: string;
+    role: StaffRole;
+    assignedClassIds: string[];
+  }) => Promise<void>;
+  onRemoveMember: (memberId: string, email: string) => Promise<void>;
+  onSaveDocType: (
+    docId: string | null,
+    payload: {
+      nameBn: string;
+      nameEn: string;
+      isRequired: boolean;
+      applicableClassIds: string[];
+      order: number;
+    }
+  ) => Promise<void>;
+  onDeleteDocType: (docId: string) => Promise<void>;
+  onSaveClass: (
+    classId: string | null,
+    payload: {
+      nameBn: string;
+      nameEn: string;
+      level: ClassLevel;
+      order: number;
+      targetSeats: number;
+      previousCount: number;
+    }
+  ) => Promise<void>;
+  onDeleteClass: (classId: string) => Promise<void>;
+  onSeedBoardSubjects: (classId: string) => Promise<void>;
+  onSaveSubject: (
+    subjectId: string | null,
+    payload: Omit<ExamSubject, 'id' | 'updatedAt'>
+  ) => Promise<void>;
+  onDeleteSubject: (subjectId: string) => Promise<void>;
+}
+
+export function SettingsView({
+  workspace,
+  classes,
+  docTypes,
+  members,
+  examSubjects,
+  currentUserRole,
+  isOwner,
+  lang,
+  initialSection,
+  sectionNonce = 0,
+  onUpdateProfile,
+  onSaveMember,
+  onRemoveMember,
+  onSaveDocType,
+  onDeleteDocType,
+  onSaveClass,
+  onDeleteClass,
+  onSeedBoardSubjects,
+  onSaveSubject,
+  onDeleteSubject,
+}: SettingsViewProps) {
+  const t = UI_TEXT[lang];
+  const canAdmin = isOwner || currentUserRole === 'admin';
+  const canManageSubjects = canAdmin || currentUserRole === 'moderator';
+
+  const sortedClasses = useMemo(
+    () => [...classes].sort((a, b) => a.order - b.order),
+    [classes]
+  );
+  const sortedDocs = useMemo(
+    () => [...docTypes].sort((a, b) => a.order - b.order),
+    [docTypes]
+  );
+
+  const [section, setSection] = useState<SettingsSection>(() => {
+    if (initialSection === 'subjects' && canManageSubjects) return 'subjects';
+    if (initialSection && canAdmin) return initialSection;
+    return canAdmin ? 'general' : 'subjects';
+  });
+
+  useEffect(() => {
+    if (initialSection) {
+      if (initialSection === 'subjects' && canManageSubjects) {
+        setSection('subjects');
+      } else if (canAdmin) {
+        setSection(initialSection);
+      }
+    }
+  }, [initialSection, sectionNonce, canAdmin, canManageSubjects]);
+
+  useEffect(() => {
+    if (!canAdmin && section !== 'subjects') {
+      setSection('subjects');
+    }
+  }, [canAdmin, section]);
+
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+
+  // 1. General & Hijri Offset
+  const [madrasaNameBn, setMadrasaNameBn] = useState(workspace.madrasaNameBn);
+  const [madrasaNameEn, setMadrasaNameEn] = useState(workspace.madrasaNameEn);
+  const [academicYear, setAcademicYear] = useState(workspace.academicYear);
+  const [hijriOffsetDays, setHijriOffsetDays] = useState<number>(
+    workspace.hijriOffsetDays ?? 0
+  );
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    setMadrasaNameBn(workspace.madrasaNameBn);
+    setMadrasaNameEn(workspace.madrasaNameEn);
+    setAcademicYear(workspace.academicYear);
+    setHijriOffsetDays(workspace.hijriOffsetDays ?? 0);
+  }, [
+    workspace.id,
+    workspace.madrasaNameBn,
+    workspace.madrasaNameEn,
+    workspace.academicYear,
+    workspace.hijriOffsetDays,
+  ]);
+
+  const previewCal = useMemo(
+    () => getDualCalendarSnapshot(new Date(), hijriOffsetDays),
+    [hijriOffsetDays]
+  );
+
+  // 2. Staff & Role Management
+  const [memberEmail, setMemberEmail] = useState('');
+  const [memberName, setMemberName] = useState('');
+  const [memberRole, setMemberRole] = useState<StaffRole>('teacher');
+  const [memberClassIds, setMemberClassIds] = useState<string[]>([]);
+  const [savingMember, setSavingMember] = useState(false);
+
+  // 3. Document Type Form (Add or Edit)
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [docNameBn, setDocNameBn] = useState('');
+  const [docNameEn, setDocNameEn] = useState('');
+  const [docRequired, setDocRequired] = useState(true);
+  const [docScope, setDocScope] = useState<'all' | 'selected'>('all');
+  const [docClassIds, setDocClassIds] = useState<string[]>([]);
+  const [savingDoc, setSavingDoc] = useState(false);
+
+  // 4. Class Form (Add or Edit)
+  const [editingClassId, setEditingClassId] = useState<string | null>(null);
+  const [classNameBn, setClassNameBn] = useState('');
+  const [classNameEn, setClassNameEn] = useState('');
+  const [classLevel, setClassLevel] = useState<ClassLevel>('ebtedayee');
+  const [classTarget, setClassTarget] = useState('40');
+  const [classPrevious, setClassPrevious] = useState('20');
+  const [savingClass, setSavingClass] = useState(false);
+
+  // 5. Exam Subject Manager
+  const [subjClassId, setSubjClassId] = useState<string>(
+    sortedClasses[0]?.id || 'class-6'
+  );
+  const [editingSubjId, setEditingSubjId] = useState<string | null>(null);
+  const [subjCode, setSubjCode] = useState('');
+  const [subjNameBn, setSubjNameBn] = useState('');
+  const [subjNameEn, setSubjNameEn] = useState('');
+  const [subjWritten, setSubjWritten] = useState('70');
+  const [subjMcq, setSubjMcq] = useState('30');
+  const [subjOral, setSubjOral] = useState('0');
+  const [subjPass, setSubjPass] = useState('33');
+  const [savingSubj, setSavingSubj] = useState(false);
+  const [seedingSubj, setSeedingSubj] = useState(false);
+
+  useEffect(() => {
+    if (sortedClasses.length > 0 && !sortedClasses.some((c) => c.id === subjClassId)) {
+      setSubjClassId(sortedClasses[0].id);
+    }
+  }, [sortedClasses, subjClassId]);
+
+  const classSubjects = useMemo(
+    () =>
+      examSubjects
+        .filter((s) => s.classId === subjClassId)
+        .sort((a, b) => a.order - b.order),
+    [examSubjects, subjClassId]
+  );
+
+  const tabs: Array<{
+    id: SettingsSection;
+    label: string;
+    icon: typeof Shield;
+    visible: boolean;
+  }> = [
+    {
+      id: 'general',
+      label: lang === 'bn' ? 'সাধারণ, হিজরি ও অ্যাপ' : 'General, Hijri & App',
+      icon: CalendarDays,
+      visible: canAdmin,
+    },
+    {
+      id: 'roles',
+      label: lang === 'bn' ? 'অ্যাডমিন, মডারেটর ও টিচার' : 'Staff Roles',
+      icon: Shield,
+      visible: canAdmin,
+    },
+    {
+      id: 'documents',
+      label: lang === 'bn' ? 'ডকুমেন্ট তালিকা' : 'Documents',
+      icon: FileCheck2,
+      visible: canAdmin,
+    },
+    {
+      id: 'classes',
+      label: lang === 'bn' ? 'শ্রেণি, পূর্ববর্তী ও লক্ষ্যমাত্রা' : 'Classes & Targets',
+      icon: GraduationCap,
+      visible: canAdmin,
+    },
+    {
+      id: 'subjects',
+      label: lang === 'bn' ? 'বোর্ড বিষয় ও নম্বর' : 'Exam Subjects',
+      icon: BookOpen,
+      visible: canManageSubjects,
+    },
+  ];
+
+  const runWithErrorHandling = async (fn: () => Promise<void>, fallbackMsg: string) => {
+    setActionError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : fallbackMsg);
+    }
+  };
+
+  const handleEditMember = (m: WorkspaceMember) => {
+    setMemberEmail(m.email);
+    setMemberName(m.displayName);
+    setMemberRole(m.role);
+    setMemberClassIds(m.assignedClassIds || []);
+  };
+
+  const handleSaveMemberSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberEmail.trim().includes('@')) {
+      setActionError(
+        lang === 'bn' ? 'সঠিক Gmail ঠিকানা লিখুন।' : 'Please enter a valid Gmail address.'
+      );
+      return;
+    }
+    setSavingMember(true);
+    setActionError(null);
+    try {
+      await onSaveMember({
+        email: memberEmail.trim().toLowerCase(),
+        displayName: memberName.trim(),
+        role: memberRole,
+        assignedClassIds: memberRole === 'teacher' ? memberClassIds : [],
+      });
+      setMemberEmail('');
+      setMemberName('');
+      setMemberRole('teacher');
+      setMemberClassIds([]);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'স্টাফ রোল সংরক্ষণ করা যায়নি'
+            : 'Failed to save staff member'
+      );
+    } finally {
+      setSavingMember(false);
+    }
+  };
+
+  const startEditDoc = (d: DocumentType) => {
+    setEditingDocId(d.id);
+    setDocNameBn(d.nameBn);
+    setDocNameEn(d.nameEn);
+    setDocRequired(d.isRequired);
+    setDocScope(d.applicableClassIds.length === 0 ? 'all' : 'selected');
+    setDocClassIds(d.applicableClassIds);
+  };
+
+  const resetDocForm = () => {
+    setEditingDocId(null);
+    setDocNameBn('');
+    setDocNameEn('');
+    setDocRequired(true);
+    setDocScope('all');
+    setDocClassIds([]);
+  };
+
+  const handleDocSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!docNameBn.trim()) return;
+    setSavingDoc(true);
+    setActionError(null);
+    try {
+      const existing = sortedDocs.find((d) => d.id === editingDocId);
+      const nextOrder = existing
+        ? existing.order
+        : sortedDocs.length > 0
+          ? sortedDocs[sortedDocs.length - 1].order + 1
+          : 1;
+      await onSaveDocType(editingDocId, {
+        nameBn: docNameBn.trim(),
+        nameEn: (docNameEn.trim() || docNameBn.trim()).slice(0, FIELD_LIMITS.DOC_NAME_MAX),
+        isRequired: docRequired,
+        applicableClassIds: docScope === 'all' ? [] : docClassIds,
+        order: nextOrder,
+      });
+      resetDocForm();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'ডকুমেন্ট সংরক্ষণ করা যায়নি'
+            : 'Failed to save document type'
+      );
+    } finally {
+      setSavingDoc(false);
+    }
+  };
+
+  const startEditClass = (c: AcademicClass) => {
+    setEditingClassId(c.id);
+    setClassNameBn(c.nameBn);
+    setClassNameEn(c.nameEn);
+    setClassLevel(c.level);
+    setClassTarget(String(c.targetSeats));
+    setClassPrevious(String(c.previousCount ?? 0));
+  };
+
+  const resetClassForm = () => {
+    setEditingClassId(null);
+    setClassNameBn('');
+    setClassNameEn('');
+    setClassLevel('ebtedayee');
+    setClassTarget('40');
+    setClassPrevious('20');
+  };
+
+  const handleClassSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!classNameBn.trim()) return;
+    setSavingClass(true);
+    setActionError(null);
+    try {
+      const existing = sortedClasses.find((c) => c.id === editingClassId);
+      const nextOrder = existing
+        ? existing.order
+        : sortedClasses.length > 0
+          ? sortedClasses[sortedClasses.length - 1].order + 1
+          : 1;
+      await onSaveClass(editingClassId, {
+        nameBn: classNameBn.trim(),
+        nameEn: (classNameEn.trim() || classNameBn.trim()).slice(0, FIELD_LIMITS.CLASS_NAME_MAX),
+        level: classLevel,
+        order: nextOrder,
+        targetSeats: Math.max(0, parseInt(classTarget, 10) || 0),
+        previousCount: Math.max(0, parseInt(classPrevious, 10) || 0),
+      });
+      resetClassForm();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'শ্রেণি সংরক্ষণ করা যায়নি'
+            : 'Failed to save class'
+      );
+    } finally {
+      setSavingClass(false);
+    }
+  };
+
+  const startEditSubject = (s: ExamSubject) => {
+    setEditingSubjId(s.id);
+    setSubjCode(s.code);
+    setSubjNameBn(s.nameBn);
+    setSubjNameEn(s.nameEn);
+    setSubjWritten(String(s.writtenMarks));
+    setSubjMcq(String(s.mcqMarks));
+    setSubjOral(String(s.oralPracticalMarks));
+    setSubjPass(String(s.passMarks));
+  };
+
+  const resetSubjectForm = () => {
+    setEditingSubjId(null);
+    setSubjCode('');
+    setSubjNameBn('');
+    setSubjNameEn('');
+    setSubjWritten('70');
+    setSubjMcq('30');
+    setSubjOral('0');
+    setSubjPass('33');
+  };
+
+  const handleSubjectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subjNameBn.trim()) return;
+    const w = Math.max(0, parseInt(subjWritten, 10) || 0);
+    const m = Math.max(0, parseInt(subjMcq, 10) || 0);
+    const o = Math.max(0, parseInt(subjOral, 10) || 0);
+    const fullMarks = Math.max(10, w + m + o);
+    const passMarks = Math.max(1, parseInt(subjPass, 10) || 33);
+
+    setSavingSubj(true);
+    setActionError(null);
+    try {
+      const existing = classSubjects.find((s) => s.id === editingSubjId);
+      const nextOrder = existing
+        ? existing.order
+        : classSubjects.length > 0
+          ? classSubjects[classSubjects.length - 1].order + 1
+          : 1;
+      await onSaveSubject(editingSubjId, {
+        classId: subjClassId,
+        code: subjCode.trim() || '100',
+        nameBn: subjNameBn.trim(),
+        nameEn: (subjNameEn.trim() || subjNameBn.trim()).slice(0, FIELD_LIMITS.SUBJECT_NAME_MAX),
+        fullMarks,
+        writtenMarks: w,
+        mcqMarks: m,
+        oralPracticalMarks: o,
+        passMarks,
+        order: nextOrder,
+      });
+      resetSubjectForm();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'বিষয় সংরক্ষণ করা যায়নি'
+            : 'Failed to save subject'
+      );
+    } finally {
+      setSavingSubj(false);
+    }
+  };
+
+  const handleConfirmDelete = async (key: string, fn: () => Promise<void>) => {
+    setDeletingKey(key);
+    setActionError(null);
+    try {
+      await fn();
+      setConfirmDeleteKey(null);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'রেকর্ড মুছে ফেলা যায়নি'
+            : 'Failed to delete item'
+      );
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
+  if (!canManageSubjects) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center max-w-xl mx-auto space-y-4">
+        <Shield className="w-8 h-8 text-slate-400 mx-auto" />
+        <div>
+          <h2 className="text-base font-bold text-slate-900">
+            {lang === 'bn'
+              ? 'সেটিংস পরিবর্তনের অনুমতি কেবল অ্যাডমিনের জন্য'
+              : 'Settings Restricted to Admin'}
+          </h2>
+          <p className="text-xs text-slate-500 mt-1.5">
+            {lang === 'bn'
+              ? 'আপনি শ্রেণি শিক্ষক হিসেবে নির্ধারিত শ্রেণির শিক্ষার্থী, ডকুমেন্ট ও পরীক্ষার নম্বর পরিচালনা করতে পারবেন।'
+              : 'As a Class Teacher, you can manage students, documents, and exam marks for your assigned classes.'}
+          </p>
+        </div>
+        <div className="pt-2 border-t border-slate-100 flex justify-center">
+          <PWAInstallButton lang={lang} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 max-w-6xl">
+      {/* Sub-navigation Tabs */}
+      <div className="bg-white border border-slate-200 rounded-xl p-2 flex flex-wrap gap-1.5">
+        {tabs
+          .filter((tab) => tab.visible)
+          .map((tab) => {
+            const Icon = tab.icon;
+            const active = section === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setSection(tab.id);
+                  setConfirmDeleteKey(null);
+                  setActionError(null);
+                }}
+                className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#0B2545] text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+      </div>
+
+      {actionError && (
+        <div className="flex items-center justify-between gap-3 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-xs">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="p-1 hover:bg-red-100 rounded cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* SECTION 1: General, Hijri Offset & Mobile App Install */}
+      {section === 'general' && canAdmin && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6">
+            <h2 className="font-display text-base font-bold text-slate-900 pb-3 border-b border-slate-200">
+              {lang === 'bn'
+                ? 'মাদ্রাসার তথ্য, শিক্ষাবর্ষ ও হিজরি ক্যালেন্ডার সমন্বয়'
+                : 'Madrasa Profile, Session & Hijri Calendar Offset'}
+            </h2>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingProfile(true);
+                await runWithErrorHandling(
+                  () =>
+                    onUpdateProfile(
+                      madrasaNameBn.trim(),
+                      madrasaNameEn.trim(),
+                      academicYear.trim(),
+                      hijriOffsetDays
+                    ),
+                  lang === 'bn'
+                    ? 'প্রোফাইল আপডেট করা যায়নি'
+                    : 'Failed to update profile'
+                );
+                setSavingProfile(false);
+              }}
+              className="mt-4 space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'মাদ্রাসার নাম (বাংলায়)' : 'Madrasa Name (Bengali)'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.MADRASA_NAME_MAX}
+                  value={madrasaNameBn}
+                  onChange={(e) => setMadrasaNameBn(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'মাদ্রাসার নাম (ইংরেজিতে)' : 'Madrasa Name (English)'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.MADRASA_NAME_MAX}
+                  value={madrasaNameEn}
+                  onChange={(e) => setMadrasaNameEn(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {lang === 'bn' ? 'চলমান শিক্ষাবর্ষ' : 'Academic Year'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={FIELD_LIMITS.ACADEMIC_YEAR_MAX}
+                    value={academicYear}
+                    onChange={(e) => setAcademicYear(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {lang === 'bn'
+                      ? 'চাঁদ দেখা অনুযায়ী আরবি তারিখ সমন্বয়'
+                      : 'Hijri Moon-Sighting Adjustment'}
+                  </label>
+                  <select
+                    value={hijriOffsetDays}
+                    onChange={(e) => setHijriOffsetDays(parseInt(e.target.value, 10))}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                  >
+                    <option value={-1}>{lang === 'bn' ? '-১ দিন (১ দিন কম)' : '-1 Day'}</option>
+                    <option value={0}>{lang === 'bn' ? '০ (স্বাভাবিক হিসাব)' : '0 (Default)'}</option>
+                    <option value={1}>{lang === 'bn' ? '+১ দিন (১ দিন বেশি)' : '+1 Day'}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-700">
+                <p className="font-semibold text-slate-900">
+                  {lang === 'bn' ? 'আজকের ক্যালেন্ডার প্রিভিউ:' : 'Live Calendar Preview:'}
+                </p>
+                <p className="mt-1">
+                  {previewCal.gregorian.fullBn} · {previewCal.hijri.fullBn} (২৪ ঘ.:{' '}
+                  {previewCal.time24})
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+              >
+                {savingProfile ? '...' : t.save}
+              </button>
+            </form>
+          </section>
+
+          {/* Mobile App Install & Download Info Card */}
+          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-center gap-3 pb-3 border-b border-slate-200">
+              <div className="p-2 rounded-lg bg-slate-100 text-[#0B2545]">
+                <Smartphone className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  {lang === 'bn'
+                    ? 'মোবাইল অ্যাপ ডাউনলোড ও ইনস্টল'
+                    : 'Mobile App Download & Install'}
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  {lang === 'bn'
+                    ? 'Android ও iPhone-এ সরাসরি অ্যাপ আইকন সেভ করুন'
+                    : 'Run directly from Android or iPhone Home Screen'}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {lang === 'bn'
+                ? 'এই অফিস ম্যানেজমেন্ট প্যানেলটি আধুনিক PWA প্রযুক্তিতে তৈরি। প্লে স্টোর ছাড়াই নিচের বাটন থেকে সরাসরি যেকোনো মোবাইলে ইনস্টল বা লিংক শেয়ার করে অফলাইন-সাপোর্টসহ চালাতে পারবেন।'
+                : 'Install this office portal directly onto any Android phone, iPhone, or desktop computer for full-screen access and offline caching.'}
+            </p>
+
+            <div className="pt-1">
+              <PWAInstallButton lang={lang} />
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* SECTION 2: Admin, Moderator & Class Teacher RBAC */}
+      {section === 'roles' && canAdmin && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+          <div className="pb-4 border-b border-slate-200">
+            <h2 className="font-display text-base font-bold text-slate-900">
+              {t.staffAccessTitle}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">{t.staffAccessDesc}</p>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            <div className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <p className="font-semibold text-slate-900">{workspace.ownerEmail}</p>
+                <p className="text-slate-500">
+                  {lang === 'bn' ? 'প্রধান অ্যাডমিন (ওয়ার্কস্পেস মালিক)' : 'Primary Admin (Owner)'}
+                </p>
+              </div>
+              <span className="font-semibold text-[#0B2545]">
+                {ROLE_LABELS.admin[lang]}
+              </span>
+            </div>
+
+            {members.map((m) => {
+              const delKey = `member:${m.id}`;
+              const isConfirming = confirmDeleteKey === delKey;
+              return (
+                <div
+                  key={m.id}
+                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      {m.displayName || m.email}{' '}
+                      <span className="font-normal text-slate-500">({m.email})</span>
+                    </p>
+                    <p className="text-slate-600 mt-0.5">
+                      {ROLE_LABELS[m.role][lang]}
+                      {m.role === 'teacher' && (
+                        <>
+                          {' · '}
+                          {m.assignedClassIds.length === 0
+                            ? lang === 'bn'
+                              ? 'কোনো শ্রেণি নির্ধারিত নয়'
+                              : 'No classes assigned'
+                            : m.assignedClassIds
+                                .map((cid) => {
+                                  const c = sortedClasses.find((x) => x.id === cid);
+                                  return c ? (lang === 'bn' ? c.nameBn : c.nameEn) : cid;
+                                })
+                                .join(', ')}
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  {m.email.toLowerCase() !== workspace.ownerEmail.toLowerCase() && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleEditMember(m)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>{t.edit}</span>
+                      </button>
+                      {isConfirming ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={deletingKey === delKey}
+                            onClick={() =>
+                              void handleConfirmDelete(delKey, () =>
+                                onRemoveMember(m.id, m.email)
+                              )
+                            }
+                            className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                          >
+                            {deletingKey === delKey ? '...' : lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKey(null)}
+                            className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                          >
+                            {t.cancel}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(delKey)}
+                          className="p-1.5 text-slate-400 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                          title={lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <form
+            onSubmit={handleSaveMemberSubmit}
+            className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-4"
+          >
+            <h3 className="text-xs font-bold text-slate-900">
+              {lang === 'bn'
+                ? 'নতুন স্টাফ যোগ অথবা রোল/শ্রেণি আপডেট করুন'
+                : 'Add or Update Staff Member Role'}
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="email"
+                required
+                value={memberEmail}
+                onChange={(e) => setMemberEmail(e.target.value)}
+                placeholder="teacher@gmail.com"
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+              <input
+                type="text"
+                value={memberName}
+                onChange={(e) => setMemberName(e.target.value)}
+                placeholder={lang === 'bn' ? 'শিক্ষকের নাম' : 'Display Name'}
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+              <select
+                value={memberRole}
+                onChange={(e) => setMemberRole(e.target.value as StaffRole)}
+                className="px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg"
+              >
+                <option value="teacher">
+                  {ROLE_LABELS.teacher[lang]} ({lang === 'bn' ? 'নির্দিষ্ট শ্রেণি' : 'Assigned Classes'})
+                </option>
+                <option value="moderator">
+                  {ROLE_LABELS.moderator[lang]} ({lang === 'bn' ? 'সকল শ্রেণি' : 'All Classes'})
+                </option>
+                <option value="admin">
+                  {ROLE_LABELS.admin[lang]} ({lang === 'bn' ? 'পূর্ণ নিয়ন্ত্রণ' : 'Full Control'})
+                </option>
+              </select>
+            </div>
+
+            {memberRole === 'teacher' && (
+              <div>
+                <p className="text-xs font-semibold text-slate-700 mb-2">
+                  {lang === 'bn'
+                    ? 'এই শিক্ষক কোন কোন শ্রেণি এডিট করতে পারবেন? (টিক দিন)'
+                    : 'Select classes this teacher can edit:'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {sortedClasses.map((c) => {
+                    const checked = memberClassIds.includes(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() =>
+                          setMemberClassIds((prev) =>
+                            checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border rounded-md cursor-pointer ${
+                          checked
+                            ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                            : 'bg-white text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {checked && <Check className="w-3 h-3" />}
+                        <span>{lang === 'bn' ? c.nameBn : c.nameEn}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingMember}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>{savingMember ? '...' : lang === 'bn' ? 'রোল সংরক্ষণ করুন' : 'Save Member'}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* SECTION 3: Document Types Manager */}
+      {section === 'documents' && canAdmin && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+          <div className="pb-4 border-b border-slate-200">
+            <h2 className="font-display text-base font-bold text-slate-900">
+              {lang === 'bn'
+                ? 'ভর্তির প্রয়োজনীয় ডকুমেন্ট তালিকা (যোগ ও সম্পাদনা)'
+                : 'Required Admission Documents Manager'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              {lang === 'bn'
+                ? 'বিদ্যমান যেকোনো ডকুমেন্ট সম্পাদনা করুন অথবা নতুন ডকুমেন্ট যোগ করুন।'
+                : 'Edit any existing document requirement or add new custom documents.'}
+            </p>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {sortedDocs.map((docItem) => {
+              const delKey = `doc:${docItem.id}`;
+              const isConfirming = confirmDeleteKey === delKey;
+              return (
+                <div
+                  key={docItem.id}
+                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900">
+                      {docItem.nameBn}{' '}
+                      <span className="text-xs font-normal text-slate-500">
+                        ({docItem.nameEn})
+                      </span>
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {docItem.isRequired
+                        ? lang === 'bn'
+                          ? 'বাধ্যতামূলক'
+                          : 'Mandatory'
+                        : lang === 'bn'
+                          ? 'ঐচ্ছিক'
+                          : 'Optional'}{' '}
+                      ·{' '}
+                      {docItem.applicableClassIds.length === 0
+                        ? lang === 'bn'
+                          ? 'সকল শ্রেণি'
+                          : 'All Classes'
+                        : `${formatNumber(docItem.applicableClassIds.length, lang)} ${
+                            lang === 'bn' ? 'টি শ্রেণি' : 'classes'
+                          }`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditDoc(docItem)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>{t.edit}</span>
+                    </button>
+                    {isConfirming ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={deletingKey === delKey}
+                          onClick={() =>
+                            void handleConfirmDelete(delKey, () => onDeleteDocType(docItem.id))
+                          }
+                          className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                        >
+                          {deletingKey === delKey ? '...' : t.delete}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(null)}
+                          className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                        >
+                          {t.cancel}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKey(delKey)}
+                        className="p-1.5 text-slate-400 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <form
+            onSubmit={handleDocSubmit}
+            className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold text-slate-800">
+                {editingDocId
+                  ? lang === 'bn'
+                    ? 'ডকুমেন্ট সম্পাদনা করুন'
+                    : 'Edit Document Type'
+                  : t.addNewDoc}
+              </h3>
+              {editingDocId && (
+                <button
+                  type="button"
+                  onClick={resetDocForm}
+                  className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  {t.cancel}
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.DOC_NAME_MAX}
+                value={docNameBn}
+                onChange={(e) => setDocNameBn(e.target.value)}
+                placeholder={lang === 'bn' ? 'ডকুমেন্টের নাম (বাংলা)' : 'Document Name (Bengali)'}
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+              <input
+                type="text"
+                maxLength={FIELD_LIMITS.DOC_NAME_MAX}
+                value={docNameEn}
+                onChange={(e) => setDocNameEn(e.target.value)}
+                placeholder={lang === 'bn' ? 'ইংরেজি নাম (ঐচ্ছিক)' : 'Document Name (English)'}
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+              <div className="flex items-center gap-3">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={docRequired}
+                    onChange={(e) => setDocRequired(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>{lang === 'bn' ? 'বাধ্যতামূলক' : 'Mandatory'}</span>
+                </label>
+                <select
+                  value={docScope}
+                  onChange={(e) => setDocScope(e.target.value as 'all' | 'selected')}
+                  className="flex-1 px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+                >
+                  <option value="all">{lang === 'bn' ? 'সকল শ্রেণি' : 'All Classes'}</option>
+                  <option value="selected">
+                    {lang === 'bn' ? 'নির্দিষ্ট শ্রেণি' : 'Specific Classes'}
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            {docScope === 'selected' && (
+              <div className="flex flex-wrap gap-2">
+                {sortedClasses.map((c) => {
+                  const selected = docClassIds.includes(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        setDocClassIds((prev) =>
+                          selected ? prev.filter((id) => id !== c.id) : [...prev, c.id]
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border rounded-md cursor-pointer ${
+                        selected
+                          ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                          : 'bg-white text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3" />}
+                      <span>{lang === 'bn' ? c.nameBn : c.nameEn}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingDoc}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{savingDoc ? '...' : editingDocId ? t.save : t.addNewDoc}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* SECTION 4: Classes, Previous Count & Admission Targets */}
+      {section === 'classes' && canAdmin && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+          <div className="pb-4 border-b border-slate-200">
+            <h2 className="font-display text-base font-bold text-slate-900">
+              {lang === 'bn'
+                ? 'শ্রেণি, পূর্ববর্তী শিক্ষার্থী সংখ্যা ও ভর্তির লক্ষ্যমাত্রা'
+                : 'Classes, Previous Count & Admission Targets'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              {lang === 'bn'
+                ? 'প্রতিটি শ্রেণির পূর্ববর্তী শিক্ষার্থী সংখ্যা (যেমন ২০) ঠিক করলে নতুন ভর্তি স্বয়ংক্রিয়ভাবে পরের রোল (২১) থেকে শুরু হবে।'
+                : 'Set previous continuing count (e.g. 20) so new admissions start from the next roll (21).'}
+            </p>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {sortedClasses.map((cls) => {
+              const delKey = `class:${cls.id}`;
+              const isConfirming = confirmDeleteKey === delKey;
+              return (
+                <div
+                  key={cls.id}
+                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900">
+                      {cls.nameBn}{' '}
+                      <span className="font-normal text-slate-500">({cls.nameEn})</span>
+                    </p>
+                    <p className="text-slate-500 mt-0.5">
+                      {LEVEL_LABELS[cls.level][lang]} · {t.previousStudents}:{' '}
+                      <span className="font-mono-tabular font-semibold text-slate-800">
+                        {formatNumber(cls.previousCount ?? 0, lang)}
+                      </span>{' '}
+                      · {t.admissionTarget}:{' '}
+                      <span className="font-mono-tabular font-semibold text-slate-800">
+                        {formatNumber(cls.targetSeats, lang)}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditClass(cls)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>{t.edit}</span>
+                    </button>
+                    {isConfirming ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={deletingKey === delKey}
+                          onClick={() =>
+                            void handleConfirmDelete(delKey, () => onDeleteClass(cls.id))
+                          }
+                          className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                        >
+                          {deletingKey === delKey ? '...' : t.delete}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(null)}
+                          className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                        >
+                          {t.cancel}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKey(delKey)}
+                        className="p-1.5 text-slate-400 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <form
+            onSubmit={handleClassSubmit}
+            className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold text-slate-800">
+                {editingClassId
+                  ? lang === 'bn'
+                    ? 'শ্রেণির তথ্য সম্পাদনা করুন'
+                    : 'Edit Class'
+                  : t.addNewClass}
+              </h3>
+              {editingClassId && (
+                <button
+                  type="button"
+                  onClick={resetClassForm}
+                  className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  {t.cancel}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+              <input
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.CLASS_NAME_MAX}
+                value={classNameBn}
+                onChange={(e) => setClassNameBn(e.target.value)}
+                placeholder={lang === 'bn' ? 'শ্রেণির নাম (বাংলা)' : 'Class Name (BN)'}
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+              <input
+                type="text"
+                maxLength={FIELD_LIMITS.CLASS_NAME_MAX}
+                value={classNameEn}
+                onChange={(e) => setClassNameEn(e.target.value)}
+                placeholder={lang === 'bn' ? 'ইংরেজি নাম' : 'Class Name (EN)'}
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+              <select
+                value={classLevel}
+                onChange={(e) => setClassLevel(e.target.value as ClassLevel)}
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              >
+                <option value="pre_primary">{LEVEL_LABELS.pre_primary[lang]}</option>
+                <option value="ebtedayee">{LEVEL_LABELS.ebtedayee[lang]}</option>
+                <option value="dakhil">{LEVEL_LABELS.dakhil[lang]}</option>
+              </select>
+              <div>
+                <input
+                  type="number"
+                  min={0}
+                  max={1000}
+                  value={classPrevious}
+                  onChange={(e) => setClassPrevious(e.target.value)}
+                  placeholder={t.previousStudents}
+                  title={t.previousStudents}
+                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <input
+                  type="number"
+                  min={0}
+                  max={1000}
+                  value={classTarget}
+                  onChange={(e) => setClassTarget(e.target.value)}
+                  placeholder={t.admissionTarget}
+                  title={t.admissionTarget}
+                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingClass}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{savingClass ? '...' : editingClassId ? t.save : t.addNewClass}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* SECTION 5: Board Exam Subjects & Mark Distribution */}
+      {section === 'subjects' && canManageSubjects && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+          <div className="pb-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="font-display text-base font-bold text-slate-900">
+                {lang === 'bn'
+                  ? 'আলিয়া মাদ্রাসা বোর্ড বিষয় ও নম্বর বণ্টন (২০২৬)'
+                  : 'Madrasa Board Subjects & Marks Distribution'}
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                {lang === 'bn'
+                  ? 'শ্রেণি নির্বাচন করে এক ক্লিকে বোর্ড নির্ধারিত বিষয় লোড বা কাস্টমাইজ করুন।'
+                  : 'Select a class to auto-load BMEB subjects or edit marks split.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={subjClassId}
+                onChange={(e) => {
+                  setSubjClassId(e.target.value);
+                  resetSubjectForm();
+                }}
+                className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                {sortedClasses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {lang === 'bn' ? c.nameBn : c.nameEn}
+                  </option>
+                ))}
+              </select>
+
+              {classSubjects.length === 0 && (
+                <button
+                  type="button"
+                  disabled={seedingSubj}
+                  onClick={async () => {
+                    setSeedingSubj(true);
+                    await runWithErrorHandling(
+                      () => onSeedBoardSubjects(subjClassId),
+                      lang === 'bn'
+                        ? 'বোর্ড বিষয় লোড করা যায়নি'
+                        : 'Failed to load board subjects'
+                    );
+                    setSeedingSubj(false);
+                  }}
+                  className="px-3 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+                >
+                  {seedingSubj
+                    ? '...'
+                    : lang === 'bn'
+                      ? 'বোর্ড বিষয় লোড করুন'
+                      : 'Load Board Subjects'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {classSubjects.map((s) => {
+              const delKey = `subj:${s.id}`;
+              const isConfirming = confirmDeleteKey === delKey;
+              return (
+                <div
+                  key={s.id}
+                  className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-mono-tabular text-slate-400 mr-2">[{s.code}]</span>
+                    <span className="font-semibold text-slate-900">{s.nameBn}</span>
+                    <span className="text-slate-500 ml-2">
+                      ({lang === 'bn' ? 'পূর্ণমান' : 'Full'}: {formatNumber(s.fullMarks, lang)} ·{' '}
+                      {lang === 'bn' ? 'লিখিত' : 'W'}: {formatNumber(s.writtenMarks, lang)} · MCQ:{' '}
+                      {formatNumber(s.mcqMarks, lang)} ·{' '}
+                      {lang === 'bn' ? 'মৌখিক/ব্যব.' : 'Oral'}:{' '}
+                      {formatNumber(s.oralPracticalMarks, lang)} ·{' '}
+                      {lang === 'bn' ? 'পাস' : 'Pass'}: {formatNumber(s.passMarks, lang)})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditSubject(s)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>{t.edit}</span>
+                    </button>
+                    {canAdmin && (
+                      isConfirming ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={deletingKey === delKey}
+                            onClick={() =>
+                              void handleConfirmDelete(delKey, () => onDeleteSubject(s.id))
+                            }
+                            className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                          >
+                            {deletingKey === delKey ? '...' : t.delete}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKey(null)}
+                            className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                          >
+                            {t.cancel}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(delKey)}
+                          className="p-1.5 text-slate-400 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <form
+            onSubmit={handleSubjectSubmit}
+            className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold text-slate-800">
+                {editingSubjId
+                  ? lang === 'bn'
+                    ? 'বিষয় সম্পাদনা করুন'
+                    : 'Edit Subject'
+                  : lang === 'bn'
+                    ? 'নতুন বিষয় যোগ করুন'
+                    : 'Add New Subject'}
+              </h3>
+              {editingSubjId && (
+                <button
+                  type="button"
+                  onClick={resetSubjectForm}
+                  className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  {t.cancel}
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                maxLength={FIELD_LIMITS.SUBJECT_CODE_MAX}
+                value={subjCode}
+                onChange={(e) => setSubjCode(e.target.value)}
+                placeholder={lang === 'bn' ? 'বিষয় কোড (যেমন 101)' : 'Code (e.g. 101)'}
+                className="px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+              />
+              <input
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.SUBJECT_NAME_MAX}
+                value={subjNameBn}
+                onChange={(e) => setSubjNameBn(e.target.value)}
+                placeholder={lang === 'bn' ? 'বিষয়ের নাম (বাংলা)' : 'Subject Name (BN)'}
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+              <input
+                type="text"
+                maxLength={FIELD_LIMITS.SUBJECT_NAME_MAX}
+                value={subjNameEn}
+                onChange={(e) => setSubjNameEn(e.target.value)}
+                placeholder={lang === 'bn' ? 'ইংরেজি নাম' : 'Subject Name (EN)'}
+                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  {lang === 'bn' ? 'লিখিত নম্বর' : 'Written'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  value={subjWritten}
+                  onChange={(e) => setSubjWritten(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">MCQ</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={subjMcq}
+                  onChange={(e) => setSubjMcq(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  {lang === 'bn' ? 'মৌখিক/ব্যব.' : 'Oral/Prac.'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={subjOral}
+                  onChange={(e) => setSubjOral(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  {lang === 'bn' ? 'পাস নম্বর' : 'Pass Marks'}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={subjPass}
+                  onChange={(e) => setSubjPass(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingSubj}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>
+                  {savingSubj
+                    ? '...'
+                    : editingSubjId
+                      ? t.save
+                      : lang === 'bn'
+                        ? 'বিষয় যোগ করুন'
+                        : 'Add Subject'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+    </div>
+  );
+}
