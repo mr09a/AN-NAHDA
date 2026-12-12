@@ -35,6 +35,7 @@ import { StudentsAndMissingView } from './components/StudentsAndMissingView';
 import { AndroidAppGuideModal } from './components/AndroidAppGuideModal';
 import { getDualCalendarSnapshot } from './lib/calendar';
 import {
+  consumePendingGoogleRedirect,
   db,
   handleFirestoreError,
   OperationType,
@@ -322,6 +323,40 @@ export default function App() {
     };
   }, [workspace]);
 
+  // Complete Google Sign-In redirect if returning inside Android APK WebView
+  useEffect(() => {
+    if (!workspace) return;
+    let active = true;
+    void (async () => {
+      try {
+        const rawEmail = await consumePendingGoogleRedirect();
+        if (!active || !rawEmail) return;
+        const email = rawEmail.trim().toLowerCase();
+        const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
+        const isPrimaryAdmin =
+          email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
+        const member = members.find((m) => m.email.toLowerCase() === email);
+        if (!isPrimaryAdmin && !member) return;
+
+        setUnlockMode('google');
+        setVerifiedEmail(email);
+        try {
+          sessionStorage.setItem('annahda_unlock_mode', 'google');
+          sessionStorage.setItem('annahda_verified_email', email);
+          sessionStorage.removeItem('annahda_unlocked');
+        } catch {
+          // ignore
+        }
+        setPinModalOpen(false);
+      } catch {
+        // ignore redirect errors
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [workspace, members]);
+
   // Strict RBAC Resolution:
   // - Viewer: read-only
   // - Staff PIN: moderator (admissions, docs, marks, batch rolls) — CANNOT change PIN or add/remove staff
@@ -459,6 +494,7 @@ export default function App() {
     setPinError(null);
     try {
       const rawEmail = await signInWithGoogle();
+      if (!rawEmail) return;
       const email = rawEmail.trim().toLowerCase();
       const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
       const isPrimaryAdmin = email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);

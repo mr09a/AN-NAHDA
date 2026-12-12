@@ -29,6 +29,70 @@ const FIREBASE_PUBLIC_URL = 'https://articulate-script-4g33w.web.app';
 const FIREBASE_DEPLOY_CMD =
   'npm install -g firebase-tools && firebase login && npm run build && firebase deploy --only hosting';
 
+const FIXED_GITHUB_WORKFLOW_YAML = `name: Build An-Nahda Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Setup Capacitor 6 for Android
+        run: |
+          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          node -e "require('fs').writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.annahda.madrasa.office', appName: 'An-Nahda Madrasa', webDir: 'dist', server: { androidScheme: 'https', hostname: 'localhost', allowNavigation: ['accounts.google.com', '*.google.com', '*.googleapis.com', '*.gstatic.com', 'articulate-script-4g33w.firebaseapp.com', '*.firebaseapp.com'] }, android: { overrideUserAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36' } }, null, 2))"
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Apply Madrasa App Icon
+        run: |
+          rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "android/app/src/main/res/\${dir}"
+            cp public/pwa-512x512.png "android/app/src/main/res/\${dir}/ic_launcher.png"
+            cp public/pwa-512x512.png "android/app/src/main/res/\${dir}/ic_launcher_round.png"
+          done
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Downloadable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: An-Nahda-Madrasa-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk`;
+
 function isAuthGatedAiStudioUrl(url: string): boolean {
   return /ais-(dev|pre)-/i.test(url);
 }
@@ -45,11 +109,9 @@ export function AndroidAppGuideModal({
   const isAiStudioPreview = isAuthGatedAiStudioUrl(currentOrigin);
   const defaultPublicUrl = isAiStudioPreview ? FIREBASE_PUBLIC_URL : currentOrigin;
 
-  const [copiedKey, setCopiedKey] = useState<'url' | 'cmd' | 'public' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'url' | 'cmd' | 'public' | 'yml' | null>(null);
   const [downloadingZip, setDownloadingZip] = useState(false);
-  const [apkProjectUrl, setApkProjectUrl] = useState(
-    isAiStudioPreview ? SHARED_PREVIEW_URL : currentOrigin
-  );
+  const [apkProjectUrl, setApkProjectUrl] = useState(defaultPublicUrl);
   const [publicDeployUrl, setPublicDeployUrl] = useState(defaultPublicUrl);
   const [checkingLive, setCheckingLive] = useState(false);
   const [liveStatus, setLiveStatus] = useState<'idle' | 'ready' | 'not_ready'>('idle');
@@ -57,7 +119,7 @@ export function AndroidAppGuideModal({
 
   if (!isOpen) return null;
 
-  const copyText = async (text: string, key: 'url' | 'cmd' | 'public') => {
+  const copyText = async (text: string, key: 'url' | 'cmd' | 'public' | 'yml') => {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -182,6 +244,64 @@ export function AndroidAppGuideModal({
         </div>
 
         <div className="p-5 sm:p-6 space-y-5 max-h-[78vh] overflow-y-auto text-xs sm:text-sm text-slate-700 leading-relaxed">
+          {/* METHOD 0: Built-in GitHub Repo Capacitor .APK (No Firebase Hosting Needed) */}
+          <div className="bg-emerald-50/70 border-2 border-emerald-600/25 rounded-xl p-4 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-slate-900 text-sm">
+                  {lang === 'bn'
+                    ? '১. সবচেয়ে সহজ: আপনার GitHub থেকেই সরাসরি .APK বানান (Firebase Deploy ছাড়াই)'
+                    : '1. Easiest: Direct Capacitor .APK Build on GitHub (No Deploy Needed)'}
+                </p>
+                <p className="text-xs text-slate-600 mt-1">
+                  {lang === 'bn'
+                    ? 'প্রোজেক্টের ভেতরেই এখন ঠিক করা APK বিল্ডার (.github/workflows/build-apk.yml) যুক্ত করে দেওয়া হয়েছে। আপনি যদি প্রোজেক্ট GitHub-এ সেভ করেন, অথবা আগে থেকেই GitHub-এ আপনার Repo থাকে, তাহলে নিচের কোডটি main ব্রাঞ্চে .github/workflows/build-apk.yml ফাইলে সেভ করলেই কোনো ক্রস (❌) ছাড়া সবুজ হয়ে আসল .APK নামবে:'
+                    : 'A fixed Capacitor workflow (.github/workflows/build-apk.yml) is bundled in this project. Save it to main on GitHub to get your standalone .APK with zero AI Studio branding:'}
+                </p>
+              </div>
+            </div>
+
+            <ol className="list-decimal list-inside text-[11px] sm:text-xs text-slate-700 space-y-1 bg-white border border-emerald-200 rounded-lg p-3">
+              <li>
+                {lang === 'bn'
+                  ? 'আগের খোলা Pull Request (#1) বন্ধ/Close বা Delete করে দিন—কারণ Pull Request-এ "Run workflow" বাটন আসে না।'
+                  : 'Close any open Pull Request (#1) — "Run workflow" only appears on the main branch.'}
+              </li>
+              <li>
+                {lang === 'bn'
+                  ? 'নিচের বাটনে চাপ দিয়ে ঠিক করা কোডটি কপি করে আপনার Repo-এর main ব্রাঞ্চে .github/workflows/build-apk.yml ফাইলে Commit (Save) করুন।'
+                  : 'Copy the fixed workflow below and commit it directly to .github/workflows/build-apk.yml on main.'}
+              </li>
+              <li>
+                {lang === 'bn'
+                  ? 'এবার "Actions" ট্যাবে ঢুকলেই "Build An-Nahda Android APK" ও "Run workflow" বাটন দেখতে পাবেন এবং ৩ মিনিটে An-Nahda-Madrasa-APK ডাউনলোড করতে পারবেন।'
+                  : 'Open the "Actions" tab → "Build An-Nahda Android APK" → click "Run workflow" and download An-Nahda-Madrasa-APK.'}
+              </li>
+            </ol>
+
+            <button
+              type="button"
+              onClick={() => void copyText(FIXED_GITHUB_WORKFLOW_YAML, 'yml')}
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors cursor-pointer"
+            >
+              {copiedKey === 'yml' ? (
+                <Check className="w-4 h-4 text-emerald-200" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              <span>
+                {copiedKey === 'yml'
+                  ? lang === 'bn'
+                    ? 'ঠিক করা build-apk.yml কপি হয়েছে!'
+                    : 'Fixed build-apk.yml Copied!'
+                  : lang === 'bn'
+                    ? 'ঠিক করা build-apk.yml কোড কপি করুন (GitHub-এর জন্য)'
+                    : 'Copy Fixed build-apk.yml for GitHub'}
+              </span>
+            </button>
+          </div>
+
           {isAiStudioPreview && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-amber-950">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
@@ -193,8 +313,8 @@ export function AndroidAppGuideModal({
                 </p>
                 <p className="mt-1 text-amber-900">
                   {lang === 'bn'
-                    ? 'AI Studio-এর প্রিভিউ লিংক (ais-dev / ais-pre) লগইন-আবদ্ধ থাকায় PWABuilder সেটি পড়তে পারেনি। এখন Firebase Hosting কনফিগারেশন যুক্ত করা হয়েছে—নিচের ১ নম্বর ধাপে পাবলিক লিংক (web.app) চালু করে ১ ক্লিকে আসল .APK নামাতে পারবেন, অথবা ২ নম্বর ধাপে ফ্রি GitHub ক্লাউড থেকে .APK তৈরি করতে পারবেন।'
-                    : 'AI Studio preview URLs require login, blocking PWABuilder. Deploy publicly to Firebase Hosting below for 1-click PWABuilder .APK, or use the free GitHub Cloud Builder ZIP.'}
+                    ? 'AI Studio-এর প্রিভিউ লিংক (ais-dev / ais-pre) লগইন-আবদ্ধ থাকায় PWABuilder সেটি পড়তে পারেনি। উপরের ১ নম্বর GitHub পদ্ধতিতে কোনো পাবলিক লিংক ছাড়াই সরাসরি .APK পাবেন, অথবা নিচের Firebase পাবলিক লিংক চালু করে PWABuilder ব্যবহার করতে পারেন।'
+                    : 'AI Studio preview URLs require login, blocking PWABuilder. Use Method 1 above (no hosting deploy needed) or deploy to Firebase Hosting below.'}
                 </p>
               </div>
             </div>
@@ -208,8 +328,8 @@ export function AndroidAppGuideModal({
                 <div>
                   <p className="font-bold text-slate-900 text-sm">
                     {lang === 'bn'
-                      ? '১. সবচেয়ে সহজ: Firebase পাবলিক হোস্টিং + ১-ক্লিকে PWABuilder .APK'
-                      : '1. Easiest: Public Firebase Hosting + 1-Click PWABuilder .APK'}
+                      ? '২. Firebase পাবলিক হোস্টিং + ১-ক্লিকে PWABuilder .APK'
+                      : '2. Public Firebase Hosting + 1-Click PWABuilder .APK'}
                   </p>
                   <p className="text-xs text-slate-600 mt-1">
                     {lang === 'bn'
@@ -352,8 +472,8 @@ export function AndroidAppGuideModal({
               <div>
                 <p className="font-bold text-slate-900 text-sm">
                   {lang === 'bn'
-                    ? '২. বিকল্প ফ্রি ক্লাউড .APK বিল্ডার (.zip প্যাকেজ)'
-                    : '2. Free Cloud Android APK Project (.zip)'}
+                    ? '৩. বিকল্প ফ্রি ক্লাউড .APK বিল্ডার (.zip প্যাকেজ)'
+                    : '3. Free Cloud Android APK Project (.zip)'}
                 </p>
                 <p className="text-xs text-slate-600 mt-1">
                   {lang === 'bn'
@@ -442,8 +562,8 @@ export function AndroidAppGuideModal({
               <div>
                 <p className="font-bold text-slate-900 text-sm">
                   {lang === 'bn'
-                    ? '৩. এখনই ফোনে Chrome-ছাড়া অ্যাপ ইনস্টল (কোনো বিল্ড ছাড়াই)'
-                    : '3. Instant Standalone App Install (Right Now)'}
+                    ? '৪. এখনই ফোনে Chrome-ছাড়া অ্যাপ ইনস্টল (কোনো বিল্ড ছাড়াই)'
+                    : '4. Instant Standalone App Install (Right Now)'}
                 </p>
                 <p className="text-xs text-slate-600 mt-1">
                   {lang === 'bn'
