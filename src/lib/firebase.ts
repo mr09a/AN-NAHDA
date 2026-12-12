@@ -3,8 +3,6 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
-  signOut,
-  type User,
 } from 'firebase/auth';
 import {
   doc,
@@ -18,6 +16,14 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+
+export async function signInWithGoogle(): Promise<string> {
+  const res = await signInWithPopup(auth, googleProvider);
+  return res.user.email || 'office@annahda.edu';
+}
 
 function createDb(): Firestore {
   try {
@@ -36,10 +42,6 @@ function createDb(): Firestore {
 }
 
 export const db = createDb();
-export const auth = getAuth(app);
-
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -57,13 +59,6 @@ export interface FirestoreErrorInfo {
   authInfo: {
     userId?: string | null;
     email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
   };
 }
 
@@ -75,16 +70,8 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
+      userId: 'public-viewer',
+      email: 'office@annahda.edu',
     },
     operationType,
     path,
@@ -104,12 +91,3 @@ export async function testConnection(): Promise<void> {
 }
 
 void testConnection();
-
-export async function signInWithGoogle(): Promise<User> {
-  const credential = await signInWithPopup(auth, googleProvider);
-  return credential.user;
-}
-
-export async function signOutUser(): Promise<void> {
-  await signOut(auth);
-}

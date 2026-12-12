@@ -42,11 +42,13 @@ interface SettingsViewProps {
   lang: LangMode;
   initialSection?: SettingsSection;
   sectionNonce?: number;
+  onOpenAdminLogin?: () => void;
   onUpdateProfile: (
     nameBn: string,
     nameEn: string,
     year: string,
-    hijriOffsetDays: number
+    hijriOffsetDays: number,
+    staffPin: string
   ) => Promise<void>;
   onSaveMember: (payload: {
     email: string;
@@ -97,6 +99,7 @@ export function SettingsView({
   lang,
   initialSection,
   sectionNonce = 0,
+  onOpenAdminLogin,
   onUpdateProfile,
   onSaveMember,
   onRemoveMember,
@@ -154,6 +157,7 @@ export function SettingsView({
   const [hijriOffsetDays, setHijriOffsetDays] = useState<number>(
     workspace.hijriOffsetDays ?? 0
   );
+  const [staffPin, setStaffPin] = useState(workspace.staffPin || '1234');
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
@@ -161,12 +165,14 @@ export function SettingsView({
     setMadrasaNameEn(workspace.madrasaNameEn);
     setAcademicYear(workspace.academicYear);
     setHijriOffsetDays(workspace.hijriOffsetDays ?? 0);
+    setStaffPin(workspace.staffPin || '1234');
   }, [
     workspace.id,
     workspace.madrasaNameBn,
     workspace.madrasaNameEn,
     workspace.academicYear,
     workspace.hijriOffsetDays,
+    workspace.staffPin,
   ]);
 
   const previewCal = useMemo(
@@ -195,7 +201,6 @@ export function SettingsView({
   const [classNameBn, setClassNameBn] = useState('');
   const [classNameEn, setClassNameEn] = useState('');
   const [classLevel, setClassLevel] = useState<ClassLevel>('ebtedayee');
-  const [classTarget, setClassTarget] = useState('40');
   const [classPrevious, setClassPrevious] = useState('20');
   const [savingClass, setSavingClass] = useState(false);
 
@@ -254,7 +259,7 @@ export function SettingsView({
     },
     {
       id: 'classes',
-      label: lang === 'bn' ? 'শ্রেণি, পূর্ববর্তী ও লক্ষ্যমাত্রা' : 'Classes & Targets',
+      label: lang === 'bn' ? 'শ্রেণি ও পূর্ববর্তী সংখ্যা' : 'Classes & Previous',
       icon: GraduationCap,
       visible: canAdmin,
     },
@@ -372,7 +377,6 @@ export function SettingsView({
     setClassNameBn(c.nameBn);
     setClassNameEn(c.nameEn);
     setClassLevel(c.level);
-    setClassTarget(String(c.targetSeats));
     setClassPrevious(String(c.previousCount ?? 0));
   };
 
@@ -381,7 +385,6 @@ export function SettingsView({
     setClassNameBn('');
     setClassNameEn('');
     setClassLevel('ebtedayee');
-    setClassTarget('40');
     setClassPrevious('20');
   };
 
@@ -402,7 +405,7 @@ export function SettingsView({
         nameEn: (classNameEn.trim() || classNameBn.trim()).slice(0, FIELD_LIMITS.CLASS_NAME_MAX),
         level: classLevel,
         order: nextOrder,
-        targetSeats: Math.max(0, parseInt(classTarget, 10) || 0),
+        targetSeats: existing?.targetSeats ?? 0,
         previousCount: Math.max(0, parseInt(classPrevious, 10) || 0),
       });
       resetClassForm();
@@ -511,16 +514,25 @@ export function SettingsView({
         <div>
           <h2 className="text-base font-bold text-slate-900">
             {lang === 'bn'
-              ? 'সেটিংস পরিবর্তনের অনুমতি কেবল অ্যাডমিনের জন্য'
-              : 'Settings Restricted to Admin'}
+              ? 'সেটিংস ও পিন পরিবর্তন শুধুমাত্র অ্যাডমিনের জন্য'
+              : 'Settings & PIN Changes Restricted to Admin'}
           </h2>
           <p className="text-xs text-slate-500 mt-1.5">
             {lang === 'bn'
-              ? 'আপনি শ্রেণি শিক্ষক হিসেবে নির্ধারিত শ্রেণির শিক্ষার্থী, ডকুমেন্ট ও পরীক্ষার নম্বর পরিচালনা করতে পারবেন।'
-              : 'As a Class Teacher, you can manage students, documents, and exam marks for your assigned classes.'}
+              ? 'পিন পরিবর্তন, নতুন অ্যাডমিন বা স্টাফ যোগ করা এবং মাদ্রাসার তথ্য পরিবর্তন করতে অ্যাডমিন গুগল অ্যাকাউন্ট দিয়ে ভেরিফাই করুন।'
+              : 'Verify with an authorized Admin Google account to change PIN, add staff, or edit madrasa settings.'}
           </p>
         </div>
-        <div className="pt-2 border-t border-slate-100 flex justify-center">
+        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2.5">
+          {onOpenAdminLogin && (
+            <button
+              type="button"
+              onClick={onOpenAdminLogin}
+              className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+            >
+              {lang === 'bn' ? 'অ্যাডমিন Google দিয়ে প্রবেশ করুন' : 'Admin Google Sign-In'}
+            </button>
+          )}
           <PWAInstallButton lang={lang} />
         </div>
       </div>
@@ -558,6 +570,25 @@ export function SettingsView({
           })}
       </div>
 
+      {!canAdmin && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <p className="text-amber-900 font-medium">
+            {lang === 'bn'
+              ? 'আপনি স্টাফ/মডারেটর মোডে আছেন। পিন পরিবর্তন বা নতুন অ্যাডমিন/স্টাফ যুক্ত করতে অ্যাডমিন Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন।'
+              : 'PIN changes and staff role management require verified Admin Google access.'}
+          </p>
+          {onOpenAdminLogin && (
+            <button
+              type="button"
+              onClick={onOpenAdminLogin}
+              className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] shrink-0 cursor-pointer"
+            >
+              {lang === 'bn' ? 'অ্যাডমিন ভেরিফাই' : 'Admin Verify'}
+            </button>
+          )}
+        </div>
+      )}
+
       {actionError && (
         <div className="flex items-center justify-between gap-3 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-xs">
           <div className="flex items-center gap-2">
@@ -593,7 +624,8 @@ export function SettingsView({
                       madrasaNameBn.trim(),
                       madrasaNameEn.trim(),
                       academicYear.trim(),
-                      hijriOffsetDays
+                      hijriOffsetDays,
+                      staffPin.trim() || '1234'
                     ),
                   lang === 'bn'
                     ? 'প্রোফাইল আপডেট করা যায়নি'
@@ -603,6 +635,24 @@ export function SettingsView({
               }}
               className="mt-4 space-y-4"
             >
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'অফিস স্টাফ পিন (Staff PIN)' : 'Office Staff PIN'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={staffPin}
+                  onChange={(e) => setStaffPin(e.target.value)}
+                  placeholder="1234"
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {lang === 'bn'
+                    ? 'শুধুমাত্র অ্যাডমিন এই পিন পরিবর্তন করতে পারবেন এবং এটি অনলাইন ক্লাউড ডাটাবেসে সংরক্ষিত হয়। স্টাফগণ এই পিন দিয়ে এডিট করতে পারবেন।'
+                    : 'Only Admin can change this PIN. Saved in online cloud database for staff edit unlock.'}
+                </p>
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {lang === 'bn' ? 'মাদ্রাসার নাম (বাংলায়)' : 'Madrasa Name (Bengali)'}
@@ -1110,14 +1160,14 @@ export function SettingsView({
         </section>
       )}
 
-      {/* SECTION 4: Classes, Previous Count & Admission Targets */}
+      {/* SECTION 4: Classes & Previous Count */}
       {section === 'classes' && canAdmin && (
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <div className="pb-4 border-b border-slate-200">
             <h2 className="font-display text-base font-bold text-slate-900">
               {lang === 'bn'
-                ? 'শ্রেণি, পূর্ববর্তী শিক্ষার্থী সংখ্যা ও ভর্তির লক্ষ্যমাত্রা'
-                : 'Classes, Previous Count & Admission Targets'}
+                ? 'শ্রেণি ও পূর্ববর্তী শিক্ষার্থী সংখ্যা'
+                : 'Classes & Previous Student Count'}
             </h2>
             <p className="text-xs text-slate-500 mt-1">
               {lang === 'bn'
@@ -1144,10 +1194,6 @@ export function SettingsView({
                       {LEVEL_LABELS[cls.level][lang]} · {t.previousStudents}:{' '}
                       <span className="font-mono-tabular font-semibold text-slate-800">
                         {formatNumber(cls.previousCount ?? 0, lang)}
-                      </span>{' '}
-                      · {t.admissionTarget}:{' '}
-                      <span className="font-mono-tabular font-semibold text-slate-800">
-                        {formatNumber(cls.targetSeats, lang)}
                       </span>
                     </p>
                   </div>
@@ -1218,7 +1264,7 @@ export function SettingsView({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <input
                 type="text"
                 required
@@ -1254,18 +1300,6 @@ export function SettingsView({
                   onChange={(e) => setClassPrevious(e.target.value)}
                   placeholder={t.previousStudents}
                   title={t.previousStudents}
-                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
-                />
-              </div>
-              <div>
-                <input
-                  type="number"
-                  min={0}
-                  max={1000}
-                  value={classTarget}
-                  onChange={(e) => setClassTarget(e.target.value)}
-                  placeholder={t.admissionTarget}
-                  title={t.admissionTarget}
                   className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
                 />
               </div>

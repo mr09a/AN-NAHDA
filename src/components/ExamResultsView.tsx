@@ -412,7 +412,7 @@ export function ExamResultsView({
           {classStudents.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-500">
               {lang === 'bn'
-                ? 'এই শ্রেণিতে এখনো কোনো শিক্ষার্থী (পূর্ববর্তী বা নতুন) তালিকাভুক্ত নেই। "শ্রেণি ও লক্ষ্যমাত্রা" ট্যাব থেকে পূর্ববর্তী রোল তৈরি বা নতুন ভর্তি করুন।'
+                ? 'এই শ্রেণিতে এখনো কোনো শিক্ষার্থী (পূর্ববর্তী বা নতুন) তালিকাভুক্ত নেই। "শ্রেণি ও রোল" ট্যাব থেকে পূর্ববর্তী রোল তৈরি বা নতুন ভর্তি করুন।'
                 : 'No students in this class yet. Generate existing rolls or admit a student first.'}
             </div>
           ) : (

@@ -25,8 +25,11 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
     return null;
   }
 
-  const appUrl =
+  const rawOrigin =
     typeof window !== 'undefined' ? window.location.origin : '';
+  const appUrl = /ais-dev-/i.test(rawOrigin)
+    ? 'https://ais-pre-5eu26d6nma2aolibuxjdea-542796225198.asia-southeast1.run.app'
+    : rawOrigin;
 
   const handlePrimaryClick = async () => {
     if (isInstallable) {

@@ -2,16 +2,16 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
-  where,
+  orderBy,
   writeBatch,
 } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
 import { getDualCalendarSnapshot } from './calendar';
 import { getBoardSubjectsForClass } from './curriculum';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -55,58 +55,39 @@ export function emailToMemberId(email: string): string {
     .slice(0, 128);
 }
 
-export async function findUserWorkspaces(user: User): Promise<Workspace[]> {
-  const workspacesCol = collection(db, 'workspaces');
-  const results = new Map<string, Workspace>();
+export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
+  const workspaceId = 'madrasa-annahda-global';
+  const wsRef = doc(db, 'workspaces', workspaceId);
+  const ownerEmail = 'aaalamin804@gmail.com';
 
   try {
-    const ownerQuery = query(
-      workspacesCol,
-      where('ownerId', '==', user.uid),
-      limit(10)
-    );
-    const ownerSnap = await getDocs(ownerQuery);
-    ownerSnap.forEach((d) => {
-      results.set(d.id, { id: d.id, ...(d.data() as Omit<Workspace, 'id'>) });
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'workspaces');
-  }
-
-  if (user.email) {
-    try {
-      const staffQuery = query(
-        workspacesCol,
-        where('staffEmails', 'array-contains', user.email.toLowerCase()),
-        limit(10)
-      );
-      const staffSnap = await getDocs(staffQuery);
-      staffSnap.forEach((d) => {
-        results.set(d.id, { id: d.id, ...(d.data() as Omit<Workspace, 'id'>) });
-      });
-    } catch {
-      // If email token casing differs or user has no shared workspace, keep owned workspaces intact
+    const snap = await getDoc(wsRef);
+    if (snap.exists()) {
+      return { id: snap.id, ...(snap.data() as Omit<Workspace, 'id'>) };
     }
+  } catch {
+    // If get fails, try query or create
   }
 
-  return Array.from(results.values());
-}
+  try {
+    const snap = await getDocs(query(collection(db, 'workspaces'), limit(5)));
+    if (!snap.empty) {
+      const d = snap.docs[0];
+      return { id: d.id, ...(d.data() as Omit<Workspace, 'id'>) };
+    }
+  } catch {
+    // If list fails, create default
+  }
 
-export async function createDefaultWorkspace(user: User): Promise<Workspace> {
-  const workspaceId = `madrasa-${user.uid.slice(0, 16)}`.replace(/[^a-zA-Z0-9_\-]/g, '');
-  const wsRef = doc(db, 'workspaces', workspaceId);
-  const ownerEmail = (user.email || 'office@annahda.edu').toLowerCase().slice(0, 160);
-
-  // Step 1: Create parent workspace doc FIRST so subcollection rules' exists() succeeds
   try {
     await setDoc(wsRef, {
       madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
       madrasaNameEn: 'An-Nahda Global Model Madrasa',
       academicYear: String(new Date().getFullYear()),
       hijriOffsetDays: 0,
-      ownerId: user.uid,
+      ownerId: 'admin-system',
       ownerEmail,
-      staffEmails: [],
+      staffEmails: [ownerEmail, 'admin@annahda.edu'],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -114,7 +95,6 @@ export async function createDefaultWorkspace(user: User): Promise<Workspace> {
     handleFirestoreError(error, OperationType.CREATE, `workspaces/${workspaceId}`);
   }
 
-  // Step 2: Seed classes, documents, and owner admin member in a batch
   const batch = writeBatch(db);
 
   for (const cls of DEFAULT_ALIA_CLASSES) {
@@ -145,7 +125,7 @@ export async function createDefaultWorkspace(user: User): Promise<Workspace> {
   const ownerMemberId = emailToMemberId(ownerEmail);
   batch.set(doc(db, 'workspaces', workspaceId, 'members', ownerMemberId), {
     email: ownerEmail,
-    displayName: sanitizeText(user.displayName || 'Principal / Admin', 120),
+    displayName: 'প্রধান প্রিন্সিপাল / অ্যাডমিন',
     role: 'admin',
     assignedClassIds: [],
     updatedAt: serverTimestamp(),
@@ -163,9 +143,9 @@ export async function createDefaultWorkspace(user: User): Promise<Workspace> {
     madrasaNameEn: 'An-Nahda Global Model Madrasa',
     academicYear: String(new Date().getFullYear()),
     hijriOffsetDays: 0,
-    ownerId: user.uid,
+    ownerId: 'admin-system',
     ownerEmail,
-    staffEmails: [],
+    staffEmails: [ownerEmail],
     createdAt: null,
     updatedAt: null,
   };
@@ -176,18 +156,23 @@ export async function updateWorkspaceProfile(
   madrasaNameBn: string,
   madrasaNameEn: string,
   academicYear: string,
-  hijriOffsetDays: number
+  hijriOffsetDays: number,
+  staffPin?: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}`;
   const safeOffset = Math.max(-2, Math.min(2, Math.round(hijriOffsetDays)));
+  const payload: any = {
+    madrasaNameBn: sanitizeText(madrasaNameBn, FIELD_LIMITS.MADRASA_NAME_MAX) || 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
+    madrasaNameEn: sanitizeText(madrasaNameEn, FIELD_LIMITS.MADRASA_NAME_MAX) || 'An-Nahda Global Model Madrasa',
+    academicYear: sanitizeText(academicYear, FIELD_LIMITS.ACADEMIC_YEAR_MAX) || String(new Date().getFullYear()),
+    hijriOffsetDays: safeOffset,
+    updatedAt: serverTimestamp(),
+  };
+  if (staffPin !== undefined && staffPin.trim().length > 0) {
+    payload.staffPin = sanitizeText(staffPin, 32);
+  }
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId), {
-      madrasaNameBn: sanitizeText(madrasaNameBn, FIELD_LIMITS.MADRASA_NAME_MAX) || 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
-      madrasaNameEn: sanitizeText(madrasaNameEn, FIELD_LIMITS.MADRASA_NAME_MAX) || 'An-Nahda Global Model Madrasa',
-      academicYear: sanitizeText(academicYear, FIELD_LIMITS.ACADEMIC_YEAR_MAX) || String(new Date().getFullYear()),
-      hijriOffsetDays: safeOffset,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'workspaces', workspaceId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -402,7 +387,7 @@ export async function writeDailyLog(
 
 export async function saveStudentAdmission(
   workspaceId: string,
-  user: User,
+  actorName: string,
   studentId: string | null,
   payload: StudentFormPayload,
   docTypes: DocumentType[],
@@ -451,12 +436,12 @@ export async function saveStudentAdmission(
     } else {
       await setDoc(doc(db, 'workspaces', workspaceId, 'students', id), {
         ...baseData,
-        createdBy: user.uid,
+        createdBy: actorName,
         createdAt: serverTimestamp(),
       });
     }
 
-    await writeDailyLog(workspaceId, user.email || 'office', hijriOffsetDays, {
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'admission',
       classId: payload.classId,
       studentId: id,
@@ -475,7 +460,7 @@ export async function saveStudentAdmission(
 
 export async function generateExistingRollStudents(
   workspaceId: string,
-  user: User,
+  actorName: string,
   cls: AcademicClass,
   existingStudentsInClass: StudentAdmission[],
   count: number,
@@ -516,7 +501,7 @@ export async function generateExistingRollStudents(
       submittedDocIds: [],
       docStatus: 'complete',
       notes: 'পূর্ববর্তী শ্রেণি থেকে প্রমোশনপ্রাপ্ত',
-      createdBy: user.uid,
+      createdBy: actorName,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -540,7 +525,7 @@ export async function generateExistingRollStudents(
 
 export async function toggleStudentDocument(
   workspaceId: string,
-  user: User,
+  actorName: string,
   student: StudentAdmission,
   docId: string,
   docTypes: DocumentType[],
@@ -567,7 +552,7 @@ export async function toggleStudentDocument(
     });
 
     const docLabel = docTypes.find((d) => d.id === docId);
-    await writeDailyLog(workspaceId, user.email || 'office', hijriOffsetDays, {
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'document',
       classId: student.classId,
       studentId: student.id,
@@ -664,7 +649,7 @@ export async function removeExamSubject(
 
 export async function saveExamResult(
   workspaceId: string,
-  user: User,
+  actorName: string,
   hijriOffsetDays: number,
   result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
   studentName: string
@@ -675,11 +660,11 @@ export async function saveExamResult(
   try {
     await setDoc(doc(db, 'workspaces', workspaceId, 'examResults', resultId), {
       ...result,
-      updatedBy: user.uid,
+      updatedBy: actorName,
       updatedAt: serverTimestamp(),
     });
 
-    await writeDailyLog(workspaceId, user.email || 'office', hijriOffsetDays, {
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'exam',
       classId: result.classId,
       studentId: result.studentId,

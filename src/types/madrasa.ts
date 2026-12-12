@@ -55,6 +55,7 @@ export interface Workspace {
   madrasaNameEn: string;
   academicYear: string;
   hijriOffsetDays?: number;
+  staffPin?: string;
   ownerId: string;
   ownerEmail: string;
   staffEmails: string[];
