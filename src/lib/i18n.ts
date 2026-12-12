@@ -16,19 +16,22 @@ export const DEFAULT_ALIA_CLASSES: Array<{
   order: number;
   targetSeats: number;
   previousCount: number;
+  monthlyFee: number;
+  admissionFee: number;
+  examFee: number;
 }> = [
-  { id: 'play', nameBn: 'প্লে', nameEn: 'Play', level: 'pre_primary', order: 1, targetSeats: 35, previousCount: 0 },
-  { id: 'nursery', nameBn: 'নার্সারি', nameEn: 'Nursery', level: 'pre_primary', order: 2, targetSeats: 35, previousCount: 15 },
-  { id: 'class-1', nameBn: '১ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 1 (Ebtedayee)', level: 'ebtedayee', order: 3, targetSeats: 40, previousCount: 20 },
-  { id: 'class-2', nameBn: '২য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 2 (Ebtedayee)', level: 'ebtedayee', order: 4, targetSeats: 40, previousCount: 20 },
-  { id: 'class-3', nameBn: '৩য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 3 (Ebtedayee)', level: 'ebtedayee', order: 5, targetSeats: 40, previousCount: 20 },
-  { id: 'class-4', nameBn: '৪র্থ শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 4 (Ebtedayee)', level: 'ebtedayee', order: 6, targetSeats: 40, previousCount: 20 },
-  { id: 'class-5', nameBn: '৫ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 5 (Ebtedayee)', level: 'ebtedayee', order: 7, targetSeats: 45, previousCount: 20 },
-  { id: 'class-6', nameBn: '৬ষ্ঠ শ্রেণি (দাখিল)', nameEn: 'Class 6 (Dakhil)', level: 'dakhil', order: 8, targetSeats: 50, previousCount: 25 },
-  { id: 'class-7', nameBn: '৭ম শ্রেণি (দাখিল)', nameEn: 'Class 7 (Dakhil)', level: 'dakhil', order: 9, targetSeats: 50, previousCount: 25 },
-  { id: 'class-8', nameBn: '৮ম শ্রেণি (দাখিল)', nameEn: 'Class 8 (Dakhil)', level: 'dakhil', order: 10, targetSeats: 50, previousCount: 25 },
-  { id: 'class-9', nameBn: '৯ম শ্রেণি (দাখিল)', nameEn: 'Class 9 (Dakhil)', level: 'dakhil', order: 11, targetSeats: 50, previousCount: 25 },
-  { id: 'class-10', nameBn: '১০ম শ্রেণি (দাখিল)', nameEn: 'Class 10 (Dakhil)', level: 'dakhil', order: 12, targetSeats: 50, previousCount: 20 },
+  { id: 'play', nameBn: 'প্লে', nameEn: 'Play', level: 'pre_primary', order: 1, targetSeats: 35, previousCount: 0, monthlyFee: 500, admissionFee: 1500, examFee: 300 },
+  { id: 'nursery', nameBn: 'নার্সারি', nameEn: 'Nursery', level: 'pre_primary', order: 2, targetSeats: 35, previousCount: 15, monthlyFee: 500, admissionFee: 1500, examFee: 300 },
+  { id: 'class-1', nameBn: '১ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 1 (Ebtedayee)', level: 'ebtedayee', order: 3, targetSeats: 40, previousCount: 20, monthlyFee: 600, admissionFee: 1800, examFee: 400 },
+  { id: 'class-2', nameBn: '২য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 2 (Ebtedayee)', level: 'ebtedayee', order: 4, targetSeats: 40, previousCount: 20, monthlyFee: 600, admissionFee: 1800, examFee: 400 },
+  { id: 'class-3', nameBn: '৩য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 3 (Ebtedayee)', level: 'ebtedayee', order: 5, targetSeats: 40, previousCount: 20, monthlyFee: 700, admissionFee: 2000, examFee: 450 },
+  { id: 'class-4', nameBn: '৪র্থ শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 4 (Ebtedayee)', level: 'ebtedayee', order: 6, targetSeats: 40, previousCount: 20, monthlyFee: 700, admissionFee: 2000, examFee: 450 },
+  { id: 'class-5', nameBn: '৫ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 5 (Ebtedayee)', level: 'ebtedayee', order: 7, targetSeats: 45, previousCount: 20, monthlyFee: 800, admissionFee: 2200, examFee: 500 },
+  { id: 'class-6', nameBn: '৬ষ্ঠ শ্রেণি (দাখিল)', nameEn: 'Class 6 (Dakhil)', level: 'dakhil', order: 8, targetSeats: 50, previousCount: 25, monthlyFee: 900, admissionFee: 2500, examFee: 600 },
+  { id: 'class-7', nameBn: '৭ম শ্রেণি (দাখিল)', nameEn: 'Class 7 (Dakhil)', level: 'dakhil', order: 9, targetSeats: 50, previousCount: 25, monthlyFee: 900, admissionFee: 2500, examFee: 600 },
+  { id: 'class-8', nameBn: '৮ম শ্রেণি (দাখিল)', nameEn: 'Class 8 (Dakhil)', level: 'dakhil', order: 10, targetSeats: 50, previousCount: 25, monthlyFee: 1000, admissionFee: 2800, examFee: 650 },
+  { id: 'class-9', nameBn: '৯ম শ্রেণি (দাখিল)', nameEn: 'Class 9 (Dakhil)', level: 'dakhil', order: 11, targetSeats: 50, previousCount: 25, monthlyFee: 1100, admissionFee: 3000, examFee: 750 },
+  { id: 'class-10', nameBn: '১০ম শ্রেণি (দাখিল)', nameEn: 'Class 10 (Dakhil)', level: 'dakhil', order: 12, targetSeats: 50, previousCount: 20, monthlyFee: 1200, admissionFee: 3000, examFee: 800 },
 ];
 
 const UPPER_CLASS_IDS = [
@@ -270,6 +273,59 @@ export const ROLE_LABELS: Record<StaffRole, { bn: string; en: string }> = {
   teacher: { bn: 'শ্রেণি শিক্ষক', en: 'Class Teacher' },
 };
 
+export function getClassFeeRates(cls: AcademicClass | undefined): {
+  monthlyFee: number;
+  admissionFee: number;
+  examFee: number;
+} {
+  const fallback = cls
+    ? DEFAULT_ALIA_CLASSES.find((d) => d.id === cls.id)
+    : undefined;
+  const levelDefault =
+    cls?.level === 'pre_primary'
+      ? { monthlyFee: 500, admissionFee: 1500, examFee: 300 }
+      : cls?.level === 'dakhil'
+        ? { monthlyFee: 1000, admissionFee: 2500, examFee: 650 }
+        : { monthlyFee: 700, admissionFee: 2000, examFee: 450 };
+
+  return {
+    monthlyFee:
+      typeof cls?.monthlyFee === 'number'
+        ? cls.monthlyFee
+        : fallback?.monthlyFee ?? levelDefault.monthlyFee,
+    admissionFee:
+      typeof cls?.admissionFee === 'number'
+        ? cls.admissionFee
+        : fallback?.admissionFee ?? levelDefault.admissionFee,
+    examFee:
+      typeof cls?.examFee === 'number'
+        ? cls.examFee
+        : fallback?.examFee ?? levelDefault.examFee,
+  };
+}
+
+export const FEE_MONTH_OPTIONS: Array<{ key: string; bn: string; en: string }> = [
+  { key: '01', bn: 'জানুয়ারি', en: 'January' },
+  { key: '02', bn: 'ফেব্রুয়ারি', en: 'February' },
+  { key: '03', bn: 'মার্চ', en: 'March' },
+  { key: '04', bn: 'এপ্রিল', en: 'April' },
+  { key: '05', bn: 'মে', en: 'May' },
+  { key: '06', bn: 'জুন', en: 'June' },
+  { key: '07', bn: 'জুলাই', en: 'July' },
+  { key: '08', bn: 'আগস্ট', en: 'August' },
+  { key: '09', bn: 'সেপ্টেম্বর', en: 'September' },
+  { key: '10', bn: 'অক্টোবর', en: 'October' },
+  { key: '11', bn: 'নভেম্বর', en: 'November' },
+  { key: '12', bn: 'ডিসেম্বর', en: 'December' },
+];
+
+export const EXAM_FEE_TERMS: Array<{ key: string; bn: string; en: string }> = [
+  { key: 'first-term', bn: '১ম সাময়িক পরীক্ষা', en: '1st Term Exam' },
+  { key: 'half-yearly', bn: 'অর্ধ-বার্ষিক পরীক্ষা', en: 'Half-Yearly Exam' },
+  { key: 'annual', bn: 'বার্ষিক পরীক্ষা', en: 'Annual Exam' },
+  { key: 'pre-test', bn: 'প্রাক-নির্বাচনী / মডেল টেস্ট', en: 'Pre-Test / Model Test' },
+];
+
 export const UI_TEXT = {
   bn: {
     appTagline: 'আলিয়া মাদ্রাসা ভর্তি, দৈনিক হিসাব ও ২০২৬ রেজাল্ট অফিস',
@@ -278,6 +334,7 @@ export const UI_TEXT = {
     navClasses: 'শ্রেণি ও রোল',
     navStudents: 'শিক্ষার্থী ও রোল',
     navMissing: 'বাকি ডকুমেন্ট',
+    navFees: 'বেতন ও পরীক্ষা ফি',
     navResults: 'বার্ষিক পরীক্ষা ২০২৬',
     navSettings: 'সেটিংস ও রোল',
     newAdmission: 'নতুন ভর্তি',
@@ -341,6 +398,7 @@ export const UI_TEXT = {
     navClasses: 'Classes & Rolls',
     navStudents: 'Students & Rolls',
     navMissing: 'Missing Docs',
+    navFees: 'Tuition & Exam Fees',
     navResults: 'Annual Exam 2026',
     navSettings: 'Settings & Roles',
     newAdmission: 'New Admission',

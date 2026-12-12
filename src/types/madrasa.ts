@@ -12,12 +12,15 @@ export type StaffRole = 'admin' | 'moderator' | 'teacher';
 
 export type LetterGrade = 'A+' | 'A' | 'A-' | 'B' | 'C' | 'D' | 'F';
 
+export type FeeType = 'monthly' | 'exam' | 'admission';
+
 export type ActiveTab =
   | 'overview'
   | 'daily_log'
   | 'classes'
   | 'students'
   | 'missing_docs'
+  | 'fees'
   | 'results'
   | 'settings';
 
@@ -47,6 +50,9 @@ export const FIELD_LIMITS = {
   NOTES_MAX: 500,
   SUBJECT_NAME_MAX: 120,
   SUBJECT_CODE_MAX: 20,
+  FEE_MAX: 200000,
+  RECEIPT_NO_MAX: 40,
+  FEE_NOTES_MAX: 300,
 } as const;
 
 export interface Workspace {
@@ -80,6 +86,9 @@ export interface AcademicClass {
   order: number;
   targetSeats: number; // Used as New Admission Target (admissionTarget)
   previousCount?: number; // Continuing/existing students count (e.g. 20 -> new rolls start at 21)
+  monthlyFee?: number;
+  admissionFee?: number;
+  examFee?: number;
   updatedAt: Timestamp | null;
 }
 
@@ -191,7 +200,7 @@ export interface DailyLog {
   hijriDateLabel: string;
   weekdayBn: string;
   weekdayAr: string;
-  actionType: 'admission' | 'document' | 'exam' | 'settings';
+  actionType: 'admission' | 'document' | 'exam' | 'fee' | 'settings';
   classId: string;
   studentId: string;
   studentName: string;
@@ -199,4 +208,37 @@ export interface DailyLog {
   summaryEn: string;
   actorEmail: string;
   createdAt: Timestamp | null;
+}
+
+export interface FeePayment {
+  id: string;
+  studentId: string;
+  classId: string;
+  feeType: FeeType;
+  periodKey: string;
+  periodLabelBn: string;
+  periodLabelEn: string;
+  expectedAmount: number;
+  paidAmount: number;
+  receiptNo: string;
+  dateKey: string;
+  hijriDateLabel: string;
+  collectedBy: string;
+  notes: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface FeePaymentPayload {
+  studentId: string;
+  classId: string;
+  feeType: FeeType;
+  periodKey: string;
+  periodLabelBn: string;
+  periodLabelEn: string;
+  expectedAmount: number;
+  paidAmount: number;
+  receiptNo: string;
+  dateKey: string;
+  notes: string;
 }

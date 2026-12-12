@@ -37,6 +37,9 @@
         "order": { "type": "number" },
         "targetSeats": { "type": "number" },
         "previousCount": { "type": "number" },
+        "monthlyFee": { "type": "number" },
+        "admissionFee": { "type": "number" },
+        "examFee": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["nameBn", "nameEn", "level", "order", "targetSeats", "updatedAt"]
@@ -191,7 +194,7 @@
         "hijriDateLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
         "weekdayBn": { "type": "string", "minLength": 1, "maxLength": 40 },
         "weekdayAr": { "type": "string", "minLength": 1, "maxLength": 40 },
-        "actionType": { "type": "string", "enum": ["admission", "document", "exam", "settings"] },
+        "actionType": { "type": "string", "enum": ["admission", "document", "exam", "fee", "settings"] },
         "classId": { "type": "string", "maxLength": 64 },
         "studentId": { "type": "string", "maxLength": 128 },
         "studentName": { "type": "string", "maxLength": 120 },
@@ -215,6 +218,44 @@
         "actorEmail",
         "createdAt"
       ]
+    },
+    "FeePayment": {
+      "title": "Student Fee Payment",
+      "description": "Class-wise tuition, admission, or exam fee payment record for a student.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "feeType": { "type": "string", "enum": ["monthly", "exam", "admission"] },
+        "periodKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "periodLabelBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "periodLabelEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "expectedAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "receiptNo": { "type": "string", "maxLength": 40 },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "hijriDateLabel": { "type": "string", "maxLength": 100 },
+        "collectedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "studentId",
+        "classId",
+        "feeType",
+        "periodKey",
+        "periodLabelBn",
+        "periodLabelEn",
+        "expectedAmount",
+        "paidAmount",
+        "receiptNo",
+        "dateKey",
+        "collectedBy",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -224,7 +265,7 @@
     },
     "/workspaces/{workspaceId}/classes/{classId}": {
       "schema": { "$ref": "#/entities/AcademicClass" },
-      "description": "Alia madrasa classes (Play to Dakhil 10)."
+      "description": "Alia madrasa classes (Play to Dakhil 10) with fee structure."
     },
     "/workspaces/{workspaceId}/documentTypes/{docId}": {
       "schema": { "$ref": "#/entities/DocumentType" },
@@ -245,6 +286,10 @@
     "/workspaces/{workspaceId}/examResults/{resultId}": {
       "schema": { "$ref": "#/entities/ExamResult" },
       "description": "Annual exam marks and GPA results per student."
+    },
+    "/workspaces/{workspaceId}/feePayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/FeePayment" },
+      "description": "Student monthly tuition, exam, and admission fee payments."
     },
     "/workspaces/{workspaceId}/dailyLogs/{logId}": {
       "schema": { "$ref": "#/entities/DailyLog" },

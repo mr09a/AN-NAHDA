@@ -8,7 +8,9 @@ import {
   ExternalLink,
   FolderArchive,
   Globe,
+  RefreshCw,
   Smartphone,
+  Terminal,
   X,
 } from 'lucide-react';
 import { generateAndroidApkProjectZip } from '../lib/androidApkProjectZip';
@@ -23,6 +25,9 @@ interface AndroidAppGuideModalProps {
 
 const SHARED_PREVIEW_URL =
   'https://ais-pre-5eu26d6nma2aolibuxjdea-542796225198.asia-southeast1.run.app';
+const FIREBASE_PUBLIC_URL = 'https://articulate-script-4g33w.web.app';
+const FIREBASE_DEPLOY_CMD =
+  'npm install -g firebase-tools && firebase login && npm run build && firebase deploy --only hosting';
 
 function isAuthGatedAiStudioUrl(url: string): boolean {
   return /ais-(dev|pre)-/i.test(url);
@@ -38,24 +43,26 @@ export function AndroidAppGuideModal({
   const currentOrigin =
     typeof window !== 'undefined' ? window.location.origin : SHARED_PREVIEW_URL;
   const isAiStudioPreview = isAuthGatedAiStudioUrl(currentOrigin);
-  const recommendedAppUrl = isAiStudioPreview ? SHARED_PREVIEW_URL : currentOrigin;
+  const defaultPublicUrl = isAiStudioPreview ? FIREBASE_PUBLIC_URL : currentOrigin;
 
-  const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'url' | 'cmd' | 'public' | null>(null);
   const [downloadingZip, setDownloadingZip] = useState(false);
-  const [apkProjectUrl, setApkProjectUrl] = useState(recommendedAppUrl);
-  const [publicDeployUrl, setPublicDeployUrl] = useState(
-    isAiStudioPreview ? '' : currentOrigin
+  const [apkProjectUrl, setApkProjectUrl] = useState(
+    isAiStudioPreview ? SHARED_PREVIEW_URL : currentOrigin
   );
+  const [publicDeployUrl, setPublicDeployUrl] = useState(defaultPublicUrl);
+  const [checkingLive, setCheckingLive] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<'idle' | 'ready' | 'not_ready'>('idle');
   const [pwabuilderWarning, setPwabuilderWarning] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const handleCopyUrl = async () => {
+  const copyText = async (text: string, key: 'url' | 'cmd' | 'public') => {
     try {
-      await navigator.clipboard.writeText(recommendedAppUrl);
+      await navigator.clipboard.writeText(text);
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = recommendedAppUrl;
+      ta.value = text;
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
       document.body.appendChild(ta);
@@ -63,12 +70,39 @@ export function AndroidAppGuideModal({
       document.execCommand('copy');
       document.body.removeChild(ta);
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
+  };
+
+  const handleCheckPublicManifest = async () => {
+    const trimmed = publicDeployUrl.trim().replace(/\/$/, '');
+    if (!trimmed.startsWith('https://') || isAuthGatedAiStudioUrl(trimmed)) {
+      setLiveStatus('not_ready');
+      setPwabuilderWarning(
+        lang === 'bn'
+          ? 'পাবলিক https:// লিংক দিন (ais-dev / ais-pre লিংক নয়)।'
+          : 'Enter a public https:// URL (not ais-dev / ais-pre).'
+      );
+      return;
+    }
+    setCheckingLive(true);
+    setPwabuilderWarning(null);
+    try {
+      const res = await fetch(`${trimmed}/manifest.webmanifest`, { mode: 'cors' });
+      if (res.ok) {
+        setLiveStatus('ready');
+      } else {
+        setLiveStatus('not_ready');
+      }
+    } catch {
+      setLiveStatus('not_ready');
+    } finally {
+      setCheckingLive(false);
+    }
   };
 
   const handleDownloadApkProject = async () => {
-    const target = (apkProjectUrl || recommendedAppUrl).trim();
+    const target = (apkProjectUrl || SHARED_PREVIEW_URL).trim();
     if (!target.startsWith('http')) return;
     setDownloadingZip(true);
     try {
@@ -91,16 +125,16 @@ export function AndroidAppGuideModal({
     if (!trimmed || !trimmed.startsWith('https://')) {
       setPwabuilderWarning(
         lang === 'bn'
-          ? 'অনুগ্রহ করে একটি পাবলিক https:// লিংক দিন (যেমন Firebase Hosting বা Vercel লিংক)।'
-          : 'Please enter a valid public https:// URL (e.g. Firebase Hosting or Vercel).'
+          ? 'অনুগ্রহ করে একটি পাবলিক https:// লিংক দিন (যেমন https://articulate-script-4g33w.web.app)।'
+          : 'Please enter a valid public https:// URL.'
       );
       return;
     }
     if (isAuthGatedAiStudioUrl(trimmed)) {
       setPwabuilderWarning(
         lang === 'bn'
-          ? 'ais-dev বা ais-pre লিংক লগইন-সুরক্ষিত থাকায় PWABuilder এগুলো স্ক্যান করতে পারে না। পাবলিক লিংক দিন অথবা ওপরের ১ ও ২ নম্বর উপায় ব্যবহার করুন।'
-          : 'ais-dev / ais-pre URLs are behind login auth, so PWABuilder cannot scan them. Use a public hosting URL or Options 1 & 2 above.'
+          ? 'ais-dev বা ais-pre লিংক লগইন-সুরক্ষিত থাকায় PWABuilder স্ক্যান করতে পারে না। Firebase পাবলিক লিংক (articulate-script-4g33w.web.app) ব্যবহার করুন।'
+          : 'ais-dev / ais-pre URLs require login, so PWABuilder cannot scan them. Use your Firebase public URL.'
       );
       return;
     }
@@ -112,26 +146,28 @@ export function AndroidAppGuideModal({
     );
   };
 
+  const chromeInstallUrl = isAiStudioPreview ? SHARED_PREVIEW_URL : currentOrigin;
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl my-6 overflow-hidden shadow-2xl">
+      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl my-6 overflow-hidden shadow-2xl">
         <div className="px-5 sm:px-6 py-4 bg-[#0B2545] text-white flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <Smartphone className="w-6 h-6 shrink-0 text-amber-400" />
             <div className="min-w-0">
               <h2 className="font-display text-base font-bold truncate">
                 {lang === 'bn'
-                  ? 'ফ্রি মোবাইল অ্যাপ ও APK ডাউনলোড গাইড'
-                  : 'Free Mobile App & APK Setup'}
+                  ? 'সবচেয়ে সহজে ফ্রি .APK ও মোবাইল অ্যাপ তৈরি'
+                  : 'Easiest Free .APK & Android App Setup'}
               </h2>
               <p className="text-xs text-slate-300 truncate">
                 {lang === 'bn'
-                  ? 'ক্রোম ব্রাউজার ছাড়াই ফুলস্ক্রিন ও অনলাইন Firebase সিঙ্ক'
-                  : 'Fullscreen app without browser bar, synced live online'}
+                  ? 'Firebase পাবলিক লিংক + PWABuilder ১-ক্লিক .APK এবং GitHub ক্লাউড বিল্ডার'
+                  : 'Firebase Hosting + PWABuilder 1-Click .APK & GitHub Cloud Builder'}
               </p>
             </div>
           </div>
@@ -152,126 +188,213 @@ export function AndroidAppGuideModal({
               <div>
                 <p className="font-bold">
                   {lang === 'bn'
-                    ? 'কেন PWABuilder-এ "Missing Name" দেখিয়েছিল?'
+                    ? 'কেন আগে PWABuilder-এ "Missing Name" দেখিয়েছিল?'
                     : 'Why PWABuilder showed "Missing Name"?'}
                 </p>
-                <p className="mt-1 text-amber-900 leading-relaxed">
+                <p className="mt-1 text-amber-900">
                   {lang === 'bn'
-                    ? 'AI Studio-এর প্রিভিউ লিংক (ais-dev / ais-pre) লগইন প্রোটেকশনের ভেতর থাকে, তাই PWABuilder-এর মতো বাইরের ওয়েবসাইট এটি স্ক্যান করতে পারে না। নিচের ১ বা ২ নম্বর উপায়ে ১০০% ফ্রিতে ক্রোম-ছাড়া আসল অ্যাপ বা APK পাবেন:'
-                    : 'AI Studio preview URLs are behind login protection, blocking external scrapers like PWABuilder. Use Option 1 or 2 below for a 100% free standalone app or APK:'}
+                    ? 'AI Studio-এর প্রিভিউ লিংক (ais-dev / ais-pre) লগইন-আবদ্ধ থাকায় PWABuilder সেটি পড়তে পারেনি। এখন Firebase Hosting কনফিগারেশন যুক্ত করা হয়েছে—নিচের ১ নম্বর ধাপে পাবলিক লিংক (web.app) চালু করে ১ ক্লিকে আসল .APK নামাতে পারবেন, অথবা ২ নম্বর ধাপে ফ্রি GitHub ক্লাউড থেকে .APK তৈরি করতে পারবেন।'
+                    : 'AI Studio preview URLs require login, blocking PWABuilder. Deploy publicly to Firebase Hosting below for 1-click PWABuilder .APK, or use the free GitHub Cloud Builder ZIP.'}
                 </p>
               </div>
             </div>
           )}
 
-          {/* Option 1: Direct Standalone WebAPK (Works immediately, 100% Free, Zero Chrome UI) */}
-          <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-4 space-y-3">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="font-bold text-slate-900 text-sm">
-                  {lang === 'bn'
-                    ? '১. এখনই ফোনে Chrome-ছাড়া আসল অ্যাপ ইনস্টল (১০০% ফ্রি)'
-                    : '1. Instant Standalone App Install (100% Free, No Chrome UI)'}
-                </p>
-                <p className="text-xs text-slate-600 mt-1">
-                  {lang === 'bn'
-                    ? 'AI Studio-এর ভেতর থেকে ইনস্টল হয় না—নিচের বাটনে চাপ দিয়ে সরাসরি Chrome-এ ওপেন করে মেনু (⋮) থেকে "Install app" চাপলেই ফোনে আসল অ্যাপের মতো ইনস্টল হয়ে যাবে (কোনো Chrome বার থাকবে না)।'
-                    : 'Open outside the AI Studio preview in Chrome and tap ⋮ → "Install app" to create a real standalone app with zero Chrome bars.'}
-                </p>
+          {/* METHOD 1: Firebase Hosting Public Deploy + 1-Click PWABuilder .APK */}
+          <div className="bg-slate-50 border-2 border-[#0B2545]/15 rounded-xl p-4 space-y-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <Globe className="w-5 h-5 text-[#0B2545] shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-slate-900 text-sm">
+                    {lang === 'bn'
+                      ? '১. সবচেয়ে সহজ: Firebase পাবলিক হোস্টিং + ১-ক্লিকে PWABuilder .APK'
+                      : '1. Easiest: Public Firebase Hosting + 1-Click PWABuilder .APK'}
+                  </p>
+                  <p className="text-xs text-slate-600 mt-1">
+                    {lang === 'bn'
+                      ? 'আপনার Firebase প্রজেক্টের (articulate-script-4g33w) জন্য পাবলিক হোস্টিং সেটআপ করা হয়েছে। নিচের কমান্ডটি কম্পিউটার বা Google Cloud Shell-এ একবার চালালেই পাবলিক লিংক লাইভ হবে এবং PWABuilder সরাসরি .APK ফাইল দেবে:'
+                      : 'Firebase Hosting is configured for articulate-script-4g33w. Run this command once to go live publicly, then generate your .APK in PWABuilder:'}
+                  </p>
+                </div>
               </div>
             </div>
 
-            <div className="bg-white border border-emerald-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
-              <span className="font-mono-tabular text-[11px] text-slate-600 truncate">
-                {recommendedAppUrl}
-              </span>
+            {/* Copyable Deploy Command */}
+            <div className="bg-[#0B2545] text-slate-100 rounded-lg p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-amber-300 font-semibold">
+                <span className="inline-flex items-center gap-1.5">
+                  <Terminal className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'পাবলিক ডিপ্লয় কমান্ড (একবার চালালেই হবে):'
+                      : 'One-Time Public Deploy Command:'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyText(FIREBASE_DEPLOY_CMD, 'cmd')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white/15 text-white rounded hover:bg-white/25 cursor-pointer"
+                >
+                  {copiedKey === 'cmd' ? (
+                    <Check className="w-3 h-3 text-emerald-300" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span>
+                    {copiedKey === 'cmd'
+                      ? lang === 'bn'
+                        ? 'কপি হয়েছে'
+                        : 'Copied'
+                      : lang === 'bn'
+                        ? 'কমান্ড কপি'
+                        : 'Copy'}
+                  </span>
+                </button>
+              </div>
+              <code className="block text-[11px] font-mono-tabular text-slate-100 break-all select-all">
+                {FIREBASE_DEPLOY_CMD}
+              </code>
+            </div>
+
+            {/* Public URL + Live Manifest Probe + PWABuilder */}
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold text-slate-700">
+                {lang === 'bn'
+                  ? 'পাবলিক অ্যাপ লিংক (PWABuilder-এর জন্য):'
+                  : 'Public App URL (for PWABuilder):'}
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={publicDeployUrl}
+                  onChange={(e) => {
+                    setPublicDeployUrl(e.target.value);
+                    setLiveStatus('idle');
+                    setPwabuilderWarning(null);
+                  }}
+                  placeholder={FIREBASE_PUBLIC_URL}
+                  className="flex-1 min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                />
+                <button
+                  type="button"
+                  disabled={checkingLive}
+                  onClick={() => void handleCheckPublicManifest()}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checkingLive ? 'animate-spin' : ''}`} />
+                  <span>{lang === 'bn' ? 'লাইভ চেক' : 'Check Live'}</span>
+                </button>
+              </div>
+
+              {liveStatus === 'ready' && (
+                <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'লিংকটি পাবলিকভাবে লাইভ আছে! এখন নিচের বাটনে চাপ দিয়ে .APK ডাউনলোড করুন।'
+                      : 'Public manifest is live! Click below to package your .APK.'}
+                  </span>
+                </p>
+              )}
+              {liveStatus === 'not_ready' && !pwabuilderWarning && (
+                <p className="text-[11px] font-medium text-amber-800">
+                  {lang === 'bn'
+                    ? 'এই পাবলিক লিংকটি এখনো Deploy করা হয়নি। উপরের কমান্ড চালিয়ে Deploy করুন, অথবা নিচের ২ নম্বর GitHub বিল্ডার ব্যবহার করুন।'
+                    : 'Not deployed publicly yet. Run the deploy command above, or use Method 2 (GitHub Builder) below.'}
+                </p>
+              )}
+              {pwabuilderWarning && (
+                <p className="text-[11px] text-red-600 font-medium">{pwabuilderWarning}</p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => void handleCopyUrl()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0B2545] bg-slate-100 rounded-md hover:bg-slate-200 shrink-0 cursor-pointer"
+                onClick={handleOpenPwaBuilder}
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
               >
-                {copied ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-700" />
+                <ExternalLink className="w-4 h-4" />
+                <span>
+                  {lang === 'bn'
+                    ? 'PWABuilder থেকে .APK ডাউনলোড'
+                    : 'Build .APK on PWABuilder'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void copyText(publicDeployUrl.trim(), 'public')}
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#0B2545] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                {copiedKey === 'public' ? (
+                  <Check className="w-4 h-4 text-emerald-700" />
                 ) : (
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-4 h-4" />
                 )}
                 <span>
-                  {copied
+                  {copiedKey === 'public'
                     ? lang === 'bn'
-                      ? 'কপি হয়েছে'
-                      : 'Copied'
+                      ? 'লিংক কপি হয়েছে'
+                      : 'URL Copied'
                     : lang === 'bn'
-                      ? 'কপি'
-                      : 'Copy'}
+                      ? 'পাবলিক লিংক কপি'
+                      : 'Copy Public URL'}
                 </span>
               </button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {isInstallable && !isInstalled ? (
-                <button
-                  type="button"
-                  onClick={() => void install()}
-                  className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>
-                    {lang === 'bn' ? '১-ক্লিকে ইনস্টল করুন' : 'Install App (1-Click)'}
-                  </span>
-                </button>
-              ) : (
-                <a
-                  href={recommendedAppUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866]"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>
-                    {lang === 'bn'
-                      ? 'Chrome-এ ওপেন করে ইনস্টল করুন'
-                      : 'Open in Chrome to Install'}
-                  </span>
-                </a>
-              )}
-
-              <div className="bg-white border border-emerald-200 rounded-lg px-3 py-2 text-[11px] text-slate-700 flex items-center">
-                {isIOS
-                  ? lang === 'bn'
-                    ? 'Safari → Share (↑) → Add to Home Screen'
-                    : 'Safari → Share (↑) → Add to Home Screen'
-                  : lang === 'bn'
-                    ? 'Chrome-এ খুলে ডান কোণায় ⋮ → Install app চাপুন'
-                    : 'In Chrome tap ⋮ (top right) → Install app'}
-              </div>
-            </div>
           </div>
 
-          {/* Option 2: Real Downloadable Free Android APK Project (.zip) with GitHub Actions Cloud Builder */}
+          {/* METHOD 2: Free Downloadable Android APK Project (.zip) with GitHub Actions Cloud Builder */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
             <div className="flex items-start gap-2.5">
               <FolderArchive className="w-5 h-5 text-[#0B2545] shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold text-slate-900 text-sm">
                   {lang === 'bn'
-                    ? '২. সম্পূর্ণ ফ্রি .APK প্রজেক্ট প্যাকেজ ডাউনলোড (.zip)'
-                    : '2. Free Downloadable Android APK Project (.zip)'}
+                    ? '২. বিকল্প ফ্রি ক্লাউড .APK বিল্ডার (.zip প্যাকেজ)'
+                    : '2. Free Cloud Android APK Project (.zip)'}
                 </p>
                 <p className="text-xs text-slate-600 mt-1">
                   {lang === 'bn'
-                    ? 'এতে মাদ্রাসার লোগোসহ সম্পূর্ণ Android অ্যাপের কোড ও ফ্রি GitHub ক্লাউড বিল্ডার দেওয়া আছে। প্লে স্টোর বা কোনো টাকা ছাড়াই ফ্রি GitHub-এ আপলোড করলে ২ মিনিটে সরাসরি .apk ফাইল ডাউনলোড করতে পারবেন।'
-                    : 'Includes complete Android WebView source, Madrasa icon, and a free GitHub Actions cloud workflow that compiles a downloadable app-debug.apk in 2 minutes.'}
+                    ? 'Firebase ডিপ্লয় ছাড়াও ফ্রি GitHub অ্যাকাউন্ট ব্যবহার করে মোবাইল থেকেই আসল app-debug.apk ফাইল বানাতে নিচের ZIP ডাউনলোড করুন:'
+                    : 'Download this ready-to-compile Android WebView project and build app-debug.apk in 2 minutes for free using GitHub Actions:'}
                 </p>
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                {lang === 'bn'
-                  ? 'অ্যাপের ভেতর যে লাইভ লিংক চলবে:'
-                  : 'Live App URL embedded in APK:'}
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="text-[11px] font-semibold text-slate-700">
+                  {lang === 'bn'
+                    ? 'APK-এর ভেতর যে লাইভ লিংক চলবে:'
+                    : 'Live App URL embedded in APK:'}
+                </label>
+                <div className="flex items-center gap-1.5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setApkProjectUrl(FIREBASE_PUBLIC_URL)}
+                    className={`px-2 py-0.5 rounded border cursor-pointer ${
+                      apkProjectUrl === FIREBASE_PUBLIC_URL
+                        ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                        : 'bg-white text-slate-600 border-slate-300'
+                    }`}
+                  >
+                    Firebase (.web.app)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setApkProjectUrl(SHARED_PREVIEW_URL)}
+                    className={`px-2 py-0.5 rounded border cursor-pointer ${
+                      apkProjectUrl === SHARED_PREVIEW_URL
+                        ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                        : 'bg-white text-slate-600 border-slate-300'
+                    }`}
+                  >
+                    AI Studio Shared
+                  </button>
+                </div>
+              </div>
               <input
                 type="url"
                 value={apkProjectUrl}
@@ -301,55 +424,84 @@ export function AndroidAppGuideModal({
             <ol className="list-decimal list-inside text-[11px] text-slate-600 space-y-1 pt-0.5">
               <li>
                 {lang === 'bn'
-                  ? 'ডাউনলোড করা ZIP ফাইলটি আনজিপ করে আপনার ফ্রি GitHub (github.com) অ্যাকাউন্টের একটি রিপোজিটরিতে আপলোড করুন।'
-                  : 'Unzip and upload all files to a free repository on GitHub (github.com).'}
+                  ? 'ডাউনলোড করা ZIP ফাইল আনজিপ করে (.github ফোল্ডারসহ) GitHub (github.com)-এ একটি ফ্রি রিপোজিটরিতে আপলোড করুন।'
+                  : 'Unzip and upload all files (including .github folder) to a free GitHub repository.'}
               </li>
               <li>
                 {lang === 'bn'
-                  ? 'GitHub-এর "Actions" ট্যাবে গিয়ে ২ মিনিট অপেক্ষা করলেই সরাসরি "An-Nahda-Madrasa-APK" নামে .apk ডাউনলোড বাটন চলে আসবে।'
-                  : 'Open the "Actions" tab on GitHub and download the compiled .apk artifact in ~2 minutes.'}
+                  ? 'GitHub-এর "Actions" ট্যাবে গিয়ে ২ মিনিট অপেক্ষা করলেই সরাসরি "An-Nahda-Madrasa-APK" ডাউনলোড হয়ে যাবে।'
+                  : 'Open the "Actions" tab on GitHub and download "An-Nahda-Madrasa-APK" in ~2 minutes.'}
               </li>
             </ol>
           </div>
 
-          {/* Option 3: Public Domain PWABuilder (Only works on public deployed URLs, not ais-dev/ais-pre) */}
-          <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
-            <p className="font-bold text-slate-900 text-xs flex items-center gap-2">
-              <Globe className="w-4 h-4 text-[#0B2545]" />
-              <span>
-                {lang === 'bn'
-                  ? '৩. পাবলিক ডোমেইনে Deploy করলে ১-ক্লিকে PWABuilder .APK:'
-                  : '3. 1-Click PWABuilder .APK (For Public Deployed URLs):'}
-              </span>
-            </p>
-            <p className="text-[11px] text-slate-600">
-              {lang === 'bn'
-                ? 'আপনি যদি অ্যাপটি Firebase Hosting / Vercel / Netlify-তে পাবলিকলি Deploy করেন, তবে সেই পাবলিক https:// লিংক নিচে দিয়ে ১ ক্লিকে PWABuilder থেকে APK বানাতে পারবেন:'
-                : 'If you deploy this app publicly to Firebase Hosting, Vercel, or Netlify, paste that public https:// URL below:'}
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="url"
-                value={publicDeployUrl}
-                onChange={(e) => {
-                  setPublicDeployUrl(e.target.value);
-                  setPwabuilderWarning(null);
-                }}
-                placeholder="https://your-public-madrasa.web.app"
-                className="flex-1 px-3 py-2 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
+          {/* METHOD 3: Instant Chrome Standalone WebAPK */}
+          <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl p-4 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-slate-900 text-sm">
+                  {lang === 'bn'
+                    ? '৩. এখনই ফোনে Chrome-ছাড়া অ্যাপ ইনস্টল (কোনো বিল্ড ছাড়াই)'
+                    : '3. Instant Standalone App Install (Right Now)'}
+                </p>
+                <p className="text-xs text-slate-600 mt-1">
+                  {lang === 'bn'
+                    ? 'AI Studio-এর ভেতর থেকে ইনস্টল হয় না—নিচের বাটনে চাপ দিয়ে সরাসরি Chrome-এ ওপেন করে ⋮ → "Install app" চাপুন।'
+                    : 'Open outside the preview in Chrome and tap ⋮ → "Install app" for zero Chrome bars.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {isInstallable && !isInstalled ? (
+                <button
+                  type="button"
+                  onClick={() => void install()}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{lang === 'bn' ? '১-ক্লিকে ইনস্টল করুন' : 'Install App (1-Click)'}</span>
+                </button>
+              ) : (
+                <a
+                  href={chromeInstallUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'Chrome-এ ওপেন করে ইনস্টল করুন'
+                      : 'Open in Chrome to Install'}
+                  </span>
+                </a>
+              )}
+
               <button
                 type="button"
-                onClick={handleOpenPwaBuilder}
-                className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0B2545] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 whitespace-nowrap cursor-pointer"
+                onClick={() => void copyText(chromeInstallUrl, 'url')}
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-emerald-900 bg-white border border-emerald-300 rounded-lg hover:bg-emerald-100/50 cursor-pointer"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'PWABuilder খুলুন' : 'Open PWABuilder'}</span>
+                {copiedKey === 'url' ? (
+                  <Check className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+                <span>
+                  {isIOS
+                    ? 'Safari → Share → Add to Home'
+                    : copiedKey === 'url'
+                      ? lang === 'bn'
+                        ? 'লিংক কপি হয়েছে'
+                        : 'Link Copied'
+                      : lang === 'bn'
+                        ? 'শেয়ার্ড লিংক কপি করুন'
+                        : 'Copy Shared Link'}
+                </span>
               </button>
             </div>
-            {pwabuilderWarning && (
-              <p className="text-[11px] text-red-600 font-medium">{pwabuilderWarning}</p>
-            )}
           </div>
         </div>
 

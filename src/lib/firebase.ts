@@ -70,8 +70,8 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: 'public-viewer',
-      email: 'office@annahda.edu',
+      userId: auth.currentUser?.uid || 'public-viewer',
+      email: auth.currentUser?.email || 'office@annahda.edu',
     },
     operationType,
     path,

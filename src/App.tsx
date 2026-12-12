@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import {
   Award,
+  Banknote,
   CalendarDays,
   CheckCircle2,
   Clock,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import { DailyLogView } from './components/DailyLogView';
 import { ExamResultsView } from './components/ExamResultsView';
+import { FeesView } from './components/FeesView';
 import { OverviewAndClassesView } from './components/OverviewAndClassesView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
 import { SettingsView, type SettingsSection } from './components/SettingsView';
@@ -40,6 +42,7 @@ import {
 } from './lib/firebase';
 import { formatNumber, getMissingDocs, UI_TEXT } from './lib/i18n';
 import {
+  deleteFeePayment,
   findOrCreateDefaultWorkspace,
   deleteStudentAdmission,
   generateExistingRollStudents,
@@ -51,10 +54,12 @@ import {
   saveDocumentType,
   saveExamResult,
   saveExamSubject,
+  saveFeePayment,
   saveStudentAdmission,
   saveWorkspaceMember,
   seedBoardSubjectsForClass,
   toggleStudentDocument,
+  updateClassFeeStructure,
   updateClassTargetsAndPrevious,
   updateWorkspaceProfile,
 } from './lib/workspaceService';
@@ -65,6 +70,7 @@ import type {
   DocumentType,
   ExamResult,
   ExamSubject,
+  FeePayment,
   LangMode,
   StaffRole,
   StudentAdmission,
@@ -116,6 +122,7 @@ export default function App() {
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [examSubjects, setExamSubjects] = useState<ExamSubject[]>([]);
   const [examResults, setExamResults] = useState<ExamResult[]>([]);
+  const [feePayments, setFeePayments] = useState<FeePayment[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
 
@@ -292,6 +299,17 @@ export default function App() {
       (err) => handleSubError(err, logsPath)
     );
 
+    const feesPath = `workspaces/${activeWorkspaceId}/feePayments`;
+    const unsubFees = onSnapshot(
+      query(collection(db, feesPath), orderBy('createdAt', 'desc'), limit(500)),
+      (snap) => {
+        setFeePayments(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FeePayment, 'id'>) }))
+        );
+      },
+      (err) => handleSubError(err, feesPath)
+    );
+
     return () => {
       unsubClasses();
       unsubDocs();
@@ -300,6 +318,7 @@ export default function App() {
       unsubSubjects();
       unsubResults();
       unsubLogs();
+      unsubFees();
     };
   }, [workspace]);
 
@@ -533,6 +552,7 @@ export default function App() {
     { id: 'classes', label: t.navClasses, icon: GraduationCap },
     { id: 'students', label: t.navStudents, icon: Users, count: students.length },
     { id: 'missing_docs', label: t.navMissing, icon: FileWarning, count: missingDocsCount },
+    { id: 'fees', label: t.navFees, icon: Banknote },
     { id: 'results', label: t.navResults, icon: Award },
     { id: 'settings', label: t.navSettings, icon: Settings },
   ];
@@ -933,6 +953,7 @@ export default function App() {
               }}
               onToggleDoc={handleToggleDoc}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
+              onOpenFeesTab={() => setActiveTab('fees')}
             />
           ) : activeTab === 'daily_log' ? (
             <DailyLogView
@@ -966,6 +987,51 @@ export default function App() {
               }}
               onToggleDoc={handleToggleDoc}
               onNotify={showToast}
+            />
+          ) : activeTab === 'fees' ? (
+            <FeesView
+              madrasaName={madrasaTitle}
+              academicYear={workspace.academicYear}
+              classes={classes}
+              students={students}
+              feePayments={feePayments}
+              canCollectFees={isEditorUnlocked}
+              canAdmin={canAdmin}
+              editableClassIds={editableClassIds}
+              lang={lang}
+              onSaveFeePayment={async (payload, studentName) => {
+                if (!verifyUnlockOrPrompt('বেতন / ফি আদায়')) return;
+                await saveFeePayment(
+                  workspace.id,
+                  canAdmin && verifiedEmail ? verifiedEmail : 'স্টাফ (অফিস)',
+                  hijriOffsetDays,
+                  payload,
+                  studentName
+                );
+                showToast(
+                  lang === 'bn'
+                    ? `${studentName}-এর ফি রসিদ সংরক্ষণ হয়েছে`
+                    : `Fee payment saved for ${studentName}`
+                );
+              }}
+              onDeleteFeePayment={async (paymentId) => {
+                if (!verifyAdminOrPrompt('রসিদ মুছে ফেলা')) return;
+                await deleteFeePayment(workspace.id, paymentId);
+                showToast(
+                  lang === 'bn' ? 'ফি রসিদ মুছে ফেলা হয়েছে' : 'Fee receipt deleted'
+                );
+              }}
+              onUpdateClassFees={async (classId, fees) => {
+                if (!verifyAdminOrPrompt('শ্রেণিভিত্তিক বেতন ও পরীক্ষা ফি পরিবর্তন')) return;
+                await updateClassFeeStructure(workspace.id, classId, fees);
+                showToast(
+                  lang === 'bn'
+                    ? 'শ্রেণির বেতন ও পরীক্ষা ফি আপডেট হয়েছে'
+                    : 'Class fee structure updated'
+                );
+              }}
+              onOpenAdminLogin={() => openUnlockModal('google')}
+              onPromptUnlock={() => openUnlockModal('pin')}
             />
           ) : activeTab === 'results' ? (
             <ExamResultsView

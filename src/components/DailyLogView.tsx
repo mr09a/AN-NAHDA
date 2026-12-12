@@ -69,6 +69,7 @@ export function DailyLogView({
     admission: { bn: 'ভর্তি / তালিকা', en: 'Admission' },
     document: { bn: 'ডকুমেন্ট জমা', en: 'Document' },
     exam: { bn: 'পরীক্ষার রেজাল্ট', en: 'Exam Result' },
+    fee: { bn: 'বেতন / পরীক্ষা ফি', en: 'Tuition / Exam Fee' },
     settings: { bn: 'সেটিংস', en: 'Settings' },
   };
 

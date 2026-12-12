@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Banknote,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
@@ -62,6 +63,7 @@ interface OverviewAndClassesViewProps {
   onGeneratePreviousRolls: (cls: AcademicClass, count: number) => Promise<void>;
   onToggleDoc: (student: StudentAdmission, docId: string) => Promise<void>;
   onOpenAndroidGuide: () => void;
+  onOpenFeesTab: () => void;
 }
 
 export function OverviewAndClassesView({
@@ -85,6 +87,7 @@ export function OverviewAndClassesView({
   onGeneratePreviousRolls,
   onToggleDoc,
   onOpenAndroidGuide,
+  onOpenFeesTab,
 }: OverviewAndClassesViewProps) {
   const t = UI_TEXT[lang];
   const sortedClasses = useMemo(
@@ -293,6 +296,14 @@ export function OverviewAndClassesView({
             >
               <Layers className="w-4 h-4" />
               <span>{lang === 'bn' ? 'পূর্ববর্তী রোল এন্ট্রি' : 'Previous Rolls'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenFeesTab}
+              className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/15 border border-white/20 rounded-xl hover:bg-white/25 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Banknote className="w-4 h-4 text-emerald-300" />
+              <span>{lang === 'bn' ? 'বেতন ও পরীক্ষা ফি' : 'Tuition & Fees'}</span>
             </button>
             <button
               type="button"

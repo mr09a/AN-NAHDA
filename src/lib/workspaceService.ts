@@ -31,6 +31,8 @@ import {
   type DocumentType,
   type ExamResult,
   type ExamSubject,
+  type FeePayment,
+  type FeePaymentPayload,
   type LangMode,
   type StaffRole,
   type StudentAdmission,
@@ -106,6 +108,9 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
       order: cls.order,
       targetSeats: cls.targetSeats,
       previousCount: cls.previousCount,
+      monthlyFee: cls.monthlyFee,
+      admissionFee: cls.admissionFee,
+      examFee: cls.examFee,
       updatedAt: serverTimestamp(),
     });
   }
@@ -249,6 +254,31 @@ export async function updateClassTargetsAndPrevious(
     await updateDoc(doc(db, 'workspaces', workspaceId, 'classes', classId), {
       targetSeats: safeTarget,
       previousCount: safePrev,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateClassFeeStructure(
+  workspaceId: string,
+  classId: string,
+  fees: {
+    monthlyFee: number;
+    admissionFee: number;
+    examFee: number;
+  }
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/classes/${classId}`;
+  const clampFee = (val: number) =>
+    Math.max(0, Math.min(FIELD_LIMITS.FEE_MAX, Math.round(Number.isFinite(val) ? val : 0)));
+
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'classes', classId), {
+      monthlyFee: clampFee(fees.monthlyFee),
+      admissionFee: clampFee(fees.admissionFee),
+      examFee: clampFee(fees.examFee),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -735,6 +765,145 @@ export function exportStudentsCsv(
   const link = document.createElement('a');
   link.href = url;
   link.download = `annahda-students-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export async function saveFeePayment(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  payload: FeePaymentPayload,
+  studentName: string
+): Promise<void> {
+  const id = generateCleanId('pay');
+  const path = `workspaces/${workspaceId}/feePayments/${id}`;
+  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
+  const clampFee = (val: number) =>
+    Math.max(0, Math.min(FIELD_LIMITS.FEE_MAX, Math.round(Number.isFinite(val) ? val : 0)));
+
+  const expectedAmount = clampFee(payload.expectedAmount);
+  const paidAmount = clampFee(payload.paidAmount);
+  const receiptNo =
+    sanitizeText(payload.receiptNo, FIELD_LIMITS.RECEIPT_NO_MAX) ||
+    `REC-${cal.dateKey.replace(/-/g, '').slice(2)}-${Math.floor(100 + Math.random() * 900)}`;
+
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'feePayments', id), {
+      studentId: payload.studentId,
+      classId: payload.classId,
+      feeType: payload.feeType,
+      periodKey: sanitizeText(payload.periodKey, 64),
+      periodLabelBn: sanitizeText(payload.periodLabelBn, 120),
+      periodLabelEn: sanitizeText(payload.periodLabelEn, 120),
+      expectedAmount,
+      paidAmount,
+      receiptNo,
+      dateKey: sanitizeText(payload.dateKey, 20) || cal.dateKey,
+      hijriDateLabel: cal.hijri.fullBn,
+      collectedBy: sanitizeText(actorName, 160),
+      notes: sanitizeText(payload.notes, FIELD_LIMITS.FEE_NOTES_MAX),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const feeTypeBn =
+      payload.feeType === 'monthly'
+        ? 'মাসিক বেতন'
+        : payload.feeType === 'exam'
+          ? 'পরীক্ষা ফি'
+          : 'ভর্তি/সেশন ফি';
+    const feeTypeEn =
+      payload.feeType === 'monthly'
+        ? 'Monthly Tuition'
+        : payload.feeType === 'exam'
+          ? 'Exam Fee'
+          : 'Admission Fee';
+
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+      actionType: 'fee',
+      classId: payload.classId,
+      studentId: payload.studentId,
+      studentName,
+      summaryBn: `${studentName} — ${feeTypeBn} (${payload.periodLabelBn}) ৳${paidAmount} আদায় (রসিদ: ${receiptNo})`,
+      summaryEn: `${studentName} — ${feeTypeEn} (${payload.periodLabelEn}) BDT ${paidAmount} collected (Receipt: ${receiptNo})`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteFeePayment(
+  workspaceId: string,
+  paymentId: string
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/feePayments/${paymentId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'feePayments', paymentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function exportFeePaymentsCsv(
+  payments: FeePayment[],
+  students: StudentAdmission[],
+  classes: AcademicClass[],
+  lang: LangMode
+): void {
+  const studentMap = new Map(students.map((s) => [s.id, s]));
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const headers =
+    lang === 'bn'
+      ? ['তারিখ', 'রসিদ নং', 'রোল', 'শিক্ষার্থীর নাম', 'শ্রেণি', 'ফি ধরন', 'মাস / পরীক্ষা', 'নির্ধারিত (৳)', 'জমা (৳)', 'আদায়কারী', 'মন্তব্য']
+      : ['Date', 'Receipt No', 'Roll', 'Student Name', 'Class', 'Fee Type', 'Period', 'Expected (BDT)', 'Paid (BDT)', 'Collected By', 'Notes'];
+
+  const rows = payments.map((p) => {
+    const stu = studentMap.get(p.studentId);
+    const cls = classMap.get(p.classId);
+    const typeLabel =
+      p.feeType === 'monthly'
+        ? lang === 'bn'
+          ? 'মাসিক বেতন'
+          : 'Monthly Tuition'
+        : p.feeType === 'exam'
+          ? lang === 'bn'
+            ? 'পরীক্ষা ফি'
+            : 'Exam Fee'
+          : lang === 'bn'
+            ? 'ভর্তি/সেশন ফি'
+            : 'Admission Fee';
+
+    return [
+      p.dateKey,
+      p.receiptNo,
+      stu?.classRoll ?? stu?.admissionNo ?? '-',
+      stu ? (lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn) : p.studentId,
+      cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : p.classId,
+      typeLabel,
+      lang === 'bn' ? p.periodLabelBn : p.periodLabelEn,
+      p.expectedAmount,
+      p.paidAmount,
+      p.collectedBy,
+      p.notes || '',
+    ];
+  });
+
+  const csvContent =
+    '\uFEFF' +
+    [headers, ...rows]
+      .map((row) =>
+        row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
+      )
+      .join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `annahda-fees-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
