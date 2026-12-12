@@ -4,16 +4,31 @@ import {
   BookOpen,
   CalendarDays,
   Check,
+  Copy,
+  Download,
   Edit3,
+  ExternalLink,
   FileCheck2,
+  GitBranch,
   GraduationCap,
   Plus,
+  RefreshCw,
   Shield,
   Smartphone,
   Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
+import {
+  APP_VERSION,
+  BUILD_DATE,
+  BUILT_GITHUB_REPO,
+  getGithubLatestApkUrl,
+  getGithubPagesDomain,
+  getGithubPagesUrl,
+  normalizeGithubRepo,
+  type GithubReleaseInfo,
+} from '../lib/appVersion';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import { formatNumber, LEVEL_LABELS, ROLE_LABELS, UI_TEXT } from '../lib/i18n';
 import {
@@ -42,6 +57,10 @@ interface SettingsViewProps {
   lang: LangMode;
   initialSection?: SettingsSection;
   sectionNonce?: number;
+  releaseInfo?: GithubReleaseInfo | null;
+  checkingUpdate?: boolean;
+  onCheckForUpdate?: () => Promise<void>;
+  onOpenAndroidGuide?: () => void;
   onOpenAdminLogin?: () => void;
   onUpdateProfile: (
     nameBn: string,
@@ -49,7 +68,8 @@ interface SettingsViewProps {
     year: string,
     hijriOffsetDays: number,
     staffPin: string,
-    adminPin: string
+    adminPin: string,
+    githubRepo: string
   ) => Promise<void>;
   onSaveMember: (payload: {
     email: string;
@@ -100,6 +120,10 @@ export function SettingsView({
   lang,
   initialSection,
   sectionNonce = 0,
+  releaseInfo,
+  checkingUpdate = false,
+  onCheckForUpdate,
+  onOpenAndroidGuide,
   onOpenAdminLogin,
   onUpdateProfile,
   onSaveMember,
@@ -160,6 +184,10 @@ export function SettingsView({
   );
   const [staffPin, setStaffPin] = useState(workspace.staffPin || '1234');
   const [adminPin, setAdminPin] = useState(workspace.adminPin || '7860');
+  const [githubRepo, setGithubRepo] = useState(
+    workspace.githubRepo || BUILT_GITHUB_REPO || ''
+  );
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
@@ -169,6 +197,7 @@ export function SettingsView({
     setHijriOffsetDays(workspace.hijriOffsetDays ?? 0);
     setStaffPin(workspace.staffPin || '1234');
     setAdminPin(workspace.adminPin || '7860');
+    setGithubRepo(workspace.githubRepo || BUILT_GITHUB_REPO || '');
   }, [
     workspace.id,
     workspace.madrasaNameBn,
@@ -177,6 +206,7 @@ export function SettingsView({
     workspace.hijriOffsetDays,
     workspace.staffPin,
     workspace.adminPin,
+    workspace.githubRepo,
   ]);
 
   const previewCal = useMemo(
@@ -630,7 +660,8 @@ export function SettingsView({
                       academicYear.trim(),
                       hijriOffsetDays,
                       staffPin.trim() || '1234',
-                      adminPin.trim() || '7860'
+                      adminPin.trim() || '7860',
+                      githubRepo.trim()
                     ),
                   lang === 'bn'
                     ? 'প্রোফাইল আপডেট করা যায়নি'
@@ -740,6 +771,27 @@ export function SettingsView({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn'
+                    ? 'GitHub রিপোজিটরি (অটো-আপডেট চেকের জন্য)'
+                    : 'GitHub Repository (For Auto-Update Checker)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={githubRepo}
+                  onChange={(e) => setGithubRepo(e.target.value)}
+                  placeholder="username/an-nahda-madrasa"
+                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {lang === 'bn'
+                    ? 'আপনার GitHub রিপো লিংক বা "username/repo-name" লিখে সেভ করলে সব ফোনের অ্যাপ সরাসরি নতুন APK আপডেট খুঁজে পাবে।'
+                    : 'Save your GitHub "owner/repo" so installed APKs detect new GitHub releases automatically.'}
+                </p>
+              </div>
+
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-700">
                 <p className="font-semibold text-slate-900">
                   {lang === 'bn' ? 'আজকের ক্যালেন্ডার প্রিভিউ:' : 'Live Calendar Preview:'}
@@ -760,34 +812,181 @@ export function SettingsView({
             </form>
           </section>
 
-          {/* Mobile App Install & Download Info Card */}
+          {/* Mobile App, GitHub Release Auto-Updater & Pages Card */}
           <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-3 pb-3 border-b border-slate-200">
-              <div className="p-2 rounded-lg bg-slate-100 text-[#0B2545]">
-                <Smartphone className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  {lang === 'bn'
-                    ? 'মোবাইল অ্যাপ ডাউনলোড ও ইনস্টল'
-                    : 'Mobile App Download & Install'}
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  {lang === 'bn'
-                    ? 'Android ও iPhone-এ সরাসরি অ্যাপ আইকন সেভ করুন'
-                    : 'Run directly from Android or iPhone Home Screen'}
-                </p>
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 rounded-lg bg-slate-100 text-[#0B2545] shrink-0">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-bold text-slate-900 truncate">
+                    {lang === 'bn'
+                      ? 'GitHub আপডেট ও মোবাইল অ্যাপ'
+                      : 'GitHub Updates & Mobile App'}
+                  </h2>
+                  <p className="text-[11px] text-slate-500 font-mono-tabular truncate">
+                    {lang === 'bn'
+                      ? `বর্তমান ভার্সন: v${APP_VERSION}`
+                      : `Current Version: v${APP_VERSION}`}
+                    {BUILD_DATE ? ` · ${BUILD_DATE}` : ''}
+                  </p>
+                </div>
               </div>
             </div>
 
-            <p className="text-xs text-slate-600 leading-relaxed">
-              {lang === 'bn'
-                ? 'এই অফিস ম্যানেজমেন্ট প্যানেলটি আধুনিক PWA প্রযুক্তিতে তৈরি। প্লে স্টোর ছাড়াই নিচের বাটন থেকে সরাসরি যেকোনো মোবাইলে ইনস্টল বা লিংক শেয়ার করে অফলাইন-সাপোর্টসহ চালাতে পারবেন।'
-                : 'Install this office portal directly onto any Android phone, iPhone, or desktop computer for full-screen access and offline caching.'}
-            </p>
+            {(() => {
+              const activeRepo = normalizeGithubRepo(
+                workspace.githubRepo || githubRepo || BUILT_GITHUB_REPO
+              );
+              const latestApkUrl = getGithubLatestApkUrl(activeRepo);
+              const pagesUrl = getGithubPagesUrl(activeRepo);
+              const pagesDomain = getGithubPagesDomain(activeRepo);
 
-            <div className="pt-1">
+              return (
+                <div className="space-y-3">
+                  {onCheckForUpdate && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                          <GitBranch className="w-3.5 h-3.5 text-[#0B2545]" />
+                          <span>
+                            {activeRepo || (lang === 'bn' ? 'রিপো যুক্ত নেই' : 'Repo not set')}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={checkingUpdate || !activeRepo}
+                          onClick={() => void onCheckForUpdate()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0B2545] bg-white border border-slate-300 rounded hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`}
+                          />
+                          <span>{lang === 'bn' ? 'আপডেট চেক' : 'Check Update'}</span>
+                        </button>
+                      </div>
+
+                      {releaseInfo?.hasNewerBuild ? (
+                        <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 space-y-2">
+                          <p className="text-xs font-bold text-emerald-900">
+                            {lang === 'bn'
+                              ? `নতুন আপডেট (v${releaseInfo.version}) GitHub-এ তৈরি হয়েছে!`
+                              : `New Update (v${releaseInfo.version}) Available on GitHub!`}
+                          </p>
+                          <a
+                            href={releaseInfo.apkDownloadUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>
+                              {lang === 'bn'
+                                ? 'নতুন .APK ডাউনলোড ও আপডেট করুন'
+                                : 'Download Latest .APK Update'}
+                            </span>
+                          </a>
+                        </div>
+                      ) : releaseInfo ? (
+                        <div className="text-[11px] text-slate-600 flex items-center justify-between gap-2">
+                          <span>
+                            {lang === 'bn'
+                              ? `সর্বশেষ রিলিজ: v${releaseInfo.version}`
+                              : `Latest Release: v${releaseInfo.version}`}
+                          </span>
+                          <a
+                            href={releaseInfo.apkDownloadUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-[#0B2545] underline inline-flex items-center gap-1"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>APK</span>
+                          </a>
+                        </div>
+                      ) : activeRepo ? (
+                        <a
+                          href={latestApkUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B2545] bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>
+                            {lang === 'bn'
+                              ? 'সরাসরি সর্বশেষ .APK ডাউনলোড'
+                              : 'Direct Latest .APK Download'}
+                          </span>
+                        </a>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {activeRepo && (
+                    <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-2 text-[11px] text-amber-950">
+                      <p className="font-bold">
+                        {lang === 'bn'
+                          ? 'GitHub Pages লাইভ ওয়েব ও Google লগইন সেটআপ:'
+                          : 'GitHub Pages Live Web & Google Login Setup:'}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded px-2.5 py-1.5">
+                        <span className="font-mono-tabular truncate text-slate-700">
+                          {pagesDomain}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(pagesDomain);
+                              setCopiedDomain(true);
+                              setTimeout(() => setCopiedDomain(false), 2000);
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B2545] shrink-0 cursor-pointer"
+                        >
+                          {copiedDomain ? (
+                            <Check className="w-3 h-3 text-emerald-700" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedDomain ? 'কপি' : 'ডোমেইন কপি'}</span>
+                        </button>
+                      </div>
+                      <p className="leading-relaxed text-amber-900">
+                        {lang === 'bn'
+                          ? '১) GitHub Repo → Settings → Pages থেকে Source: "GitHub Actions" দিলে এই ওয়েব লিংক সর্বদা অটো-আপডেট হবে। ২) সেখানে Google লগইন চালু করতে Firebase Console → Authentication → Authorized domains-এ উপরের ডোমেইনটি যোগ করুন।'
+                          : 'Enable GitHub Pages (GitHub Actions) for auto-updating live web, and add the domain above to Firebase Authorized Domains for Google Login.'}
+                      </p>
+                      <a
+                        href={pagesUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#0B2545] underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>{pagesUrl}</span>
+                      </a>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="pt-1 flex flex-wrap items-center gap-2">
               <PWAInstallButton lang={lang} />
+              {onOpenAndroidGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenAndroidGuide}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B2545] bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'APK ও GitHub গাইড' : 'APK & GitHub Guide'}</span>
+                </button>
+              )}
             </div>
           </section>
         </div>

@@ -8,6 +8,7 @@ import {
   Printer,
   X,
 } from 'lucide-react';
+import { getAssetUrl } from '../lib/appVersion';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import {
   calculateStudentExamSummary,
@@ -745,7 +746,7 @@ export function ExamResultsView({
             <div className="p-8 space-y-6">
               <div className="text-center border-b-2 border-[#0B2545] pb-4">
                 <img
-                  src="/assets/aistudio/favicon_dab5621c.png"
+                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
                   alt="Madrasa Emblem"
                   referrerPolicy="no-referrer"
                   className="w-16 h-16 object-contain mx-auto mb-2"

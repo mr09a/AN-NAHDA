@@ -20,6 +20,7 @@ import {
   getMissingDocs,
   UI_TEXT,
 } from '../lib/i18n';
+import { getAssetUrl } from '../lib/appVersion';
 import { exportStudentsCsv } from '../lib/workspaceService';
 import type {
   AcademicClass,
@@ -221,7 +222,7 @@ export function StudentsAndMissingView({
       <div className="hidden print-only mb-4 pb-3 border-b border-slate-300">
         <div className="flex items-center gap-3">
           <img
-            src="/assets/aistudio/favicon_dab5621c.png"
+            src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
             alt={madrasaName}
             className="w-10 h-10 object-contain"
           />

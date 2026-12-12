@@ -48,7 +48,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'madrasaNameBn', 'madrasaNameEn', 'academicYear', 'hijriOffsetDays',
-          'staffPin', 'adminPin', 'ownerId', 'ownerEmail', 'staffEmails', 'createdAt', 'updatedAt'
+          'staffPin', 'adminPin', 'githubRepo', 'ownerId', 'ownerEmail', 'staffEmails', 'createdAt', 'updatedAt'
         ])
         && data.madrasaNameBn is string && data.madrasaNameBn.size() >= 1 && data.madrasaNameBn.size() <= 160
         && data.madrasaNameEn is string && data.madrasaNameEn.size() >= 1 && data.madrasaNameEn.size() <= 160
@@ -56,6 +56,7 @@ service cloud.firestore {
         && (!('hijriOffsetDays' in data) || (data.hijriOffsetDays is number && data.hijriOffsetDays >= -2 && data.hijriOffsetDays <= 2))
         && (!('staffPin' in data) || (data.staffPin is string && data.staffPin.size() <= 32))
         && (!('adminPin' in data) || (data.adminPin is string && data.adminPin.size() <= 32))
+        && (!('githubRepo' in data) || (data.githubRepo is string && data.githubRepo.size() <= 160))
         && isValidId(data.ownerId)
         && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
         && data.staffEmails is list && data.staffEmails.size() <= 20
@@ -290,7 +291,7 @@ service cloud.firestore {
       allow create: if isValidId(workspaceId) && isValidWorkspace(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(workspaceId) && isValidWorkspace(incoming()) && incoming().createdAt == existing().createdAt && incoming().ownerId == existing().ownerId && incoming().ownerEmail == existing().ownerEmail && incoming().updatedAt == request.time && (
         isVerifiedAdmin(workspaceId) ||
-        incoming().diff(existing()).affectedKeys().hasOnly(['madrasaNameBn', 'madrasaNameEn', 'academicYear', 'hijriOffsetDays', 'staffPin', 'adminPin', 'staffEmails', 'updatedAt'])
+        incoming().diff(existing()).affectedKeys().hasOnly(['madrasaNameBn', 'madrasaNameEn', 'academicYear', 'hijriOffsetDays', 'staffPin', 'adminPin', 'githubRepo', 'staffEmails', 'updatedAt'])
       );
 
       match /classes/{classId} {

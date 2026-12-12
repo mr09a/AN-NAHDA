@@ -13,6 +13,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
+  Download,
   FileWarning,
   GraduationCap,
   KeyRound,
@@ -37,6 +38,14 @@ import { SettingsView, type SettingsSection } from './components/SettingsView';
 import { StudentModal } from './components/StudentModal';
 import { StudentsAndMissingView } from './components/StudentsAndMissingView';
 import { AndroidAppGuideModal } from './components/AndroidAppGuideModal';
+import {
+  BUILT_GITHUB_REPO,
+  checkGithubLatestRelease,
+  getAssetUrl,
+  isNativeAndroidApp,
+  normalizeGithubRepo,
+  type GithubReleaseInfo,
+} from './lib/appVersion';
 import { getDualCalendarSnapshot } from './lib/calendar';
 import {
   consumePendingGoogleRedirect,
@@ -112,9 +121,12 @@ export default function App() {
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   // Unlock Mode: 'viewer' (default) | 'staff_pin' (moderator) | 'admin_pin' | 'google'
+  // Persisted in localStorage + sessionStorage so installed Android APKs keep Admin/Staff logged in across restarts.
   const [unlockMode, setUnlockMode] = useState<'viewer' | 'staff_pin' | 'admin_pin' | 'google'>(() => {
     try {
-      const saved = sessionStorage.getItem('annahda_unlock_mode');
+      const saved =
+        localStorage.getItem('annahda_unlock_mode') ||
+        sessionStorage.getItem('annahda_unlock_mode');
       if (saved === 'staff_pin' || saved === 'admin_pin' || saved === 'google') return saved;
       return sessionStorage.getItem('annahda_unlocked') === 'true' ? 'staff_pin' : 'viewer';
     } catch {
@@ -123,7 +135,10 @@ export default function App() {
   });
   const [verifiedEmail, setVerifiedEmail] = useState<string | null>(() => {
     try {
-      return sessionStorage.getItem('annahda_verified_email');
+      return (
+        localStorage.getItem('annahda_verified_email') ||
+        sessionStorage.getItem('annahda_verified_email')
+      );
     } catch {
       return null;
     }
@@ -162,6 +177,9 @@ export default function App() {
   const [modalDefaultClassId, setModalDefaultClassId] = useState<string | undefined>(undefined);
   const [androidGuideOpen, setAndroidGuideOpen] = useState(false);
   const [googleUnlocking, setGoogleUnlocking] = useState(false);
+  const [releaseInfo, setReleaseInfo] = useState<GithubReleaseInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const workspaceInitStarted = useRef(false);
@@ -398,6 +416,8 @@ export default function App() {
         setUnlockMode('google');
         setVerifiedEmail(email);
         try {
+          localStorage.setItem('annahda_unlock_mode', 'google');
+          localStorage.setItem('annahda_verified_email', email);
           sessionStorage.setItem('annahda_unlock_mode', 'google');
           sessionStorage.setItem('annahda_verified_email', email);
           sessionStorage.removeItem('annahda_unlocked');
@@ -413,6 +433,26 @@ export default function App() {
       active = false;
     };
   }, [workspace, members]);
+
+  const effectiveGithubRepo = useMemo(
+    () => normalizeGithubRepo(workspace?.githubRepo || BUILT_GITHUB_REPO || ''),
+    [workspace?.githubRepo]
+  );
+
+  // Silently check GitHub Releases once on boot to surface 1-click APK updates when a new GitHub build is ready
+  useEffect(() => {
+    if (!effectiveGithubRepo) return;
+    let active = true;
+    void (async () => {
+      const info = await checkGithubLatestRelease(effectiveGithubRepo);
+      if (active && info) {
+        setReleaseInfo(info);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [effectiveGithubRepo]);
 
   // Strict RBAC Resolution:
   // - Viewer: read-only
@@ -506,7 +546,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 gap-3">
         <img
-          src="/assets/aistudio/favicon_dab5621c.png"
+          src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
           alt="An-Nahda Madrasa"
           referrerPolicy="no-referrer"
           className="w-16 h-16 object-contain"
@@ -527,6 +567,8 @@ export default function App() {
       setUnlockMode('staff_pin');
       setVerifiedEmail(null);
       try {
+        localStorage.setItem('annahda_unlock_mode', 'staff_pin');
+        localStorage.removeItem('annahda_verified_email');
         sessionStorage.setItem('annahda_unlock_mode', 'staff_pin');
         sessionStorage.removeItem('annahda_verified_email');
         sessionStorage.removeItem('annahda_unlocked');
@@ -577,6 +619,8 @@ export default function App() {
     setUnlockMode('admin_pin');
     setVerifiedEmail(email);
     try {
+      localStorage.setItem('annahda_unlock_mode', 'admin_pin');
+      localStorage.setItem('annahda_verified_email', email);
       sessionStorage.setItem('annahda_unlock_mode', 'admin_pin');
       sessionStorage.setItem('annahda_verified_email', email);
       sessionStorage.removeItem('annahda_unlocked');
@@ -616,6 +660,8 @@ export default function App() {
       setUnlockMode('google');
       setVerifiedEmail(email);
       try {
+        localStorage.setItem('annahda_unlock_mode', 'google');
+        localStorage.setItem('annahda_verified_email', email);
         sessionStorage.setItem('annahda_unlock_mode', 'google');
         sessionStorage.setItem('annahda_verified_email', email);
         sessionStorage.removeItem('annahda_unlocked');
@@ -640,6 +686,8 @@ export default function App() {
     setUnlockMode('viewer');
     setVerifiedEmail(null);
     try {
+      localStorage.removeItem('annahda_unlock_mode');
+      localStorage.removeItem('annahda_verified_email');
       sessionStorage.removeItem('annahda_unlock_mode');
       sessionStorage.removeItem('annahda_verified_email');
       sessionStorage.removeItem('annahda_unlocked');
@@ -647,6 +695,44 @@ export default function App() {
       // ignore
     }
     showToast(lang === 'bn' ? 'দর্শক মোডে (Viewer) ফিরে যাওয়া হয়েছে' : 'Locked back to Viewer Mode');
+  };
+
+  const handleCheckGithubUpdate = async () => {
+    if (!effectiveGithubRepo) {
+      showToast(
+        lang === 'bn'
+          ? 'প্রথমে সেটিংসে আপনার GitHub রিপোজিটরি যুক্ত করুন'
+          : 'Configure your GitHub repository in Settings first'
+      );
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const info = await checkGithubLatestRelease(effectiveGithubRepo);
+      setReleaseInfo(info);
+      if (!info) {
+        showToast(
+          lang === 'bn'
+            ? 'এখনো কোনো GitHub Release পাওয়া যায়নি'
+            : 'No GitHub APK release found yet'
+        );
+      } else if (info.hasNewerBuild) {
+        setDismissedUpdateTag(null);
+        showToast(
+          lang === 'bn'
+            ? `নতুন আপডেট v${info.version} পাওয়া গেছে!`
+            : `New update v${info.version} available!`
+        );
+      } else {
+        showToast(
+          lang === 'bn'
+            ? `আপনার অ্যাপটি সর্বশেষ ভার্সনে (v${info.version}) আছে`
+            : `App is up to date (v${info.version})`
+        );
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
   };
 
   const openUnlockModal = (tab: 'staff_pin' | 'admin_pin' | 'google' = 'staff_pin') => {
@@ -768,7 +854,7 @@ export default function App() {
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
             <div className="flex items-center gap-3 min-w-0">
               <img
-                src="/assets/aistudio/favicon_dab5621c.png"
+                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
                 alt="An-Nahda Global Model Madrasa"
                 referrerPolicy="no-referrer"
                 className="w-9 h-9 object-contain shrink-0"
@@ -918,7 +1004,7 @@ export default function App() {
                 <Menu className="w-5 h-5" />
               </button>
               <img
-                src="/assets/aistudio/favicon_dab5621c.png"
+                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
                 alt={madrasaTitle}
                 referrerPolicy="no-referrer"
                 className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
@@ -1019,6 +1105,42 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+          {releaseInfo?.hasNewerBuild && dismissedUpdateTag !== releaseInfo.tagName && (
+            <div className="no-print mb-4 bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-emerald-950">
+                <p className="font-bold">
+                  {lang === 'bn'
+                    ? `নতুন অ্যাপ আপডেট (v${releaseInfo.version}) GitHub-এ তৈরি হয়েছে!`
+                    : `New App Update (v${releaseInfo.version}) is ready on GitHub!`}
+                </p>
+                <p className="text-[11px] text-emerald-800 mt-0.5">
+                  {lang === 'bn'
+                    ? 'সর্বশেষ পরিবর্তন ও ফিচার পেতে নিচের বাটনে চাপ দিয়ে সরাসরি নতুন .APK ইনস্টল করুন।'
+                    : 'Tap below to download and install the latest .APK release directly.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={releaseInfo.apkDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'আপডেট ডাউনলোড (.APK)' : 'Download Update'}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setDismissedUpdateTag(releaseInfo.tagName)}
+                  className="p-1.5 text-emerald-700 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                  aria-label="Dismiss update banner"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {dataLoading ? (
             <div className="space-y-4">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1337,8 +1459,12 @@ export default function App() {
               lang={lang}
               initialSection={settingsSection}
               sectionNonce={settingsSectionNonce}
+              releaseInfo={releaseInfo}
+              checkingUpdate={checkingUpdate}
+              onCheckForUpdate={handleCheckGithubUpdate}
+              onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
               onOpenAdminLogin={() => openUnlockModal('admin_pin')}
-              onUpdateProfile={async (nameBn, nameEn, year, offset, nextStaffPin, nextAdminPin) => {
+              onUpdateProfile={async (nameBn, nameEn, year, offset, nextStaffPin, nextAdminPin, nextGithubRepo) => {
                 if (!verifyAdminOrPrompt('পিন ও সাধারণ সেটিংস পরিবর্তন')) return;
                 await updateWorkspaceProfile(
                   workspace.id,
@@ -1347,7 +1473,8 @@ export default function App() {
                   year,
                   offset,
                   nextStaffPin,
-                  nextAdminPin
+                  nextAdminPin,
+                  nextGithubRepo
                 );
                 setWorkspace((w) =>
                   w
@@ -1359,13 +1486,14 @@ export default function App() {
                         hijriOffsetDays: offset,
                         staffPin: nextStaffPin,
                         adminPin: nextAdminPin,
+                        githubRepo: normalizeGithubRepo(nextGithubRepo),
                       }
                     : null
                 );
                 showToast(
                   lang === 'bn'
-                    ? 'সাধারণ তথ্য, স্টাফ ও অ্যাডমিন পিন আপডেট হয়েছে'
-                    : 'Profile, Staff PIN & Admin PIN updated'
+                    ? 'সাধারণ তথ্য, পিন ও GitHub রিপো আপডেট হয়েছে'
+                    : 'Profile, PINs & GitHub repo updated'
                 );
               }}
               onSaveMember={async (payload) => {
@@ -1659,11 +1787,40 @@ export default function App() {
                 </form>
               ) : (
                 <div className="space-y-3.5">
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {lang === 'bn'
-                      ? 'অনুমোদিত Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন। মোবাইল বা APK-তে Google পপআপ সমস্যা করলে "অ্যাডমিন পিন" ট্যাব ব্যবহার করুন।'
-                      : 'Sign in with an authorized Google account. If popups fail on mobile/APK, use the Admin PIN tab.'}
-                  </p>
+                  {isNativeAndroidApp() ? (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2.5">
+                      <p className="text-xs font-bold text-amber-950">
+                        {lang === 'bn'
+                          ? 'Android APK-তে Google পপআপ কাজ করে না কেন?'
+                          : 'Why Google Sign-In does not work inside Android APK:'}
+                      </p>
+                      <p className="text-[11px] text-amber-900 leading-relaxed">
+                        {lang === 'bn'
+                          ? 'Google-এর নিরাপত্তানীতির কারণে মোবাইল APK-এর ভেতরের WebView থেকে Google লগইন ব্লক থাকে। তাই এই অ্যাপে অ্যাডমিন হিসেবে ঢুকতে "অ্যাডমিন পিন" (ডিফল্ট: 7860) ব্যবহার করুন — একবার লগইন করলে আর বের করে দেবে না।'
+                          : 'Google blocks OAuth inside embedded Android APK WebViews. Use Admin PIN (default: 7860) for full Admin access right on your phone.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUnlockModalTab('admin_pin');
+                          setPinError(null);
+                        }}
+                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                      >
+                        <span>
+                          {lang === 'bn'
+                            ? 'অ্যাডমিন পিন দিয়ে প্রবেশ করুন (ডিফল্ট: 7860) →'
+                            : 'Continue with Admin PIN (Default: 7860) →'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {lang === 'bn'
+                        ? 'অনুমোদিত Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন। GitHub Pages বা মোবাইলে Google সমস্যা করলে "অ্যাডমিন পিন" ট্যাব ব্যবহার করুন।'
+                        : 'Sign in with an authorized Google account. If popups fail on mobile or GitHub Pages, use the Admin PIN tab.'}
+                    </p>
+                  )}
 
                   {pinError && (
                     <div className="bg-red-50 border border-red-200 rounded-lg p-2.5 space-y-2">
@@ -1685,7 +1842,11 @@ export default function App() {
                     type="button"
                     disabled={googleUnlocking}
                     onClick={() => void handleGoogleVerifyUnlock()}
-                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] disabled:opacity-60 transition-colors cursor-pointer"
+                    className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl disabled:opacity-60 transition-colors cursor-pointer ${
+                      isNativeAndroidApp()
+                        ? 'text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200'
+                        : 'text-white bg-[#0B2545] hover:bg-[#133866]'
+                    }`}
                   >
                     <span>
                       {googleUnlocking

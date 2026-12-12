@@ -8,6 +8,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
+import { getAssetUrl } from '../lib/appVersion';
 import { useOnlineStatus, usePWAInstall } from '../lib/usePWAInstall';
 import type { LangMode } from '../types/madrasa';
 
@@ -119,7 +120,7 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <img
-                  src="/assets/aistudio/favicon_dab5621c.png"
+                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
                   alt="An-Nahda Logo"
                   referrerPolicy="no-referrer"
                   className="w-8 h-8 object-contain"

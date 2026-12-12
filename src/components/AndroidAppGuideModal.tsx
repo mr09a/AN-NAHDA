@@ -36,6 +36,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -51,8 +54,13 @@ jobs:
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Build web app
-        run: npm run build
+      - name: Build web app with version metadata
+        run: |
+          export VITE_APP_VERSION="1.0.\${{ github.run_number }}"
+          export VITE_BUILD_NUMBER="\${{ github.run_number }}"
+          export VITE_GITHUB_REPO="\${{ github.repository }}"
+          export VITE_BUILD_DATE="\$(date -u +'%Y-%m-%d %H:%M UTC')"
+          npm run build
 
       - name: Setup Capacitor 6 for Android
         run: |
@@ -62,6 +70,7 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          node -e "const fs=require('fs'); const p='android/app/build.gradle'; let g=fs.readFileSync(p,'utf8'); g=g.replace(/versionCode\\s+\\d+/, 'versionCode \${{ github.run_number }}').replace(/versionName\\s+\\"[^\\"]*\\"/, 'versionName \\"1.0.\${{ github.run_number }}\\"'); fs.writeFileSync(p,g);"
 
       - name: Apply Madrasa App Icon
         run: |
@@ -94,11 +103,23 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Upload Downloadable APK
+      - name: Prepare Direct APK File
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk An-Nahda-Madrasa.apk
+
+      - name: Upload Downloadable APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: An-Nahda-Madrasa-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk`;
+          path: An-Nahda-Madrasa.apk
+
+      - name: Publish Direct APK Release (In-App Auto-Update)
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: v1.0.\${{ github.run_number }}
+          name: An-Nahda Madrasa v1.0.\${{ github.run_number }}
+          files: An-Nahda-Madrasa.apk
+          make_latest: true`;
 
 function isAuthGatedAiStudioUrl(url: string): boolean {
   return /ais-(dev|pre)-/i.test(url);
@@ -251,6 +272,27 @@ export function AndroidAppGuideModal({
         </div>
 
         <div className="p-5 sm:p-6 space-y-5 max-h-[78vh] overflow-y-auto text-xs sm:text-sm text-slate-700 leading-relaxed">
+          {/* Why APK doesn't auto-update & why Google login fails in WebView */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
+            <p className="font-bold text-slate-900">
+              {lang === 'bn'
+                ? 'কেন আগে GitHub আপডেট ও Google লগইন সমস্যা হচ্ছিল?'
+                : 'Why GitHub updates & Google Login had issues before:'}
+            </p>
+            <ul className="list-disc list-inside space-y-1 text-slate-600">
+              <li>
+                {lang === 'bn'
+                  ? 'আগে .APK ফাইলের ভেতর পুরোনো কোড লক থাকত। এখন প্রতিবার GitHub-এ সেভ করলে অটোমেটিক নতুন Releases-এ .APK তৈরি হবে এবং ফোনের অ্যাপের ভেতরই ১-ক্লিকে "নতুন আপডেট ডাউনলোড" বার দেখাবে।'
+                  : 'APK bundles offline code, so GitHub now auto-publishes versioned Releases and the app notifies you with a 1-click APK update banner.'}
+              </li>
+              <li>
+                {lang === 'bn'
+                  ? 'Google-এর নিরাপত্তার কারণে Android WebView APK-তে Google লগইন ব্লক থাকে। তাই APK-তে "অ্যাডমিন পিন" (ডিফল্ট: 7860) ব্যবহার করুন — যা একবার দিলে অ্যাপ বন্ধ করলেও মনে থাকবে।'
+                  : 'Google blocks OAuth inside Android WebView APKs; use Admin PIN (default 7860) inside the APK, which stays remembered across restarts.'}
+              </li>
+            </ul>
+          </div>
+
           {/* METHOD 0: Built-in GitHub Repo Capacitor .APK (No Firebase Hosting Needed) */}
           <div className="bg-emerald-50/70 border-2 border-emerald-600/25 rounded-xl p-4 space-y-3">
             <div className="flex items-start gap-2.5">

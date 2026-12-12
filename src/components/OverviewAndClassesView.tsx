@@ -19,6 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { getAssetUrl } from '../lib/appVersion';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
 import {
   formatNumber,
@@ -291,7 +292,7 @@ export function OverviewAndClassesView({
         <section className="bg-gradient-to-br from-[#0B2545] via-[#102E54] to-[#174175] text-white rounded-2xl p-5 sm:p-7 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="flex items-center gap-4 min-w-0">
             <img
-              src="/assets/aistudio/favicon_dab5621c.png"
+              src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
               alt={madrasaNameEn}
               referrerPolicy="no-referrer"
               className="w-14 h-14 sm:w-16 sm:h-16 object-contain shrink-0 bg-white/10 p-2 rounded-xl border border-white/15"

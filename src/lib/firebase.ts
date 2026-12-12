@@ -16,6 +16,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { isNativeAndroidApp } from './appVersion';
 
 const app = initializeApp(firebaseConfig);
 
@@ -23,14 +24,6 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
 const REDIRECT_PENDING_KEY = 'annahda_pending_google_redirect';
-
-function isNativeAndroidApp(): boolean {
-  if (typeof window === 'undefined') return false;
-  const cap = (window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean };
-  }).Capacitor;
-  return Boolean(cap?.isNativePlatform?.());
-}
 
 export async function signInWithGoogle(): Promise<string> {
   if (isNativeAndroidApp()) {
@@ -57,12 +50,8 @@ export async function signInWithGoogle(): Promise<string> {
       } catch {
         // ignore
       }
-      try {
-        await signInWithRedirect(auth, googleProvider);
-        return '';
-      } catch (redirectErr) {
-        throw redirectErr;
-      }
+      await signInWithRedirect(auth, googleProvider);
+      return '';
     }
     throw err;
   }
@@ -70,10 +59,18 @@ export async function signInWithGoogle(): Promise<string> {
 
 export function formatGoogleAuthError(err: unknown, lang: 'bn' | 'en'): string {
   const code = (err as { code?: string })?.code || '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (isNativeAndroidApp()) {
+    return lang === 'bn'
+      ? 'Android APK-এর WebView-তে Google নিরাপত্তা নীতিমালায় পপআপ/রিডাইরেক্ট ব্লক থাকে। অনুগ্রহ করে "অ্যাডমিন পিন" (ডিফল্ট: 7860) দিয়ে প্রবেশ করুন।'
+      : 'Google blocks OAuth popups inside Android APK WebViews. Please sign in using the Admin PIN tab (default: 7860).';
+  }
+
   if (code === 'auth/unauthorized-domain') {
     return lang === 'bn'
-      ? 'এই ডোমেইন/অ্যাপে Google লগইন অনুমোদিত নয় — নিচের "অ্যাডমিন পিন" ট্যাব দিয়ে সাথে সাথে প্রবেশ করুন।'
-      : 'Domain not authorized for Google Sign-In — use the Admin PIN tab instead.';
+      ? `এই ডোমেইনটি (${host || 'github.io'}) Firebase Authorized Domains-এ যুক্ত করা নেই। Firebase Console → Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন অথবা এখনই "অ্যাডমিন পিন" ব্যবহার করুন।`
+      : `Domain "${host}" is not in Firebase Authorized Domains. Add it in Firebase Console → Authentication → Settings, or use Admin PIN now.`;
   }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return lang === 'bn'
@@ -82,7 +79,7 @@ export function formatGoogleAuthError(err: unknown, lang: 'bn' | 'en'): string {
   }
   if (code === 'auth/network-request-failed') {
     return lang === 'bn'
-      ? 'ইন্টারনেট সংযোগের কারণে Google ভেরিফিকেশন হয়নি। অফলাইন/APK মোডে "অ্যাডমিন পিন" ব্যবহার করুন।'
+      ? 'ইন্টারনেট সংযোগের কারণে Google ভেরিফিকেশন হয়নি। "অ্যাডমিন পিন" দিয়ে লগইন করুন।'
       : 'Network error during Google sign-in. Use Admin PIN instead.';
   }
   if (code === 'auth/popup-blocked') {

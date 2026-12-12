@@ -12,6 +12,7 @@ import {
   orderBy,
   writeBatch,
 } from 'firebase/firestore';
+import { normalizeGithubRepo } from './appVersion';
 import { getDualCalendarSnapshot } from './calendar';
 import { getBoardSubjectsForClass } from './curriculum';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -170,7 +171,8 @@ export async function updateWorkspaceProfile(
   academicYear: string,
   hijriOffsetDays: number,
   staffPin?: string,
-  adminPin?: string
+  adminPin?: string,
+  githubRepo?: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}`;
   const safeOffset = Math.max(-2, Math.min(2, Math.round(hijriOffsetDays)));
@@ -186,6 +188,9 @@ export async function updateWorkspaceProfile(
   }
   if (adminPin !== undefined && adminPin.trim().length > 0) {
     payload.adminPin = sanitizeText(adminPin, 32);
+  }
+  if (githubRepo !== undefined) {
+    payload.githubRepo = normalizeGithubRepo(githubRepo);
   }
   try {
     await updateDoc(doc(db, 'workspaces', workspaceId), payload);

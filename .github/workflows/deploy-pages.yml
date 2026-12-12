@@ -1,0 +1,57 @@
+name: Deploy An-Nahda Live Web (GitHub Pages)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web app for GitHub Pages
+        run: |
+          export VITE_BASE_PATH="/${{ github.event.repository.name }}/"
+          export VITE_APP_VERSION="1.0.${{ github.run_number }}"
+          export VITE_BUILD_NUMBER="${{ github.run_number }}"
+          export VITE_GITHUB_REPO="${{ github.repository }}"
+          export VITE_BUILD_DATE="$(date -u +'%Y-%m-%d %H:%M UTC')"
+          npm run build
+          cp dist/index.html dist/404.html
+
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+        continue-on-error: true
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        if: steps.pages.outcome == 'success'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        if: steps.pages.outcome == 'success'
+        uses: actions/deploy-pages@v4

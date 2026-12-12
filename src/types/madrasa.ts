@@ -74,6 +74,7 @@ export interface Workspace {
   hijriOffsetDays?: number;
   staffPin?: string;
   adminPin?: string;
+  githubRepo?: string;
   ownerId: string;
   ownerEmail: string;
   staffEmails: string[];
