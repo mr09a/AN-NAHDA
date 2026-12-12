@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -7,8 +7,8 @@ import {
   Bell,
   Calendar,
   CalendarDays,
+  CheckCircle2,
   Clock,
-  Edit3,
   FileWarning,
   GraduationCap,
   Layers,
@@ -26,12 +26,15 @@ import {
   getClassCounts,
   getMissingDocs,
   getTodayWeekdayKey,
+  GUARDIAN_RELATION_OPTIONS,
   HOLIDAY_CATEGORY_LABELS,
   LEVEL_LABELS,
   NOTICE_AUDIENCE_LABELS,
+  toLatinDigits,
   UI_TEXT,
   WEEKDAY_OPTIONS,
 } from '../lib/i18n';
+import type { BatchExistingStudentInput } from '../lib/workspaceService';
 import type {
   AcademicClass,
   ClassLevel,
@@ -72,14 +75,56 @@ interface OverviewAndClassesViewProps {
   onOpenHolidaysTab: () => void;
   onOpenResultsTab: () => void;
   onQuickAddStudent: (classId?: string) => void;
-  onUpdateClassCounts: (
-    classId: string,
-    targetSeats: number,
-    previousCount: number
-  ) => Promise<void>;
-  onGeneratePreviousRolls: (cls: AcademicClass, count: number) => Promise<void>;
+  onSaveBatchExistingStudents: (
+    cls: AcademicClass,
+    rows: BatchExistingStudentInput[]
+  ) => Promise<number>;
   onOpenAndroidGuide: () => void;
   onOpenFeesTab: () => void;
+}
+
+const MONTH_NAMES_BN = [
+  'জানুয়ারি',
+  'ফেব্রুয়ারি',
+  'মার্চ',
+  'এপ্রিল',
+  'মে',
+  'জুন',
+  'জুলাই',
+  'আগস্ট',
+  'সেপ্টেম্বর',
+  'অক্টোবর',
+  'নভেম্বর',
+  'ডিসেম্বর',
+];
+
+const MONTH_NAMES_EN = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function createEmptyBatchRow(roll: number): BatchExistingStudentInput {
+  return {
+    classRoll: roll,
+    nameBn: '',
+    fatherName: '',
+    motherName: '',
+    birthDate: '',
+    guardianName: '',
+    guardianRelation: 'পিতা',
+    guardianPhone: '',
+    address: '',
+  };
 }
 
 export function OverviewAndClassesView({
@@ -105,8 +150,7 @@ export function OverviewAndClassesView({
   onOpenHolidaysTab,
   onOpenResultsTab,
   onQuickAddStudent,
-  onUpdateClassCounts,
-  onGeneratePreviousRolls,
+  onSaveBatchExistingStudents,
   onOpenAndroidGuide,
   onOpenFeesTab,
 }: OverviewAndClassesViewProps) {
@@ -124,25 +168,30 @@ export function OverviewAndClassesView({
     [docTypes]
   );
 
+  const todayDate = useMemo(() => new Date(), []);
   const todayCal = useMemo(
-    () => getDualCalendarSnapshot(new Date(), hijriOffsetDays),
-    [hijriOffsetDays]
+    () => getDualCalendarSnapshot(todayDate, hijriOffsetDays),
+    [todayDate, hijriOffsetDays]
   );
+  const todayKey = toLocalDateKey(todayDate);
+  const currentMonthPrefix = todayKey.slice(0, 7);
+  const currentMonthLabel =
+    lang === 'bn'
+      ? MONTH_NAMES_BN[todayDate.getMonth()] || ''
+      : MONTH_NAMES_EN[todayDate.getMonth()] || '';
+  const todayWeekday = getTodayWeekdayKey(todayDate);
 
-  const todayKey = toLocalDateKey(new Date());
-  const todayWeekday = getTodayWeekdayKey(new Date());
   const [routinePreviewDay, setRoutinePreviewDay] = useState<WeekdayKey>(
     todayWeekday === 'fri' ? 'sat' : todayWeekday
   );
-  const [routineClassFilter, setRoutineClassFilter] = useState<string>('all');
 
-  const [editingClassId, setEditingClassId] = useState<string | null>(null);
-  const [prevDraft, setPrevDraft] = useState<string>('');
-  const [savingClassEdit, setSavingClassEdit] = useState<boolean>(false);
+  // Batch continuing student modal state (requires complete info for every row)
   const [batchModalOpen, setBatchModalOpen] = useState<boolean>(false);
   const [batchClassId, setBatchClassId] = useState<string>(classes[0]?.id || 'play');
-  const [batchCountInput, setBatchCountInput] = useState<string>('20');
+  const [batchCountInput, setBatchCountInput] = useState<string>('5');
+  const [batchRows, setBatchRows] = useState<BatchExistingStudentInput[]>([]);
   const [generatingBatch, setGeneratingBatch] = useState<boolean>(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const studentsByClass = useMemo(() => {
@@ -191,6 +240,18 @@ export function OverviewAndClassesView({
     [holidays, todayKey]
   );
 
+  const currentMonthHolidays = useMemo(
+    () =>
+      [...holidays]
+        .filter(
+          (h) =>
+            h.startDate.startsWith(currentMonthPrefix) ||
+            h.endDate.startsWith(currentMonthPrefix)
+        )
+        .sort((a, b) => a.startDate.localeCompare(b.startDate)),
+    [holidays, currentMonthPrefix]
+  );
+
   const upcomingHolidays = useMemo(
     () =>
       [...holidays]
@@ -216,12 +277,11 @@ export function OverviewAndClassesView({
     const classOrder = new Map(sortedClasses.map((c) => [c.id, c.order]));
     return routines
       .filter((r) => r.dayOfWeek === routinePreviewDay)
-      .filter((r) => routineClassFilter === 'all' || r.classId === routineClassFilter)
       .sort((a, b) => {
         if (a.periodOrder !== b.periodOrder) return a.periodOrder - b.periodOrder;
         return (classOrder.get(a.classId) ?? 99) - (classOrder.get(b.classId) ?? 99);
       });
-  }, [routines, routinePreviewDay, routineClassFilter, sortedClasses]);
+  }, [routines, routinePreviewDay, sortedClasses]);
 
   const todayTeachersCount = useMemo(() => {
     const set = new Set<string>();
@@ -239,116 +299,242 @@ export function OverviewAndClassesView({
         if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
         return b.dateKey.localeCompare(a.dateKey);
       })
-      .slice(0, 3);
+      .slice(0, 2);
   }, [notices]);
 
   const levelGroups: ClassLevel[] = ['pre_primary', 'ebtedayee', 'dakhil'];
 
-  const handleSaveClassEdit = async (cls: AcademicClass) => {
-    const pVal = Math.max(0, parseInt(prevDraft, 10) || 0);
-    setSavingClassEdit(true);
+  const canModifyClass = (classId: string) =>
+    !editableClassIds || editableClassIds.includes(classId);
+
+  const buildRowsForClass = (clsId: string, desiredCount: number) => {
+    const cls = classMap.get(clsId);
+    const inClass = studentsByClass.get(clsId) || [];
+    const startRoll = getClassCounts(
+      cls || sortedClasses[0],
+      inClass
+    ).nextRoll;
+    const safeCount = Math.max(1, Math.min(25, desiredCount));
+    return Array.from({ length: safeCount }, (_, idx) =>
+      createEmptyBatchRow(startRoll + idx)
+    );
+  };
+
+  const openBatchModalForClass = (clsId?: string) => {
+    const targetCls =
+      clsId && canModifyClass(clsId)
+        ? clsId
+        : sortedClasses.find((c) => canModifyClass(c.id))?.id ||
+          sortedClasses[0]?.id ||
+          'play';
+    setBatchClassId(targetCls);
+    setBatchCountInput('3');
+    setBatchRows(buildRowsForClass(targetCls, 3));
+    setBatchError(null);
+    setBatchModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (!batchModalOpen) return;
+    if (batchRows.length === 0) {
+      setBatchRows(buildRowsForClass(batchClassId, 3));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batchModalOpen]);
+
+  const handlePrepareBatchRows = () => {
+    const count = Math.max(1, Math.min(25, parseInt(batchCountInput, 10) || 3));
+    setBatchCountInput(String(count));
+    setBatchRows(buildRowsForClass(batchClassId, count));
+    setBatchError(null);
+  };
+
+  const handleBatchClassChange = (newClassId: string) => {
+    setBatchClassId(newClassId);
+    const count = Math.max(1, Math.min(25, parseInt(batchCountInput, 10) || 3));
+    setBatchRows(buildRowsForClass(newClassId, count));
+    setBatchError(null);
+  };
+
+  const updateBatchRow = (
+    idx: number,
+    patch: Partial<BatchExistingStudentInput>
+  ) => {
+    setBatchRows((prev) =>
+      prev.map((row, i) => (i === idx ? { ...row, ...patch } : row))
+    );
+  };
+
+  const handleRemoveBatchRow = (idx: number) => {
+    setBatchRows((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleBatchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cls = sortedClasses.find((c) => c.id === batchClassId);
+    if (!cls || batchRows.length === 0) return;
+
+    for (let i = 0; i < batchRows.length; i += 1) {
+      const r = batchRows[i];
+      const cleanPhone = toLatinDigits(r.guardianPhone).replace(/\D/g, '');
+      if (
+        !r.nameBn.trim() ||
+        !r.fatherName.trim() ||
+        !r.motherName.trim() ||
+        !r.birthDate.trim() ||
+        !r.guardianName.trim() ||
+        !r.guardianRelation.trim() ||
+        cleanPhone.length < 10 ||
+        cleanPhone === '01700000000' ||
+        !r.address.trim()
+      ) {
+        setBatchError(
+          lang === 'bn'
+            ? `সারি #${formatNumber(i + 1, 'bn')} (রোল ${formatNumber(r.classRoll, 'bn')}): শিক্ষার্থীর নাম, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবক, সঠিক মোবাইল ও ঠিকানা পূরণ করুন।`
+            : `Row #${i + 1} (Roll ${r.classRoll}): All student, parent, DOB, phone, and address fields are mandatory.`
+        );
+        return;
+      }
+    }
+
+    setGeneratingBatch(true);
+    setBatchError(null);
     setActionError(null);
     try {
-      await onUpdateClassCounts(cls.id, cls.targetSeats ?? 0, pVal);
-      setEditingClassId(null);
+      const created = await onSaveBatchExistingStudents(cls, batchRows);
+      if (created > 0) {
+        setBatchModalOpen(false);
+      }
     } catch (err) {
-      setActionError(
+      setBatchError(
         err instanceof Error
           ? err.message
           : lang === 'bn'
-            ? 'তথ্য সংরক্ষণ করা যায়নি'
-            : 'Failed to save class count'
+            ? 'পূর্ববর্তী শিক্ষার্থী সংরক্ষণ করা যায়নি।'
+            : 'Failed to save continuing student records.'
       );
-    } finally {
-      setSavingClassEdit(false);
-    }
-  };
-
-  const handleBatchGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cls = sortedClasses.find((c) => c.id === batchClassId);
-    if (!cls) return;
-    const count = Math.max(1, parseInt(batchCountInput, 10) || 20);
-    setGeneratingBatch(true);
-    setActionError(null);
-    try {
-      await onUpdateClassCounts(cls.id, cls.targetSeats ?? 0, count);
-      await onGeneratePreviousRolls(cls, count);
-      setBatchModalOpen(false);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to batch generate records');
     } finally {
       setGeneratingBatch(false);
     }
   };
 
-  const canModifyClass = (classId: string) =>
-    !editableClassIds || editableClassIds.includes(classId);
+  const displayHolidays =
+    currentMonthHolidays.length > 0 ? currentMonthHolidays : upcomingHolidays.slice(0, 5);
 
   return (
     <div className="space-y-6">
-      {/* Executive Madrasa Hero Banner (Overview Only — Official Madrasa Management Focus) */}
+      {/* OVERVIEW HERO: Clean Institutional Header + Admission Focus */}
       {mode === 'overview' && (
-        <section className="bg-gradient-to-br from-[#0B2545] via-[#102E54] to-[#174175] text-white rounded-2xl p-5 sm:p-7 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="flex items-center gap-4 min-w-0">
-            <img
-              src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
-              alt={madrasaNameEn}
-              referrerPolicy="no-referrer"
-              className="w-14 h-14 sm:w-16 sm:h-16 object-contain shrink-0 bg-white/10 p-2 rounded-xl border border-white/15"
-            />
-            <div className="min-w-0">
-              <h1 className="font-display text-lg sm:text-2xl font-bold leading-snug">
-                {lang === 'bn' ? madrasaNameBn : madrasaNameEn}
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-200 mt-1">
-                {lang === 'bn'
-                  ? `শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')} · পূর্ণাঙ্গ অফিস, রুটিন, ছুটি ও শিক্ষার্থী ব্যবস্থাপনা`
-                  : `Session ${academicYear} · Complete Madrasa Operations, Routine & Administration`}
-              </p>
+        <section className="bg-[#0B2545] text-white rounded-2xl border border-[#163861] p-5 sm:p-7">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            {/* Madrasa Identity + Today Date */}
+            <div className="flex items-start gap-4 min-w-0">
+              <img
+                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                alt={madrasaNameEn}
+                referrerPolicy="no-referrer"
+                className="w-14 h-14 sm:w-16 sm:h-16 object-contain shrink-0 bg-white/10 p-2 rounded-xl border border-white/15"
+              />
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-amber-300 tracking-wide">
+                  {lang === 'bn'
+                    ? `শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')} · ${todayCal.gregorian.fullBn}`
+                    : `Session ${academicYear} · ${todayCal.gregorian.fullEn}`}
+                </p>
+                <h1 className="font-display text-xl sm:text-2xl font-bold leading-snug mt-0.5">
+                  {lang === 'bn' ? madrasaNameBn : madrasaNameEn}
+                </h1>
+                <p className="text-xs text-slate-300 mt-1">
+                  {lang === 'bn' ? todayCal.hijri.fullBn : todayCal.hijri.fullEn}
+                </p>
+              </div>
+            </div>
+
+            {/* Admissions Primary Spotlight Card */}
+            <div className="bg-white/10 border border-white/15 rounded-xl p-4 sm:p-5 lg:max-w-md w-full space-y-3">
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'ভর্তি ও শিক্ষার্থী নিবন্ধন কার্যক্রম'
+                      : 'Admissions & Student Registration'}
+                  </span>
+                </h2>
+                <p className="text-[11px] sm:text-xs text-slate-200 mt-1 leading-relaxed">
+                  {lang === 'bn'
+                    ? 'পূর্ববর্তী শিক্ষার্থীর পরের ধারাবাহিক রোল, পিতা-মাতা ও অভিভাবকের তথ্য এবং কাগজপত্র যাচাইসহ নতুন ভর্তি সম্পন্ন করুন।'
+                    : 'Admit students with automatic sequential rolls, complete family records, and required document tracking.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onQuickAddStudent()}
+                  className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-[#0B2545] bg-amber-400 rounded-xl hover:bg-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <UserPlus className="w-4 h-4 shrink-0" />
+                  <span>
+                    {lang === 'bn' ? 'নতুন শিক্ষার্থী ভর্তি করুন' : 'New Admission'}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openBatchModalForClass()}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-white/15 border border-white/20 rounded-xl hover:bg-white/25 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Layers className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>{lang === 'bn' ? 'পূর্ববর্তী শিক্ষার্থী এন্ট্রি' : 'Prev Students'}</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenRoutineTab}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#0B2545] bg-amber-400 rounded-xl hover:bg-amber-300 transition-colors cursor-pointer shadow-sm whitespace-nowrap"
-            >
-              <Calendar className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'রুটিন ও শিক্ষক' : 'Routine & Teachers'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenHolidaysTab}
-              className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/15 border border-white/20 rounded-xl hover:bg-white/25 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <CalendarDays className="w-4 h-4 text-amber-300" />
-              <span>{lang === 'bn' ? 'সরকারি ছুটি ও নোটিশ' : 'Holidays & Notices'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenFeesTab}
-              className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/15 border border-white/20 rounded-xl hover:bg-white/25 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Banknote className="w-4 h-4 text-emerald-300" />
-              <span>{lang === 'bn' ? 'বেতন ও পরীক্ষা ফি' : 'Tuition & Fees'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickAddStudent()}
-              className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/15 border border-white/20 rounded-xl hover:bg-white/25 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>{t.newAdmission}</span>
-            </button>
+          {/* Calm Secondary Navigation Strip */}
+          <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenRoutineTab}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-100 bg-white/10 rounded-lg hover:bg-white/20 transition-colors cursor-pointer"
+              >
+                <Calendar className="w-3.5 h-3.5 text-amber-300" />
+                <span>{lang === 'bn' ? 'রুটিন ও শিক্ষক' : 'Routine'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenHolidaysTab}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-100 bg-white/10 rounded-lg hover:bg-white/20 transition-colors cursor-pointer"
+              >
+                <CalendarDays className="w-3.5 h-3.5 text-amber-300" />
+                <span>{lang === 'bn' ? 'ছুটি ও নোটিশ' : 'Holidays'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenFeesTab}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-100 bg-white/10 rounded-lg hover:bg-white/20 transition-colors cursor-pointer"
+              >
+                <Banknote className="w-3.5 h-3.5 text-emerald-300" />
+                <span>{lang === 'bn' ? 'বেতন ও পরীক্ষা ফি' : 'Fees'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenResultsTab}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-100 bg-white/10 rounded-lg hover:bg-white/20 transition-colors cursor-pointer"
+              >
+                <Award className="w-3.5 h-3.5 text-amber-300" />
+                <span>{lang === 'bn' ? 'বার্ষিক পরীক্ষা ২০২৬' : 'Exam Results'}</span>
+              </button>
+            </div>
             <button
               type="button"
               onClick={onOpenAndroidGuide}
-              className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/15 border border-white/20 rounded-xl hover:bg-white/25 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-200 bg-white/10 border border-white/15 rounded-lg hover:bg-white/20 transition-colors cursor-pointer"
             >
-              <Smartphone className="w-4 h-4 text-amber-300" />
-              <span>{lang === 'bn' ? 'অ্যান্ড্রয়েড অ্যাপ / APK' : 'Android App'}</span>
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'অ্যান্ড্রয়েড APK গাইড' : 'Android APK'}</span>
             </button>
           </div>
         </section>
@@ -370,76 +556,8 @@ export function OverviewAndClassesView({
         </div>
       )}
 
-      {/* Official KPI Summary Strip */}
+      {/* 4 Clean KPI Cards (Single Elevation, Tabular Numbers) */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <button
-          type="button"
-          onClick={onOpenRoutineTab}
-          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-slate-500">
-              {lang === 'bn' ? 'আজকের ক্লাস ও শিক্ষক' : "Today's Classes"}
-            </p>
-            <div className="p-2 bg-slate-100 text-[#0B2545] rounded-lg shrink-0">
-              <Clock className="w-4 h-4" />
-            </div>
-          </div>
-          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#0B2545]">
-            {todayWeekday === 'fri' || activeHolidayToday
-              ? lang === 'bn'
-                ? 'বন্ধ'
-                : 'Off'
-              : formatNumber(dayRoutines.length, lang)}
-          </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-slate-600 truncate tabular-nums">
-            {todayWeekday === 'fri'
-              ? lang === 'bn'
-                ? 'শুক্রবার সাপ্তাহিক ছুটি'
-                : 'Friday Weekend'
-              : activeHolidayToday
-                ? lang === 'bn'
-                  ? activeHolidayToday.titleBn
-                  : activeHolidayToday.titleEn
-                : lang === 'bn'
-                  ? `${formatNumber(todayTeachersCount, 'bn')} জন শিক্ষকের ক্লাস`
-                  : `${todayTeachersCount} teachers scheduled`}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenHolidaysTab}
-          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-slate-500">
-              {lang === 'bn' ? 'সরকারি ও মাদ্রাসা ছুটি' : 'Next Holiday'}
-            </p>
-            <div className="p-2 bg-amber-50 text-amber-700 rounded-lg shrink-0">
-              <CalendarDays className="w-4 h-4" />
-            </div>
-          </div>
-          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
-            {nextHolidayDaysAway !== null
-              ? nextHolidayDaysAway === 0
-                ? lang === 'bn'
-                  ? 'আজ'
-                  : 'Today'
-                : `${formatNumber(nextHolidayDaysAway, lang)}${lang === 'bn' ? ' দিন' : 'd'}`
-              : formatNumber(holidays.length, lang)}
-          </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs font-medium text-amber-800 truncate">
-            {nextHoliday
-              ? lang === 'bn'
-                ? nextHoliday.titleBn
-                : nextHoliday.titleEn
-              : lang === 'bn'
-                ? 'ছুটির তালিকা সেট করুন'
-                : 'Set holiday calendar'}
-          </p>
-        </button>
-
         <button
           type="button"
           onClick={() => onSelectClassForStudents('all', false)}
@@ -447,7 +565,7 @@ export function OverviewAndClassesView({
         >
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-500">{t.totalStudents}</p>
-            <div className="p-2 bg-emerald-50 text-emerald-700 rounded-lg shrink-0">
+            <div className="p-2 bg-slate-100 text-[#0B2545] rounded-lg shrink-0">
               <Users className="w-4 h-4" />
             </div>
           </div>
@@ -463,314 +581,396 @@ export function OverviewAndClassesView({
 
         <button
           type="button"
-          onClick={onOpenDailyLog}
+          onClick={() => onSelectClassForStudents('all', false)}
+          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">{t.newAdmissionVsTarget}</p>
+            <div className="p-2 bg-emerald-50 text-emerald-700 rounded-lg shrink-0">
+              <UserPlus className="w-4 h-4" />
+            </div>
+          </div>
+          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#0B2545]">
+            {formatNumber(summary.totalNew, lang)}
+          </p>
+          <p className="mt-1.5 text-[11px] sm:text-xs text-emerald-700 font-medium tabular-nums">
+            {lang === 'bn'
+              ? `কাগজপত্র সম্পূর্ণ ${formatNumber(summary.docsCompleteCount, 'bn')} জন`
+              : `${summary.docsCompleteCount} docs complete`}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectClassForStudents('all', true)}
+          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">{t.docsIncomplete}</p>
+            <div
+              className={`p-2 rounded-lg shrink-0 ${
+                summary.docsIncompleteCount > 0
+                  ? 'bg-amber-50 text-amber-700'
+                  : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {summary.docsIncompleteCount > 0 ? (
+                <FileWarning className="w-4 h-4" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+            </div>
+          </div>
+          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
+            {formatNumber(summary.docsIncompleteCount, lang)}
+          </p>
+          <p className="mt-1.5 text-[11px] sm:text-xs text-slate-600 truncate">
+            {summary.docsIncompleteCount > 0
+              ? lang === 'bn'
+                ? 'তালিকা দেখতে ক্লিক করুন →'
+                : 'View pending list →'
+              : lang === 'bn'
+                ? 'সকল ডকুমেন্ট জমা হয়েছে'
+                : 'All required docs received'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenHolidaysTab}
           className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-500">
-              {lang === 'bn' ? 'আজকের দৈনিক হিসাব' : "Today's Activity"}
+              {lang === 'bn' ? 'সাপ্তাহিক ও মাসিক ছুটি' : 'Weekly & Monthly Holidays'}
             </p>
-            <div className="p-2 bg-slate-100 text-[#0B2545] rounded-lg shrink-0">
-              <Calendar className="w-4 h-4" />
+            <div className="p-2 bg-amber-50 text-amber-700 rounded-lg shrink-0">
+              <CalendarDays className="w-4 h-4" />
             </div>
           </div>
           <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
-            {formatNumber(summary.todayLogsCount, lang)}
+            {formatNumber(currentMonthHolidays.length, lang)}
+            <span className="text-xs font-sans font-medium text-slate-500 ml-1">
+              {lang === 'bn' ? `(${currentMonthLabel})` : `(${currentMonthLabel})`}
+            </span>
           </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-[#0B2545] font-medium truncate">
-            {lang === 'bn' ? todayCal.hijri.fullBn : todayCal.hijri.fullEn}
+          <p className="mt-1.5 text-[11px] sm:text-xs font-medium text-amber-800 truncate">
+            {lang === 'bn'
+              ? 'সাপ্তাহিক ছুটি: প্রতি শুক্রবার'
+              : 'Weekly Off: Every Friday'}
           </p>
         </button>
       </section>
 
-      {/* OVERVIEW PAGE: Live Daily Routine + Holidays & Notice Board + Department Summary */}
+      {/* OVERVIEW PAGE: Clean 2-Column Operations + Department Summary */}
       {mode === 'overview' && (
         <>
-          {/* 1. Today's Live Routine & Teacher Schedule */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-[#0B2545]" />
-                  <span>
-                    {lang === 'bn'
-                      ? 'দৈনিক ক্লাস রুটিন ও শিক্ষক সময়সূচি'
-                      : 'Daily Class Routine & Teacher Schedule'}
-                  </span>
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {lang === 'bn'
-                    ? 'কোন শিক্ষক কোন শ্রেণিতে কখন ক্লাস নিবেন তা তাৎক্ষণিক দেখুন'
-                    : 'Live view of which teacher teaches which class and time'}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={routinePreviewDay}
-                  onChange={(e) => setRoutinePreviewDay(e.target.value as WeekdayKey)}
-                  className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
-                >
-                  {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
-                    <option key={w.key} value={w.key}>
-                      {lang === 'bn' ? w.bn : w.en}
-                      {w.key === todayWeekday ? (lang === 'bn' ? ' (আজ)' : ' (Today)') : ''}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={routineClassFilter}
-                  onChange={(e) => setRoutineClassFilter(e.target.value)}
-                  className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
-                >
-                  <option value="all">{t.allClasses}</option>
-                  {sortedClasses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {lang === 'bn' ? c.nameBn : c.nameEn}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={onOpenRoutineTab}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
-                >
-                  <span>{lang === 'bn' ? 'রুটিন পরিচালনা' : 'Manage Routine'}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {activeHolidayToday && (
-              <div className="px-5 sm:px-6 py-3 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 font-medium">
-                {lang === 'bn'
-                  ? `বিশেষ ঘোষণা: আজ "${activeHolidayToday.titleBn}" উপলক্ষে মাদ্রাসা বন্ধ রয়েছে।`
-                  : `Holiday Notice: Madrasa is closed today for ${activeHolidayToday.titleEn}.`}
-              </div>
-            )}
-
-            {dayRoutines.length === 0 ? (
-              <div className="p-8 text-center space-y-3">
-                <p className="text-sm font-semibold text-slate-800">
-                  {routines.length === 0
-                    ? lang === 'bn'
-                      ? 'এখনো কোনো ক্লাস রুটিন যুক্ত করা হয়নি'
-                      : 'No class routine added yet'
-                    : lang === 'bn'
-                      ? 'এই দিন বা শ্রেণিতে কোনো পিরিয়ড নির্ধারিত নেই'
-                      : 'No periods scheduled for this selection'}
-                </p>
-                <p className="text-xs text-slate-500">
-                  {lang === 'bn'
-                    ? 'রুটিন ও শিক্ষক পাতা থেকে ১ ক্লিকেই আদর্শ আলিয়া রুটিন লোড করতে বা শিক্ষকের সময়সূচি সাজাতে পারবেন।'
-                    : 'Open Routine & Teachers to load a default timetable or assign teachers to periods.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenRoutineTab}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'রুটিন তৈরি করুন' : 'Create Routine'}</span>
-                </button>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                      <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'সময়' : 'Time'}</th>
-                      <th className="py-2.5 px-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
-                      <th className="py-2.5 px-3">{lang === 'bn' ? 'বিষয় / কিতাব' : 'Subject'}</th>
-                      <th className="py-2.5 px-3">{lang === 'bn' ? 'শিক্ষকের নাম' : 'Teacher'}</th>
-                      <th className="py-2.5 pr-6 pl-3">{lang === 'bn' ? 'কক্ষ' : 'Room'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {dayRoutines.slice(0, 10).map((r) => {
-                      const cls = classMap.get(r.classId);
-                      return (
-                        <tr key={r.id} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 pl-6 pr-3 font-mono-tabular font-semibold text-slate-700 whitespace-nowrap">
-                            {r.startTime} – {r.endTime}
-                          </td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
-                            {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId}
-                          </td>
-                          <td className="py-2.5 px-3 text-slate-700">
-                            {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
-                          </td>
-                          <td className="py-2.5 px-3 font-semibold text-[#0B2545]">
-                            {r.teacherName}
-                          </td>
-                          <td className="py-2.5 pr-6 pl-3 text-slate-500 whitespace-nowrap">
-                            {r.room || '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                {dayRoutines.length > 10 && (
-                  <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs">
-                    <span className="text-slate-500 tabular-nums">
-                      {lang === 'bn'
-                        ? `আরো ${formatNumber(dayRoutines.length - 10, 'bn')}টি ক্লাস রয়েছে`
-                        : `${dayRoutines.length - 10} more slots`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onOpenRoutineTab}
-                      className="font-semibold text-[#0B2545] hover:underline cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'সবগুলো দেখুন →' : 'View all →'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* 2. Holidays Calendar + Official Notice Board & Quick Action Buttons */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Upcoming Holidays */}
-            <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
-              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
-                <h2 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <CalendarDays className="w-4 h-4 text-[#0B2545]" />
-                  <span>
-                    {lang === 'bn' ? 'আসন্ন সরকারি ও মাদ্রাসা ছুটি' : 'Upcoming Official Holidays'}
-                  </span>
-                </h2>
-                <button
-                  type="button"
-                  onClick={onOpenHolidaysTab}
-                  className="text-xs font-semibold text-[#0B2545] hover:underline cursor-pointer"
-                >
-                  {lang === 'bn' ? 'সব ছুটি →' : 'Full Calendar →'}
-                </button>
-              </div>
-
-              {upcomingHolidays.length === 0 ? (
-                <div className="p-6 text-center space-y-3 flex-1 flex flex-col items-center justify-center">
-                  <p className="text-xs text-slate-600">
-                    {lang === 'bn'
-                      ? 'সরকারি ও ইসলামী ছুটির তালিকা এখনো লোড করা হয়নি।'
-                      : 'No upcoming holidays loaded yet.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={onOpenHolidaysTab}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0B2545] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
-                  >
-                    <span>
-                      {lang === 'bn' ? '২০২৬ ছুটির তালিকা দেখুন / লোড করুন' : 'Open Holiday Calendar'}
-                    </span>
-                  </button>
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {upcomingHolidays.slice(0, 4).map((h) => (
-                    <div key={h.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">
-                          {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}
-                        </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          {HOLIDAY_CATEGORY_LABELS[h.category][lang]}
-                        </p>
-                      </div>
-                      <span className="text-xs font-mono-tabular font-semibold text-[#0B2545] shrink-0">
-                        {h.startDate}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Notice Board & Office Action Buttons */}
+            {/* LEFT COLUMN: Weekly Holiday, Monthly Holidays & Notice Board */}
             <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between">
               <div>
                 <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
-                  <h2 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <Bell className="w-4 h-4 text-[#0B2545]" />
-                    <span>{lang === 'bn' ? 'অফিসিয়াল নোটিশ বোর্ড' : 'Official Notice Board'}</span>
-                  </h2>
+                  <div>
+                    <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                      <CalendarDays className="w-4 h-4 text-[#0B2545]" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'সাপ্তাহিক ছুটি, মাসিক ছুটি ও নোটিশ'
+                          : 'Weekly & Monthly Holidays + Notices'}
+                      </span>
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {lang === 'bn'
+                        ? `${currentMonthLabel} মাসের ছুটি ও অফিসের জরুরি ঘোষণা`
+                        : `${currentMonthLabel} holiday calendar and official notices`}
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={onOpenHolidaysTab}
-                    className="text-xs font-semibold text-[#0B2545] hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[#0B2545] hover:underline cursor-pointer shrink-0"
                   >
-                    {lang === 'bn' ? 'নোটিশ লিখুন →' : 'Manage →'}
+                    {lang === 'bn' ? 'পূর্ণ ক্যালেন্ডার →' : 'Full Calendar →'}
                   </button>
                 </div>
 
-                {topNotices.length === 0 ? (
-                  <div className="p-5 text-xs text-slate-500">
-                    {lang === 'bn'
-                      ? 'কোনো নোটিশ প্রকাশিত হয়নি। শিক্ষক বা অভিভাবকদের জরুরি বার্তা দিতে "নোটিশ লিখুন" চাপুন।'
-                      : 'No notices posted yet. Publish announcements for teachers and guardians.'}
+                {/* Weekly Holiday + Today's Open/Close Strip */}
+                <div
+                  className={`px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    todayWeekday === 'fri' || activeHolidayToday
+                      ? 'bg-amber-50 text-amber-950'
+                      : 'bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Clock className="w-3.5 h-3.5 text-[#0B2545] shrink-0" />
+                    <span>
+                      {todayWeekday === 'fri'
+                        ? lang === 'bn'
+                          ? 'আজ শুক্রবার — মাদ্রাসার সাপ্তাহিক ছুটি'
+                          : 'Today is Friday — Weekly Holiday'
+                        : activeHolidayToday
+                          ? lang === 'bn'
+                            ? `আজ ছুটি: ${activeHolidayToday.titleBn}`
+                            : `Closed Today: ${activeHolidayToday.titleEn}`
+                          : lang === 'bn'
+                            ? 'আজ মাদ্রাসা খোলা আছে · সাপ্তাহিক ছুটি: প্রতি শুক্রবার'
+                            : 'Open Today · Weekly Holiday: Every Friday'}
+                    </span>
+                  </div>
+                  {nextHoliday && nextHolidayDaysAway !== null && nextHolidayDaysAway > 0 && (
+                    <span className="font-mono-tabular text-[11px] font-semibold text-[#0B2545]">
+                      {lang === 'bn'
+                        ? `পরবর্তী ছুটি ${formatNumber(nextHolidayDaysAway, 'bn')} দিন পর`
+                        : `Next in ${nextHolidayDaysAway}d`}
+                    </span>
+                  )}
+                </div>
+
+                {/* Monthly / Upcoming Holidays List */}
+                <div className="px-5 pt-4 pb-2">
+                  <h3 className="text-xs font-bold text-slate-800 mb-2">
+                    {currentMonthHolidays.length > 0
+                      ? lang === 'bn'
+                        ? `${currentMonthLabel} মাসের ছুটিসমূহ`
+                        : `Holidays in ${currentMonthLabel}`
+                      : lang === 'bn'
+                        ? 'আসন্ন সরকারি ও মাদ্রাসা ছুটি'
+                        : 'Upcoming Official Holidays'}
+                  </h3>
+
+                  {displayHolidays.length === 0 ? (
+                    <div className="py-4 text-xs text-slate-500 flex items-center justify-between gap-3">
+                      <span>
+                        {lang === 'bn'
+                          ? 'মাসিক ছুটির তালিকা এখনো লোড করা হয়নি।'
+                          : 'No monthly holidays added yet.'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onOpenHolidaysTab}
+                        className="px-3 py-1.5 text-xs font-semibold text-[#0B2545] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer shrink-0"
+                      >
+                        {lang === 'bn' ? 'ছুটির তালিকা সেট করুন' : 'Load Holidays'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                      {displayHolidays.slice(0, 5).map((h) => (
+                        <div
+                          key={h.id}
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-white"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 truncate">
+                              {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {HOLIDAY_CATEGORY_LABELS[h.category][lang]}
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-mono-tabular font-semibold text-[#0B2545] shrink-0">
+                            {h.endDate && h.endDate !== h.startDate
+                              ? `${h.startDate} – ${h.endDate}`
+                              : h.startDate}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Top Official Notices */}
+                <div className="px-5 py-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <Bell className="w-3.5 h-3.5 text-[#0B2545]" />
+                      <span>{lang === 'bn' ? 'সর্বশেষ নোটিশ' : 'Latest Notices'}</span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={onOpenHolidaysTab}
+                      className="text-[11px] font-semibold text-[#0B2545] hover:underline cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'নতুন নোটিশ →' : 'Post Notice →'}
+                    </button>
+                  </div>
+
+                  {topNotices.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-2">
+                      {lang === 'bn'
+                        ? 'কোনো নোটিশ প্রকাশিত হয়নি।'
+                        : 'No notices posted yet.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {topNotices.map((n) => (
+                        <div
+                          key={n.id}
+                          className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1"
+                        >
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                            {n.isPinned && <Pin className="w-3 h-3 text-amber-700 shrink-0" />}
+                            <span className="font-mono-tabular">{n.dateKey}</span>
+                            <span>·</span>
+                            <span className="text-[#0B2545] font-medium">
+                              {NOTICE_AUDIENCE_LABELS[n.audience][lang]}
+                            </span>
+                          </div>
+                          <p className="text-xs font-bold text-slate-900">
+                            {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
+                          </p>
+                          <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* RIGHT COLUMN: Today's Routine Preview + Key Quick Links */}
+            <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between">
+              <div>
+                <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-[#0B2545]" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'আজকের ক্লাস রুটিন ও শিক্ষক'
+                          : 'Daily Class Routine Preview'}
+                      </span>
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                      {lang === 'bn'
+                        ? `${formatNumber(dayRoutines.length, 'bn')}টি পিরিয়ড · ${formatNumber(todayTeachersCount, 'bn')} জন শিক্ষক`
+                        : `${dayRoutines.length} periods · ${todayTeachersCount} teachers`}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={routinePreviewDay}
+                      onChange={(e) => setRoutinePreviewDay(e.target.value as WeekdayKey)}
+                      className="min-h-[34px] px-2.5 py-1 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                      {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
+                        <option key={w.key} value={w.key}>
+                          {lang === 'bn' ? w.bn : w.en}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={onOpenRoutineTab}
+                      className="text-xs font-semibold text-[#0B2545] hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      {lang === 'bn' ? 'পূর্ণ রুটিন →' : 'Full Routine →'}
+                    </button>
+                  </div>
+                </div>
+
+                {dayRoutines.length === 0 ? (
+                  <div className="p-6 text-center space-y-3">
+                    <p className="text-xs text-slate-600">
+                      {routines.length === 0
+                        ? lang === 'bn'
+                          ? 'রুটিন ও শিক্ষক পাতা থেকে ১ ক্লিকেই আদর্শ আলিয়া রুটিন তৈরি করতে পারবেন।'
+                          : 'Create your daily class routine in one click from Routine & Teachers.'
+                        : lang === 'bn'
+                          ? 'নির্বাচিত দিনে কোনো ক্লাস নির্ধারিত নেই।'
+                          : 'No classes scheduled on this day.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onOpenRoutineTab}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'রুটিন পরিচালনা করুন' : 'Manage Routine'}</span>
+                    </button>
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100">
-                    {topNotices.map((n) => (
-                      <div key={n.id} className="px-5 py-3 space-y-0.5">
-                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                          {n.isPinned && <Pin className="w-3 h-3 text-amber-700 shrink-0" />}
-                          <span className="font-mono-tabular">{n.dateKey}</span>
-                          <span>·</span>
-                          <span className="text-[#0B2545] font-medium">
-                            {NOTICE_AUDIENCE_LABELS[n.audience][lang]}
+                    {dayRoutines.slice(0, 6).map((r) => {
+                      const cls = classMap.get(r.classId);
+                      return (
+                        <div
+                          key={r.id}
+                          className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 truncate">
+                              {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId} ·{' '}
+                              <span className="font-normal text-slate-700">
+                                {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-[#0B2545] font-medium truncate">
+                              {r.teacherName} {r.room ? `(${r.room})` : ''}
+                            </p>
+                          </div>
+                          <span className="font-mono-tabular text-[11px] font-semibold text-slate-600 shrink-0">
+                            {r.startTime} – {r.endTime}
                           </span>
                         </div>
-                        <p className="text-xs font-bold text-slate-900">
-                          {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
-                        </p>
-                        <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
 
-              {/* Compact Secondary Shortcuts: Admissions, Missing Docs, Previous Rolls, Results */}
-              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap gap-2">
+              {/* Clean 3-Action Departmental Strip */}
+              <div className="p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => onQuickAddStudent()}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                  onClick={onOpenFeesTab}
+                  className="min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-lg hover:border-[#0B2545] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>{t.newAdmission}</span>
+                  <Banknote className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {lang === 'bn' ? 'বেতন ও পরীক্ষা ফি' : 'Tuition & Fees'}
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate">
+                      {lang === 'bn' ? 'রসিদ ও বকেয়া হিসাব' : 'Receipts & dues'}
+                    </p>
+                  </div>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectClassForStudents('all', true)}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
-                >
-                  <FileWarning className="w-3.5 h-3.5 text-amber-700" />
-                  <span>
-                    {lang === 'bn'
-                      ? `বাকি ডকুমেন্ট (${formatNumber(summary.docsIncompleteCount, 'bn')})`
-                      : `Missing Docs (${summary.docsIncompleteCount})`}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBatchModalOpen(true)}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'পূর্ববর্তী রোল' : 'Prev Rolls'}</span>
-                </button>
+
                 <button
                   type="button"
                   onClick={onOpenResultsTab}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                  className="min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-lg hover:border-[#0B2545] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
-                  <Award className="w-3.5 h-3.5 text-[#0B2545]" />
-                  <span>{lang === 'bn' ? 'পরীক্ষার রেজাল্ট' : 'Results'}</span>
+                  <Award className="w-4 h-4 text-amber-700 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {lang === 'bn' ? 'পরীক্ষার রেজাল্ট' : 'Exam Results'}
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate">
+                      {lang === 'bn' ? 'মার্কশিট ও গ্রেডিং' : 'Marksheets & GPA'}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenDailyLog}
+                  className="min-h-[42px] px-3 py-2 bg-white border border-slate-200 rounded-lg hover:border-[#0B2545] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Clock className="w-4 h-4 text-[#0B2545] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {lang === 'bn' ? 'দৈনিক হিসাব' : 'Daily Activity'}
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate tabular-nums">
+                      {lang === 'bn'
+                        ? `আজ ${formatNumber(summary.todayLogsCount, 'bn')}টি এন্ট্রি`
+                        : `${summary.todayLogsCount} logs today`}
+                    </p>
+                  </div>
                 </button>
               </div>
             </section>
@@ -790,8 +990,8 @@ export function OverviewAndClassesView({
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {lang === 'bn'
-                    ? 'প্রাক-প্রাথমিক, ইবতেদায়ী ও দাখিল স্তরের শ্রেণি, শিক্ষার্থী ও রোল সংখ্যা'
-                    : 'Pre-Primary, Ebtedayee, and Dakhil enrollment across classes'}
+                    ? 'প্রাক-প্রাথমিক, ইবতেদায়ী ও দাখিল স্তরের যাচাইকৃত পূর্ববর্তী ও নতুন ভর্তি হিসাব'
+                    : 'Verified continuing and new student enrollment across all levels'}
                 </p>
               </div>
               <button
@@ -868,32 +1068,36 @@ export function OverviewAndClassesView({
                 <Users className="w-4 h-4 text-[#0B2545]" />
                 <span>
                   {lang === 'bn'
-                    ? 'শ্রেণিভিত্তিক শিক্ষার্থী, পূর্ববর্তী সংখ্যা ও পরবর্তী রোল'
-                    : 'Class-wise Students, Previous Count & Next Roll'}
+                    ? 'শ্রেণিভিত্তিক শিক্ষার্থী ও পরবর্তী রোল'
+                    : 'Class-wise Students & Next Roll'}
                 </span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 {lang === 'bn'
-                  ? 'পূর্ববর্তী শিক্ষার্থীর রোল তৈরি ও বিস্তারিত নাম/তথ্য এন্ট্রি করতে "ব্যাচ ও পূর্ববর্তী" বাটন ব্যবহার করুন।'
-                  : 'Use "Batch & Previous" to generate continuing student rosters and edit details.'}
+                  ? 'প্রতিটি শিক্ষার্থীর পূর্ণ নাম, পিতা-মাতার নাম, জন্ম তারিখ ও অভিভাবকের মোবাইল ছাড়া সংখ্যা পরিবর্তন করা যাবে না।'
+                  : 'Previous & new counts strictly reflect verified student records with complete guardian details.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setBatchModalOpen(true)}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'ব্যাচ ও পূর্ববর্তী' : 'Batch & Previous'}</span>
-              </button>
+              {canEditClasses && (
+                <button
+                  type="button"
+                  onClick={() => openBatchModalForClass()}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'bn' ? 'পূর্ববর্তী শিক্ষার্থী এন্ট্রি' : 'Batch Previous Roster'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onQuickAddStudent()}
                 className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>{t.newAdmission}</span>
+                <span>{lang === 'bn' ? 'নতুন ভর্তি' : 'New Admission'}</span>
               </button>
             </div>
           </div>
@@ -927,12 +1131,11 @@ export function OverviewAndClassesView({
                     </span>
                   </div>
 
-                  {/* Mobile Card Layout (Prevents horizontal table clipping on phones) */}
+                  {/* Mobile Card Layout */}
                   <div className="md:hidden divide-y divide-slate-100">
                     {levelClasses.map((cls) => {
                       const classStudents = studentsByClass.get(cls.id) || [];
                       const counts = getClassCounts(cls, classStudents);
-                      const isEditing = editingClassId === cls.id;
 
                       return (
                         <div key={cls.id} className="p-4 space-y-3">
@@ -953,20 +1156,9 @@ export function OverviewAndClassesView({
                           <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-center">
                             <div>
                               <p className="text-[10px] text-slate-500">{t.previousStudents}</p>
-                              {isEditing ? (
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={1000}
-                                  value={prevDraft}
-                                  onChange={(e) => setPrevDraft(e.target.value)}
-                                  className="mt-1 w-full px-1.5 py-1 text-xs font-mono-tabular text-center bg-white border border-slate-300 rounded"
-                                />
-                              ) : (
-                                <p className="font-mono-tabular text-sm font-semibold text-slate-800 mt-0.5">
-                                  {formatNumber(counts.previousCount, lang)}
-                                </p>
-                              )}
+                              <p className="font-mono-tabular text-sm font-semibold text-slate-800 mt-0.5">
+                                {formatNumber(counts.previousCount, lang)}
+                              </p>
                             </div>
                             <div>
                               <p className="text-[10px] text-slate-500">{t.newAdmitted}</p>
@@ -983,40 +1175,18 @@ export function OverviewAndClassesView({
                           </div>
 
                           <div className="flex items-center justify-between gap-2 pt-0.5">
-                            <div className="flex items-center gap-2">
-                              {canEditClasses &&
-                                (isEditing ? (
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={savingClassEdit}
-                                      onClick={() => void handleSaveClassEdit(cls)}
-                                      className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg disabled:opacity-60 cursor-pointer"
-                                    >
-                                      {savingClassEdit ? '...' : lang === 'bn' ? 'সেভ' : 'Save'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingClassId(null)}
-                                      className="px-2.5 py-1.5 text-xs text-slate-600 border border-slate-200 rounded-lg cursor-pointer"
-                                    >
-                                      {t.cancel}
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingClassId(cls.id);
-                                      setPrevDraft(String(cls.previousCount ?? 0));
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                                  >
-                                    <Edit3 className="w-3 h-3" />
-                                    <span>{lang === 'bn' ? 'পূর্ববর্তী' : 'Edit Prev'}</span>
-                                  </button>
-                                ))}
-                            </div>
+                            {canModifyClass(cls.id) ? (
+                              <button
+                                type="button"
+                                onClick={() => openBatchModalForClass(cls.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                              >
+                                <Layers className="w-3 h-3" />
+                                <span>{lang === 'bn' ? '+ পূর্ববর্তী' : '+ Prev'}</span>
+                              </button>
+                            ) : (
+                              <span />
+                            )}
 
                             <div className="flex items-center gap-2">
                               <button
@@ -1059,7 +1229,6 @@ export function OverviewAndClassesView({
                         {levelClasses.map((cls) => {
                           const classStudents = studentsByClass.get(cls.id) || [];
                           const counts = getClassCounts(cls, classStudents);
-                          const isEditing = editingClassId === cls.id;
 
                           return (
                             <tr key={cls.id} className="hover:bg-slate-50/80 transition-colors">
@@ -1074,54 +1243,7 @@ export function OverviewAndClassesView({
                               </td>
 
                               <td className="py-3 px-3 text-right font-mono-tabular text-slate-700">
-                                {isEditing ? (
-                                  <div className="inline-flex items-center gap-1 justify-end">
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      max={1000}
-                                      value={prevDraft}
-                                      onChange={(e) => setPrevDraft(e.target.value)}
-                                      className="w-16 px-2 py-1 text-xs text-right border border-slate-300 rounded"
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={savingClassEdit}
-                                      onClick={() => void handleSaveClassEdit(cls)}
-                                      className="px-2 py-1 text-[11px] font-semibold text-white bg-[#0B2545] rounded disabled:opacity-60 cursor-pointer"
-                                    >
-                                      {savingClassEdit ? '...' : lang === 'bn' ? 'সেভ' : 'Save'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingClassId(null)}
-                                      className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
-                                    >
-                                      ×
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <span>{formatNumber(counts.previousCount, lang)}</span>
-                                    {canEditClasses && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingClassId(cls.id);
-                                          setPrevDraft(String(cls.previousCount ?? 0));
-                                        }}
-                                        className="p-1 text-slate-400 hover:text-[#0B2545] rounded cursor-pointer"
-                                        title={
-                                          lang === 'bn'
-                                            ? 'পূর্ববর্তী সংখ্যা এডিট করুন'
-                                            : 'Edit previous count'
-                                        }
-                                      >
-                                        <Edit3 className="w-3 h-3" />
-                                      </button>
-                                    )}
-                                  </span>
-                                )}
+                                {formatNumber(counts.previousCount, lang)}
                               </td>
 
                               <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-[#0B2545]">
@@ -1137,7 +1259,7 @@ export function OverviewAndClassesView({
                               </td>
 
                               <td className="py-3 pl-3 pr-6 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-2.5">
+                                <div className="inline-flex items-center gap-3">
                                   <button
                                     type="button"
                                     onClick={() => onSelectClassForStudents(cls.id, false)}
@@ -1146,13 +1268,22 @@ export function OverviewAndClassesView({
                                     {lang === 'bn' ? 'তালিকা' : 'List'}
                                   </button>
                                   {canModifyClass(cls.id) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onQuickAddStudent(cls.id)}
-                                      className="text-xs font-semibold text-[#0B2545] hover:underline cursor-pointer"
-                                    >
-                                      {lang === 'bn' ? '+ ভর্তি' : '+ Admit'}
-                                    </button>
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openBatchModalForClass(cls.id)}
+                                        className="text-xs font-medium text-slate-700 hover:text-[#0B2545] cursor-pointer"
+                                      >
+                                        {lang === 'bn' ? '+ পূর্ববর্তী' : '+ Prev'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onQuickAddStudent(cls.id)}
+                                        className="text-xs font-semibold text-[#0B2545] hover:underline cursor-pointer"
+                                      >
+                                        {lang === 'bn' ? '+ ভর্তি' : '+ Admit'}
+                                      </button>
+                                    </>
                                   )}
                                 </div>
                               </td>
@@ -1169,18 +1300,25 @@ export function OverviewAndClassesView({
         </section>
       )}
 
-      {/* Batch Operations Modal */}
+      {/* Batch Verified Continuing Student Entry Modal (Requires full student info for every row) */}
       {batchModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between mb-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
               <div className="flex items-center gap-2.5">
-                <Layers className="w-5 h-5 text-[#0B2545]" />
-                <h3 className="font-display font-bold text-sm text-slate-900">
-                  {lang === 'bn'
-                    ? 'ব্যাচ অপারেশনস ও পূর্ববর্তী রোল ম্যানেজমেন্ট'
-                    : 'Batch Operations & Previous Roster'}
-                </h3>
+                <Layers className="w-5 h-5 text-[#0B2545] shrink-0" />
+                <div>
+                  <h3 className="font-display font-bold text-sm text-slate-900">
+                    {lang === 'bn'
+                      ? 'পূর্ণ তথ্যসহ পূর্ববর্তী শিক্ষার্থী এন্ট্রি'
+                      : 'Verified Continuing Student Batch Entry'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {lang === 'bn'
+                      ? 'তথ্য ছাড়া সংখ্যা বাড়ানো যাবে না — প্রতিটি শিক্ষার্থীর নাম, পিতা-মাতা, জন্ম তারিখ, মোবাইল ও ঠিকানা বাধ্যতামূলক।'
+                      : 'Every continuing student requires complete personal, parent, phone, and address details.'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -1191,68 +1329,242 @@ export function OverviewAndClassesView({
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 mb-4 leading-relaxed">
-              {lang === 'bn'
-                ? 'শ্রেণি নির্বাচন করে পূর্ববর্তী শিক্ষার্থীর মোট সংখ্যা দিন। সিস্টেমে তাদের রোল তৈরি হয়ে যাবে এবং আপনি পরবর্তীতে শিক্ষার্থীর প্রোফাইলে গিয়ে নাম, পিতা-মাতার নাম, বিষয় ও ঠিকানা যুক্ত করতে পারবেন।'
-                : 'Select class and previous student count to generate roster records. You can then edit individual details.'}
-            </p>
+            <form onSubmit={handleBatchSubmit} className="flex-1 flex flex-col overflow-hidden">
+              <div className="px-5 py-3 border-b border-slate-200 bg-white flex flex-wrap items-end gap-3">
+                <div className="flex-1 min-w-[180px]">
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    {lang === 'bn' ? 'শ্রেণি নির্বাচন' : 'Select Class'}
+                  </label>
+                  <select
+                    value={batchClassId}
+                    onChange={(e) => handleBatchClassChange(e.target.value)}
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  >
+                    {sortedClasses
+                      .filter((c) => canModifyClass(c.id))
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {lang === 'bn' ? c.nameBn : c.nameEn}
+                        </option>
+                      ))}
+                  </select>
+                </div>
 
-            <form onSubmit={handleBatchGenerate} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  {lang === 'bn' ? 'শ্রেণি নির্বাচন করুন' : 'Select Class'}
-                </label>
-                <select
-                  value={batchClassId}
-                  onChange={(e) => setBatchClassId(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                <div className="w-36">
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    {lang === 'bn' ? 'একসাথে সারি (১–২৫)' : 'Rows (1–25)'}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={25}
+                    value={batchCountInput}
+                    onChange={(e) => setBatchCountInput(e.target.value)}
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handlePrepareBatchRows}
+                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[#0B2545] bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 cursor-pointer"
                 >
-                  {sortedClasses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {lang === 'bn' ? c.nameBn : c.nameEn}
-                    </option>
-                  ))}
-                </select>
+                  {lang === 'bn' ? 'ফরম সারি তৈরি করুন' : 'Prepare Rows'}
+                </button>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  {lang === 'bn'
-                    ? 'পূর্ববর্তী শিক্ষার্থীর সংখ্যা (যেমন: ২০)'
-                    : 'Total Previous Students Count'}
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  value={batchCountInput}
-                  onChange={(e) => setBatchCountInput(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
-                />
+              <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-slate-50/50">
+                {batchError && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{batchError}</span>
+                  </div>
+                )}
+
+                {batchRows.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-[#0B2545]">
+                          #{formatNumber(idx + 1, lang)}
+                        </span>
+                        <label className="text-[11px] font-semibold text-slate-600">
+                          {lang === 'bn' ? 'রোল নং:' : 'Roll:'}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={5000}
+                          required
+                          value={row.classRoll}
+                          onChange={(e) =>
+                            updateBatchRow(idx, {
+                              classRoll: Math.max(1, parseInt(e.target.value, 10) || 1),
+                            })
+                          }
+                          className="w-20 px-2 py-1 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-md"
+                        />
+                      </div>
+
+                      {batchRows.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBatchRow(idx)}
+                          className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                          title={lang === 'bn' ? 'সারি সরান' : 'Remove row'}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          {lang === 'bn' ? 'শিক্ষার্থীর নাম *' : 'Student Name *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={row.nameBn}
+                          onChange={(e) => updateBatchRow(idx, { nameBn: e.target.value })}
+                          placeholder={lang === 'bn' ? 'পূর্ণ নাম' : 'Full Name'}
+                          className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          {lang === 'bn' ? 'পিতার নাম *' : 'Father Name *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={row.fatherName}
+                          onChange={(e) => updateBatchRow(idx, { fatherName: e.target.value })}
+                          placeholder={lang === 'bn' ? 'পিতার নাম' : 'Father Name'}
+                          className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          {lang === 'bn' ? 'মাতার নাম *' : 'Mother Name *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={row.motherName}
+                          onChange={(e) => updateBatchRow(idx, { motherName: e.target.value })}
+                          placeholder={lang === 'bn' ? 'মাতার নাম' : 'Mother Name'}
+                          className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          {lang === 'bn' ? 'জন্ম তারিখ *' : 'Date of Birth *'}
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={row.birthDate}
+                          onChange={(e) => updateBatchRow(idx, { birthDate: e.target.value })}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          {lang === 'bn' ? 'অভিভাবকের নাম *' : 'Guardian Name *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={row.guardianName}
+                          onChange={(e) => updateBatchRow(idx, { guardianName: e.target.value })}
+                          placeholder={lang === 'bn' ? 'অভিভাবকের নাম' : 'Guardian'}
+                          className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          {lang === 'bn' ? 'সম্পর্ক *' : 'Relation *'}
+                        </label>
+                        <select
+                          required
+                          value={row.guardianRelation}
+                          onChange={(e) =>
+                            updateBatchRow(idx, { guardianRelation: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                        >
+                          {GUARDIAN_RELATION_OPTIONS.map((opt) => (
+                            <option key={opt.bn} value={opt.bn}>
+                              {lang === 'bn' ? opt.bn : opt.en}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          {lang === 'bn' ? 'মোবাইল নম্বর *' : 'Mobile Phone *'}
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          value={row.guardianPhone}
+                          onChange={(e) => updateBatchRow(idx, { guardianPhone: e.target.value })}
+                          placeholder="01XXXXXXXXX"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                          {lang === 'bn' ? 'পূর্ণ ঠিকানা *' : 'Address *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={row.address}
+                          onChange={(e) => updateBatchRow(idx, { address: e.target.value })}
+                          placeholder={lang === 'bn' ? 'গ্রাম, ডাকঘর, উপজেলা' : 'Village, Post, Upazila'}
+                          className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
 
-              <div className="flex items-center gap-2 pt-2">
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setBatchModalOpen(false)}
-                  className="flex-1 min-h-[40px] py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
                 >
                   {t.cancel}
                 </button>
                 <button
                   type="submit"
-                  disabled={generatingBatch}
-                  className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] transition-colors disabled:opacity-60 cursor-pointer"
+                  disabled={generatingBatch || batchRows.length === 0}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] transition-colors disabled:opacity-60 cursor-pointer"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>
                     {generatingBatch
                       ? lang === 'bn'
-                        ? 'তৈরি হচ্ছে...'
-                        : 'Generating...'
+                        ? 'সংরক্ষণ হচ্ছে...'
+                        : 'Saving...'
                       : lang === 'bn'
-                        ? 'রোল জেনারেট করুন'
-                        : 'Generate Roster'}
+                        ? `${formatNumber(batchRows.length, 'bn')} জন শিক্ষার্থী সংরক্ষণ করুন`
+                        : `Save ${batchRows.length} Continuing Students`}
                   </span>
                 </button>
               </div>

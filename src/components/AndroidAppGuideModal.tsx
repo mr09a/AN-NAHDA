@@ -287,8 +287,8 @@ export function AndroidAppGuideModal({
               </li>
               <li>
                 {lang === 'bn'
-                  ? 'Google-এর নিরাপত্তার কারণে Android WebView APK-তে Google লগইন ব্লক থাকে। তাই APK-তে "অ্যাডমিন পিন" (ডিফল্ট: 7860) ব্যবহার করুন — যা একবার দিলে অ্যাপ বন্ধ করলেও মনে থাকবে।'
-                  : 'Google blocks OAuth inside Android WebView APKs; use Admin PIN (default 7860) inside the APK, which stays remembered across restarts.'}
+                  ? 'Google-এর নিরাপত্তার কারণে Android WebView APK-তে Google পপআপ লগইন ব্লক থাকে। তাই APK-তে "ইমেইল ও পিন" ট্যাব দিয়ে আপনার অনুমোদিত জিমেইল ও নির্ধারিত পিন ব্যবহার করুন — যা একবার দিলে অ্যাপ বন্ধ করলেও মনে থাকবে।'
+                  : 'Google blocks OAuth inside Android WebView APKs; use your authorized Gmail & assigned PIN in the Email & PIN tab, which stays remembered across restarts.'}
               </li>
             </ul>
           </div>

@@ -7,6 +7,7 @@ import {
   getApplicableDocs,
   getNextClassRoll,
   GUARDIAN_RELATION_OPTIONS,
+  toLatinDigits,
   UI_TEXT,
 } from '../lib/i18n';
 import {
@@ -191,19 +192,24 @@ export function StudentModal({
     setError(null);
 
     const parsedRoll = Math.max(1, parseInt(classRoll, 10) || 1);
+    const digitsOnlyPhone = toLatinDigits(guardianPhone).replace(/\D/g, '');
     if (
       !admissionNo.trim() ||
       !nameBn.trim() ||
+      !fatherName.trim() ||
+      !motherName.trim() ||
+      !birthDate.trim() ||
       !classId ||
       !guardianName.trim() ||
       !guardianRelation.trim() ||
-      guardianPhone.trim().length < 6 ||
+      digitsOnlyPhone.length < 10 ||
+      digitsOnlyPhone === '01700000000' ||
       !address.trim()
     ) {
       setError(
         lang === 'bn'
-          ? 'অনুগ্রহ করে রোল, ভর্তি নং, শিক্ষার্থীর নাম, শ্রেণি, অভিভাবকের নাম, সম্পর্ক, মোবাইল নম্বর এবং পূর্ণ ঠিকানা দিন।'
-          : 'Please enter Roll, Admission No, Student Name, Class, Guardian Name, Relationship, Phone Number, and Full Address.'
+          ? 'অনুগ্রহ করে রোল, ভর্তি নং, শিক্ষার্থীর নাম, পিতার নাম, মাতার নাম, জন্ম তারিখ, শ্রেণি, অভিভাবকের নাম, সম্পর্ক, সঠিক মোবাইল নম্বর (কমপক্ষে ১০ সংখ্যা) এবং পূর্ণ ঠিকানা দিন।'
+          : 'All essential fields are required: Roll, Admission No, Student Name, Father & Mother Name, Date of Birth, Class, Guardian Name & Relation, valid Mobile Number, and Full Address.'
       );
       return;
     }
@@ -328,6 +334,13 @@ export function StudentModal({
             </div>
           </div>
 
+          {/* Mandatory Data Policy Banner */}
+          <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-[11px] text-slate-600">
+            {lang === 'bn'
+              ? 'নতুন ভর্তি ও পূর্ববর্তী — উভয় শ্রেণির শিক্ষার্থীর নাম, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবকের সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা দেওয়া বাধ্যতামূলক।'
+              : 'Full details (Student name, Father & Mother names, Date of Birth, Guardian phone, and Address) are mandatory for both New and Continuing students.'}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -362,8 +375,17 @@ export function StudentModal({
               {selectedClassObj && (
                 <p className="text-[11px] text-slate-500 mt-1">
                   {lang === 'bn'
-                    ? `পূর্ববর্তী: ${formatNumber(selectedClassObj.previousCount ?? 0, 'bn')} জন`
-                    : `Prev: ${selectedClassObj.previousCount ?? 0}`}
+                    ? `নিবন্ধিত পূর্ববর্তী: ${formatNumber(
+                        allStudents.filter(
+                          (s) => s.classId === selectedClassObj.id && s.studentType === 'existing'
+                        ).length,
+                        'bn'
+                      )} জন`
+                    : `Verified Prev: ${
+                        allStudents.filter(
+                          (s) => s.classId === selectedClassObj.id && s.studentType === 'existing'
+                        ).length
+                      }`}
                 </p>
               )}
             </div>
@@ -440,14 +462,15 @@ export function StudentModal({
             </div>
           </div>
 
-          {/* Student Personal & Parent Details */}
+          {/* Student Personal & Parent Details (Mandatory) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="lg:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {lang === 'bn' ? 'পিতার নাম (ঐচ্ছিক)' : "Father's Name (Optional)"}
+                {lang === 'bn' ? 'পিতার নাম *' : "Father's Name *"}
               </label>
               <input
                 type="text"
+                required
                 maxLength={FIELD_LIMITS.FATHER_NAME_MAX}
                 value={fatherName}
                 onChange={(e) => setFatherName(e.target.value)}
@@ -458,10 +481,11 @@ export function StudentModal({
 
             <div className="lg:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {lang === 'bn' ? 'মাতার নাম (ঐচ্ছিক)' : "Mother's Name (Optional)"}
+                {lang === 'bn' ? 'মাতার নাম *' : "Mother's Name *"}
               </label>
               <input
                 type="text"
+                required
                 maxLength={FIELD_LIMITS.MOTHER_NAME_MAX}
                 value={motherName}
                 onChange={(e) => setMotherName(e.target.value)}
@@ -490,10 +514,11 @@ export function StudentModal({
 
             <div className="lg:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {lang === 'bn' ? 'জন্ম তারিখ (ঐচ্ছিক)' : 'Date of Birth'}
+                {lang === 'bn' ? 'জন্ম তারিখ *' : 'Date of Birth *'}
               </label>
               <input
                 type="date"
+                required
                 value={birthDate}
                 onChange={(e) => setBirthDate(e.target.value)}
                 className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"

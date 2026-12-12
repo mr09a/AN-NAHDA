@@ -63,12 +63,12 @@ import {
   deleteRoutineEntry,
   deleteStudentAdmission,
   findOrCreateDefaultWorkspace,
-  generateExistingRollStudents,
   removeAcademicClass,
   removeDocumentType,
   removeExamSubject,
   removeWorkspaceMember,
   saveAcademicClass,
+  saveBatchExistingStudents,
   saveDocumentType,
   saveExamResult,
   saveExamSubject,
@@ -83,8 +83,8 @@ import {
   seedDefaultRoutineForClass,
   toggleStudentDocument,
   updateClassFeeStructure,
-  updateClassTargetsAndPrevious,
   updateWorkspaceProfile,
+  type BatchExistingStudentInput,
 } from './lib/workspaceService';
 import type {
   AcademicClass,
@@ -144,9 +144,9 @@ export default function App() {
     }
   });
   const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [unlockModalTab, setUnlockModalTab] = useState<'staff_pin' | 'admin_pin' | 'google'>('staff_pin');
+  const [unlockModalTab, setUnlockModalTab] = useState<'staff_pin' | 'admin_pin' | 'google'>('admin_pin');
   const [staffPinInput, setStaffPinInput] = useState('');
-  const [adminEmailInput, setAdminEmailInput] = useState('aaalamin804@gmail.com');
+  const [adminEmailInput, setAdminEmailInput] = useState('');
   const [adminPinInput, setAdminPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
 
@@ -595,23 +595,32 @@ export default function App() {
     const isPrimaryAdmin =
       email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
     const member = members.find((m) => m.email.toLowerCase() === email);
-    const isAuthorizedAdmin = isPrimaryAdmin || member?.role === 'admin';
 
-    if (!isAuthorizedAdmin) {
+    if (!isPrimaryAdmin && !member) {
       setPinError(
         lang === 'bn'
-          ? `এই ইমেইলটি (${adminEmailInput.trim()}) অ্যাডমিন তালিকায় নেই।`
-          : `Email (${adminEmailInput.trim()}) is not an authorized Admin.`
+          ? `এই জিমেইলটি (${adminEmailInput.trim()}) স্টাফ বা অ্যাডমিন তালিকায় যুক্ত নেই। অ্যাডমিনকে সেটিংস → স্টাফ রোলে যুক্ত করতে বলুন।`
+          : `Email (${adminEmailInput.trim()}) is not in the authorized staff list.`
       );
       return;
     }
 
-    const correctAdminPin = workspace?.adminPin?.trim() || '7860';
-    if (adminPinInput.trim() !== correctAdminPin) {
+    const enteredPin = adminPinInput.trim();
+    const memberPersonalPin = member?.accessPin?.trim() || '';
+    const workspaceAdminPin = workspace?.adminPin?.trim() || '7860';
+    const workspaceStaffPin = workspace?.staffPin?.trim() || '1234';
+    const isAdminAccount = isPrimaryAdmin || member?.role === 'admin';
+
+    const pinValid =
+      (memberPersonalPin.length > 0 && enteredPin === memberPersonalPin) ||
+      (isAdminAccount && enteredPin === workspaceAdminPin) ||
+      (!isAdminAccount && memberPersonalPin.length === 0 && enteredPin === workspaceStaffPin);
+
+    if (!pinValid) {
       setPinError(
         lang === 'bn'
-          ? 'ভুল অ্যাডমিন পিন! সঠিক অ্যাডমিন পিন দিন।'
-          : 'Incorrect Admin PIN!'
+          ? 'ভুল পিন! সঠিক গোপন পিন দিন।'
+          : 'Incorrect PIN! Please enter the valid PIN.'
       );
       return;
     }
@@ -630,10 +639,22 @@ export default function App() {
     setPinModalOpen(false);
     setAdminPinInput('');
     setPinError(null);
+
+    const roleLabelBn = isAdminAccount
+      ? 'অ্যাডমিন'
+      : member?.role === 'moderator'
+        ? 'মডারেটর'
+        : 'শ্রেণি শিক্ষক';
+    const roleLabelEn = isAdminAccount
+      ? 'Admin'
+      : member?.role === 'moderator'
+        ? 'Moderator'
+        : 'Class Teacher';
+
     showToast(
       lang === 'bn'
-        ? `অ্যাডমিন মোড আনলক হয়েছে (${email})`
-        : `Admin mode unlocked (${email})`
+        ? `${roleLabelBn} হিসেবে লগইন হয়েছে (${email})`
+        : `Signed in as ${roleLabelEn} (${email})`
     );
   };
 
@@ -735,7 +756,7 @@ export default function App() {
     }
   };
 
-  const openUnlockModal = (tab: 'staff_pin' | 'admin_pin' | 'google' = 'staff_pin') => {
+  const openUnlockModal = (tab: 'staff_pin' | 'admin_pin' | 'google' = 'admin_pin') => {
     setUnlockModalTab(tab);
     setPinError(null);
     setPinModalOpen(true);
@@ -743,11 +764,11 @@ export default function App() {
 
   const verifyUnlockOrPrompt = (actionTitleBn: string) => {
     if (isEditorUnlocked) return true;
-    openUnlockModal('staff_pin');
+    openUnlockModal('admin_pin');
     showToast(
       lang === 'bn'
-        ? `${actionTitleBn} করার জন্য স্টাফ পিন বা অ্যাডমিন পিন দিন`
-        : 'Please unlock with Staff PIN or Admin PIN to proceed'
+        ? `${actionTitleBn} করার জন্য আপনার ইমেইল ও পিন বা অফিস পিন দিয়ে লগইন করুন`
+        : 'Please unlock with Email & PIN or Staff PIN to proceed'
     );
     return false;
   };
@@ -757,8 +778,8 @@ export default function App() {
     openUnlockModal('admin_pin');
     showToast(
       lang === 'bn'
-        ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন পিন বা Google দিয়ে করা যাবে`
-        : 'Admin PIN or Google verification required'
+        ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন ইমেইল-পিন বা Google দিয়ে করা যাবে`
+        : 'Admin Email & PIN or Google verification required'
     );
     return false;
   };
@@ -796,7 +817,7 @@ export default function App() {
   ) => {
     await saveStudentAdmission(
       workspace.id,
-      'স্টাফ (অফিস)',
+      verifiedEmail || 'স্টাফ (অফিস)',
       existingId,
       payload,
       docTypes,
@@ -814,7 +835,8 @@ export default function App() {
       openUnlockModal('admin_pin');
       return;
     }
-    await deleteStudentAdmission(workspace.id, studentId);
+    const target = students.find((s) => s.id === studentId);
+    await deleteStudentAdmission(workspace.id, studentId, target?.classId);
     showToast(
       lang === 'bn' ? 'শিক্ষার্থীর রেকর্ড মুছে ফেলা হয়েছে' : 'Student record deleted'
     );
@@ -824,7 +846,7 @@ export default function App() {
     if (!verifyUnlockOrPrompt('ডকুমেন্ট আপডেট')) return;
     await toggleStudentDocument(
       workspace.id,
-      'স্টাফ (অফিস)',
+      verifiedEmail || 'স্টাফ (অফিস)',
       student,
       docId,
       docTypes,
@@ -929,22 +951,27 @@ export default function App() {
                   ? lang === 'bn'
                     ? '🔓 অ্যাডমিন মোড সচল'
                     : '🔓 Admin Mode Active'
-                  : isEditorUnlocked
+                  : currentUserRole === 'moderator' && isEditorUnlocked
                     ? lang === 'bn'
-                      ? '🔓 স্টাফ এডিটিং সচল'
-                      : '🔓 Staff Edit Active'
-                    : lang === 'bn'
-                      ? '👁️ দর্শক মোড (Viewer)'
-                      : '👁️ Viewer Mode'}
+                      ? '🔓 মডারেটর / স্টাফ সচল'
+                      : '🔓 Moderator Active'
+                    : isEditorUnlocked
+                      ? lang === 'bn'
+                        ? '🔓 শ্রেণি শিক্ষক সচল'
+                        : '🔓 Class Teacher Active'
+                      : lang === 'bn'
+                        ? '👁️ দর্শক মোড (Viewer)'
+                        : '👁️ Viewer Mode'}
               </span>
             </div>
             <p className="text-[10px] text-slate-500 leading-tight truncate">
               {canAdmin
                 ? verifiedEmail || (lang === 'bn' ? 'পূর্ণ নিয়ন্ত্রণ সচল' : 'Full admin access')
                 : isEditorUnlocked
-                  ? lang === 'bn'
-                    ? 'ভর্তি ও রেজাল্ট এন্ট্রি করা যাবে।'
-                    : 'Admissions & results editable.'
+                  ? verifiedEmail ||
+                    (lang === 'bn'
+                      ? 'ভর্তি ও রেজাল্ট এন্ট্রি করা যাবে।'
+                      : 'Admissions & results editable.')
                   : lang === 'bn'
                     ? 'শুধু দেখার জন্য। এডিট করতে আনলক করুন।'
                     : 'Read-only. Unlock to edit.'}
@@ -1182,40 +1209,28 @@ export default function App() {
               onOpenHolidaysTab={() => setActiveTab('holidays')}
               onOpenResultsTab={() => setActiveTab('results')}
               onQuickAddStudent={(classId) => handleOpenAddModal(classId)}
-              onUpdateClassCounts={async (classId, targetSeats, previousCount) => {
-                if (!verifyUnlockOrPrompt('শ্রেণির তথ্য পরিবর্তন')) return;
-                await updateClassTargetsAndPrevious(
-                  workspace.id,
-                  classId,
-                  targetSeats,
-                  previousCount
-                );
-                showToast(
-                  lang === 'bn'
-                    ? 'পূর্ববর্তী শিক্ষার্থীর সংখ্যা সংরক্ষণ হয়েছে'
-                    : 'Previous count saved'
-                );
-              }}
-              onGeneratePreviousRolls={async (cls, count) => {
-                if (!verifyUnlockOrPrompt('পূর্ববর্তী রোল তৈরি')) return;
+              onSaveBatchExistingStudents={async (
+                cls: AcademicClass,
+                rows: BatchExistingStudentInput[]
+              ) => {
+                if (!verifyUnlockOrPrompt('পূর্ববর্তী শিক্ষার্থী যুক্ত')) return 0;
                 const inClass = students.filter((s) => s.classId === cls.id);
-                const created = await generateExistingRollStudents(
+                const created = await saveBatchExistingStudents(
                   workspace.id,
-                  'স্টাফ (অফিস)',
+                  verifiedEmail || 'স্টাফ (অফিস)',
                   cls,
                   inClass,
-                  count,
+                  rows,
                   hijriOffsetDays
                 );
-                showToast(
-                  created > 0
-                    ? lang === 'bn'
-                      ? `${formatNumber(created, 'bn')} জন পূর্ববর্তী শিক্ষার্থীর রোল তৈরি হয়েছে`
-                      : `Generated ${created} existing roll records`
-                    : lang === 'bn'
-                      ? 'সব পূর্ববর্তী রোল আগে থেকেই তৈরি আছে'
-                      : 'All previous rolls already exist'
-                );
+                if (created > 0) {
+                  showToast(
+                    lang === 'bn'
+                      ? `${formatNumber(created, 'bn')} জন পূর্ববর্তী শিক্ষার্থীর পূর্ণ তথ্য সংরক্ষণ হয়েছে`
+                      : `Saved ${created} verified continuing students`
+                  );
+                }
+                return created;
               }}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
               onOpenFeesTab={() => setActiveTab('fees')}
@@ -1454,6 +1469,7 @@ export default function App() {
               docTypes={docTypes}
               members={members}
               examSubjects={examSubjects}
+              students={students}
               currentUserRole={currentUserRole}
               isOwner={canAdmin}
               lang={lang}
@@ -1618,7 +1634,7 @@ export default function App() {
         </nav>
       </div>
 
-      {/* 3-Mode Unlock Modal: Staff PIN | Admin PIN (Offline/APK Safe) | Google Verification */}
+      {/* 3-Mode Unlock Modal: Email & PIN (Admin/Teacher) | Office Staff PIN | Google */}
       {pinModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full overflow-hidden shadow-xl border border-slate-200">
@@ -1645,20 +1661,6 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    setUnlockModalTab('staff_pin');
-                    setPinError(null);
-                  }}
-                  className={`min-h-[38px] px-1.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
-                    unlockModalTab === 'staff_pin'
-                      ? 'bg-white text-[#0B2545] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {lang === 'bn' ? 'স্টাফ পিন' : 'Staff PIN'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
                     setUnlockModalTab('admin_pin');
                     setPinError(null);
                   }}
@@ -1668,7 +1670,21 @@ export default function App() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {lang === 'bn' ? 'অ্যাডমিন পিন' : 'Admin PIN'}
+                  {lang === 'bn' ? 'ইমেইল ও পিন' : 'Email & PIN'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockModalTab('staff_pin');
+                    setPinError(null);
+                  }}
+                  className={`min-h-[38px] px-1.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                    unlockModalTab === 'staff_pin'
+                      ? 'bg-white text-[#0B2545] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {lang === 'bn' ? 'অফিস পিন' : 'Office PIN'}
                 </button>
                 <button
                   type="button"
@@ -1690,18 +1706,18 @@ export default function App() {
                 <form onSubmit={handleUnlockSubmit} className="space-y-3.5">
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {lang === 'bn'
-                      ? 'রুটিন, ছুটি, বেতন, ভর্তি ও পরীক্ষার নম্বর এন্ট্রির জন্য স্টাফ পিন দিন। সেটিংস ও পিন পরিবর্তনের জন্য "অ্যাডমিন পিন" ব্যবহার করুন।'
-                      : 'Enter Staff PIN to manage routine, holidays, fees, admissions, and results.'}
+                      ? 'রুটিন, ছুটি, বেতন, ভর্তি ও পরীক্ষার নম্বর এন্ট্রির জন্য অফিসের নির্ধারিত গোপন স্টাফ পিন দিন।'
+                      : 'Enter the office Staff PIN to manage routine, holidays, fees, admissions, and results.'}
                   </p>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
-                      {lang === 'bn' ? 'স্টাফ পিন (ডিফল্ট: 1234)' : 'Staff PIN (Default: 1234)'}
+                      {lang === 'bn' ? 'অফিস স্টাফ পিন' : 'Office Staff PIN'}
                     </label>
                     <input
                       type="password"
                       inputMode="numeric"
-                      maxLength={16}
+                      maxLength={32}
                       value={staffPinInput}
                       onChange={(e) => setStaffPinInput(e.target.value)}
                       placeholder="••••"
@@ -1732,27 +1748,28 @@ export default function App() {
                 <form onSubmit={handleAdminPinSubmit} className="space-y-3.5">
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {lang === 'bn'
-                      ? 'Google পপআপ ছাড়াই মোবাইল বা Android APK থেকে পূর্ণ অ্যাডমিন নিয়ন্ত্রণ পেতে অনুমোদিত অ্যাডমিন ইমেইল ও অ্যাডমিন পিন দিন।'
-                      : 'Sign in as full Admin on mobile or Android APK without Google popups.'}
+                      ? 'অ্যাডমিন, মডারেটর বা সেটিংসে যুক্ত করা যেকোনো শিক্ষক আপনার অনুমোদিত Gmail ও গোপন পিন দিয়ে সরাসরি লগইন করুন।'
+                      : 'Sign in with your authorized Admin, Moderator, or Class Teacher Gmail and secret PIN.'}
                   </p>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      {lang === 'bn' ? 'অ্যাডমিন ইমেইল' : 'Admin Email'}
+                      {lang === 'bn' ? 'অনুমোদিত ইমেইল (Gmail)' : 'Authorized Email'}
                     </label>
                     <input
                       type="email"
                       required
                       value={adminEmailInput}
                       onChange={(e) => setAdminEmailInput(e.target.value)}
-                      placeholder="aaalamin804@gmail.com"
+                      placeholder="name@gmail.com"
+                      autoFocus
                       className="w-full min-h-[42px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0B2545] focus:outline-none"
                     />
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      {lang === 'bn' ? 'অ্যাডমিন মাস্টার পিন (ডিফল্ট: 7860)' : 'Admin Master PIN (Default: 7860)'}
+                      {lang === 'bn' ? 'গোপন পিন (PIN)' : 'Secret PIN'}
                     </label>
                     <input
                       type="password"
@@ -1762,7 +1779,6 @@ export default function App() {
                       value={adminPinInput}
                       onChange={(e) => setAdminPinInput(e.target.value)}
                       placeholder="••••"
-                      autoFocus
                       className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tracking-widest text-center bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0B2545] focus:outline-none"
                     />
                   </div>
@@ -1781,7 +1797,7 @@ export default function App() {
                       type="submit"
                       className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] transition-colors cursor-pointer"
                     >
-                      {lang === 'bn' ? 'অ্যাডমিন প্রবেশ' : 'Admin Login'}
+                      {lang === 'bn' ? 'প্রবেশ করুন' : 'Sign In'}
                     </button>
                   </div>
                 </form>
@@ -1796,8 +1812,8 @@ export default function App() {
                       </p>
                       <p className="text-[11px] text-amber-900 leading-relaxed">
                         {lang === 'bn'
-                          ? 'Google-এর নিরাপত্তানীতির কারণে মোবাইল APK-এর ভেতরের WebView থেকে Google লগইন ব্লক থাকে। তাই এই অ্যাপে অ্যাডমিন হিসেবে ঢুকতে "অ্যাডমিন পিন" (ডিফল্ট: 7860) ব্যবহার করুন — একবার লগইন করলে আর বের করে দেবে না।'
-                          : 'Google blocks OAuth inside embedded Android APK WebViews. Use Admin PIN (default: 7860) for full Admin access right on your phone.'}
+                          ? 'Google-এর নিরাপত্তানীতির কারণে মোবাইল APK-এর ভেতরের WebView থেকে Google লগইন ব্লক থাকে। তাই এই অ্যাপে অ্যাডমিন বা শিক্ষক হিসেবে ঢুকতে "ইমেইল ও পিন" ব্যবহার করুন — একবার লগইন করলে আর বের করে দেবে না।'
+                          : 'Google blocks OAuth inside embedded Android APK WebViews. Use Email & PIN for full Admin or Teacher access right on your phone.'}
                       </p>
                       <button
                         type="button"
@@ -1809,16 +1825,16 @@ export default function App() {
                       >
                         <span>
                           {lang === 'bn'
-                            ? 'অ্যাডমিন পিন দিয়ে প্রবেশ করুন (ডিফল্ট: 7860) →'
-                            : 'Continue with Admin PIN (Default: 7860) →'}
+                            ? 'ইমেইল ও পিন দিয়ে প্রবেশ করুন →'
+                            : 'Continue with Email & PIN →'}
                         </span>
                       </button>
                     </div>
                   ) : (
                     <p className="text-xs text-slate-600 leading-relaxed">
                       {lang === 'bn'
-                        ? 'অনুমোদিত Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন। GitHub Pages বা মোবাইলে Google সমস্যা করলে "অ্যাডমিন পিন" ট্যাব ব্যবহার করুন।'
-                        : 'Sign in with an authorized Google account. If popups fail on mobile or GitHub Pages, use the Admin PIN tab.'}
+                        ? 'অনুমোদিত Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন। মোবাইলে বা GitHub Pages-এ সমস্যা হলে "ইমেইল ও পিন" ট্যাব ব্যবহার করুন।'
+                        : 'Sign in with an authorized Google account. If popups fail on mobile or GitHub Pages, use the Email & PIN tab.'}
                     </p>
                   )}
 
@@ -1833,7 +1849,7 @@ export default function App() {
                         }}
                         className="text-xs font-bold text-[#0B2545] underline cursor-pointer"
                       >
-                        {lang === 'bn' ? 'অ্যাডমিন পিন দিয়ে প্রবেশ করুন →' : 'Switch to Admin PIN →'}
+                        {lang === 'bn' ? 'ইমেইল ও পিন দিয়ে প্রবেশ করুন →' : 'Switch to Email & PIN →'}
                       </button>
                     </div>
                   )}

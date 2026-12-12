@@ -24,17 +24,17 @@ export const DEFAULT_ALIA_CLASSES: Array<{
   examFee: number;
 }> = [
   { id: 'play', nameBn: 'প্লে', nameEn: 'Play', level: 'pre_primary', order: 1, targetSeats: 35, previousCount: 0, monthlyFee: 500, admissionFee: 1500, examFee: 300 },
-  { id: 'nursery', nameBn: 'নার্সারি', nameEn: 'Nursery', level: 'pre_primary', order: 2, targetSeats: 35, previousCount: 15, monthlyFee: 500, admissionFee: 1500, examFee: 300 },
-  { id: 'class-1', nameBn: '১ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 1 (Ebtedayee)', level: 'ebtedayee', order: 3, targetSeats: 40, previousCount: 20, monthlyFee: 600, admissionFee: 1800, examFee: 400 },
-  { id: 'class-2', nameBn: '২য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 2 (Ebtedayee)', level: 'ebtedayee', order: 4, targetSeats: 40, previousCount: 20, monthlyFee: 600, admissionFee: 1800, examFee: 400 },
-  { id: 'class-3', nameBn: '৩য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 3 (Ebtedayee)', level: 'ebtedayee', order: 5, targetSeats: 40, previousCount: 20, monthlyFee: 700, admissionFee: 2000, examFee: 450 },
-  { id: 'class-4', nameBn: '৪র্থ শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 4 (Ebtedayee)', level: 'ebtedayee', order: 6, targetSeats: 40, previousCount: 20, monthlyFee: 700, admissionFee: 2000, examFee: 450 },
-  { id: 'class-5', nameBn: '৫ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 5 (Ebtedayee)', level: 'ebtedayee', order: 7, targetSeats: 45, previousCount: 20, monthlyFee: 800, admissionFee: 2200, examFee: 500 },
-  { id: 'class-6', nameBn: '৬ষ্ঠ শ্রেণি (দাখিল)', nameEn: 'Class 6 (Dakhil)', level: 'dakhil', order: 8, targetSeats: 50, previousCount: 25, monthlyFee: 900, admissionFee: 2500, examFee: 600 },
-  { id: 'class-7', nameBn: '৭ম শ্রেণি (দাখিল)', nameEn: 'Class 7 (Dakhil)', level: 'dakhil', order: 9, targetSeats: 50, previousCount: 25, monthlyFee: 900, admissionFee: 2500, examFee: 600 },
-  { id: 'class-8', nameBn: '৮ম শ্রেণি (দাখিল)', nameEn: 'Class 8 (Dakhil)', level: 'dakhil', order: 10, targetSeats: 50, previousCount: 25, monthlyFee: 1000, admissionFee: 2800, examFee: 650 },
-  { id: 'class-9', nameBn: '৯ম শ্রেণি (দাখিল)', nameEn: 'Class 9 (Dakhil)', level: 'dakhil', order: 11, targetSeats: 50, previousCount: 25, monthlyFee: 1100, admissionFee: 3000, examFee: 750 },
-  { id: 'class-10', nameBn: '১০ম শ্রেণি (দাখিল)', nameEn: 'Class 10 (Dakhil)', level: 'dakhil', order: 12, targetSeats: 50, previousCount: 20, monthlyFee: 1200, admissionFee: 3000, examFee: 800 },
+  { id: 'nursery', nameBn: 'নার্সারি', nameEn: 'Nursery', level: 'pre_primary', order: 2, targetSeats: 35, previousCount: 0, monthlyFee: 500, admissionFee: 1500, examFee: 300 },
+  { id: 'class-1', nameBn: '১ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 1 (Ebtedayee)', level: 'ebtedayee', order: 3, targetSeats: 40, previousCount: 0, monthlyFee: 600, admissionFee: 1800, examFee: 400 },
+  { id: 'class-2', nameBn: '২য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 2 (Ebtedayee)', level: 'ebtedayee', order: 4, targetSeats: 40, previousCount: 0, monthlyFee: 600, admissionFee: 1800, examFee: 400 },
+  { id: 'class-3', nameBn: '৩য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 3 (Ebtedayee)', level: 'ebtedayee', order: 5, targetSeats: 40, previousCount: 0, monthlyFee: 700, admissionFee: 2000, examFee: 450 },
+  { id: 'class-4', nameBn: '৪র্থ শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 4 (Ebtedayee)', level: 'ebtedayee', order: 6, targetSeats: 40, previousCount: 0, monthlyFee: 700, admissionFee: 2000, examFee: 450 },
+  { id: 'class-5', nameBn: '৫ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 5 (Ebtedayee)', level: 'ebtedayee', order: 7, targetSeats: 45, previousCount: 0, monthlyFee: 800, admissionFee: 2200, examFee: 500 },
+  { id: 'class-6', nameBn: '৬ষ্ঠ শ্রেণি (দাখিল)', nameEn: 'Class 6 (Dakhil)', level: 'dakhil', order: 8, targetSeats: 50, previousCount: 0, monthlyFee: 900, admissionFee: 2500, examFee: 600 },
+  { id: 'class-7', nameBn: '৭ম শ্রেণি (দাখিল)', nameEn: 'Class 7 (Dakhil)', level: 'dakhil', order: 9, targetSeats: 50, previousCount: 0, monthlyFee: 900, admissionFee: 2500, examFee: 600 },
+  { id: 'class-8', nameBn: '৮ম শ্রেণি (দাখিল)', nameEn: 'Class 8 (Dakhil)', level: 'dakhil', order: 10, targetSeats: 50, previousCount: 0, monthlyFee: 1000, admissionFee: 2800, examFee: 650 },
+  { id: 'class-9', nameBn: '৯ম শ্রেণি (দাখিল)', nameEn: 'Class 9 (Dakhil)', level: 'dakhil', order: 11, targetSeats: 50, previousCount: 0, monthlyFee: 1100, admissionFee: 3000, examFee: 750 },
+  { id: 'class-10', nameBn: '১০ম শ্রেণি (দাখিল)', nameEn: 'Class 10 (Dakhil)', level: 'dakhil', order: 12, targetSeats: 50, previousCount: 0, monthlyFee: 1200, admissionFee: 3000, examFee: 800 },
 ];
 
 const UPPER_CLASS_IDS = [
@@ -144,11 +144,11 @@ export const GUARDIAN_RELATION_OPTIONS: Array<{ bn: string; en: string }> = [
 export const BLOOD_GROUP_OPTIONS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] as const;
 
 export function getNextClassRoll(
-  cls: AcademicClass | undefined,
+  _cls: AcademicClass | undefined,
   classStudents: StudentAdmission[]
 ): number {
-  const prevCount = cls?.previousCount ?? 0;
-  let maxRoll = prevCount;
+  const existingCount = classStudents.filter((s) => s.studentType === 'existing').length;
+  let maxRoll = existingCount;
   for (const s of classStudents) {
     if (typeof s.classRoll === 'number' && s.classRoll > maxRoll) {
       maxRoll = s.classRoll;
@@ -170,7 +170,7 @@ export function getClassCounts(
 } {
   const existingRows = classStudents.filter((s) => s.studentType === 'existing');
   const newRows = classStudents.filter((s) => s.studentType !== 'existing');
-  const previousCount = Math.max(cls.previousCount ?? 0, existingRows.length);
+  const previousCount = existingRows.length;
   const newAdmittedCount = newRows.length;
   const totalStudents = previousCount + newAdmittedCount;
   const nextRoll = getNextClassRoll(cls, classStudents);
@@ -381,7 +381,7 @@ export const UI_TEXT = {
     save: 'সংরক্ষণ করুন',
     cancel: 'বাতিল',
     noStudentsTitle: 'কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি',
-    noStudentsDesc: 'নতুন শিক্ষার্থী ভর্তি করতে "নতুন ভর্তি" বোতামে ক্লিক করুন অথবা পূর্ববর্তী রোল জেনারেট করুন।',
+    noStudentsDesc: 'নতুন শিক্ষার্থী ভর্তি করতে "নতুন শিক্ষার্থী ভর্তি করুন" বোতামে ক্লিক করুন অথবা পূর্ণ তথ্যসহ পূর্ববর্তী শিক্ষার্থী যুক্ত করুন।',
     allClearTitle: 'মাশাআল্লাহ! এই ফিল্টারে কারো ডকুমেন্ট বাকি নেই',
     allClearDesc: 'নতুন ভর্তিকৃত সকল শিক্ষার্থীর প্রয়োজনীয় কাগজপত্র অফিসে জমা হয়েছে।',
     admissionTarget: 'ভর্তির লক্ষ্যমাত্রা',
@@ -447,7 +447,7 @@ export const UI_TEXT = {
     save: 'Save Record',
     cancel: 'Cancel',
     noStudentsTitle: 'No student records found',
-    noStudentsDesc: 'Click "New Admission" above or generate existing roll placeholders.',
+    noStudentsDesc: 'Click "New Admission" above or add continuing students with complete records.',
     allClearTitle: 'All clear! No missing documents match this filter',
     allClearDesc: 'Every newly admitted student has submitted the required documents.',
     admissionTarget: 'Admission Target',

@@ -88,6 +88,7 @@ export interface WorkspaceMember {
   displayName: string;
   role: StaffRole;
   assignedClassIds: string[];
+  accessPin?: string;
   updatedAt: Timestamp | null;
 }
 

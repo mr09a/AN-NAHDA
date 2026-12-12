@@ -63,33 +63,33 @@ export function formatGoogleAuthError(err: unknown, lang: 'bn' | 'en'): string {
 
   if (isNativeAndroidApp()) {
     return lang === 'bn'
-      ? 'Android APK-এর WebView-তে Google নিরাপত্তা নীতিমালায় পপআপ/রিডাইরেক্ট ব্লক থাকে। অনুগ্রহ করে "অ্যাডমিন পিন" (ডিফল্ট: 7860) দিয়ে প্রবেশ করুন।'
-      : 'Google blocks OAuth popups inside Android APK WebViews. Please sign in using the Admin PIN tab (default: 7860).';
+      ? 'Android APK-এর WebView-তে Google নিরাপত্তা নীতিমালায় পপআপ/রিডাইরেক্ট ব্লক থাকে। অনুগ্রহ করে "ইমেইল ও পিন" ট্যাবে আপনার ইমেইল ও গোপন পিন দিয়ে প্রবেশ করুন।'
+      : 'Google blocks OAuth popups inside Android APK WebViews. Please sign in using the Email & PIN tab.';
   }
 
   if (code === 'auth/unauthorized-domain') {
     return lang === 'bn'
-      ? `এই ডোমেইনটি (${host || 'github.io'}) Firebase Authorized Domains-এ যুক্ত করা নেই। Firebase Console → Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন অথবা এখনই "অ্যাডমিন পিন" ব্যবহার করুন।`
-      : `Domain "${host}" is not in Firebase Authorized Domains. Add it in Firebase Console → Authentication → Settings, or use Admin PIN now.`;
+      ? `এই ডোমেইনটি (${host || 'github.io'}) Firebase Authorized Domains-এ যুক্ত করা নেই। Firebase Console → Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন অথবা এখনই "ইমেইল ও পিন" ট্যাব ব্যবহার করুন।`
+      : `Domain "${host}" is not in Firebase Authorized Domains. Add it in Firebase Console → Authentication → Settings, or use the Email & PIN tab.`;
   }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return lang === 'bn'
-      ? 'Google পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন অথবা "অ্যাডমিন পিন" ব্যবহার করুন।'
-      : 'Google sign-in popup was closed. Try again or use Admin PIN.';
+      ? 'Google পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন অথবা "ইমেইল ও পিন" ট্যাব ব্যবহার করুন।'
+      : 'Google sign-in popup was closed. Try again or use Email & PIN.';
   }
   if (code === 'auth/network-request-failed') {
     return lang === 'bn'
-      ? 'ইন্টারনেট সংযোগের কারণে Google ভেরিফিকেশন হয়নি। "অ্যাডমিন পিন" দিয়ে লগইন করুন।'
-      : 'Network error during Google sign-in. Use Admin PIN instead.';
+      ? 'ইন্টারনেট সংযোগের কারণে Google ভেরিফিকেশন হয়নি। "ইমেইল ও পিন" দিয়ে লগইন করুন।'
+      : 'Network error during Google sign-in. Use Email & PIN instead.';
   }
   if (code === 'auth/popup-blocked') {
     return lang === 'bn'
-      ? 'ব্রাউজার পপআপ ব্লক করেছে। অনুগ্রহ করে "অ্যাডমিন পিন" ট্যাব ব্যবহার করুন।'
-      : 'Popup blocked by browser. Please use the Admin PIN tab.';
+      ? 'ব্রাউজার পপআপ ব্লক করেছে। অনুগ্রহ করে "ইমেইল ও পিন" ট্যাব ব্যবহার করুন।'
+      : 'Popup blocked by browser. Please use the Email & PIN tab.';
   }
   return lang === 'bn'
-    ? `গুগল ভেরিফিকেশন সম্পন্ন হয়নি${code ? ` (${code})` : ''}। অনুগ্রহ করে "অ্যাডমিন পিন" দিয়ে লগইন করুন।`
-    : `Google verification failed${code ? ` (${code})` : ''}. Please use Admin PIN.`;
+    ? `গুগল ভেরিফিকেশন সম্পন্ন হয়নি${code ? ` (${code})` : ''}। অনুগ্রহ করে "ইমেইল ও পিন" ট্যাব দিয়ে লগইন করুন।`
+    : `Google verification failed${code ? ` (${code})` : ''}. Please use Email & PIN.`;
 }
 
 export async function consumePendingGoogleRedirect(): Promise<string | null> {

@@ -123,12 +123,13 @@ service cloud.firestore {
 
     function isValidMember(data) {
       return data.keys().hasAll(['email', 'displayName', 'role', 'assignedClassIds', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'displayName', 'role', 'assignedClassIds', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'assignedClassIds', 'accessPin', 'updatedAt'])
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() <= 120
         && data.role in ['admin', 'moderator', 'teacher']
         && data.assignedClassIds is list && data.assignedClassIds.size() <= 20
-        && (data.assignedClassIds.size() == 0 || data.assignedClassIds[0] is string);
+        && (data.assignedClassIds.size() == 0 || data.assignedClassIds[0] is string)
+        && (!('accessPin' in data) || (data.accessPin is string && data.accessPin.size() <= 32));
     }
 
     function isValidExamSubject(data) {

@@ -8,9 +8,12 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileCheck2,
   GitBranch,
   GraduationCap,
+  KeyRound,
   Plus,
   RefreshCw,
   Shield,
@@ -39,6 +42,7 @@ import {
   type ExamSubject,
   type LangMode,
   type StaffRole,
+  type StudentAdmission,
   type Workspace,
   type WorkspaceMember,
 } from '../types/madrasa';
@@ -52,6 +56,7 @@ interface SettingsViewProps {
   docTypes: DocumentType[];
   members: WorkspaceMember[];
   examSubjects: ExamSubject[];
+  students?: StudentAdmission[];
   currentUserRole: StaffRole;
   isOwner: boolean;
   lang: LangMode;
@@ -76,6 +81,7 @@ interface SettingsViewProps {
     displayName: string;
     role: StaffRole;
     assignedClassIds: string[];
+    accessPin?: string;
   }) => Promise<void>;
   onRemoveMember: (memberId: string, email: string) => Promise<void>;
   onSaveDocType: (
@@ -115,6 +121,7 @@ export function SettingsView({
   docTypes,
   members,
   examSubjects,
+  students = [],
   currentUserRole,
   isOwner,
   lang,
@@ -182,8 +189,10 @@ export function SettingsView({
   const [hijriOffsetDays, setHijriOffsetDays] = useState<number>(
     workspace.hijriOffsetDays ?? 0
   );
-  const [staffPin, setStaffPin] = useState(workspace.staffPin || '1234');
-  const [adminPin, setAdminPin] = useState(workspace.adminPin || '7860');
+  const [staffPin, setStaffPin] = useState(workspace.staffPin || '');
+  const [adminPin, setAdminPin] = useState(workspace.adminPin || '');
+  const [showStaffPin, setShowStaffPin] = useState(false);
+  const [showAdminPin, setShowAdminPin] = useState(false);
   const [githubRepo, setGithubRepo] = useState(
     workspace.githubRepo || BUILT_GITHUB_REPO || ''
   );
@@ -195,8 +204,8 @@ export function SettingsView({
     setMadrasaNameEn(workspace.madrasaNameEn);
     setAcademicYear(workspace.academicYear);
     setHijriOffsetDays(workspace.hijriOffsetDays ?? 0);
-    setStaffPin(workspace.staffPin || '1234');
-    setAdminPin(workspace.adminPin || '7860');
+    setStaffPin(workspace.staffPin || '');
+    setAdminPin(workspace.adminPin || '');
     setGithubRepo(workspace.githubRepo || BUILT_GITHUB_REPO || '');
   }, [
     workspace.id,
@@ -218,6 +227,8 @@ export function SettingsView({
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
   const [memberRole, setMemberRole] = useState<StaffRole>('teacher');
+  const [memberPin, setMemberPin] = useState('');
+  const [showMemberPin, setShowMemberPin] = useState(false);
   const [memberClassIds, setMemberClassIds] = useState<string[]>([]);
   const [savingMember, setSavingMember] = useState(false);
 
@@ -318,6 +329,7 @@ export function SettingsView({
     setMemberEmail(m.email);
     setMemberName(m.displayName);
     setMemberRole(m.role);
+    setMemberPin(m.accessPin || '');
     setMemberClassIds(m.assignedClassIds || []);
   };
 
@@ -337,10 +349,12 @@ export function SettingsView({
         displayName: memberName.trim(),
         role: memberRole,
         assignedClassIds: memberRole === 'teacher' ? memberClassIds : [],
+        accessPin: memberPin.trim(),
       });
       setMemberEmail('');
       setMemberName('');
       setMemberRole('teacher');
+      setMemberPin('');
       setMemberClassIds([]);
     } catch (err) {
       setActionError(
@@ -411,7 +425,9 @@ export function SettingsView({
     setClassNameBn(c.nameBn);
     setClassNameEn(c.nameEn);
     setClassLevel(c.level);
-    setClassPrevious(String(c.previousCount ?? 0));
+    setClassPrevious(
+      String(students.filter((s) => s.classId === c.id && s.studentType === 'existing').length)
+    );
   };
 
   const resetClassForm = () => {
@@ -419,7 +435,7 @@ export function SettingsView({
     setClassNameBn('');
     setClassNameEn('');
     setClassLevel('ebtedayee');
-    setClassPrevious('20');
+    setClassPrevious('0');
   };
 
   const handleClassSubmit = async (e: React.FormEvent) => {
@@ -434,13 +450,16 @@ export function SettingsView({
         : sortedClasses.length > 0
           ? sortedClasses[sortedClasses.length - 1].order + 1
           : 1;
+      const verifiedExistingCount = editingClassId
+        ? students.filter((s) => s.classId === editingClassId && s.studentType === 'existing').length
+        : 0;
       await onSaveClass(editingClassId, {
         nameBn: classNameBn.trim(),
         nameEn: (classNameEn.trim() || classNameBn.trim()).slice(0, FIELD_LIMITS.CLASS_NAME_MAX),
         level: classLevel,
         order: nextOrder,
         targetSeats: existing?.targetSeats ?? 0,
-        previousCount: Math.max(0, parseInt(classPrevious, 10) || 0),
+        previousCount: verifiedExistingCount,
       });
       resetClassForm();
     } catch (err) {
@@ -659,8 +678,8 @@ export function SettingsView({
                       madrasaNameEn.trim(),
                       academicYear.trim(),
                       hijriOffsetDays,
-                      staffPin.trim() || '1234',
-                      adminPin.trim() || '7860',
+                      staffPin.trim(),
+                      adminPin.trim(),
                       githubRepo.trim()
                     ),
                   lang === 'bn'
@@ -674,20 +693,30 @@ export function SettingsView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {lang === 'bn' ? 'স্টাফ পিন (Staff PIN)' : 'Office Staff PIN'}
+                    {lang === 'bn' ? 'অফিস স্টাফ পিন (Staff PIN)' : 'Office Staff PIN'}
                   </label>
-                  <input
-                    type="text"
-                    maxLength={32}
-                    value={staffPin}
-                    onChange={(e) => setStaffPin(e.target.value)}
-                    placeholder="1234"
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showStaffPin ? 'text' : 'password'}
+                      maxLength={32}
+                      value={staffPin}
+                      onChange={(e) => setStaffPin(e.target.value)}
+                      placeholder={lang === 'bn' ? 'নতুন পিন লিখুন...' : 'Enter new PIN...'}
+                      className="w-full px-3 py-2 pr-10 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowStaffPin((v) => !v)}
+                      className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700 cursor-pointer"
+                      aria-label={showStaffPin ? 'Hide PIN' : 'Show PIN'}
+                    >
+                      {showStaffPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                   <p className="text-[11px] text-slate-500 mt-1">
                     {lang === 'bn'
-                      ? 'ভর্তি, রুটিন, বেতন ও নম্বর এন্ট্রির জন্য (ডিফল্ট 1234)।'
-                      : 'For staff entry access (default 1234).'}
+                      ? 'ভর্তি, রুটিন, বেতন ও নম্বর এন্ট্রির জন্য নির্ধারিত গোপন পিন।'
+                      : 'Private PIN for staff entry access.'}
                   </p>
                 </div>
 
@@ -695,18 +724,28 @@ export function SettingsView({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn' ? 'অ্যাডমিন মাস্টার পিন (Admin PIN)' : 'Admin Master PIN'}
                   </label>
-                  <input
-                    type="text"
-                    maxLength={32}
-                    value={adminPin}
-                    onChange={(e) => setAdminPin(e.target.value)}
-                    placeholder="7860"
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showAdminPin ? 'text' : 'password'}
+                      maxLength={32}
+                      value={adminPin}
+                      onChange={(e) => setAdminPin(e.target.value)}
+                      placeholder={lang === 'bn' ? 'নতুন অ্যাডমিন পিন...' : 'Enter admin PIN...'}
+                      className="w-full px-3 py-2 pr-10 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAdminPin((v) => !v)}
+                      className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700 cursor-pointer"
+                      aria-label={showAdminPin ? 'Hide PIN' : 'Show PIN'}
+                    >
+                      {showAdminPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                   <p className="text-[11px] text-slate-500 mt-1">
                     {lang === 'bn'
-                      ? 'মোবাইল বা অ্যাপ থেকে Google ছাড়াই পূর্ণ অ্যাডমিন লগইনের জন্য (ডিফল্ট 7860)।'
-                      : 'Allows full Admin unlock without Google popup (default 7860).'}
+                      ? 'মোবাইল বা অ্যাপ থেকে Google ছাড়াই পূর্ণ অ্যাডমিন লগইনের গোপন পিন।'
+                      : 'Allows full Admin unlock without Google popup.'}
                   </p>
                 </div>
               </div>
@@ -1028,21 +1067,29 @@ export function SettingsView({
                       {m.displayName || m.email}{' '}
                       <span className="font-normal text-slate-500">({m.email})</span>
                     </p>
-                    <p className="text-slate-600 mt-0.5">
-                      {ROLE_LABELS[m.role][lang]}
+                    <p className="text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <span>{ROLE_LABELS[m.role][lang]}</span>
+                      {m.accessPin && m.accessPin.trim().length > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                          <KeyRound className="w-2.5 h-2.5" />
+                          {lang === 'bn' ? 'ব্যক্তিগত পিন সচল' : 'PIN Set'}
+                        </span>
+                      )}
                       {m.role === 'teacher' && (
                         <>
-                          {' · '}
-                          {m.assignedClassIds.length === 0
-                            ? lang === 'bn'
-                              ? 'কোনো শ্রেণি নির্ধারিত নয়'
-                              : 'No classes assigned'
-                            : m.assignedClassIds
-                                .map((cid) => {
-                                  const c = sortedClasses.find((x) => x.id === cid);
-                                  return c ? (lang === 'bn' ? c.nameBn : c.nameEn) : cid;
-                                })
-                                .join(', ')}
+                          <span>·</span>
+                          <span>
+                            {m.assignedClassIds.length === 0
+                              ? lang === 'bn'
+                                ? 'কোনো শ্রেণি নির্ধারিত নয়'
+                                : 'No classes assigned'
+                              : m.assignedClassIds
+                                  .map((cid) => {
+                                    const c = sortedClasses.find((x) => x.id === cid);
+                                    return c ? (lang === 'bn' ? c.nameBn : c.nameEn) : cid;
+                                  })
+                                  .join(', ')}
+                          </span>
                         </>
                       )}
                     </p>
@@ -1101,42 +1148,87 @@ export function SettingsView({
             onSubmit={handleSaveMemberSubmit}
             className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-4"
           >
-            <h3 className="text-xs font-bold text-slate-900">
-              {lang === 'bn'
-                ? 'নতুন স্টাফ যোগ অথবা রোল/শ্রেণি আপডেট করুন'
-                : 'Add or Update Staff Member Role'}
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                type="email"
-                required
-                value={memberEmail}
-                onChange={(e) => setMemberEmail(e.target.value)}
-                placeholder="teacher@gmail.com"
-                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
-              />
-              <input
-                type="text"
-                value={memberName}
-                onChange={(e) => setMemberName(e.target.value)}
-                placeholder={lang === 'bn' ? 'শিক্ষকের নাম' : 'Display Name'}
-                className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
-              />
-              <select
-                value={memberRole}
-                onChange={(e) => setMemberRole(e.target.value as StaffRole)}
-                className="px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg"
-              >
-                <option value="teacher">
-                  {ROLE_LABELS.teacher[lang]} ({lang === 'bn' ? 'নির্দিষ্ট শ্রেণি' : 'Assigned Classes'})
-                </option>
-                <option value="moderator">
-                  {ROLE_LABELS.moderator[lang]} ({lang === 'bn' ? 'সকল শ্রেণি' : 'All Classes'})
-                </option>
-                <option value="admin">
-                  {ROLE_LABELS.admin[lang]} ({lang === 'bn' ? 'পূর্ণ নিয়ন্ত্রণ' : 'Full Control'})
-                </option>
-              </select>
+            <div>
+              <h3 className="text-xs font-bold text-slate-900">
+                {lang === 'bn'
+                  ? 'নতুন শিক্ষক / স্টাফ যোগ অথবা রোল ও পিন আপডেট করুন'
+                  : 'Add or Update Staff Member Role & PIN'}
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {lang === 'bn'
+                  ? 'এখানে যুক্ত করা যেকোনো শিক্ষক তাঁর Gmail ও নির্ধারিত পিন দিয়ে সরাসরি মোবাইল APK বা ওয়েব অ্যাপে লগইন করতে পারবেন।'
+                  : 'Added teachers can sign in directly on Android APK or Web using their Gmail and assigned PIN.'}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'শিক্ষকের Gmail *' : 'Gmail Address *'}
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={memberEmail}
+                  onChange={(e) => setMemberEmail(e.target.value)}
+                  placeholder="teacher@gmail.com"
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'শিক্ষকের নাম' : 'Display Name'}
+                </label>
+                <input
+                  type="text"
+                  value={memberName}
+                  onChange={(e) => setMemberName(e.target.value)}
+                  placeholder={lang === 'bn' ? 'যেমন: মাওলানা করিম' : 'Teacher Name'}
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'দায়িত্ব / রোল' : 'Role'}
+                </label>
+                <select
+                  value={memberRole}
+                  onChange={(e) => setMemberRole(e.target.value as StaffRole)}
+                  className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg"
+                >
+                  <option value="teacher">
+                    {ROLE_LABELS.teacher[lang]} ({lang === 'bn' ? 'নির্দিষ্ট শ্রেণি' : 'Assigned Classes'})
+                  </option>
+                  <option value="moderator">
+                    {ROLE_LABELS.moderator[lang]} ({lang === 'bn' ? 'সকল শ্রেণি' : 'All Classes'})
+                  </option>
+                  <option value="admin">
+                    {ROLE_LABELS.admin[lang]} ({lang === 'bn' ? 'পূর্ণ নিয়ন্ত্রণ' : 'Full Control'})
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'ব্যক্তিগত পিন (৪-৮ সংখ্যা)' : 'Personal Login PIN'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showMemberPin ? 'text' : 'password'}
+                    maxLength={32}
+                    value={memberPin}
+                    onChange={(e) => setMemberPin(e.target.value)}
+                    placeholder={lang === 'bn' ? 'যেমন: 4589 (ঐচ্ছিক)' : 'Optional PIN'}
+                    className="w-full px-3 py-2 pr-9 text-xs font-mono bg-white border border-slate-200 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowMemberPin((v) => !v)}
+                    className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label={showMemberPin ? 'Hide PIN' : 'Show PIN'}
+                  >
+                    {showMemberPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
             </div>
 
             {memberRole === 'teacher' && (
@@ -1180,7 +1272,7 @@ export function SettingsView({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                <span>{savingMember ? '...' : lang === 'bn' ? 'রোল সংরক্ষণ করুন' : 'Save Member'}</span>
+                <span>{savingMember ? '...' : lang === 'bn' ? 'রোল ও পিন সংরক্ষণ করুন' : 'Save Member'}</span>
               </button>
             </div>
           </form>
@@ -1385,19 +1477,19 @@ export function SettingsView({
         </section>
       )}
 
-      {/* SECTION 4: Classes & Previous Count */}
+      {/* SECTION 4: Classes (Verified Previous Counts Only) */}
       {section === 'classes' && canAdmin && (
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <div className="pb-4 border-b border-slate-200">
             <h2 className="font-display text-base font-bold text-slate-900">
               {lang === 'bn'
-                ? 'শ্রেণি ও পূর্ববর্তী শিক্ষার্থী সংখ্যা'
-                : 'Classes & Previous Student Count'}
+                ? 'শ্রেণি ব্যবস্থাপনা (প্লে থেকে ১০ম)'
+                : 'Class Management (Play to Class 10)'}
             </h2>
             <p className="text-xs text-slate-500 mt-1">
               {lang === 'bn'
-                ? 'প্রতিটি শ্রেণির পূর্ববর্তী শিক্ষার্থী সংখ্যা (যেমন ২০) ঠিক করলে নতুন ভর্তি স্বয়ংক্রিয়ভাবে পরের রোল (২১) থেকে শুরু হবে।'
-                : 'Set previous continuing count (e.g. 20) so new admissions start from the next roll (21).'}
+                ? 'পূর্ববর্তী শিক্ষার্থীর সংখ্যা এখন সম্পূর্ণরূপে নিবন্ধিত শিক্ষার্থীর আসল রেকর্ডের ওপর ভিত্তি করে স্বয়ংক্রিয়ভাবে হিসাব হয়।'
+                : 'Continuing student counts are automatically derived strictly from verified student records.'}
             </p>
           </div>
 
@@ -1405,6 +1497,9 @@ export function SettingsView({
             {sortedClasses.map((cls) => {
               const delKey = `class:${cls.id}`;
               const isConfirming = confirmDeleteKey === delKey;
+              const verifiedPrev = students.filter(
+                (s) => s.classId === cls.id && s.studentType === 'existing'
+              ).length;
               return (
                 <div
                   key={cls.id}
@@ -1418,7 +1513,7 @@ export function SettingsView({
                     <p className="text-slate-500 mt-0.5">
                       {LEVEL_LABELS[cls.level][lang]} · {t.previousStudents}:{' '}
                       <span className="font-mono-tabular font-semibold text-slate-800">
-                        {formatNumber(cls.previousCount ?? 0, lang)}
+                        {formatNumber(verifiedPrev, lang)}
                       </span>
                     </p>
                   </div>
@@ -1489,7 +1584,7 @@ export function SettingsView({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input
                 type="text"
                 required
@@ -1516,18 +1611,6 @@ export function SettingsView({
                 <option value="ebtedayee">{LEVEL_LABELS.ebtedayee[lang]}</option>
                 <option value="dakhil">{LEVEL_LABELS.dakhil[lang]}</option>
               </select>
-              <div>
-                <input
-                  type="number"
-                  min={0}
-                  max={1000}
-                  value={classPrevious}
-                  onChange={(e) => setClassPrevious(e.target.value)}
-                  placeholder={t.previousStudents}
-                  title={t.previousStudents}
-                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
-                />
-              </div>
             </div>
 
             <div className="flex justify-end">

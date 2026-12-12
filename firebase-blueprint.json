@@ -119,6 +119,7 @@
         "displayName": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["admin", "moderator", "teacher"] },
         "assignedClassIds": { "type": "array" },
+        "accessPin": { "type": "string", "maxLength": 32 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "displayName", "role", "assignedClassIds", "updatedAt"]

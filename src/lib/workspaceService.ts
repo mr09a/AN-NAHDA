@@ -10,6 +10,7 @@ import {
   setDoc,
   updateDoc,
   orderBy,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { normalizeGithubRepo } from './appVersion';
@@ -207,11 +208,13 @@ export async function saveWorkspaceMember(
     displayName: string;
     role: StaffRole;
     assignedClassIds: string[];
+    accessPin?: string;
   }
 ): Promise<string[]> {
   const normalizedEmail = payload.email.trim().toLowerCase().slice(0, 160);
   const memberId = emailToMemberId(normalizedEmail);
   const memberPath = `workspaces/${workspaceId}/members/${memberId}`;
+  const cleanPin = sanitizeText(payload.accessPin || '', 32);
 
   try {
     await setDoc(doc(db, 'workspaces', workspaceId, 'members', memberId), {
@@ -219,13 +222,13 @@ export async function saveWorkspaceMember(
       displayName: sanitizeText(payload.displayName || normalizedEmail.split('@')[0], 120),
       role: payload.role,
       assignedClassIds: payload.role === 'teacher' ? payload.assignedClassIds.slice(0, 20) : [],
+      accessPin: cleanPin,
       updatedAt: serverTimestamp(),
     });
 
-    const nextStaffEmails = Array.from(new Set([...currentStaffEmails, normalizedEmail])).slice(
-      0,
-      FIELD_LIMITS.STAFF_EMAILS_MAX
-    );
+    const nextStaffEmails = Array.from(
+      new Set([...currentStaffEmails.map((e) => e.trim().toLowerCase()), normalizedEmail])
+    ).slice(0, FIELD_LIMITS.STAFF_EMAILS_MAX);
     await updateDoc(doc(db, 'workspaces', workspaceId), {
       staffEmails: nextStaffEmails,
       updatedAt: serverTimestamp(),
@@ -431,6 +434,29 @@ export async function writeDailyLog(
   }
 }
 
+async function syncClassExistingCount(
+  workspaceId: string,
+  classId: string
+): Promise<void> {
+  if (!classId) return;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'workspaces', workspaceId, 'students'),
+        where('classId', '==', classId),
+        where('studentType', '==', 'existing'),
+        limit(500)
+      )
+    );
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'classes', classId), {
+      previousCount: snap.size,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
 export async function saveStudentAdmission(
   workspaceId: string,
   actorName: string,
@@ -439,6 +465,24 @@ export async function saveStudentAdmission(
   docTypes: DocumentType[],
   hijriOffsetDays: number
 ): Promise<void> {
+  const cleanPhone = toLatinDigits(payload.guardianPhone).replace(/\D/g, '');
+  if (
+    !payload.admissionNo.trim() ||
+    !payload.nameBn.trim() ||
+    !payload.fatherName.trim() ||
+    !payload.motherName.trim() ||
+    !payload.birthDate.trim() ||
+    !payload.classId ||
+    !payload.guardianName.trim() ||
+    !payload.guardianRelation.trim() ||
+    cleanPhone.length < 10 ||
+    !payload.address.trim()
+  ) {
+    throw new Error(
+      'শিক্ষার্থীর নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
+    );
+  }
+
   const id = studentId || generateCleanId('stu');
   const path = `workspaces/${workspaceId}/students/${id}`;
   const applicableDocs = getApplicableDocs(docTypes, payload.classId);
@@ -482,10 +526,12 @@ export async function saveStudentAdmission(
     } else {
       await setDoc(doc(db, 'workspaces', workspaceId, 'students', id), {
         ...baseData,
-        createdBy: actorName,
+        createdBy: sanitizeText(actorName, 128) || 'office',
         createdAt: serverTimestamp(),
       });
     }
+
+    await syncClassExistingCount(workspaceId, payload.classId);
 
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'admission',
@@ -504,50 +550,82 @@ export async function saveStudentAdmission(
   }
 }
 
-export async function generateExistingRollStudents(
+export interface BatchExistingStudentInput {
+  classRoll: number;
+  nameBn: string;
+  fatherName: string;
+  motherName: string;
+  birthDate: string;
+  guardianName: string;
+  guardianRelation: string;
+  guardianPhone: string;
+  address: string;
+}
+
+export async function saveBatchExistingStudents(
   workspaceId: string,
   actorName: string,
   cls: AcademicClass,
   existingStudentsInClass: StudentAdmission[],
-  count: number,
+  rows: BatchExistingStudentInput[],
   hijriOffsetDays: number
 ): Promise<number> {
-  const safeCount = Math.max(1, Math.min(200, Math.round(count)));
-  const takenRolls = new Set(
-    existingStudentsInClass.map((s) => s.classRoll).filter((r): r is number => typeof r === 'number')
-  );
+  if (rows.length === 0) return 0;
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i];
+    const cleanPhone = toLatinDigits(r.guardianPhone).replace(/\D/g, '');
+    if (
+      !r.nameBn.trim() ||
+      !r.fatherName.trim() ||
+      !r.motherName.trim() ||
+      !r.birthDate.trim() ||
+      !r.guardianName.trim() ||
+      !r.guardianRelation.trim() ||
+      cleanPhone.length < 10 ||
+      !r.address.trim()
+    ) {
+      throw new Error(
+        `সারি #${i + 1} (রোল ${r.classRoll}): শিক্ষার্থীর নাম, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবকের নাম, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা দেওয়া বাধ্যতামূলক।`
+      );
+    }
+  }
+
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
   const batch = writeBatch(db);
+  const currentExistingCount = existingStudentsInClass.filter(
+    (s) => s.studentType === 'existing'
+  ).length;
   let created = 0;
 
-  for (let roll = 1; roll <= safeCount; roll += 1) {
-    if (takenRolls.has(roll)) continue;
+  for (const r of rows) {
+    const roll = Math.max(1, Math.min(5000, Math.round(r.classRoll)));
     const stuId = generateCleanId(`old-${cls.id}-r${roll}`);
     batch.set(doc(db, 'workspaces', workspaceId, 'students', stuId), {
       admissionNo: `OLD-${cls.order}-${String(roll).padStart(3, '0')}`,
       classRoll: roll,
       studentType: 'existing',
-      nameBn: `পূর্ববর্তী শিক্ষার্থী (রোল ${roll})`,
-      nameEn: `Continuing Student (Roll ${roll})`,
-      fatherName: '',
-      motherName: '',
-      birthDate: '',
+      nameBn: sanitizeText(r.nameBn, FIELD_LIMITS.STUDENT_NAME_MAX),
+      nameEn: sanitizeText(r.nameBn, FIELD_LIMITS.STUDENT_NAME_MAX),
+      fatherName: sanitizeText(r.fatherName, FIELD_LIMITS.FATHER_NAME_MAX),
+      motherName: sanitizeText(r.motherName, FIELD_LIMITS.MOTHER_NAME_MAX),
+      birthDate: sanitizeText(r.birthDate, FIELD_LIMITS.BIRTH_DATE_MAX),
       birthRegNo: '',
       bloodGroup: '',
       classId: cls.id,
       section: '',
-      guardianName: 'অভিভাবক (আপডেট করুন)',
-      guardianRelation: 'পিতা',
-      guardianPhone: '01700000000',
+      guardianName: sanitizeText(r.guardianName, FIELD_LIMITS.GUARDIAN_NAME_MAX),
+      guardianRelation: sanitizeText(r.guardianRelation, FIELD_LIMITS.GUARDIAN_RELATION_MAX) || 'পিতা',
+      guardianPhone: sanitizeText(toLatinDigits(r.guardianPhone), FIELD_LIMITS.GUARDIAN_PHONE_MAX),
       guardianPhone2: '',
-      address: '',
+      address: sanitizeText(r.address, FIELD_LIMITS.ADDRESS_MAX),
       admissionDate: cal.dateKey,
       hijriDateLabel: cal.hijri.fullBn,
       entryTime24: cal.time24,
       submittedDocIds: [],
       docStatus: 'complete',
-      notes: 'পূর্ববর্তী শ্রেণি থেকে প্রমোশনপ্রাপ্ত',
-      createdBy: actorName,
+      notes: 'পূর্ববর্তী শ্রেণির যাচাইকৃত শিক্ষার্থী',
+      createdBy: sanitizeText(actorName, 128) || 'office',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -557,10 +635,19 @@ export async function generateExistingRollStudents(
   try {
     if (created > 0) {
       batch.update(doc(db, 'workspaces', workspaceId, 'classes', cls.id), {
-        previousCount: Math.max(cls.previousCount ?? 0, safeCount),
+        previousCount: currentExistingCount + created,
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
+
+      await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+        actionType: 'admission',
+        classId: cls.id,
+        studentId: cls.id,
+        studentName: cls.nameBn,
+        summaryBn: `${cls.nameBn}-এ পূর্ণ তথ্যসহ ${created} জন পূর্ববর্তী শিক্ষার্থী যুক্ত হয়েছে`,
+        summaryEn: `Added ${created} verified continuing students in ${cls.nameEn}`,
+      });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/students`);
@@ -613,11 +700,15 @@ export async function toggleStudentDocument(
 
 export async function deleteStudentAdmission(
   workspaceId: string,
-  studentId: string
+  studentId: string,
+  classId?: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/students/${studentId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'students', studentId));
+    if (classId) {
+      await syncClassExistingCount(workspaceId, classId);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
