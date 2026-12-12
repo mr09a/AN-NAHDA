@@ -3,9 +3,12 @@ import type {
   ClassLevel,
   DocStatus,
   DocumentType,
+  HolidayCategory,
   LangMode,
+  NoticeAudience,
   StaffRole,
   StudentAdmission,
+  WeekdayKey,
 } from '../types/madrasa';
 
 export const DEFAULT_ALIA_CLASSES: Array<{
@@ -328,8 +331,10 @@ export const EXAM_FEE_TERMS: Array<{ key: string; bn: string; en: string }> = [
 
 export const UI_TEXT = {
   bn: {
-    appTagline: 'আলিয়া মাদ্রাসা ভর্তি, দৈনিক হিসাব ও ২০২৬ রেজাল্ট অফিস',
-    navOverview: 'অফিস ওভারভিউ',
+    appTagline: 'পূর্ণাঙ্গ আলিয়া মাদ্রাসা ব্যবস্থাপনা — রুটিন, ছুটি, বেতন, ভর্তি ও রেজাল্ট',
+    navOverview: 'মাদ্রাসা ড্যাশবোর্ড',
+    navRoutine: 'রুটিন ও শিক্ষক',
+    navHolidays: 'সরকারি ছুটি ও নোটিশ',
     navDailyLog: 'দৈনিক হিসাব (তারিখ)',
     navClasses: 'শ্রেণি ও রোল',
     navStudents: 'শিক্ষার্থী ও রোল',
@@ -337,7 +342,7 @@ export const UI_TEXT = {
     navFees: 'বেতন ও পরীক্ষা ফি',
     navResults: 'বার্ষিক পরীক্ষা ২০২৬',
     navSettings: 'সেটিংস ও রোল',
-    newAdmission: 'নতুন ভর্তি',
+    newAdmission: 'ভর্তি কার্যক্রম',
     printReport: 'প্রিন্ট রিপোর্ট',
     exportCsv: 'CSV ডাউনলোড',
     signOut: 'লগআউট',
@@ -392,8 +397,10 @@ export const UI_TEXT = {
     setupWorkspace: 'মাদ্রাসার অফিস ওয়ার্কস্পেস প্রস্তুত হচ্ছে...',
   },
   en: {
-    appTagline: 'Alia Madrasa Admissions, Daily Log & 2026 Exam Office',
-    navOverview: 'Office Overview',
+    appTagline: 'Complete Alia Madrasa Management — Routine, Holidays, Fees, Admissions & Results',
+    navOverview: 'Madrasa Dashboard',
+    navRoutine: 'Routine & Teachers',
+    navHolidays: 'Holidays & Notices',
     navDailyLog: 'Daily Log (Date)',
     navClasses: 'Classes & Rolls',
     navStudents: 'Students & Rolls',
@@ -401,7 +408,7 @@ export const UI_TEXT = {
     navFees: 'Tuition & Exam Fees',
     navResults: 'Annual Exam 2026',
     navSettings: 'Settings & Roles',
-    newAdmission: 'New Admission',
+    newAdmission: 'Admissions',
     printReport: 'Print Report',
     exportCsv: 'Export CSV',
     signOut: 'Sign Out',
@@ -456,3 +463,187 @@ export const UI_TEXT = {
     setupWorkspace: 'Preparing your madrasa workspace...',
   },
 } as const;
+
+export const WEEKDAY_OPTIONS: Array<{
+  key: WeekdayKey;
+  bn: string;
+  en: string;
+  arBn: string;
+  isWeekend?: boolean;
+}> = [
+  { key: 'sat', bn: 'শনিবার', en: 'Saturday', arBn: 'ইয়াওমুস সাবত' },
+  { key: 'sun', bn: 'রবিবার', en: 'Sunday', arBn: 'ইয়াওমুল আহাদ' },
+  { key: 'mon', bn: 'সোমবার', en: 'Monday', arBn: 'ইয়াওমুল ইছনাইন' },
+  { key: 'tue', bn: 'মঙ্গলবার', en: 'Tuesday', arBn: 'ইয়াওমুছ ছুলাছা' },
+  { key: 'wed', bn: 'বুধবার', en: 'Wednesday', arBn: 'ইয়াওমুল আরবিআ' },
+  { key: 'thu', bn: 'বৃহস্পতিবার', en: 'Thursday', arBn: 'ইয়াওমুল খামীস' },
+  { key: 'fri', bn: 'শুক্রবার (সাপ্তাহিক ছুটি)', en: 'Friday (Weekend)', arBn: 'ইয়াওমুল জুমুআ', isWeekend: true },
+];
+
+export function getTodayWeekdayKey(date: Date = new Date()): WeekdayKey {
+  const day = date.getDay(); // 0=Sun .. 6=Sat
+  const map: WeekdayKey[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  return map[day] ?? 'sat';
+}
+
+export const HOLIDAY_CATEGORY_LABELS: Record<HolidayCategory, { bn: string; en: string }> = {
+  govt: { bn: 'সরকারি ছুটি', en: 'Govt Holiday' },
+  islamic: { bn: 'ইসলামী / ধর্মীয় ছুটি', en: 'Islamic Holiday' },
+  madrasa: { bn: 'মাদ্রাসা ছুটি', en: 'Madrasa Holiday' },
+  exam: { bn: 'পরীক্ষা বিরতি', en: 'Exam Break' },
+};
+
+export const NOTICE_AUDIENCE_LABELS: Record<NoticeAudience, { bn: string; en: string }> = {
+  all: { bn: 'সবার জন্য', en: 'Everyone' },
+  teachers: { bn: 'শিক্ষক ও স্টাফ', en: 'Teachers & Staff' },
+  guardians: { bn: 'অভিভাবক ও শিক্ষার্থী', en: 'Guardians & Students' },
+};
+
+export const DEFAULT_2026_HOLIDAYS: Array<{
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  startDate: string;
+  endDate: string;
+  category: HolidayCategory;
+  notes: string;
+}> = [
+  {
+    id: 'hol-2026-shab-e-barat',
+    titleBn: 'পবিত্র শবে বরাত',
+    titleEn: 'Shab-e-Barat',
+    startDate: '2026-02-04',
+    endDate: '2026-02-04',
+    category: 'islamic',
+    notes: 'চাঁদ দেখার ওপর নির্ভরশীল (সরকারি ও মাদ্রাসা ছুটি)',
+  },
+  {
+    id: 'hol-2026-martyrs-day',
+    titleBn: 'শহীদ দিবস ও আন্তর্জাতিক মাতৃভাষা দিবস',
+    titleEn: 'Shaheed Day & International Mother Language Day',
+    startDate: '2026-02-21',
+    endDate: '2026-02-21',
+    category: 'govt',
+    notes: 'জাতীয় ও সরকারি ছুটি',
+  },
+  {
+    id: 'hol-2026-eid-ul-fitr',
+    titleBn: 'পবিত্র রমজান ও ঈদুল ফিতর ছুটি',
+    titleEn: 'Ramadan & Eid-ul-Fitr Vacation',
+    startDate: '2026-03-17',
+    endDate: '2026-03-26',
+    category: 'islamic',
+    notes: 'শবে কদর, জুমাতুল বিদা ও ঈদুল ফিতর উপলক্ষে ছুটি',
+  },
+  {
+    id: 'hol-2026-independence',
+    titleBn: 'স্বাধীনতা ও জাতীয় দিবস',
+    titleEn: 'Independence & National Day',
+    startDate: '2026-03-26',
+    endDate: '2026-03-26',
+    category: 'govt',
+    notes: 'জাতীয় দিবস (সরকারি ছুটি)',
+  },
+  {
+    id: 'hol-2026-nababorsho',
+    titleBn: 'বাংলা নববর্ষ (পহেলা বৈশাখ)',
+    titleEn: 'Bengali New Year (Pahela Baishakh)',
+    startDate: '2026-04-14',
+    endDate: '2026-04-14',
+    category: 'govt',
+    notes: 'সরকারি সাধারণ ছুটি',
+  },
+  {
+    id: 'hol-2026-may-day',
+    titleBn: 'মহান মে দিবস',
+    titleEn: 'May Day',
+    startDate: '2026-05-01',
+    endDate: '2026-05-01',
+    category: 'govt',
+    notes: 'সরকারি সাধারণ ছুটি',
+  },
+  {
+    id: 'hol-2026-eid-ul-adha',
+    titleBn: 'পবিত্র ঈদুল আযহা ও গ্রীষ্মকালীন ছুটি',
+    titleEn: 'Eid-ul-Adha & Summer Vacation',
+    startDate: '2026-05-24',
+    endDate: '2026-06-02',
+    category: 'islamic',
+    notes: 'চাঁদ দেখার ওপর নির্ভরশীল (আরাফা ও ঈদুল আযহা)',
+  },
+  {
+    id: 'hol-2026-ashura',
+    titleBn: 'পবিত্র আশুরা (১০ মহররম)',
+    titleEn: 'Holy Ashura (10 Muharram)',
+    startDate: '2026-06-26',
+    endDate: '2026-06-26',
+    category: 'islamic',
+    notes: 'চাঁদ দেখার ওপর নির্ভরশীল',
+  },
+  {
+    id: 'hol-2026-eid-milad',
+    titleBn: 'পবিত্র ঈদে মিলাদুন্নবী (সা.)',
+    titleEn: 'Eid-e-Milad-un-Nabi (PBUH)',
+    startDate: '2026-08-26',
+    endDate: '2026-08-26',
+    category: 'islamic',
+    notes: '১২ রবিউল আউয়াল (চাঁদ দেখার ওপর নির্ভরশীল)',
+  },
+  {
+    id: 'hol-2026-victory-day',
+    titleBn: 'মহান বিজয় দিবস',
+    titleEn: 'Victory Day',
+    startDate: '2026-12-16',
+    endDate: '2026-12-16',
+    category: 'govt',
+    notes: 'জাতীয় ও সরকারি ছুটি',
+  },
+];
+
+export const DEFAULT_ALIA_ROUTINE_TEMPLATE: Array<{
+  dayOfWeek: WeekdayKey;
+  periodOrder: number;
+  startTime: string;
+  endTime: string;
+  subjectBn: string;
+  subjectEn: string;
+  teacherName: string;
+  room: string;
+}> = [
+  // Saturday
+  { dayOfWeek: 'sat', periodOrder: 1, startTime: '08:30', endTime: '09:15', subjectBn: 'কুরআন মাজিদ ও তাজভিদ', subjectEn: 'Quran & Tajweed', teacherName: 'মাওলানা আবুল কালাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'sat', periodOrder: 2, startTime: '09:15', endTime: '10:00', subjectBn: 'আরবি ১ম ও ২য় পত্র', subjectEn: 'Arabic', teacherName: 'মুফতি রাশেদুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'sat', periodOrder: 3, startTime: '10:00', endTime: '10:45', subjectBn: 'বাংলা', subjectEn: 'Bangla', teacherName: 'মোঃ সাইফুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'sat', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'গণিত', subjectEn: 'Mathematics', teacherName: 'মোঃ তানভীর আহমেদ', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'sat', periodOrder: 5, startTime: '12:00', endTime: '12:45', subjectBn: 'ইংরেজি', subjectEn: 'English', teacherName: 'মোঃ নাজমুল হাসান', room: 'কক্ষ-১০১' },
+  // Sunday
+  { dayOfWeek: 'sun', periodOrder: 1, startTime: '08:30', endTime: '09:15', subjectBn: 'হাদিস ও ফিকহ', subjectEn: 'Hadith & Fiqh', teacherName: 'মুফতি রাশেদুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'sun', periodOrder: 2, startTime: '09:15', endTime: '10:00', subjectBn: 'ইংরেজি', subjectEn: 'English', teacherName: 'মোঃ নাজমুল হাসান', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'sun', periodOrder: 3, startTime: '10:00', endTime: '10:45', subjectBn: 'গণিত', subjectEn: 'Mathematics', teacherName: 'মোঃ তানভীর আহমেদ', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'sun', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'বাংলা', subjectEn: 'Bangla', teacherName: 'মোঃ সাইফুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'sun', periodOrder: 5, startTime: '12:00', endTime: '12:45', subjectBn: 'সাধারণ বিজ্ঞান / সমাজ', subjectEn: 'General Science', teacherName: 'মোঃ কামরুল হাসান', room: 'কক্ষ-১০১' },
+  // Monday
+  { dayOfWeek: 'mon', periodOrder: 1, startTime: '08:30', endTime: '09:15', subjectBn: 'কুরআন মাজিদ ও তাজভিদ', subjectEn: 'Quran & Tajweed', teacherName: 'মাওলানা আবুল কালাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'mon', periodOrder: 2, startTime: '09:15', endTime: '10:00', subjectBn: 'গণিত', subjectEn: 'Mathematics', teacherName: 'মোঃ তানভীর আহমেদ', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'mon', periodOrder: 3, startTime: '10:00', endTime: '10:45', subjectBn: 'আরবি ব্যাকরণ (নাহু-সরফ)', subjectEn: 'Arabic Grammar', teacherName: 'মুফতি রাশেদুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'mon', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'ইংরেজি', subjectEn: 'English', teacherName: 'মোঃ নাজমুল হাসান', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'mon', periodOrder: 5, startTime: '12:00', endTime: '12:45', subjectBn: 'ইসলামের ইতিহাস', subjectEn: 'Islamic History', teacherName: 'মাওলানা মাহমুদুল হক', room: 'কক্ষ-১০১' },
+  // Tuesday
+  { dayOfWeek: 'tue', periodOrder: 1, startTime: '08:30', endTime: '09:15', subjectBn: 'আকাঈদ ও ফিকহ', subjectEn: 'Aqaid & Fiqh', teacherName: 'মুফতি রাশেদুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'tue', periodOrder: 2, startTime: '09:15', endTime: '10:00', subjectBn: 'বাংলা', subjectEn: 'Bangla', teacherName: 'মোঃ সাইফুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'tue', periodOrder: 3, startTime: '10:00', endTime: '10:45', subjectBn: 'গণিত', subjectEn: 'Mathematics', teacherName: 'মোঃ তানভীর আহমেদ', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'tue', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'তথ্য ও যোগাযোগ প্রযুক্তি', subjectEn: 'ICT', teacherName: 'মোঃ কামরুল হাসান', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'tue', periodOrder: 5, startTime: '12:00', endTime: '12:45', subjectBn: 'ইংরেজি', subjectEn: 'English', teacherName: 'মোঃ নাজমুল হাসান', room: 'কক্ষ-১০১' },
+  // Wednesday
+  { dayOfWeek: 'wed', periodOrder: 1, startTime: '08:30', endTime: '09:15', subjectBn: 'কুরআন মাজিদ ও হিফজ', subjectEn: 'Quran & Hifz', teacherName: 'মাওলানা আবুল কালাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'wed', periodOrder: 2, startTime: '09:15', endTime: '10:00', subjectBn: 'আরবি কথোপকথন', subjectEn: 'Arabic Conversation', teacherName: 'মুফতি রাশেদুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'wed', periodOrder: 3, startTime: '10:00', endTime: '10:45', subjectBn: 'সাধারণ বিজ্ঞান', subjectEn: 'General Science', teacherName: 'মোঃ কামরুল হাসান', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'wed', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'বাংলা', subjectEn: 'Bangla', teacherName: 'মোঃ সাইফুল ইসলাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'wed', periodOrder: 5, startTime: '12:00', endTime: '12:45', subjectBn: 'গণিত', subjectEn: 'Mathematics', teacherName: 'মোঃ তানভীর আহমেদ', room: 'কক্ষ-১০১' },
+  // Thursday
+  { dayOfWeek: 'thu', periodOrder: 1, startTime: '08:30', endTime: '09:15', subjectBn: 'সাপ্তাহিক দোয়া ও তিলাওয়াত', subjectEn: 'Weekly Dua & Recitation', teacherName: 'মাওলানা আবুল কালাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'thu', periodOrder: 2, startTime: '09:15', endTime: '10:00', subjectBn: 'ইংরেজি গ্রামার', subjectEn: 'English Grammar', teacherName: 'মোঃ নাজমুল হাসান', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'thu', periodOrder: 3, startTime: '10:00', endTime: '10:45', subjectBn: 'সীরাত ও আদব', subjectEn: 'Seerah & Adab', teacherName: 'মাওলানা মাহমুদুল হক', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'thu', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'সাপ্তাহিক মূল্যায়ন / কুইজ', subjectEn: 'Weekly Assessment', teacherName: 'সকল শ্রেণি শিক্ষক', room: 'কক্ষ-১০১' },
+];
+

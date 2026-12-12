@@ -14,8 +14,16 @@ export type LetterGrade = 'A+' | 'A' | 'A-' | 'B' | 'C' | 'D' | 'F';
 
 export type FeeType = 'monthly' | 'exam' | 'admission';
 
+export type WeekdayKey = 'sat' | 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri';
+
+export type HolidayCategory = 'govt' | 'islamic' | 'madrasa' | 'exam';
+
+export type NoticeAudience = 'all' | 'teachers' | 'guardians';
+
 export type ActiveTab =
   | 'overview'
+  | 'routine'
+  | 'holidays'
   | 'daily_log'
   | 'classes'
   | 'students'
@@ -53,6 +61,9 @@ export const FIELD_LIMITS = {
   FEE_MAX: 200000,
   RECEIPT_NO_MAX: 40,
   FEE_NOTES_MAX: 300,
+  ROOM_MAX: 40,
+  HOLIDAY_TITLE_MAX: 160,
+  NOTICE_BODY_MAX: 1000,
 } as const;
 
 export interface Workspace {
@@ -62,6 +73,7 @@ export interface Workspace {
   academicYear: string;
   hijriOffsetDays?: number;
   staffPin?: string;
+  adminPin?: string;
   ownerId: string;
   ownerEmail: string;
   staffEmails: string[];
@@ -84,8 +96,8 @@ export interface AcademicClass {
   nameEn: string;
   level: ClassLevel;
   order: number;
-  targetSeats: number; // Used as New Admission Target (admissionTarget)
-  previousCount?: number; // Continuing/existing students count (e.g. 20 -> new rolls start at 21)
+  targetSeats: number;
+  previousCount?: number;
   monthlyFee?: number;
   admissionFee?: number;
   examFee?: number;
@@ -200,7 +212,15 @@ export interface DailyLog {
   hijriDateLabel: string;
   weekdayBn: string;
   weekdayAr: string;
-  actionType: 'admission' | 'document' | 'exam' | 'fee' | 'settings';
+  actionType:
+    | 'admission'
+    | 'document'
+    | 'exam'
+    | 'fee'
+    | 'routine'
+    | 'holiday'
+    | 'notice'
+    | 'settings';
   classId: string;
   studentId: string;
   studentName: string;
@@ -241,4 +261,76 @@ export interface FeePaymentPayload {
   receiptNo: string;
   dateKey: string;
   notes: string;
+}
+
+export interface RoutineEntry {
+  id: string;
+  dayOfWeek: WeekdayKey;
+  periodOrder: number;
+  startTime: string;
+  endTime: string;
+  classId: string;
+  subjectBn: string;
+  subjectEn: string;
+  teacherName: string;
+  teacherEmail: string;
+  room: string;
+  updatedBy: string;
+  updatedAt: Timestamp | null;
+}
+
+export interface RoutineEntryPayload {
+  dayOfWeek: WeekdayKey;
+  periodOrder: number;
+  startTime: string;
+  endTime: string;
+  classId: string;
+  subjectBn: string;
+  subjectEn: string;
+  teacherName: string;
+  teacherEmail: string;
+  room: string;
+}
+
+export interface HolidayEntry {
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  category: HolidayCategory;
+  notes: string;
+  updatedBy: string;
+  updatedAt: Timestamp | null;
+}
+
+export interface HolidayEntryPayload {
+  titleBn: string;
+  titleEn: string;
+  startDate: string;
+  endDate: string;
+  category: HolidayCategory;
+  notes: string;
+}
+
+export interface NoticeEntry {
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  bodyBn: string;
+  audience: NoticeAudience;
+  dateKey: string;
+  isPinned: boolean;
+  postedBy: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface NoticeEntryPayload {
+  titleBn: string;
+  titleEn: string;
+  bodyBn: string;
+  audience: NoticeAudience;
+  dateKey: string;
+  isPinned: boolean;
 }

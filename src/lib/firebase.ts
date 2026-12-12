@@ -57,11 +57,42 @@ export async function signInWithGoogle(): Promise<string> {
       } catch {
         // ignore
       }
-      await signInWithRedirect(auth, googleProvider);
-      return '';
+      try {
+        await signInWithRedirect(auth, googleProvider);
+        return '';
+      } catch (redirectErr) {
+        throw redirectErr;
+      }
     }
     throw err;
   }
+}
+
+export function formatGoogleAuthError(err: unknown, lang: 'bn' | 'en'): string {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'auth/unauthorized-domain') {
+    return lang === 'bn'
+      ? 'এই ডোমেইন/অ্যাপে Google লগইন অনুমোদিত নয় — নিচের "অ্যাডমিন পিন" ট্যাব দিয়ে সাথে সাথে প্রবেশ করুন।'
+      : 'Domain not authorized for Google Sign-In — use the Admin PIN tab instead.';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return lang === 'bn'
+      ? 'Google পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন অথবা "অ্যাডমিন পিন" ব্যবহার করুন।'
+      : 'Google sign-in popup was closed. Try again or use Admin PIN.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return lang === 'bn'
+      ? 'ইন্টারনেট সংযোগের কারণে Google ভেরিফিকেশন হয়নি। অফলাইন/APK মোডে "অ্যাডমিন পিন" ব্যবহার করুন।'
+      : 'Network error during Google sign-in. Use Admin PIN instead.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return lang === 'bn'
+      ? 'ব্রাউজার পপআপ ব্লক করেছে। অনুগ্রহ করে "অ্যাডমিন পিন" ট্যাব ব্যবহার করুন।'
+      : 'Popup blocked by browser. Please use the Admin PIN tab.';
+  }
+  return lang === 'bn'
+    ? `গুগল ভেরিফিকেশন সম্পন্ন হয়নি${code ? ` (${code})` : ''}। অনুগ্রহ করে "অ্যাডমিন পিন" দিয়ে লগইন করুন।`
+    : `Google verification failed${code ? ` (${code})` : ''}. Please use Admin PIN.`;
 }
 
 export async function consumePendingGoogleRedirect(): Promise<string | null> {

@@ -9,6 +9,8 @@
         "madrasaNameEn": { "type": "string", "minLength": 1, "maxLength": 160 },
         "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
         "hijriOffsetDays": { "type": "number" },
+        "staffPin": { "type": "string", "maxLength": 32 },
+        "adminPin": { "type": "string", "maxLength": 32 },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
         "staffEmails": { "type": "array" },
@@ -28,7 +30,7 @@
     },
     "AcademicClass": {
       "title": "Academic Class",
-      "description": "Alia madrasa class (Play to Dakhil 10) with previous student count and admission target.",
+      "description": "Alia madrasa class (Play to Dakhil 10) with previous student count and fee structure.",
       "type": "object",
       "properties": {
         "nameBn": { "type": "string", "minLength": 1, "maxLength": 80 },
@@ -194,7 +196,10 @@
         "hijriDateLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
         "weekdayBn": { "type": "string", "minLength": 1, "maxLength": 40 },
         "weekdayAr": { "type": "string", "minLength": 1, "maxLength": 40 },
-        "actionType": { "type": "string", "enum": ["admission", "document", "exam", "fee", "settings"] },
+        "actionType": {
+          "type": "string",
+          "enum": ["admission", "document", "exam", "fee", "routine", "holiday", "notice", "settings"]
+        },
         "classId": { "type": "string", "maxLength": 64 },
         "studentId": { "type": "string", "maxLength": 128 },
         "studentName": { "type": "string", "maxLength": 120 },
@@ -256,6 +261,91 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RoutineEntry": {
+      "title": "Class Routine & Teacher Schedule",
+      "description": "Weekly class period assigning a teacher, subject, time window, and room to a class.",
+      "type": "object",
+      "properties": {
+        "dayOfWeek": { "type": "string", "enum": ["sat", "sun", "mon", "tue", "wed", "thu", "fri"] },
+        "periodOrder": { "type": "number" },
+        "startTime": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "endTime": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subjectEn": { "type": "string", "maxLength": 120 },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherEmail": { "type": "string", "maxLength": 160 },
+        "room": { "type": "string", "maxLength": 40 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dayOfWeek",
+        "periodOrder",
+        "startTime",
+        "endTime",
+        "classId",
+        "subjectBn",
+        "subjectEn",
+        "teacherName",
+        "teacherEmail",
+        "room",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "HolidayEntry": {
+      "title": "Official Holiday & Academic Closure",
+      "description": "Bangladesh Government, Islamic, or Madrasa closure calendar entry.",
+      "type": "object",
+      "properties": {
+        "titleBn": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "titleEn": { "type": "string", "maxLength": 160 },
+        "startDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "endDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "category": { "type": "string", "enum": ["govt", "islamic", "madrasa", "exam"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "titleBn",
+        "titleEn",
+        "startDate",
+        "endDate",
+        "category",
+        "notes",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "NoticeEntry": {
+      "title": "Official Madrasa Notice",
+      "description": "Office circular, announcement, or reminder for teachers and guardians.",
+      "type": "object",
+      "properties": {
+        "titleBn": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "titleEn": { "type": "string", "maxLength": 160 },
+        "bodyBn": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "audience": { "type": "string", "enum": ["all", "teachers", "guardians"] },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "isPinned": { "type": "boolean" },
+        "postedBy": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "titleBn",
+        "titleEn",
+        "bodyBn",
+        "audience",
+        "dateKey",
+        "isPinned",
+        "postedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -294,6 +384,18 @@
     "/workspaces/{workspaceId}/dailyLogs/{logId}": {
       "schema": { "$ref": "#/entities/DailyLog" },
       "description": "Daily activity logs indexed by Gregorian and Hijri dates."
+    },
+    "/workspaces/{workspaceId}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/RoutineEntry" },
+      "description": "Class-wise weekly routine and teacher class schedule."
+    },
+    "/workspaces/{workspaceId}/holidays/{holidayId}": {
+      "schema": { "$ref": "#/entities/HolidayEntry" },
+      "description": "Bangladesh Government, Islamic, and Madrasa holidays calendar."
+    },
+    "/workspaces/{workspaceId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/NoticeEntry" },
+      "description": "Official madrasa notices and circulars."
     }
   }
 }

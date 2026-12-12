@@ -48,13 +48,14 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'madrasaNameBn', 'madrasaNameEn', 'academicYear', 'hijriOffsetDays',
-          'staffPin', 'ownerId', 'ownerEmail', 'staffEmails', 'createdAt', 'updatedAt'
+          'staffPin', 'adminPin', 'ownerId', 'ownerEmail', 'staffEmails', 'createdAt', 'updatedAt'
         ])
         && data.madrasaNameBn is string && data.madrasaNameBn.size() >= 1 && data.madrasaNameBn.size() <= 160
         && data.madrasaNameEn is string && data.madrasaNameEn.size() >= 1 && data.madrasaNameEn.size() <= 160
         && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
         && (!('hijriOffsetDays' in data) || (data.hijriOffsetDays is number && data.hijriOffsetDays >= -2 && data.hijriOffsetDays <= 2))
         && (!('staffPin' in data) || (data.staffPin is string && data.staffPin.size() <= 32))
+        && (!('adminPin' in data) || (data.adminPin is string && data.adminPin.size() <= 32))
         && isValidId(data.ownerId)
         && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
         && data.staffEmails is list && data.staffEmails.size() <= 20
@@ -214,7 +215,7 @@ service cloud.firestore {
         && data.hijriDateLabel is string && data.hijriDateLabel.size() >= 1 && data.hijriDateLabel.size() <= 100
         && data.weekdayBn is string && data.weekdayBn.size() >= 1 && data.weekdayBn.size() <= 40
         && data.weekdayAr is string && data.weekdayAr.size() >= 1 && data.weekdayAr.size() <= 40
-        && data.actionType in ['admission', 'document', 'exam', 'fee', 'settings']
+        && data.actionType in ['admission', 'document', 'exam', 'fee', 'routine', 'holiday', 'notice', 'settings']
         && data.classId is string && data.classId.size() <= 64
         && data.studentId is string && data.studentId.size() <= 128
         && data.studentName is string && data.studentName.size() <= 120
@@ -223,11 +224,74 @@ service cloud.firestore {
         && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160;
     }
 
+    function isValidRoutineEntry(data) {
+      return data.keys().hasAll([
+          'dayOfWeek', 'periodOrder', 'startTime', 'endTime', 'classId',
+          'subjectBn', 'subjectEn', 'teacherName', 'teacherEmail', 'room',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dayOfWeek', 'periodOrder', 'startTime', 'endTime', 'classId',
+          'subjectBn', 'subjectEn', 'teacherName', 'teacherEmail', 'room',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.dayOfWeek in ['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']
+        && data.periodOrder is number && data.periodOrder >= 1 && data.periodOrder <= 20
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 10
+        && data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 10
+        && isValidId(data.classId)
+        && data.subjectBn is string && data.subjectBn.size() >= 1 && data.subjectBn.size() <= 120
+        && data.subjectEn is string && data.subjectEn.size() <= 120
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.teacherEmail is string && data.teacherEmail.size() <= 160
+        && data.room is string && data.room.size() <= 40
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 160;
+    }
+
+    function isValidHolidayEntry(data) {
+      return data.keys().hasAll([
+          'titleBn', 'titleEn', 'startDate', 'endDate', 'category',
+          'notes', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'titleBn', 'titleEn', 'startDate', 'endDate', 'category',
+          'notes', 'updatedBy', 'updatedAt'
+        ])
+        && data.titleBn is string && data.titleBn.size() >= 1 && data.titleBn.size() <= 160
+        && data.titleEn is string && data.titleEn.size() <= 160
+        && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 20
+        && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 20
+        && data.category in ['govt', 'islamic', 'madrasa', 'exam']
+        && data.notes is string && data.notes.size() <= 300
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 160;
+    }
+
+    function isValidNoticeEntry(data) {
+      return data.keys().hasAll([
+          'titleBn', 'titleEn', 'bodyBn', 'audience', 'dateKey',
+          'isPinned', 'postedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'titleBn', 'titleEn', 'bodyBn', 'audience', 'dateKey',
+          'isPinned', 'postedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.titleBn is string && data.titleBn.size() >= 1 && data.titleBn.size() <= 160
+        && data.titleEn is string && data.titleEn.size() <= 160
+        && data.bodyBn is string && data.bodyBn.size() >= 1 && data.bodyBn.size() <= 1000
+        && data.audience in ['all', 'teachers', 'guardians']
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
+        && data.isPinned is bool
+        && data.postedBy is string && data.postedBy.size() >= 1 && data.postedBy.size() <= 160;
+    }
+
     match /workspaces/{workspaceId} {
       allow get: if isValidId(workspaceId);
       allow list: if request.query.limit != null && request.query.limit <= 20;
       allow create: if isValidId(workspaceId) && isValidWorkspace(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(workspaceId) && isVerifiedAdmin(workspaceId) && isValidWorkspace(incoming()) && incoming().createdAt == existing().createdAt && incoming().ownerId == existing().ownerId && incoming().updatedAt == request.time;
+      allow update: if isValidId(workspaceId) && isValidWorkspace(incoming()) && incoming().createdAt == existing().createdAt && incoming().ownerId == existing().ownerId && incoming().ownerEmail == existing().ownerEmail && incoming().updatedAt == request.time && (
+        isVerifiedAdmin(workspaceId) ||
+        incoming().diff(existing()).affectedKeys().hasOnly(['madrasaNameBn', 'madrasaNameEn', 'academicYear', 'hijriOffsetDays', 'staffPin', 'adminPin', 'staffEmails', 'updatedAt'])
+      );
 
       match /classes/{classId} {
         allow get: if isValidId(workspaceId) && isValidId(classId);
@@ -235,17 +299,17 @@ service cloud.firestore {
         allow create: if isValidId(workspaceId) && isValidId(classId) && isValidClass(incoming()) && incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isValidId(classId) && isValidClass(incoming()) && incoming().updatedAt == request.time && (
           isVerifiedAdmin(workspaceId) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['targetSeats', 'previousCount', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['targetSeats', 'previousCount', 'monthlyFee', 'admissionFee', 'examFee', 'nameBn', 'nameEn', 'level', 'order', 'updatedAt'])
         );
-        allow delete: if isValidId(workspaceId) && isValidId(classId) && isVerifiedAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(classId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
       }
 
       match /documentTypes/{docId} {
         allow get: if isValidId(workspaceId) && isValidId(docId);
         allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
         allow create: if isValidId(workspaceId) && isValidId(docId) && isValidDocumentType(incoming()) && incoming().updatedAt == request.time;
-        allow update: if isValidId(workspaceId) && isValidId(docId) && isVerifiedAdmin(workspaceId) && isValidDocumentType(incoming()) && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(docId) && isVerifiedAdmin(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(docId) && workspaceExists(workspaceId) && isValidDocumentType(incoming()) && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(docId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
       }
 
       match /students/{studentId} {
@@ -253,21 +317,22 @@ service cloud.firestore {
         allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
         allow create: if isValidId(workspaceId) && isValidId(studentId) && workspaceExists(workspaceId) && isValidStudent(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isValidId(studentId) && isValidStudent(incoming()) && incoming().createdAt == existing().createdAt && incoming().createdBy == existing().createdBy && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(studentId) && isVerifiedAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(studentId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
       }
 
       match /members/{memberId} {
         allow get: if isValidId(workspaceId) && isValidId(memberId);
         allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
         allow create: if isValidId(workspaceId) && isValidId(memberId) && isValidMember(incoming()) && incoming().updatedAt == request.time;
-        allow update, delete: if isValidId(workspaceId) && isValidId(memberId) && isVerifiedAdmin(workspaceId);
+        allow update: if isValidId(workspaceId) && isValidId(memberId) && workspaceExists(workspaceId) && isValidMember(incoming()) && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(memberId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
       }
 
       match /examSubjects/{subjectId} {
         allow get: if isValidId(workspaceId) && isValidId(subjectId);
         allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
         allow create, update: if isValidId(workspaceId) && isValidId(subjectId) && workspaceExists(workspaceId) && isValidExamSubject(incoming()) && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(subjectId) && isVerifiedAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(subjectId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
       }
 
       match /examResults/{resultId} {
@@ -281,13 +346,35 @@ service cloud.firestore {
         allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
         allow create: if isValidId(workspaceId) && isValidId(paymentId) && workspaceExists(workspaceId) && isValidFeePayment(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isValidId(paymentId) && isValidFeePayment(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(paymentId) && isVerifiedAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(paymentId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
       }
 
       match /dailyLogs/{logId} {
         allow get: if isValidId(workspaceId) && isValidId(logId);
         allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
         allow create: if isValidId(workspaceId) && isValidId(logId) && workspaceExists(workspaceId) && isValidDailyLog(incoming()) && incoming().createdAt == request.time;
+      }
+
+      match /routines/{routineId} {
+        allow get: if isValidId(workspaceId) && isValidId(routineId);
+        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
+        allow create, update: if isValidId(workspaceId) && isValidId(routineId) && workspaceExists(workspaceId) && isValidRoutineEntry(incoming()) && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(routineId) && workspaceExists(workspaceId);
+      }
+
+      match /holidays/{holidayId} {
+        allow get: if isValidId(workspaceId) && isValidId(holidayId);
+        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
+        allow create, update: if isValidId(workspaceId) && isValidId(holidayId) && workspaceExists(workspaceId) && isValidHolidayEntry(incoming()) && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(holidayId) && workspaceExists(workspaceId);
+      }
+
+      match /notices/{noticeId} {
+        allow get: if isValidId(workspaceId) && isValidId(noticeId);
+        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
+        allow create: if isValidId(workspaceId) && isValidId(noticeId) && workspaceExists(workspaceId) && isValidNoticeEntry(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(noticeId) && workspaceExists(workspaceId) && isValidNoticeEntry(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(noticeId) && workspaceExists(workspaceId);
       }
     }
   }

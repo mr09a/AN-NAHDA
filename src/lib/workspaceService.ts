@@ -17,11 +17,14 @@ import { getBoardSubjectsForClass } from './curriculum';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   computeDocStatus,
+  DEFAULT_2026_HOLIDAYS,
   DEFAULT_ALIA_CLASSES,
+  DEFAULT_ALIA_ROUTINE_TEMPLATE,
   DEFAULT_DOCUMENTS,
   getApplicableDocs,
   getMissingDocs,
   toLatinDigits,
+  WEEKDAY_OPTIONS,
 } from './i18n';
 import {
   FIELD_LIMITS,
@@ -33,7 +36,11 @@ import {
   type ExamSubject,
   type FeePayment,
   type FeePaymentPayload,
+  type HolidayEntryPayload,
   type LangMode,
+  type NoticeEntryPayload,
+  type RoutineEntry,
+  type RoutineEntryPayload,
   type StaffRole,
   type StudentAdmission,
   type StudentFormPayload,
@@ -162,11 +169,12 @@ export async function updateWorkspaceProfile(
   madrasaNameEn: string,
   academicYear: string,
   hijriOffsetDays: number,
-  staffPin?: string
+  staffPin?: string,
+  adminPin?: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}`;
   const safeOffset = Math.max(-2, Math.min(2, Math.round(hijriOffsetDays)));
-  const payload: any = {
+  const payload: Record<string, unknown> = {
     madrasaNameBn: sanitizeText(madrasaNameBn, FIELD_LIMITS.MADRASA_NAME_MAX) || 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
     madrasaNameEn: sanitizeText(madrasaNameEn, FIELD_LIMITS.MADRASA_NAME_MAX) || 'An-Nahda Global Model Madrasa',
     academicYear: sanitizeText(academicYear, FIELD_LIMITS.ACADEMIC_YEAR_MAX) || String(new Date().getFullYear()),
@@ -175,6 +183,9 @@ export async function updateWorkspaceProfile(
   };
   if (staffPin !== undefined && staffPin.trim().length > 0) {
     payload.staffPin = sanitizeText(staffPin, 32);
+  }
+  if (adminPin !== undefined && adminPin.trim().length > 0) {
+    payload.adminPin = sanitizeText(adminPin, 32);
   }
   try {
     await updateDoc(doc(db, 'workspaces', workspaceId), payload);
@@ -909,3 +920,276 @@ export function exportFeePaymentsCsv(
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+// ---------- Class Routine & Teacher Schedule ----------
+
+export async function saveRoutineEntry(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  routineId: string | null,
+  payload: RoutineEntryPayload
+): Promise<void> {
+  const id = routineId || generateCleanId('rtn');
+  const path = `workspaces/${workspaceId}/routines/${id}`;
+  const data = {
+    dayOfWeek: payload.dayOfWeek,
+    periodOrder: Math.max(1, Math.min(20, Math.round(payload.periodOrder))),
+    startTime: sanitizeText(payload.startTime, 10) || '08:30',
+    endTime: sanitizeText(payload.endTime, 10) || '09:15',
+    classId: payload.classId,
+    subjectBn: sanitizeText(payload.subjectBn, FIELD_LIMITS.SUBJECT_NAME_MAX),
+    subjectEn: sanitizeText(payload.subjectEn || payload.subjectBn, FIELD_LIMITS.SUBJECT_NAME_MAX),
+    teacherName: sanitizeText(payload.teacherName, FIELD_LIMITS.STUDENT_NAME_MAX),
+    teacherEmail: sanitizeText(payload.teacherEmail.toLowerCase(), 160),
+    room: sanitizeText(payload.room, FIELD_LIMITS.ROOM_MAX),
+    updatedBy: sanitizeText(actorName, 160),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'routines', id), data);
+    const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === payload.dayOfWeek);
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+      actionType: 'routine',
+      classId: payload.classId,
+      studentId: id,
+      studentName: data.teacherName,
+      summaryBn: `রুটিন ${routineId ? 'আপডেট' : 'যুক্ত'}: ${dayObj?.bn || payload.dayOfWeek} · ${data.periodOrder}ম পিরিয়ড (${data.subjectBn} — ${data.teacherName})`,
+      summaryEn: `Routine ${routineId ? 'updated' : 'added'}: ${dayObj?.en || payload.dayOfWeek} P${data.periodOrder} (${data.subjectEn} — ${data.teacherName})`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, routineId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteRoutineEntry(
+  workspaceId: string,
+  routineId: string
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/routines/${routineId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'routines', routineId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function seedDefaultRoutineForClass(
+  workspaceId: string,
+  actorName: string,
+  classId: string
+): Promise<number> {
+  const batch = writeBatch(db);
+  let count = 0;
+  DEFAULT_ALIA_ROUTINE_TEMPLATE.forEach((tpl) => {
+    const docId = `${classId}-${tpl.dayOfWeek}-p${tpl.periodOrder}`.replace(/[^a-zA-Z0-9_\-]/g, '');
+    batch.set(doc(db, 'workspaces', workspaceId, 'routines', docId), {
+      dayOfWeek: tpl.dayOfWeek,
+      periodOrder: tpl.periodOrder,
+      startTime: tpl.startTime,
+      endTime: tpl.endTime,
+      classId,
+      subjectBn: tpl.subjectBn,
+      subjectEn: tpl.subjectEn,
+      teacherName: tpl.teacherName,
+      teacherEmail: '',
+      room: tpl.room,
+      updatedBy: sanitizeText(actorName, 160),
+      updatedAt: serverTimestamp(),
+    });
+    count += 1;
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/routines`);
+  }
+  return count;
+}
+
+export function exportRoutineCsv(
+  routines: RoutineEntry[],
+  classes: AcademicClass[],
+  lang: LangMode
+): void {
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const dayMap = new Map(WEEKDAY_OPTIONS.map((w) => [w.key, w]));
+  const headers =
+    lang === 'bn'
+      ? ['দিন', 'পিরিয়ড', 'সময়', 'শ্রেণি', 'বিষয়', 'শিক্ষকের নাম', 'কক্ষ']
+      : ['Day', 'Period', 'Time', 'Class', 'Subject', 'Teacher Name', 'Room'];
+
+  const dayOrder = new Map(WEEKDAY_OPTIONS.map((w, i) => [w.key, i]));
+  const sorted = [...routines].sort((a, b) => {
+    const dDiff = (dayOrder.get(a.dayOfWeek) ?? 9) - (dayOrder.get(b.dayOfWeek) ?? 9);
+    if (dDiff !== 0) return dDiff;
+    return a.periodOrder - b.periodOrder;
+  });
+
+  const rows = sorted.map((r) => {
+    const cls = classMap.get(r.classId);
+    const dayObj = dayMap.get(r.dayOfWeek);
+    return [
+      dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : r.dayOfWeek,
+      r.periodOrder,
+      `${r.startTime} - ${r.endTime}`,
+      cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId,
+      lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn,
+      r.teacherName,
+      r.room || '-',
+    ];
+  });
+
+  const csvContent =
+    '\uFEFF' +
+    [headers, ...rows]
+      .map((row) =>
+        row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
+      )
+      .join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `annahda-routine-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+// ---------- Official Holidays & Notice Board ----------
+
+export async function saveHolidayEntry(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  holidayId: string | null,
+  payload: HolidayEntryPayload
+): Promise<void> {
+  const id = holidayId || generateCleanId('hol');
+  const path = `workspaces/${workspaceId}/holidays/${id}`;
+  const start = sanitizeText(payload.startDate, 20);
+  const end = sanitizeText(payload.endDate, 20) || start;
+  const data = {
+    titleBn: sanitizeText(payload.titleBn, FIELD_LIMITS.HOLIDAY_TITLE_MAX),
+    titleEn: sanitizeText(payload.titleEn || payload.titleBn, FIELD_LIMITS.HOLIDAY_TITLE_MAX),
+    startDate: start,
+    endDate: end < start ? start : end,
+    category: payload.category,
+    notes: sanitizeText(payload.notes, 300),
+    updatedBy: sanitizeText(actorName, 160),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'holidays', id), data);
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+      actionType: 'holiday',
+      classId: '',
+      studentId: id,
+      studentName: data.titleBn,
+      summaryBn: `সরকারি/মাদ্রাসা ছুটি ${holidayId ? 'আপডেট' : 'যুক্ত'}: ${data.titleBn} (${data.startDate})`,
+      summaryEn: `Holiday ${holidayId ? 'updated' : 'added'}: ${data.titleEn} (${data.startDate})`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, holidayId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteHolidayEntry(
+  workspaceId: string,
+  holidayId: string
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/holidays/${holidayId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'holidays', holidayId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function seedDefault2026Holidays(
+  workspaceId: string,
+  actorName: string
+): Promise<number> {
+  const batch = writeBatch(db);
+  for (const h of DEFAULT_2026_HOLIDAYS) {
+    batch.set(doc(db, 'workspaces', workspaceId, 'holidays', h.id), {
+      titleBn: h.titleBn,
+      titleEn: h.titleEn,
+      startDate: h.startDate,
+      endDate: h.endDate,
+      category: h.category,
+      notes: h.notes,
+      updatedBy: sanitizeText(actorName, 160),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/holidays`);
+  }
+  return DEFAULT_2026_HOLIDAYS.length;
+}
+
+export async function saveNoticeEntry(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  noticeId: string | null,
+  payload: NoticeEntryPayload
+): Promise<void> {
+  const id = noticeId || generateCleanId('ntc');
+  const path = `workspaces/${workspaceId}/notices/${id}`;
+  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
+  const baseData = {
+    titleBn: sanitizeText(payload.titleBn, FIELD_LIMITS.HOLIDAY_TITLE_MAX),
+    titleEn: sanitizeText(payload.titleEn || payload.titleBn, FIELD_LIMITS.HOLIDAY_TITLE_MAX),
+    bodyBn: sanitizeText(payload.bodyBn, FIELD_LIMITS.NOTICE_BODY_MAX),
+    audience: payload.audience,
+    dateKey: sanitizeText(payload.dateKey, 20) || cal.dateKey,
+    isPinned: Boolean(payload.isPinned),
+    postedBy: sanitizeText(actorName, 160),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (noticeId) {
+      await updateDoc(doc(db, 'workspaces', workspaceId, 'notices', id), baseData);
+    } else {
+      await setDoc(doc(db, 'workspaces', workspaceId, 'notices', id), {
+        ...baseData,
+        createdAt: serverTimestamp(),
+      });
+    }
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+      actionType: 'notice',
+      classId: '',
+      studentId: id,
+      studentName: baseData.titleBn,
+      summaryBn: `অফিসিয়াল নোটিশ ${noticeId ? 'আপডেট' : 'প্রকাশিত'}: ${baseData.titleBn}`,
+      summaryEn: `Notice ${noticeId ? 'updated' : 'published'}: ${baseData.titleEn}`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, noticeId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteNoticeEntry(
+  workspaceId: string,
+  noticeId: string
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/notices/${noticeId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'notices', noticeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

@@ -48,7 +48,8 @@ interface SettingsViewProps {
     nameEn: string,
     year: string,
     hijriOffsetDays: number,
-    staffPin: string
+    staffPin: string,
+    adminPin: string
   ) => Promise<void>;
   onSaveMember: (payload: {
     email: string;
@@ -158,6 +159,7 @@ export function SettingsView({
     workspace.hijriOffsetDays ?? 0
   );
   const [staffPin, setStaffPin] = useState(workspace.staffPin || '1234');
+  const [adminPin, setAdminPin] = useState(workspace.adminPin || '7860');
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
@@ -166,6 +168,7 @@ export function SettingsView({
     setAcademicYear(workspace.academicYear);
     setHijriOffsetDays(workspace.hijriOffsetDays ?? 0);
     setStaffPin(workspace.staffPin || '1234');
+    setAdminPin(workspace.adminPin || '7860');
   }, [
     workspace.id,
     workspace.madrasaNameBn,
@@ -173,6 +176,7 @@ export function SettingsView({
     workspace.academicYear,
     workspace.hijriOffsetDays,
     workspace.staffPin,
+    workspace.adminPin,
   ]);
 
   const previewCal = useMemo(
@@ -519,8 +523,8 @@ export function SettingsView({
           </h2>
           <p className="text-xs text-slate-500 mt-1.5">
             {lang === 'bn'
-              ? 'পিন পরিবর্তন, নতুন অ্যাডমিন বা স্টাফ যোগ করা এবং মাদ্রাসার তথ্য পরিবর্তন করতে অ্যাডমিন গুগল অ্যাকাউন্ট দিয়ে ভেরিফাই করুন।'
-              : 'Verify with an authorized Admin Google account to change PIN, add staff, or edit madrasa settings.'}
+              ? 'পিন পরিবর্তন, নতুন অ্যাডমিন বা স্টাফ যোগ করা এবং মাদ্রাসার তথ্য পরিবর্তন করতে অ্যাডমিন পিন অথবা অনুমোদিত Google অ্যাকাউন্ট দিয়ে আনলক করুন।'
+              : 'Verify with Admin PIN or an authorized Admin Google account to change PIN, add staff, or edit madrasa settings.'}
           </p>
         </div>
         <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2.5">
@@ -530,7 +534,7 @@ export function SettingsView({
               onClick={onOpenAdminLogin}
               className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
             >
-              {lang === 'bn' ? 'অ্যাডমিন Google দিয়ে প্রবেশ করুন' : 'Admin Google Sign-In'}
+              {lang === 'bn' ? 'অ্যাডমিন পিন / Google আনলক' : 'Admin PIN / Google Unlock'}
             </button>
           )}
           <PWAInstallButton lang={lang} />
@@ -574,8 +578,8 @@ export function SettingsView({
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <p className="text-amber-900 font-medium">
             {lang === 'bn'
-              ? 'আপনি স্টাফ/মডারেটর মোডে আছেন। পিন পরিবর্তন বা নতুন অ্যাডমিন/স্টাফ যুক্ত করতে অ্যাডমিন Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন।'
-              : 'PIN changes and staff role management require verified Admin Google access.'}
+              ? 'আপনি স্টাফ/মডারেটর মোডে আছেন। পিন পরিবর্তন বা নতুন অ্যাডমিন/স্টাফ যুক্ত করতে অ্যাডমিন পিন বা Google দিয়ে ভেরিফাই করুন।'
+              : 'PIN changes and staff role management require Admin PIN or verified Google access.'}
           </p>
           {onOpenAdminLogin && (
             <button
@@ -583,7 +587,7 @@ export function SettingsView({
               onClick={onOpenAdminLogin}
               className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] shrink-0 cursor-pointer"
             >
-              {lang === 'bn' ? 'অ্যাডমিন ভেরিফাই' : 'Admin Verify'}
+              {lang === 'bn' ? 'অ্যাডমিন আনলক' : 'Admin Unlock'}
             </button>
           )}
         </div>
@@ -625,7 +629,8 @@ export function SettingsView({
                       madrasaNameEn.trim(),
                       academicYear.trim(),
                       hijriOffsetDays,
-                      staffPin.trim() || '1234'
+                      staffPin.trim() || '1234',
+                      adminPin.trim() || '7860'
                     ),
                   lang === 'bn'
                     ? 'প্রোফাইল আপডেট করা যায়নি'
@@ -635,23 +640,44 @@ export function SettingsView({
               }}
               className="mt-4 space-y-4"
             >
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'অফিস স্টাফ পিন (Staff PIN)' : 'Office Staff PIN'}
-                </label>
-                <input
-                  type="text"
-                  maxLength={32}
-                  value={staffPin}
-                  onChange={(e) => setStaffPin(e.target.value)}
-                  placeholder="1234"
-                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  {lang === 'bn'
-                    ? 'শুধুমাত্র অ্যাডমিন এই পিন পরিবর্তন করতে পারবেন এবং এটি অনলাইন ক্লাউড ডাটাবেসে সংরক্ষিত হয়। স্টাফগণ এই পিন দিয়ে এডিট করতে পারবেন।'
-                    : 'Only Admin can change this PIN. Saved in online cloud database for staff edit unlock.'}
-                </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {lang === 'bn' ? 'স্টাফ পিন (Staff PIN)' : 'Office Staff PIN'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={staffPin}
+                    onChange={(e) => setStaffPin(e.target.value)}
+                    placeholder="1234"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {lang === 'bn'
+                      ? 'ভর্তি, রুটিন, বেতন ও নম্বর এন্ট্রির জন্য (ডিফল্ট 1234)।'
+                      : 'For staff entry access (default 1234).'}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {lang === 'bn' ? 'অ্যাডমিন মাস্টার পিন (Admin PIN)' : 'Admin Master PIN'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={adminPin}
+                    onChange={(e) => setAdminPin(e.target.value)}
+                    placeholder="7860"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {lang === 'bn'
+                      ? 'মোবাইল বা অ্যাপ থেকে Google ছাড়াই পূর্ণ অ্যাডমিন লগইনের জন্য (ডিফল্ট 7860)।'
+                      : 'Allows full Admin unlock without Google popup (default 7860).'}
+                  </p>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">

@@ -2,36 +2,46 @@ import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Award,
   Banknote,
+  Bell,
+  Calendar,
   CalendarDays,
-  CheckCircle2,
-  ClipboardList,
+  Clock,
   Edit3,
+  FileWarning,
   GraduationCap,
   Layers,
+  Pin,
   Plus,
-  Search,
   Smartphone,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { getDualCalendarSnapshot } from '../lib/calendar';
+import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
 import {
   formatNumber,
-  getApplicableDocs,
   getClassCounts,
   getMissingDocs,
+  getTodayWeekdayKey,
+  HOLIDAY_CATEGORY_LABELS,
   LEVEL_LABELS,
+  NOTICE_AUDIENCE_LABELS,
   UI_TEXT,
+  WEEKDAY_OPTIONS,
 } from '../lib/i18n';
 import type {
   AcademicClass,
   ClassLevel,
   DailyLog,
   DocumentType,
+  HolidayEntry,
   LangMode,
+  NoticeEntry,
+  RoutineEntry,
   StudentAdmission,
+  WeekdayKey,
 } from '../types/madrasa';
 
 interface OverviewAndClassesViewProps {
@@ -43,6 +53,9 @@ interface OverviewAndClassesViewProps {
   docTypes: DocumentType[];
   students: StudentAdmission[];
   dailyLogs: DailyLog[];
+  routines: RoutineEntry[];
+  holidays: HolidayEntry[];
+  notices: NoticeEntry[];
   hijriOffsetDays: number;
   canEditClasses: boolean;
   editableClassIds: string[] | null;
@@ -54,6 +67,9 @@ interface OverviewAndClassesViewProps {
   ) => void;
   onOpenClassesTab: () => void;
   onOpenDailyLog: () => void;
+  onOpenRoutineTab: () => void;
+  onOpenHolidaysTab: () => void;
+  onOpenResultsTab: () => void;
   onQuickAddStudent: (classId?: string) => void;
   onUpdateClassCounts: (
     classId: string,
@@ -61,7 +77,6 @@ interface OverviewAndClassesViewProps {
     previousCount: number
   ) => Promise<void>;
   onGeneratePreviousRolls: (cls: AcademicClass, count: number) => Promise<void>;
-  onToggleDoc: (student: StudentAdmission, docId: string) => Promise<void>;
   onOpenAndroidGuide: () => void;
   onOpenFeesTab: () => void;
 }
@@ -75,6 +90,9 @@ export function OverviewAndClassesView({
   docTypes,
   students,
   dailyLogs,
+  routines,
+  holidays,
+  notices,
   hijriOffsetDays,
   canEditClasses,
   editableClassIds,
@@ -82,10 +100,12 @@ export function OverviewAndClassesView({
   onSelectClassForStudents,
   onOpenClassesTab,
   onOpenDailyLog,
+  onOpenRoutineTab,
+  onOpenHolidaysTab,
+  onOpenResultsTab,
   onQuickAddStudent,
   onUpdateClassCounts,
   onGeneratePreviousRolls,
-  onToggleDoc,
   onOpenAndroidGuide,
   onOpenFeesTab,
 }: OverviewAndClassesViewProps) {
@@ -93,6 +113,10 @@ export function OverviewAndClassesView({
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
     [classes]
+  );
+  const classMap = useMemo(
+    () => new Map(sortedClasses.map((c) => [c.id, c])),
+    [sortedClasses]
   );
   const sortedDocs = useMemo(
     () => [...docTypes].sort((a, b) => a.order - b.order),
@@ -104,8 +128,13 @@ export function OverviewAndClassesView({
     [hijriOffsetDays]
   );
 
-  const [qaClassId, setQaClassId] = useState<string>('all');
-  const [qaDocId, setQaDocId] = useState<string>('any_missing');
+  const todayKey = toLocalDateKey(new Date());
+  const todayWeekday = getTodayWeekdayKey(new Date());
+  const [routinePreviewDay, setRoutinePreviewDay] = useState<WeekdayKey>(
+    todayWeekday === 'fri' ? 'sat' : todayWeekday
+  );
+  const [routineClassFilter, setRoutineClassFilter] = useState<string>('all');
+
   const [editingClassId, setEditingClassId] = useState<string | null>(null);
   const [prevDraft, setPrevDraft] = useState<string>('');
   const [savingClassEdit, setSavingClassEdit] = useState<boolean>(false);
@@ -113,7 +142,6 @@ export function OverviewAndClassesView({
   const [batchClassId, setBatchClassId] = useState<string>(classes[0]?.id || 'play');
   const [batchCountInput, setBatchCountInput] = useState<string>('20');
   const [generatingBatch, setGeneratingBatch] = useState<boolean>(false);
-  const [togglingDocKey, setTogglingDocKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const studentsByClass = useMemo(() => {
@@ -157,42 +185,61 @@ export function OverviewAndClassesView({
     };
   }, [sortedClasses, studentsByClass, students, sortedDocs, dailyLogs, todayCal.dateKey]);
 
-  const qaResult = useMemo(() => {
-    const selectedClass = sortedClasses.find((c) => c.id === qaClassId);
-    const scopedStudents =
-      qaClassId === 'all'
-        ? students
-        : students.filter((s) => s.classId === qaClassId);
+  const activeHolidayToday = useMemo(
+    () => holidays.find((h) => todayKey >= h.startDate && todayKey <= h.endDate) || null,
+    [holidays, todayKey]
+  );
 
-    const newStudentsInScope = scopedStudents.filter((s) => s.studentType !== 'existing');
-    const prevCountInScope =
-      qaClassId === 'all'
-        ? summary.totalPrevious
-        : selectedClass
-          ? getClassCounts(selectedClass, scopedStudents).previousCount
-          : 0;
-    const totalInScope = prevCountInScope + newStudentsInScope.length;
+  const upcomingHolidays = useMemo(
+    () =>
+      [...holidays]
+        .filter((h) => h.endDate >= todayKey)
+        .sort((a, b) => a.startDate.localeCompare(b.startDate)),
+    [holidays, todayKey]
+  );
 
-    const selectedDoc = sortedDocs.find((d) => d.id === qaDocId);
-    const matchingMissing = newStudentsInScope.filter((s) => {
-      const applicable = getApplicableDocs(sortedDocs, s.classId);
-      if (qaDocId === 'any_missing') {
-        const { missingRequired } = getMissingDocs(s, sortedDocs);
-        return missingRequired.length > 0;
+  const nextHoliday = useMemo(() => {
+    if (activeHolidayToday) return activeHolidayToday;
+    return upcomingHolidays[0] || null;
+  }, [activeHolidayToday, upcomingHolidays]);
+
+  const nextHolidayDaysAway = useMemo(() => {
+    if (!nextHoliday) return null;
+    if (todayKey >= nextHoliday.startDate && todayKey <= nextHoliday.endDate) return 0;
+    const a = new Date(`${todayKey}T12:00:00`).getTime();
+    const b = new Date(`${nextHoliday.startDate}T12:00:00`).getTime();
+    return Math.max(0, Math.round((b - a) / 86400000));
+  }, [nextHoliday, todayKey]);
+
+  const dayRoutines = useMemo(() => {
+    const classOrder = new Map(sortedClasses.map((c) => [c.id, c.order]));
+    return routines
+      .filter((r) => r.dayOfWeek === routinePreviewDay)
+      .filter((r) => routineClassFilter === 'all' || r.classId === routineClassFilter)
+      .sort((a, b) => {
+        if (a.periodOrder !== b.periodOrder) return a.periodOrder - b.periodOrder;
+        return (classOrder.get(a.classId) ?? 99) - (classOrder.get(b.classId) ?? 99);
+      });
+  }, [routines, routinePreviewDay, routineClassFilter, sortedClasses]);
+
+  const todayTeachersCount = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of routines) {
+      if (r.dayOfWeek === routinePreviewDay && r.teacherName.trim()) {
+        set.add(r.teacherName.trim());
       }
-      const isApplicable = applicable.some((d) => d.id === qaDocId);
-      return isApplicable && !s.submittedDocIds.includes(qaDocId);
-    });
+    }
+    return set.size;
+  }, [routines, routinePreviewDay]);
 
-    return {
-      selectedClass,
-      selectedDoc,
-      prevCountInScope,
-      newCountInScope: newStudentsInScope.length,
-      totalInScope,
-      matchingMissing,
-    };
-  }, [qaClassId, qaDocId, students, sortedClasses, sortedDocs, summary]);
+  const topNotices = useMemo(() => {
+    return [...notices]
+      .sort((a, b) => {
+        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+        return b.dateKey.localeCompare(a.dateKey);
+      })
+      .slice(0, 3);
+  }, [notices]);
 
   const levelGroups: ClassLevel[] = ['pre_primary', 'ebtedayee', 'dakhil'];
 
@@ -213,25 +260,6 @@ export function OverviewAndClassesView({
       );
     } finally {
       setSavingClassEdit(false);
-    }
-  };
-
-  const handleQuickMarkDoc = async (stu: StudentAdmission, docId: string) => {
-    const key = `${stu.id}:${docId}`;
-    setTogglingDocKey(key);
-    setActionError(null);
-    try {
-      await onToggleDoc(stu, docId);
-    } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : lang === 'bn'
-            ? 'ডকুমেন্ট আপডেট করা যায়নি'
-            : 'Failed to update document'
-      );
-    } finally {
-      setTogglingDocKey(null);
     }
   };
 
@@ -258,7 +286,7 @@ export function OverviewAndClassesView({
 
   return (
     <div className="space-y-6">
-      {/* Executive Madrasa Hero Banner (Overview Only) */}
+      {/* Executive Madrasa Hero Banner (Overview Only — Official Madrasa Management Focus) */}
       {mode === 'overview' && (
         <section className="bg-gradient-to-br from-[#0B2545] via-[#102E54] to-[#174175] text-white rounded-2xl p-5 sm:p-7 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="flex items-center gap-4 min-w-0">
@@ -274,28 +302,28 @@ export function OverviewAndClassesView({
               </h1>
               <p className="text-xs sm:text-sm text-slate-200 mt-1">
                 {lang === 'bn'
-                  ? `শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')} · প্লে থেকে দাখিল ১০ম শ্রেণি`
-                  : `Session ${academicYear} · Play to Dakhil 10`}
+                  ? `শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')} · পূর্ণাঙ্গ অফিস, রুটিন, ছুটি ও শিক্ষার্থী ব্যবস্থাপনা`
+                  : `Session ${academicYear} · Complete Madrasa Operations, Routine & Administration`}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => onQuickAddStudent()}
+              onClick={onOpenRoutineTab}
               className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#0B2545] bg-amber-400 rounded-xl hover:bg-amber-300 transition-colors cursor-pointer shadow-sm whitespace-nowrap"
             >
-              <Plus className="w-4 h-4" />
-              <span>{t.newAdmission}</span>
+              <Calendar className="w-4 h-4" />
+              <span>{lang === 'bn' ? 'রুটিন ও শিক্ষক' : 'Routine & Teachers'}</span>
             </button>
             <button
               type="button"
-              onClick={() => setBatchModalOpen(true)}
+              onClick={onOpenHolidaysTab}
               className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/15 border border-white/20 rounded-xl hover:bg-white/25 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Layers className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'পূর্ববর্তী রোল এন্ট্রি' : 'Previous Rolls'}</span>
+              <CalendarDays className="w-4 h-4 text-amber-300" />
+              <span>{lang === 'bn' ? 'সরকারি ছুটি ও নোটিশ' : 'Holidays & Notices'}</span>
             </button>
             <button
               type="button"
@@ -304,6 +332,14 @@ export function OverviewAndClassesView({
             >
               <Banknote className="w-4 h-4 text-emerald-300" />
               <span>{lang === 'bn' ? 'বেতন ও পরীক্ষা ফি' : 'Tuition & Fees'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickAddStudent()}
+              className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-white/15 border border-white/20 rounded-xl hover:bg-white/25 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>{t.newAdmission}</span>
             </button>
             <button
               type="button"
@@ -333,8 +369,76 @@ export function OverviewAndClassesView({
         </div>
       )}
 
-      {/* KPI Summary Strip */}
+      {/* Official KPI Summary Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={onOpenRoutineTab}
+          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">
+              {lang === 'bn' ? 'আজকের ক্লাস ও শিক্ষক' : "Today's Classes"}
+            </p>
+            <div className="p-2 bg-slate-100 text-[#0B2545] rounded-lg shrink-0">
+              <Clock className="w-4 h-4" />
+            </div>
+          </div>
+          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#0B2545]">
+            {todayWeekday === 'fri' || activeHolidayToday
+              ? lang === 'bn'
+                ? 'বন্ধ'
+                : 'Off'
+              : formatNumber(dayRoutines.length, lang)}
+          </p>
+          <p className="mt-1.5 text-[11px] sm:text-xs text-slate-600 truncate tabular-nums">
+            {todayWeekday === 'fri'
+              ? lang === 'bn'
+                ? 'শুক্রবার সাপ্তাহিক ছুটি'
+                : 'Friday Weekend'
+              : activeHolidayToday
+                ? lang === 'bn'
+                  ? activeHolidayToday.titleBn
+                  : activeHolidayToday.titleEn
+                : lang === 'bn'
+                  ? `${formatNumber(todayTeachersCount, 'bn')} জন শিক্ষকের ক্লাস`
+                  : `${todayTeachersCount} teachers scheduled`}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenHolidaysTab}
+          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">
+              {lang === 'bn' ? 'সরকারি ও মাদ্রাসা ছুটি' : 'Next Holiday'}
+            </p>
+            <div className="p-2 bg-amber-50 text-amber-700 rounded-lg shrink-0">
+              <CalendarDays className="w-4 h-4" />
+            </div>
+          </div>
+          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
+            {nextHolidayDaysAway !== null
+              ? nextHolidayDaysAway === 0
+                ? lang === 'bn'
+                  ? 'আজ'
+                  : 'Today'
+                : `${formatNumber(nextHolidayDaysAway, lang)}${lang === 'bn' ? ' দিন' : 'd'}`
+              : formatNumber(holidays.length, lang)}
+          </p>
+          <p className="mt-1.5 text-[11px] sm:text-xs font-medium text-amber-800 truncate">
+            {nextHoliday
+              ? lang === 'bn'
+                ? nextHoliday.titleBn
+                : nextHoliday.titleEn
+              : lang === 'bn'
+                ? 'ছুটির তালিকা সেট করুন'
+                : 'Set holiday calendar'}
+          </p>
+        </button>
+
         <button
           type="button"
           onClick={() => onSelectClassForStudents('all', false)}
@@ -342,62 +446,17 @@ export function OverviewAndClassesView({
         >
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-slate-500">{t.totalStudents}</p>
-            <div className="p-2 bg-slate-100 text-[#0B2545] rounded-lg shrink-0">
+            <div className="p-2 bg-emerald-50 text-emerald-700 rounded-lg shrink-0">
               <Users className="w-4 h-4" />
             </div>
           </div>
-          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#0B2545]">
+          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
             {formatNumber(summary.totalStudents, lang)}
           </p>
           <p className="mt-1.5 text-[11px] sm:text-xs text-slate-600 tabular-nums">
             {lang === 'bn'
               ? `পূর্ববর্তী ${formatNumber(summary.totalPrevious, 'bn')} · নতুন ${formatNumber(summary.totalNew, 'bn')}`
               : `Prev ${summary.totalPrevious} · New ${summary.totalNew}`}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenClassesTab}
-          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-slate-500">{t.newAdmissionVsTarget}</p>
-            <div className="p-2 bg-emerald-50 text-emerald-700 rounded-lg shrink-0">
-              <UserPlus className="w-4 h-4" />
-            </div>
-          </div>
-          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
-            {formatNumber(summary.totalNew, lang)}
-          </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs font-medium text-emerald-700 tabular-nums">
-            {lang === 'bn'
-              ? `${formatNumber(sortedClasses.length, 'bn')}টি শ্রেণিতে ভর্তি চলমান`
-              : `Active across ${sortedClasses.length} classes`}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelectClassForStudents('all', true)}
-          className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 text-left hover:border-[#0B2545] transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-slate-500">{t.docsIncomplete}</p>
-            <div className="p-2 bg-amber-50 text-amber-700 rounded-lg shrink-0">
-              <ClipboardList className="w-4 h-4" />
-            </div>
-          </div>
-          <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-amber-700">
-            {formatNumber(summary.docsIncompleteCount, lang)}
-          </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-emerald-700 flex items-center gap-1 tabular-nums">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              {lang === 'bn'
-                ? `সম্পূর্ণ জমা: ${formatNumber(summary.docsCompleteCount, 'bn')} জন`
-                : `Complete: ${summary.docsCompleteCount}`}
-            </span>
           </p>
         </button>
 
@@ -411,7 +470,7 @@ export function OverviewAndClassesView({
               {lang === 'bn' ? 'আজকের দৈনিক হিসাব' : "Today's Activity"}
             </p>
             <div className="p-2 bg-slate-100 text-[#0B2545] rounded-lg shrink-0">
-              <CalendarDays className="w-4 h-4" />
+              <Calendar className="w-4 h-4" />
             </div>
           </div>
           <p className="mt-2 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
@@ -423,197 +482,300 @@ export function OverviewAndClassesView({
         </button>
       </section>
 
-      {/* OVERVIEW PAGE: Quick Q&A Briefing + Clean Level Hub Cards (No bulky 12-row spreadsheet here) */}
+      {/* OVERVIEW PAGE: Live Daily Routine + Holidays & Notice Board + Department Summary */}
       {mode === 'overview' && (
         <>
-          <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+          {/* 1. Today's Live Routine & Teacher Schedule */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
-                  <Search className="w-4 h-4 text-[#0B2545]" />
-                  <span>{t.quickAnswerTitle}</span>
+                  <Clock className="w-4 h-4 text-[#0B2545]" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'দৈনিক ক্লাস রুটিন ও শিক্ষক সময়সূচি'
+                      : 'Daily Class Routine & Teacher Schedule'}
+                  </span>
                 </h2>
-                <p className="text-xs text-slate-500 mt-1">{t.quickAnswerSubtitle}</p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {lang === 'bn'
+                    ? 'কোন শিক্ষক কোন শ্রেণিতে কখন ক্লাস নিবেন তা তাৎক্ষণিক দেখুন'
+                    : 'Live view of which teacher teaches which class and time'}
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full lg:w-auto">
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                    {t.qWhichClass}
-                  </label>
-                  <select
-                    value={qaClassId}
-                    onChange={(e) => setQaClassId(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-                  >
-                    <option value="all">{t.allClasses}</option>
-                    {sortedClasses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {lang === 'bn' ? c.nameBn : c.nameEn}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                    {t.qWhichDoc}
-                  </label>
-                  <select
-                    value={qaDocId}
-                    onChange={(e) => setQaDocId(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-                  >
-                    <option value="any_missing">{t.anyMissingDoc}</option>
-                    {sortedDocs.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {lang === 'bn' ? d.nameBn : d.nameEn}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 border border-slate-200 rounded-xl p-4">
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-slate-900">
-                    {lang === 'bn' ? (
-                      <>
-                        {qaResult.selectedClass ? qaResult.selectedClass.nameBn : 'সকল শ্রেণি'}-এ মোট শিক্ষার্থী{' '}
-                        <span className="font-mono-tabular text-[#0B2545] underline decoration-slate-300 underline-offset-4">
-                          {formatNumber(qaResult.totalInScope, 'bn')} জন
-                        </span>{' '}
-                        (পূর্ববর্তী {formatNumber(qaResult.prevCountInScope, 'bn')} জন + নতুন ভর্তি{' '}
-                        {formatNumber(qaResult.newCountInScope, 'bn')} জন)
-                      </>
-                    ) : (
-                      <>
-                        {qaResult.selectedClass ? qaResult.selectedClass.nameEn : 'All Classes'}:{' '}
-                        <span className="font-mono-tabular text-[#0B2545] underline decoration-slate-300 underline-offset-4">
-                          {qaResult.totalInScope} total students
-                        </span>{' '}
-                        (Previous {qaResult.prevCountInScope} + New {qaResult.newCountInScope})
-                      </>
-                    )}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    {lang === 'bn' ? (
-                      <>
-                        {qaResult.selectedDoc
-                          ? `নতুন ভর্তির মধ্যে "${qaResult.selectedDoc.nameBn}" জমা দেয়নি:`
-                          : 'নতুন ভর্তির মধ্যে ডকুমেন্ট বাকি আছে:'}{' '}
-                        <span className="font-mono-tabular font-semibold text-red-700">
-                          {formatNumber(qaResult.matchingMissing.length, 'bn')} জন
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        {qaResult.selectedDoc
-                          ? `Missing "${qaResult.selectedDoc.nameEn}":`
-                          : 'New students with missing docs:'}{' '}
-                        <span className="font-mono-tabular font-semibold text-red-700">
-                          {qaResult.matchingMissing.length} students
-                        </span>
-                      </>
-                    )}
-                  </p>
-                </div>
-
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={routinePreviewDay}
+                  onChange={(e) => setRoutinePreviewDay(e.target.value as WeekdayKey)}
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
+                    <option key={w.key} value={w.key}>
+                      {lang === 'bn' ? w.bn : w.en}
+                      {w.key === todayWeekday ? (lang === 'bn' ? ' (আজ)' : ' (Today)') : ''}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={routineClassFilter}
+                  onChange={(e) => setRoutineClassFilter(e.target.value)}
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  <option value="all">{t.allClasses}</option>
+                  {sortedClasses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {lang === 'bn' ? c.nameBn : c.nameEn}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
-                  onClick={() =>
-                    onSelectClassForStudents(
-                      qaClassId,
-                      true,
-                      qaDocId === 'any_missing' ? 'all' : qaDocId
-                    )
-                  }
-                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#0B2545] bg-white border border-slate-200 rounded-xl hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={onOpenRoutineTab}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
                 >
-                  <span>{lang === 'bn' ? 'পূর্ণ তালিকা দেখুন' : 'View Full List'}</span>
+                  <span>{lang === 'bn' ? 'রুটিন পরিচালনা' : 'Manage Routine'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-
-              {qaResult.matchingMissing.length > 0 && (
-                <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                        <th className="py-2 pr-3">{t.colAdmissionNo}</th>
-                        <th className="py-2 pr-3">{t.colStudent}</th>
-                        <th className="py-2 pr-3">{t.colClass}</th>
-                        <th className="py-2 pr-3">{t.colGuardian}</th>
-                        <th className="py-2 pr-3">{t.colMissingList}</th>
-                        {qaDocId !== 'any_missing' && (
-                          <th className="py-2 text-right">{t.colActions}</th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {qaResult.matchingMissing.slice(0, 5).map((stu) => {
-                        const cls = sortedClasses.find((c) => c.id === stu.classId);
-                        const { missingRequired } = getMissingDocs(stu, sortedDocs);
-                        const toggleKey = `${stu.id}:${qaDocId}`;
-                        return (
-                          <tr key={stu.id} className="hover:bg-slate-50/70">
-                            <td className="py-2.5 pr-3 font-mono-tabular font-semibold text-slate-700 whitespace-nowrap">
-                              {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
-                              {formatNumber(stu.classRoll ?? stu.admissionNo, lang)}
-                            </td>
-                            <td className="py-2.5 pr-3 font-semibold text-slate-900 whitespace-nowrap">
-                              {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
-                            </td>
-                            <td className="py-2.5 pr-3 text-slate-600 whitespace-nowrap">
-                              {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : stu.classId}
-                            </td>
-                            <td className="py-2.5 pr-3 text-slate-600 whitespace-nowrap">
-                              {stu.guardianName} ·{' '}
-                              {stu.guardianPhone ? (
-                                <a
-                                  href={`tel:${stu.guardianPhone}`}
-                                  className="font-mono-tabular text-[#0B2545] hover:underline"
-                                >
-                                  {stu.guardianPhone}
-                                </a>
-                              ) : (
-                                '—'
-                              )}
-                            </td>
-                            <td className="py-2.5 pr-3 text-red-700 min-w-[160px]">
-                              {missingRequired
-                                .map((d) => (lang === 'bn' ? d.nameBn : d.nameEn))
-                                .join(' · ')}
-                            </td>
-                            {qaDocId !== 'any_missing' && canModifyClass(stu.classId) && (
-                              <td className="py-2.5 text-right whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  disabled={togglingDocKey === toggleKey}
-                                  onClick={() => void handleQuickMarkDoc(stu, qaDocId)}
-                                  className="px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
-                                >
-                                  {togglingDocKey === toggleKey
-                                    ? '...'
-                                    : lang === 'bn'
-                                      ? 'জমা দিন'
-                                      : 'Mark Submitted'}
-                                </button>
-                              </td>
-                            )}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
             </div>
+
+            {activeHolidayToday && (
+              <div className="px-5 sm:px-6 py-3 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 font-medium">
+                {lang === 'bn'
+                  ? `বিশেষ ঘোষণা: আজ "${activeHolidayToday.titleBn}" উপলক্ষে মাদ্রাসা বন্ধ রয়েছে।`
+                  : `Holiday Notice: Madrasa is closed today for ${activeHolidayToday.titleEn}.`}
+              </div>
+            )}
+
+            {dayRoutines.length === 0 ? (
+              <div className="p-8 text-center space-y-3">
+                <p className="text-sm font-semibold text-slate-800">
+                  {routines.length === 0
+                    ? lang === 'bn'
+                      ? 'এখনো কোনো ক্লাস রুটিন যুক্ত করা হয়নি'
+                      : 'No class routine added yet'
+                    : lang === 'bn'
+                      ? 'এই দিন বা শ্রেণিতে কোনো পিরিয়ড নির্ধারিত নেই'
+                      : 'No periods scheduled for this selection'}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {lang === 'bn'
+                    ? 'রুটিন ও শিক্ষক পাতা থেকে ১ ক্লিকেই আদর্শ আলিয়া রুটিন লোড করতে বা শিক্ষকের সময়সূচি সাজাতে পারবেন।'
+                    : 'Open Routine & Teachers to load a default timetable or assign teachers to periods.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenRoutineTab}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'রুটিন তৈরি করুন' : 'Create Routine'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'সময়' : 'Time'}</th>
+                      <th className="py-2.5 px-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
+                      <th className="py-2.5 px-3">{lang === 'bn' ? 'বিষয় / কিতাব' : 'Subject'}</th>
+                      <th className="py-2.5 px-3">{lang === 'bn' ? 'শিক্ষকের নাম' : 'Teacher'}</th>
+                      <th className="py-2.5 pr-6 pl-3">{lang === 'bn' ? 'কক্ষ' : 'Room'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {dayRoutines.slice(0, 10).map((r) => {
+                      const cls = classMap.get(r.classId);
+                      return (
+                        <tr key={r.id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 pl-6 pr-3 font-mono-tabular font-semibold text-slate-700 whitespace-nowrap">
+                            {r.startTime} – {r.endTime}
+                          </td>
+                          <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                            {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700">
+                            {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                          </td>
+                          <td className="py-2.5 px-3 font-semibold text-[#0B2545]">
+                            {r.teacherName}
+                          </td>
+                          <td className="py-2.5 pr-6 pl-3 text-slate-500 whitespace-nowrap">
+                            {r.room || '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {dayRoutines.length > 10 && (
+                  <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs">
+                    <span className="text-slate-500 tabular-nums">
+                      {lang === 'bn'
+                        ? `আরো ${formatNumber(dayRoutines.length - 10, 'bn')}টি ক্লাস রয়েছে`
+                        : `${dayRoutines.length - 10} more slots`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenRoutineTab}
+                      className="font-semibold text-[#0B2545] hover:underline cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'সবগুলো দেখুন →' : 'View all →'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
-          {/* Clean Department / Level Summary Cards + Option Button to Open Full Class Roster */}
+          {/* 2. Holidays Calendar + Official Notice Board & Quick Action Buttons */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Upcoming Holidays */}
+            <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+                <h2 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <CalendarDays className="w-4 h-4 text-[#0B2545]" />
+                  <span>
+                    {lang === 'bn' ? 'আসন্ন সরকারি ও মাদ্রাসা ছুটি' : 'Upcoming Official Holidays'}
+                  </span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={onOpenHolidaysTab}
+                  className="text-xs font-semibold text-[#0B2545] hover:underline cursor-pointer"
+                >
+                  {lang === 'bn' ? 'সব ছুটি →' : 'Full Calendar →'}
+                </button>
+              </div>
+
+              {upcomingHolidays.length === 0 ? (
+                <div className="p-6 text-center space-y-3 flex-1 flex flex-col items-center justify-center">
+                  <p className="text-xs text-slate-600">
+                    {lang === 'bn'
+                      ? 'সরকারি ও ইসলামী ছুটির তালিকা এখনো লোড করা হয়নি।'
+                      : 'No upcoming holidays loaded yet.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenHolidaysTab}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0B2545] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
+                  >
+                    <span>
+                      {lang === 'bn' ? '২০২৬ ছুটির তালিকা দেখুন / লোড করুন' : 'Open Holiday Calendar'}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {upcomingHolidays.slice(0, 4).map((h) => (
+                    <div key={h.id} className="px-5 py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {HOLIDAY_CATEGORY_LABELS[h.category][lang]}
+                        </p>
+                      </div>
+                      <span className="text-xs font-mono-tabular font-semibold text-[#0B2545] shrink-0">
+                        {h.startDate}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Notice Board & Office Action Buttons */}
+            <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between">
+              <div>
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <h2 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-[#0B2545]" />
+                    <span>{lang === 'bn' ? 'অফিসিয়াল নোটিশ বোর্ড' : 'Official Notice Board'}</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={onOpenHolidaysTab}
+                    className="text-xs font-semibold text-[#0B2545] hover:underline cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'নোটিশ লিখুন →' : 'Manage →'}
+                  </button>
+                </div>
+
+                {topNotices.length === 0 ? (
+                  <div className="p-5 text-xs text-slate-500">
+                    {lang === 'bn'
+                      ? 'কোনো নোটিশ প্রকাশিত হয়নি। শিক্ষক বা অভিভাবকদের জরুরি বার্তা দিতে "নোটিশ লিখুন" চাপুন।'
+                      : 'No notices posted yet. Publish announcements for teachers and guardians.'}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {topNotices.map((n) => (
+                      <div key={n.id} className="px-5 py-3 space-y-0.5">
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                          {n.isPinned && <Pin className="w-3 h-3 text-amber-700 shrink-0" />}
+                          <span className="font-mono-tabular">{n.dateKey}</span>
+                          <span>·</span>
+                          <span className="text-[#0B2545] font-medium">
+                            {NOTICE_AUDIENCE_LABELS[n.audience][lang]}
+                          </span>
+                        </div>
+                        <p className="text-xs font-bold text-slate-900">
+                          {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
+                        </p>
+                        <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Compact Secondary Shortcuts: Admissions, Missing Docs, Previous Rolls, Results */}
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onQuickAddStudent()}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{t.newAdmission}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectClassForStudents('all', true)}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <FileWarning className="w-3.5 h-3.5 text-amber-700" />
+                  <span>
+                    {lang === 'bn'
+                      ? `বাকি ডকুমেন্ট (${formatNumber(summary.docsIncompleteCount, 'bn')})`
+                      : `Missing Docs (${summary.docsIncompleteCount})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBatchModalOpen(true)}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'পূর্ববর্তী রোল' : 'Prev Rolls'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenResultsTab}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <Award className="w-3.5 h-3.5 text-[#0B2545]" />
+                  <span>{lang === 'bn' ? 'পরীক্ষার রেজাল্ট' : 'Results'}</span>
+                </button>
+              </div>
+            </section>
+          </div>
+
+          {/* 3. Department & Class Summary */}
           <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
               <div>
@@ -621,25 +783,25 @@ export function OverviewAndClassesView({
                   <GraduationCap className="w-4 h-4 text-[#0B2545]" />
                   <span>
                     {lang === 'bn'
-                      ? 'বিভাগ ও শ্রেণিভিত্তিক সারসংক্ষেপ'
-                      : 'Department & Class Overview'}
+                      ? 'বিভাগ ও শ্রেণিভিত্তিক শিক্ষার্থী সারসংক্ষেপ'
+                      : 'Department & Class Summary'}
                   </span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {lang === 'bn'
-                    ? 'প্রাক-প্রাথমিক, ইবতেদায়ী ও দাখিল স্তরের মোট হিসাব — বিস্তারিত শ্রেণির তালিকা আলাদা অপশনে রয়েছে।'
-                    : 'Summary across Pre-Primary, Ebtedayee, and Dakhil — open the Class Roster option for full details.'}
+                    ? 'প্রাক-প্রাথমিক, ইবতেদায়ী ও দাখিল স্তরের শ্রেণি, শিক্ষার্থী ও রোল সংখ্যা'
+                    : 'Pre-Primary, Ebtedayee, and Dakhil enrollment across classes'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onOpenClassesTab}
-                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#0B2545] bg-slate-100 rounded-xl hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>
                   {lang === 'bn'
-                    ? 'সকল শ্রেণির বিস্তারিত তালিকা ও রোল'
-                    : 'Open Full Class & Roll Roster'}
+                    ? 'শ্রেণি ও রোল তালিকা দেখুন'
+                    : 'Open Class & Roll Roster'}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
@@ -685,7 +847,7 @@ export function OverviewAndClassesView({
                     </p>
                     <p className="text-xs text-slate-600 tabular-nums">
                       {lang === 'bn'
-                        ? `পূর্ববর্তী ${formatNumber(lvlPrev, 'bn')} · নতুন ভর্তি ${formatNumber(lvlNew, 'bn')}`
+                        ? `পূর্ববর্তী ${formatNumber(lvlPrev, 'bn')} · নতুন ${formatNumber(lvlNew, 'bn')}`
                         : `Previous ${lvlPrev} · New ${lvlNew}`}
                     </p>
                   </button>

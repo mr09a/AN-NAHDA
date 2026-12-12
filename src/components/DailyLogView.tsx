@@ -70,6 +70,9 @@ export function DailyLogView({
     document: { bn: 'ডকুমেন্ট জমা', en: 'Document' },
     exam: { bn: 'পরীক্ষার রেজাল্ট', en: 'Exam Result' },
     fee: { bn: 'বেতন / পরীক্ষা ফি', en: 'Tuition / Exam Fee' },
+    routine: { bn: 'ক্লাস রুটিন ও শিক্ষক', en: 'Class Routine' },
+    holiday: { bn: 'সরকারি / মাদ্রাসা ছুটি', en: 'Holiday Calendar' },
+    notice: { bn: 'অফিসিয়াল নোটিশ', en: 'Official Notice' },
     settings: { bn: 'সেটিংস', en: 'Settings' },
   };
 

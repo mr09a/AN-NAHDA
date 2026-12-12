@@ -9,6 +9,7 @@ import {
 import {
   Award,
   Banknote,
+  Calendar,
   CalendarDays,
   CheckCircle2,
   Clock,
@@ -18,17 +19,20 @@ import {
   LayoutDashboard,
   Lock,
   Menu,
-  Plus,
   Settings,
+  ShieldCheck,
   Unlock,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { DailyLogView } from './components/DailyLogView';
 import { ExamResultsView } from './components/ExamResultsView';
 import { FeesView } from './components/FeesView';
+import { HolidaysAndNoticesView } from './components/HolidaysAndNoticesView';
 import { OverviewAndClassesView } from './components/OverviewAndClassesView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
+import { RoutineView } from './components/RoutineView';
 import { SettingsView, type SettingsSection } from './components/SettingsView';
 import { StudentModal } from './components/StudentModal';
 import { StudentsAndMissingView } from './components/StudentsAndMissingView';
@@ -37,6 +41,7 @@ import { getDualCalendarSnapshot } from './lib/calendar';
 import {
   consumePendingGoogleRedirect,
   db,
+  formatGoogleAuthError,
   handleFirestoreError,
   OperationType,
   signInWithGoogle,
@@ -44,8 +49,11 @@ import {
 import { formatNumber, getMissingDocs, UI_TEXT } from './lib/i18n';
 import {
   deleteFeePayment,
-  findOrCreateDefaultWorkspace,
+  deleteHolidayEntry,
+  deleteNoticeEntry,
+  deleteRoutineEntry,
   deleteStudentAdmission,
+  findOrCreateDefaultWorkspace,
   generateExistingRollStudents,
   removeAcademicClass,
   removeDocumentType,
@@ -56,9 +64,14 @@ import {
   saveExamResult,
   saveExamSubject,
   saveFeePayment,
+  saveHolidayEntry,
+  saveNoticeEntry,
+  saveRoutineEntry,
   saveStudentAdmission,
   saveWorkspaceMember,
   seedBoardSubjectsForClass,
+  seedDefault2026Holidays,
+  seedDefaultRoutineForClass,
   toggleStudentDocument,
   updateClassFeeStructure,
   updateClassTargetsAndPrevious,
@@ -72,7 +85,10 @@ import type {
   ExamResult,
   ExamSubject,
   FeePayment,
+  HolidayEntry,
   LangMode,
+  NoticeEntry,
+  RoutineEntry,
   StaffRole,
   StudentAdmission,
   StudentFormPayload,
@@ -95,11 +111,11 @@ export default function App() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
-  // Unlock Mode: 'viewer' (default) | 'staff_pin' (moderator) | 'google' (admin/staff verified)
-  const [unlockMode, setUnlockMode] = useState<'viewer' | 'staff_pin' | 'google'>(() => {
+  // Unlock Mode: 'viewer' (default) | 'staff_pin' (moderator) | 'admin_pin' | 'google'
+  const [unlockMode, setUnlockMode] = useState<'viewer' | 'staff_pin' | 'admin_pin' | 'google'>(() => {
     try {
       const saved = sessionStorage.getItem('annahda_unlock_mode');
-      if (saved === 'staff_pin' || saved === 'google') return saved;
+      if (saved === 'staff_pin' || saved === 'admin_pin' || saved === 'google') return saved;
       return sessionStorage.getItem('annahda_unlocked') === 'true' ? 'staff_pin' : 'viewer';
     } catch {
       return 'viewer';
@@ -113,8 +129,10 @@ export default function App() {
     }
   });
   const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [unlockModalTab, setUnlockModalTab] = useState<'pin' | 'google'>('pin');
+  const [unlockModalTab, setUnlockModalTab] = useState<'staff_pin' | 'admin_pin' | 'google'>('staff_pin');
   const [staffPinInput, setStaffPinInput] = useState('');
+  const [adminEmailInput, setAdminEmailInput] = useState('aaalamin804@gmail.com');
+  const [adminPinInput, setAdminPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
 
   const [classes, setClasses] = useState<AcademicClass[]>([]);
@@ -124,6 +142,9 @@ export default function App() {
   const [examSubjects, setExamSubjects] = useState<ExamSubject[]>([]);
   const [examResults, setExamResults] = useState<ExamResult[]>([]);
   const [feePayments, setFeePayments] = useState<FeePayment[]>([]);
+  const [routines, setRoutines] = useState<RoutineEntry[]>([]);
+  const [holidays, setHolidays] = useState<HolidayEntry[]>([]);
+  const [notices, setNotices] = useState<NoticeEntry[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
 
@@ -311,6 +332,39 @@ export default function App() {
       (err) => handleSubError(err, feesPath)
     );
 
+    const routinesPath = `workspaces/${activeWorkspaceId}/routines`;
+    const unsubRoutines = onSnapshot(
+      query(collection(db, routinesPath), limit(500)),
+      (snap) => {
+        setRoutines(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RoutineEntry, 'id'>) }))
+        );
+      },
+      (err) => handleSubError(err, routinesPath)
+    );
+
+    const holidaysPath = `workspaces/${activeWorkspaceId}/holidays`;
+    const unsubHolidays = onSnapshot(
+      query(collection(db, holidaysPath), orderBy('startDate', 'asc'), limit(200)),
+      (snap) => {
+        setHolidays(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<HolidayEntry, 'id'>) }))
+        );
+      },
+      (err) => handleSubError(err, holidaysPath)
+    );
+
+    const noticesPath = `workspaces/${activeWorkspaceId}/notices`;
+    const unsubNotices = onSnapshot(
+      query(collection(db, noticesPath), orderBy('createdAt', 'desc'), limit(200)),
+      (snap) => {
+        setNotices(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NoticeEntry, 'id'>) }))
+        );
+      },
+      (err) => handleSubError(err, noticesPath)
+    );
+
     return () => {
       unsubClasses();
       unsubDocs();
@@ -320,6 +374,9 @@ export default function App() {
       unsubResults();
       unsubLogs();
       unsubFees();
+      unsubRoutines();
+      unsubHolidays();
+      unsubNotices();
     };
   }, [workspace]);
 
@@ -489,6 +546,53 @@ export default function App() {
     }
   };
 
+  const handleAdminPinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = adminEmailInput.trim().toLowerCase();
+    const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
+    const isPrimaryAdmin =
+      email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
+    const member = members.find((m) => m.email.toLowerCase() === email);
+    const isAuthorizedAdmin = isPrimaryAdmin || member?.role === 'admin';
+
+    if (!isAuthorizedAdmin) {
+      setPinError(
+        lang === 'bn'
+          ? `এই ইমেইলটি (${adminEmailInput.trim()}) অ্যাডমিন তালিকায় নেই।`
+          : `Email (${adminEmailInput.trim()}) is not an authorized Admin.`
+      );
+      return;
+    }
+
+    const correctAdminPin = workspace?.adminPin?.trim() || '7860';
+    if (adminPinInput.trim() !== correctAdminPin) {
+      setPinError(
+        lang === 'bn'
+          ? 'ভুল অ্যাডমিন পিন! সঠিক অ্যাডমিন পিন দিন।'
+          : 'Incorrect Admin PIN!'
+      );
+      return;
+    }
+
+    setUnlockMode('admin_pin');
+    setVerifiedEmail(email);
+    try {
+      sessionStorage.setItem('annahda_unlock_mode', 'admin_pin');
+      sessionStorage.setItem('annahda_verified_email', email);
+      sessionStorage.removeItem('annahda_unlocked');
+    } catch {
+      // ignore
+    }
+    setPinModalOpen(false);
+    setAdminPinInput('');
+    setPinError(null);
+    showToast(
+      lang === 'bn'
+        ? `অ্যাডমিন মোড আনলক হয়েছে (${email})`
+        : `Admin mode unlocked (${email})`
+    );
+  };
+
   const handleGoogleVerifyUnlock = async () => {
     setGoogleUnlocking(true);
     setPinError(null);
@@ -525,12 +629,8 @@ export default function App() {
           ? `${isAdm ? 'অ্যাডমিন' : 'স্টাফ'} হিসেবে (${rawEmail}) আনলক হয়েছে`
           : `Unlocked as ${isAdm ? 'Admin' : 'Staff'} (${rawEmail})`
       );
-    } catch {
-      setPinError(
-        lang === 'bn'
-          ? 'গুগল ভেরিফিকেশন সম্পন্ন হয়নি।'
-          : 'Google verification failed.'
-      );
+    } catch (err) {
+      setPinError(formatGoogleAuthError(err, lang));
     } finally {
       setGoogleUnlocking(false);
     }
@@ -549,7 +649,7 @@ export default function App() {
     showToast(lang === 'bn' ? 'দর্শক মোডে (Viewer) ফিরে যাওয়া হয়েছে' : 'Locked back to Viewer Mode');
   };
 
-  const openUnlockModal = (tab: 'pin' | 'google' = 'pin') => {
+  const openUnlockModal = (tab: 'staff_pin' | 'admin_pin' | 'google' = 'staff_pin') => {
     setUnlockModalTab(tab);
     setPinError(null);
     setPinModalOpen(true);
@@ -557,22 +657,22 @@ export default function App() {
 
   const verifyUnlockOrPrompt = (actionTitleBn: string) => {
     if (isEditorUnlocked) return true;
-    openUnlockModal('pin');
+    openUnlockModal('staff_pin');
     showToast(
       lang === 'bn'
-        ? `${actionTitleBn} করার জন্য স্টাফ পিন বা Google দিয়ে আনলক করুন`
-        : 'Please unlock with Staff PIN or Google to proceed'
+        ? `${actionTitleBn} করার জন্য স্টাফ পিন বা অ্যাডমিন পিন দিন`
+        : 'Please unlock with Staff PIN or Admin PIN to proceed'
     );
     return false;
   };
 
   const verifyAdminOrPrompt = (actionTitleBn: string) => {
     if (canAdmin) return true;
-    openUnlockModal('google');
+    openUnlockModal('admin_pin');
     showToast(
       lang === 'bn'
-        ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন Google অ্যাকাউন্ট থেকে করা যাবে`
-        : 'Admin Google verification required'
+        ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন পিন বা Google দিয়ে করা যাবে`
+        : 'Admin PIN or Google verification required'
     );
     return false;
   };
@@ -584,11 +684,13 @@ export default function App() {
     count?: number;
   }> = [
     { id: 'overview', label: t.navOverview, icon: LayoutDashboard },
-    { id: 'daily_log', label: t.navDailyLog, icon: CalendarDays },
+    { id: 'routine', label: t.navRoutine, icon: Calendar, count: routines.length > 0 ? routines.length : undefined },
+    { id: 'holidays', label: t.navHolidays, icon: CalendarDays, count: holidays.length > 0 ? holidays.length : undefined },
+    { id: 'fees', label: t.navFees, icon: Banknote },
+    { id: 'daily_log', label: t.navDailyLog, icon: Clock },
     { id: 'classes', label: t.navClasses, icon: GraduationCap },
     { id: 'students', label: t.navStudents, icon: Users, count: students.length },
     { id: 'missing_docs', label: t.navMissing, icon: FileWarning, count: missingDocsCount },
-    { id: 'fees', label: t.navFees, icon: Banknote },
     { id: 'results', label: t.navResults, icon: Award },
     { id: 'settings', label: t.navSettings, icon: Settings },
   ];
@@ -623,7 +725,7 @@ export default function App() {
 
   const handleDeleteStudent = async (studentId: string) => {
     if (!canAdmin) {
-      setPinModalOpen(true);
+      openUnlockModal('admin_pin');
       return;
     }
     await deleteStudentAdmission(workspace.id, studentId);
@@ -772,11 +874,11 @@ export default function App() {
               {!canAdmin && (
                 <button
                   type="button"
-                  onClick={() => openUnlockModal('google')}
+                  onClick={() => openUnlockModal('admin_pin')}
                   className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-[#0B2545] bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'অ্যাডমিন ভেরিফাই' : 'Admin Verify'}</span>
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'অ্যাডমিন আনলক' : 'Admin Unlock'}</span>
                 </button>
               )}
               <button
@@ -791,11 +893,11 @@ export default function App() {
           ) : (
             <button
               type="button"
-              onClick={() => openUnlockModal('pin')}
+              onClick={() => openUnlockModal('admin_pin')}
               className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] transition-colors cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'স্টাফ পিন / অ্যাডমিন' : 'PIN / Admin Unlock'}</span>
+              <span>{lang === 'bn' ? 'অ্যাডমিন / স্টাফ পিন' : 'Admin / Staff PIN'}</span>
             </button>
           )}
         </div>
@@ -856,14 +958,14 @@ export default function App() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => openUnlockModal('pin')}
+                  onClick={() => openUnlockModal('admin_pin')}
                   className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <KeyRound className="w-3.5 h-3.5 text-slate-600" />
                   <span className="hidden sm:inline">
-                    {lang === 'bn' ? 'স্টাফ পিন' : 'PIN Unlock'}
+                    {lang === 'bn' ? 'পিন লগইন' : 'PIN Login'}
                   </span>
-                  <span className="sm:hidden">{lang === 'bn' ? 'পিন' : 'PIN'}</span>
+                  <span className="sm:hidden">{lang === 'bn' ? 'লগইন' : 'Login'}</span>
                 </button>
               )}
               <div className="hidden md:inline-flex">
@@ -879,9 +981,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleOpenAddModal()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <UserPlus className="w-3.5 h-3.5 text-[#0B2545]" />
                 <span className="hidden sm:inline">{t.newAdmission}</span>
                 <span className="sm:hidden">{lang === 'bn' ? 'ভর্তি' : 'Admit'}</span>
               </button>
@@ -939,6 +1041,9 @@ export default function App() {
               docTypes={docTypes}
               students={students}
               dailyLogs={dailyLogs}
+              routines={routines}
+              holidays={holidays}
+              notices={notices}
               hijriOffsetDays={hijriOffsetDays}
               canEditClasses={canAdminOrMod}
               editableClassIds={editableClassIds}
@@ -951,6 +1056,9 @@ export default function App() {
               }}
               onOpenClassesTab={() => setActiveTab('classes')}
               onOpenDailyLog={() => setActiveTab('daily_log')}
+              onOpenRoutineTab={() => setActiveTab('routine')}
+              onOpenHolidaysTab={() => setActiveTab('holidays')}
+              onOpenResultsTab={() => setActiveTab('results')}
               onQuickAddStudent={(classId) => handleOpenAddModal(classId)}
               onUpdateClassCounts={async (classId, targetSeats, previousCount) => {
                 if (!verifyUnlockOrPrompt('শ্রেণির তথ্য পরিবর্তন')) return;
@@ -987,9 +1095,114 @@ export default function App() {
                       : 'All previous rolls already exist'
                 );
               }}
-              onToggleDoc={handleToggleDoc}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
               onOpenFeesTab={() => setActiveTab('fees')}
+            />
+          ) : activeTab === 'routine' ? (
+            <RoutineView
+              madrasaName={madrasaTitle}
+              classes={classes}
+              routines={routines}
+              members={members}
+              canEdit={isEditorUnlocked}
+              editableClassIds={editableClassIds}
+              lang={lang}
+              onSaveRoutine={async (routineId, payload) => {
+                if (!verifyUnlockOrPrompt('রুটিন সংরক্ষণ')) return;
+                await saveRoutineEntry(
+                  workspace.id,
+                  verifiedEmail || 'স্টাফ (অফিস)',
+                  hijriOffsetDays,
+                  routineId,
+                  payload
+                );
+                showToast(
+                  lang === 'bn' ? 'ক্লাস রুটিন সংরক্ষণ হয়েছে' : 'Class routine saved'
+                );
+              }}
+              onDeleteRoutine={async (routineId) => {
+                if (!verifyUnlockOrPrompt('রুটিন মুছে ফেলা')) return;
+                await deleteRoutineEntry(workspace.id, routineId);
+                showToast(
+                  lang === 'bn' ? 'রুটিন এন্ট্রি মুছে ফেলা হয়েছে' : 'Routine slot deleted'
+                );
+              }}
+              onSeedDefaultRoutine={async (classId) => {
+                if (!verifyUnlockOrPrompt('আদর্শ রুটিন লোড')) return;
+                const count = await seedDefaultRoutineForClass(
+                  workspace.id,
+                  verifiedEmail || 'স্টাফ (অফিস)',
+                  classId
+                );
+                showToast(
+                  lang === 'bn'
+                    ? `${formatNumber(count, 'bn')}টি পিরিয়ডসহ আদর্শ রুটিন লোড হয়েছে`
+                    : `Loaded ${count} sample routine slots`
+                );
+              }}
+              onPromptUnlock={() => openUnlockModal('staff_pin')}
+            />
+          ) : activeTab === 'holidays' ? (
+            <HolidaysAndNoticesView
+              madrasaName={madrasaTitle}
+              academicYear={workspace.academicYear}
+              holidays={holidays}
+              notices={notices}
+              canEdit={isEditorUnlocked}
+              lang={lang}
+              onSaveHoliday={async (holidayId, payload) => {
+                if (!verifyUnlockOrPrompt('ছুটির তথ্য সংরক্ষণ')) return;
+                await saveHolidayEntry(
+                  workspace.id,
+                  verifiedEmail || 'স্টাফ (অফিস)',
+                  hijriOffsetDays,
+                  holidayId,
+                  payload
+                );
+                showToast(
+                  lang === 'bn' ? 'সরকারি/মাদ্রাসা ছুটি সংরক্ষণ হয়েছে' : 'Holiday saved'
+                );
+              }}
+              onDeleteHoliday={async (holidayId) => {
+                if (!verifyUnlockOrPrompt('ছুটি মুছে ফেলা')) return;
+                await deleteHolidayEntry(workspace.id, holidayId);
+                showToast(
+                  lang === 'bn' ? 'ছুটির তথ্য মুছে ফেলা হয়েছে' : 'Holiday deleted'
+                );
+              }}
+              onSeedDefaultHolidays={async () => {
+                if (!verifyUnlockOrPrompt('২০২৬ সরকারি ছুটি লোড')) return;
+                const count = await seedDefault2026Holidays(
+                  workspace.id,
+                  verifiedEmail || 'স্টাফ (অফিস)'
+                );
+                showToast(
+                  lang === 'bn'
+                    ? `২০২৬ সালের ${formatNumber(count, 'bn')}টি সরকারি ও ইসলামী ছুটি লোড হয়েছে`
+                    : `Loaded ${count} official 2026 holidays`
+                );
+              }}
+              onSaveNotice={async (noticeId, payload) => {
+                if (!verifyUnlockOrPrompt('নোটিশ প্রকাশ')) return;
+                await saveNoticeEntry(
+                  workspace.id,
+                  verifiedEmail || 'স্টাফ (অফিস)',
+                  hijriOffsetDays,
+                  noticeId,
+                  payload
+                );
+                showToast(
+                  lang === 'bn' ? 'অফিসিয়াল নোটিশ সংরক্ষণ হয়েছে' : 'Notice published'
+                );
+              }}
+              onDeleteNotice={async (noticeId) => {
+                if (!verifyUnlockOrPrompt('নোটিশ মুছে ফেলা')) return;
+                await deleteNoticeEntry(workspace.id, noticeId);
+                showToast(
+                  lang === 'bn' ? 'নোটিশ মুছে ফেলা হয়েছে' : 'Notice deleted'
+                );
+              }}
+              onPromptUnlock={() => openUnlockModal('staff_pin')}
             />
           ) : activeTab === 'daily_log' ? (
             <DailyLogView
@@ -1066,8 +1279,8 @@ export default function App() {
                     : 'Class fee structure updated'
                 );
               }}
-              onOpenAdminLogin={() => openUnlockModal('google')}
-              onPromptUnlock={() => openUnlockModal('pin')}
+              onOpenAdminLogin={() => openUnlockModal('admin_pin')}
+              onPromptUnlock={() => openUnlockModal('staff_pin')}
             />
           ) : activeTab === 'results' ? (
             <ExamResultsView
@@ -1124,8 +1337,8 @@ export default function App() {
               lang={lang}
               initialSection={settingsSection}
               sectionNonce={settingsSectionNonce}
-              onOpenAdminLogin={() => openUnlockModal('google')}
-              onUpdateProfile={async (nameBn, nameEn, year, offset, nextStaffPin) => {
+              onOpenAdminLogin={() => openUnlockModal('admin_pin')}
+              onUpdateProfile={async (nameBn, nameEn, year, offset, nextStaffPin, nextAdminPin) => {
                 if (!verifyAdminOrPrompt('পিন ও সাধারণ সেটিংস পরিবর্তন')) return;
                 await updateWorkspaceProfile(
                   workspace.id,
@@ -1133,7 +1346,8 @@ export default function App() {
                   nameEn,
                   year,
                   offset,
-                  nextStaffPin
+                  nextStaffPin,
+                  nextAdminPin
                 );
                 setWorkspace((w) =>
                   w
@@ -1144,13 +1358,14 @@ export default function App() {
                         academicYear: year,
                         hijriOffsetDays: offset,
                         staffPin: nextStaffPin,
+                        adminPin: nextAdminPin,
                       }
                     : null
                 );
                 showToast(
                   lang === 'bn'
-                    ? 'সাধারণ তথ্য, পিন ও হিজরি ক্যালেন্ডার আপডেট হয়েছে'
-                    : 'Profile, Staff PIN & Hijri calendar updated'
+                    ? 'সাধারণ তথ্য, স্টাফ ও অ্যাডমিন পিন আপডেট হয়েছে'
+                    : 'Profile, Staff PIN & Admin PIN updated'
                 );
               }}
               onSaveMember={async (payload) => {
@@ -1221,7 +1436,7 @@ export default function App() {
           )}
         </main>
 
-        {/* Mobile Quick Bottom Navigation Bar */}
+        {/* Mobile Quick Bottom Navigation Bar (Full Madrasa Ops Focus) */}
         <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-5 pb-safe">
           {[
             {
@@ -1230,19 +1445,19 @@ export default function App() {
               label: lang === 'bn' ? 'হোম' : 'Home',
             },
             {
-              id: 'daily_log' as const,
+              id: 'routine' as const,
+              icon: Calendar,
+              label: lang === 'bn' ? 'রুটিন' : 'Routine',
+            },
+            {
+              id: 'holidays' as const,
               icon: CalendarDays,
-              label: lang === 'bn' ? 'দৈনিক' : 'Daily',
+              label: lang === 'bn' ? 'ছুটি' : 'Holidays',
             },
             {
-              id: 'students' as const,
-              icon: Users,
-              label: lang === 'bn' ? 'শিক্ষার্থী' : 'Students',
-            },
-            {
-              id: 'results' as const,
-              icon: Award,
-              label: lang === 'bn' ? 'রেজাল্ট' : 'Results',
+              id: 'fees' as const,
+              icon: Banknote,
+              label: lang === 'bn' ? 'বেতন' : 'Fees',
             },
           ].map((item) => {
             const Icon = item.icon;
@@ -1275,7 +1490,7 @@ export default function App() {
         </nav>
       </div>
 
-      {/* Clean 2-Mode Unlock Modal: Staff PIN vs Admin Google Verification */}
+      {/* 3-Mode Unlock Modal: Staff PIN | Admin PIN (Offline/APK Safe) | Google Verification */}
       {pinModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full overflow-hidden shadow-xl border border-slate-200">
@@ -1297,16 +1512,16 @@ export default function App() {
             </div>
 
             <div className="p-5 space-y-4">
-              {/* Clean 2-Tab Selector */}
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
+              {/* Clean 3-Tab Selector */}
+              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
                 <button
                   type="button"
                   onClick={() => {
-                    setUnlockModalTab('pin');
+                    setUnlockModalTab('staff_pin');
                     setPinError(null);
                   }}
-                  className={`min-h-[38px] py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                    unlockModalTab === 'pin'
+                  className={`min-h-[38px] px-1.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                    unlockModalTab === 'staff_pin'
                       ? 'bg-white text-[#0B2545] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
@@ -1316,25 +1531,39 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
+                    setUnlockModalTab('admin_pin');
+                    setPinError(null);
+                  }}
+                  className={`min-h-[38px] px-1.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                    unlockModalTab === 'admin_pin'
+                      ? 'bg-white text-[#0B2545] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {lang === 'bn' ? 'অ্যাডমিন পিন' : 'Admin PIN'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setUnlockModalTab('google');
                     setPinError(null);
                   }}
-                  className={`min-h-[38px] py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  className={`min-h-[38px] px-1.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                     unlockModalTab === 'google'
                       ? 'bg-white text-[#0B2545] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {lang === 'bn' ? 'অ্যাডমিন Google' : 'Admin Google'}
+                  {lang === 'bn' ? 'Google' : 'Google'}
                 </button>
               </div>
 
-              {unlockModalTab === 'pin' ? (
+              {unlockModalTab === 'staff_pin' ? (
                 <form onSubmit={handleUnlockSubmit} className="space-y-3.5">
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {lang === 'bn'
-                      ? 'ভর্তি, ডকুমেন্ট ও পরীক্ষার নম্বর এন্ট্রির জন্য স্টাফ পিন দিন। পিন পরিবর্তন ও স্টাফ যোগ করার অনুমতি কেবল অ্যাডমিনের।'
-                      : 'Enter Staff PIN to manage admissions, docs, and results. Only Admin can change the PIN or manage staff.'}
+                      ? 'রুটিন, ছুটি, বেতন, ভর্তি ও পরীক্ষার নম্বর এন্ট্রির জন্য স্টাফ পিন দিন। সেটিংস ও পিন পরিবর্তনের জন্য "অ্যাডমিন পিন" ব্যবহার করুন।'
+                      : 'Enter Staff PIN to manage routine, holidays, fees, admissions, and results.'}
                   </p>
 
                   <div>
@@ -1371,15 +1600,86 @@ export default function App() {
                     </button>
                   </div>
                 </form>
+              ) : unlockModalTab === 'admin_pin' ? (
+                <form onSubmit={handleAdminPinSubmit} className="space-y-3.5">
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {lang === 'bn'
+                      ? 'Google পপআপ ছাড়াই মোবাইল বা Android APK থেকে পূর্ণ অ্যাডমিন নিয়ন্ত্রণ পেতে অনুমোদিত অ্যাডমিন ইমেইল ও অ্যাডমিন পিন দিন।'
+                      : 'Sign in as full Admin on mobile or Android APK without Google popups.'}
+                  </p>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      {lang === 'bn' ? 'অ্যাডমিন ইমেইল' : 'Admin Email'}
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={adminEmailInput}
+                      onChange={(e) => setAdminEmailInput(e.target.value)}
+                      placeholder="aaalamin804@gmail.com"
+                      className="w-full min-h-[42px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0B2545] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      {lang === 'bn' ? 'অ্যাডমিন মাস্টার পিন (ডিফল্ট: 7860)' : 'Admin Master PIN (Default: 7860)'}
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={32}
+                      required
+                      value={adminPinInput}
+                      onChange={(e) => setAdminPinInput(e.target.value)}
+                      placeholder="••••"
+                      autoFocus
+                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tracking-widest text-center bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0B2545] focus:outline-none"
+                    />
+                  </div>
+
+                  {pinError && <p className="text-xs text-red-600 font-medium">{pinError}</p>}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setPinModalOpen(false)}
+                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 transition-colors cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] transition-colors cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'অ্যাডমিন প্রবেশ' : 'Admin Login'}
+                    </button>
+                  </div>
+                </form>
               ) : (
                 <div className="space-y-3.5">
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {lang === 'bn'
-                      ? 'স্টাফ পিন পরিবর্তন, নতুন অ্যাডমিন/স্টাফ যোগ করা এবং পূর্ণ নিয়ন্ত্রণের জন্য অনুমোদিত Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন।'
-                      : 'Sign in with an authorized Admin or Staff Google account for full control, PIN changes, and staff role management.'}
+                      ? 'অনুমোদিত Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন। মোবাইল বা APK-তে Google পপআপ সমস্যা করলে "অ্যাডমিন পিন" ট্যাব ব্যবহার করুন।'
+                      : 'Sign in with an authorized Google account. If popups fail on mobile/APK, use the Admin PIN tab.'}
                   </p>
 
-                  {pinError && <p className="text-xs text-red-600 font-medium">{pinError}</p>}
+                  {pinError && (
+                    <div className="bg-red-50 border border-red-200 rounded-lg p-2.5 space-y-2">
+                      <p className="text-xs text-red-700 font-medium">{pinError}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUnlockModalTab('admin_pin');
+                          setPinError(null);
+                        }}
+                        className="text-xs font-bold text-[#0B2545] underline cursor-pointer"
+                      >
+                        {lang === 'bn' ? 'অ্যাডমিন পিন দিয়ে প্রবেশ করুন →' : 'Switch to Admin PIN →'}
+                      </button>
+                    </div>
+                  )}
 
                   <button
                     type="button"
