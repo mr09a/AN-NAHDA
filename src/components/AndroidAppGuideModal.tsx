@@ -78,8 +78,15 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK 34
+        run: |
+          SDK_DIR="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=\$SDK_DIR" >> \$GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=\$SDK_DIR" >> \$GITHUB_ENV
+          echo "sdk.dir=\$SDK_DIR" > android/local.properties
+          SDKMGR="\$(find "\$SDK_DIR/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          (yes || true) | "\$SDKMGR" --licenses >/dev/null 2>&1 || true
+          "\$SDKMGR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Build Debug APK
         working-directory: android
