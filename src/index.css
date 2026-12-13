@@ -5,13 +5,18 @@
     --font-sans: "Hind Siliguri", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     --font-display: "Plus Jakarta Sans", "Hind Siliguri", system-ui, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --color-crest-navy: #092C44;
+    --color-crest-navy-hover: #0E3D5E;
+    --color-crest-emerald: #136F46;
+    --color-crest-gold: #E5A913;
+    --color-crest-bg: #F6F8FA;
   }
 
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #F6F8FA;
+    color: #0F172A;
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
   }
@@ -27,6 +32,10 @@
 
 .font-display {
   font-family: var(--font-display);
+}
+
+.text-balance {
+  text-wrap: balance;
 }
 
 .font-mono-tabular {
@@ -46,7 +55,23 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 @media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
   body {
     background-color: #ffffff !important;
     color: #000000 !important;
@@ -67,5 +92,23 @@
     margin: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
+  }
+
+  .print-modal-backdrop {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .print-modal-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    max-height: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    overflow: visible !important;
   }
 }

@@ -180,6 +180,30 @@ export function StudentModal({
   const applicableDocs = getApplicableDocs(docTypes, classId);
   const status = computeDocStatus(submittedDocIds, applicableDocs, studentType);
   const selectedClassObj = classes.find((c) => c.id === classId);
+  const parsedRollNum = Math.max(1, parseInt(classRoll, 10) || 0);
+
+  const duplicateRollStudent = useMemo(() => {
+    if (!classId || parsedRollNum <= 0) return null;
+    return (
+      allStudents.find(
+        (s) =>
+          s.classId === classId &&
+          s.classRoll === parsedRollNum &&
+          (!studentToEdit || s.id !== studentToEdit.id)
+      ) || null
+    );
+  }, [allStudents, classId, parsedRollNum, studentToEdit]);
+
+  const nextAvailableRoll = useMemo(() => {
+    if (!classId) return 1;
+    const cls = classes.find((c) => c.id === classId);
+    const inClass = allStudents.filter((s) => s.classId === classId);
+    if (studentType === 'new') return getNextClassRoll(cls, inClass);
+    const used = new Set(inClass.map((s) => s.classRoll || 0));
+    let candidate = 1;
+    while (used.has(candidate)) candidate += 1;
+    return candidate;
+  }, [allStudents, classId, classes, studentType]);
 
   const toggleDoc = (docId: string) => {
     setSubmittedDocIds((prev) =>
@@ -210,6 +234,15 @@ export function StudentModal({
         lang === 'bn'
           ? 'অনুগ্রহ করে রোল, ভর্তি নং, শিক্ষার্থীর নাম, পিতার নাম, মাতার নাম, জন্ম তারিখ, শ্রেণি, অভিভাবকের নাম, সম্পর্ক, সঠিক মোবাইল নম্বর (কমপক্ষে ১০ সংখ্যা) এবং পূর্ণ ঠিকানা দিন।'
           : 'All essential fields are required: Roll, Admission No, Student Name, Father & Mother Name, Date of Birth, Class, Guardian Name & Relation, valid Mobile Number, and Full Address.'
+      );
+      return;
+    }
+
+    if (duplicateRollStudent) {
+      setError(
+        lang === 'bn'
+          ? `এই শ্রেণিতে রোল ${formatNumber(parsedRoll, 'bn')} আগে থেকেই "${duplicateRollStudent.nameBn}"-এর নামে নিবন্ধিত আছে। অনুগ্রহ করে অন্য একটি খালি রোল দিন।`
+          : `Roll ${parsedRoll} is already assigned to "${duplicateRollStudent.nameEn || duplicateRollStudent.nameBn}" in this class. Please choose a unique roll.`
       );
       return;
     }
@@ -264,23 +297,23 @@ export function StudentModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl my-4 sm:my-8 overflow-hidden shadow-xl">
-        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl my-4 sm:my-8 overflow-hidden shadow-xl">
+        <div className="px-5 sm:px-6 py-4 bg-[#092C44] text-white flex items-center justify-between gap-4">
           <div>
-            <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
+            <h2 className="font-display text-base sm:text-lg font-bold">
               {studentToEdit
                 ? lang === 'bn'
-                  ? 'শিক্ষার্থীর তথ্য, অভিভাবক, ঠিকানা ও ডকুমেন্ট'
-                  : 'Edit Student, Guardian, Address & Documents'
+                  ? 'শিক্ষার্থীর তথ্য, অভিভাবক ও ডকুমেন্ট সম্পাদনা'
+                  : 'Edit Student, Guardian & Documents'
                 : lang === 'bn'
                   ? 'নতুন শিক্ষার্থী ভর্তি / পূর্ববর্তী এন্ট্রি'
                   : 'New Admission / Existing Student Entry'}
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-300 mt-0.5">
               {lang === 'bn'
                 ? 'পূর্ববর্তী শিক্ষার্থীদের পরের রোল থেকেই নতুন ভর্তির রোল স্বয়ংক্রিয়ভাবে নির্ধারিত হয়'
                 : 'New admission rolls continue sequentially right after existing class students'}
@@ -289,267 +322,297 @@ export function StudentModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
+            className="p-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
             aria-label={t.cancel}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 max-h-[82vh] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-6 max-h-[82vh] overflow-y-auto">
           {error && (
-            <div className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
-              {error}
+            <div className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
           )}
 
-          {/* Student Type Switch */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
-            <span className="text-xs font-semibold text-slate-700">
-              {lang === 'bn' ? 'শিক্ষার্থীর ধরন:' : 'Student Category:'}
-            </span>
-            <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
-              <button
-                type="button"
-                onClick={() => handleTypeChange('new')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                  studentType === 'new'
-                    ? 'bg-[#0B2545] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {lang === 'bn' ? 'নতুন ভর্তি (ধারাবাহিক রোল)' : 'New Admission'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTypeChange('existing')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                  studentType === 'existing'
-                    ? 'bg-[#0B2545] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {lang === 'bn' ? 'পূর্ববর্তী (পুরোনো শিক্ষার্থী)' : 'Existing / Continuing'}
-              </button>
-            </div>
-          </div>
-
-          {/* Mandatory Data Policy Banner */}
-          <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-[11px] text-slate-600">
-            {lang === 'bn'
-              ? 'নতুন ভর্তি ও পূর্ববর্তী — উভয় শ্রেণির শিক্ষার্থীর নাম, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবকের সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা দেওয়া বাধ্যতামূলক।'
-              : 'Full details (Student name, Father & Mother names, Date of Birth, Guardian phone, and Address) are mandatory for both New and Continuing students.'}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {lang === 'bn' ? 'শ্রেণি নির্বাচন করুন *' : 'Class *'}
-              </label>
-              <select
-                value={classId}
-                onChange={(e) => handleClassChange(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              >
-                {allowedClasses.map((cls) => (
-                  <option key={cls.id} value={cls.id}>
-                    {lang === 'bn' ? cls.nameBn : cls.nameEn}
-                  </option>
-                ))}
-              </select>
+          {/* Section 1: Class, Category & Roll */}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-[#092C44]">
+                {lang === 'bn' ? '১. শ্রেণি, ধরন ও রোল নির্ধারণ' : '1. Class, Category & Roll'}
+              </h3>
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => handleTypeChange('new')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    studentType === 'new'
+                      ? 'bg-[#092C44] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {lang === 'bn' ? 'নতুন ভর্তি' : 'New Admission'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTypeChange('existing')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    studentType === 'existing'
+                      ? 'bg-[#092C44] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {lang === 'bn' ? 'পূর্ববর্তী (পুরোনো)' : 'Continuing'}
+                </button>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {t.classRoll} *
-              </label>
-              <input
-                type="number"
-                required
-                min={1}
-                max={5000}
-                value={classRoll}
-                onChange={(e) => setClassRoll(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono-tabular font-bold text-[#0B2545] bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
-              {selectedClassObj && (
-                <p className="text-[11px] text-slate-500 mt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {lang === 'bn' ? 'শ্রেণি নির্বাচন করুন *' : 'Class *'}
+                </label>
+                <select
+                  value={classId}
+                  onChange={(e) => handleClassChange(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                >
+                  {allowedClasses.map((cls) => (
+                    <option key={cls.id} value={cls.id}>
+                      {lang === 'bn' ? cls.nameBn : cls.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {t.classRoll} *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={5000}
+                  value={classRoll}
+                  onChange={(e) => setClassRoll(e.target.value)}
+                  className={`w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular font-bold bg-white border rounded-lg focus:outline-none ${
+                    duplicateRollStudent
+                      ? 'border-red-400 text-red-700 focus:border-red-600'
+                      : 'border-slate-200 text-[#092C44] focus:border-[#092C44]'
+                  }`}
+                />
+                {selectedClassObj && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {lang === 'bn'
+                      ? `পূর্ববর্তী নিবন্ধিত: ${formatNumber(
+                          allStudents.filter(
+                            (s) => s.classId === selectedClassObj.id && s.studentType === 'existing'
+                          ).length,
+                          'bn'
+                        )} জন`
+                      : `Verified Prev: ${
+                          allStudents.filter(
+                            (s) => s.classId === selectedClassObj.id && s.studentType === 'existing'
+                          ).length
+                        }`}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {lang === 'bn' ? 'ভর্তি নং / আইডি *' : 'Admission No *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.ADMISSION_NO_MAX}
+                  value={admissionNo}
+                  onChange={(e) => setAdmissionNo(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {lang === 'bn' ? 'শাখা / শিফট' : 'Section'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={FIELD_LIMITS.SECTION_MAX}
+                  value={section}
+                  onChange={(e) => setSection(e.target.value)}
+                  placeholder={lang === 'bn' ? 'যেমন: ক / সকাল' : 'e.g. A / Morning'}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
+            </div>
+
+            {duplicateRollStudent && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                <span className="font-medium">
                   {lang === 'bn'
-                    ? `নিবন্ধিত পূর্ববর্তী: ${formatNumber(
-                        allStudents.filter(
-                          (s) => s.classId === selectedClassObj.id && s.studentType === 'existing'
-                        ).length,
-                        'bn'
-                      )} জন`
-                    : `Verified Prev: ${
-                        allStudents.filter(
-                          (s) => s.classId === selectedClassObj.id && s.studentType === 'existing'
-                        ).length
-                      }`}
-                </p>
-              )}
+                    ? `রোল ${formatNumber(parsedRollNum, 'bn')} ইতিমধ্যে "${duplicateRollStudent.nameBn}"-এর নামে আছে।`
+                    : `Roll ${parsedRollNum} is already assigned to "${duplicateRollStudent.nameEn || duplicateRollStudent.nameBn}".`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setClassRoll(String(nextAvailableRoll))}
+                  className="px-3 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  {lang === 'bn'
+                    ? `খালি রোল (${formatNumber(nextAvailableRoll, 'bn')}) বসান`
+                    : `Use Next Roll (${nextAvailableRoll})`}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Section 2: Student & Parent Mandatory Information */}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-[#092C44]">
+                {lang === 'bn' ? '২. শিক্ষার্থী ও পিতা-মাতার তথ্য' : '2. Student & Parent Details'}
+              </h3>
+              <span className="text-[11px] text-slate-500">
+                {lang === 'bn' ? '* চিহ্নিত তথ্য বাধ্যতামূলক' : '* Mandatory fields'}
+              </span>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {lang === 'bn' ? 'ভর্তি নং / আইডি *' : 'Admission No *'}
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.ADMISSION_NO_MAX}
-                value={admissionNo}
-                onChange={(e) => setAdmissionNo(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {lang === 'bn' ? 'শিক্ষার্থীর নাম (বাংলায়) *' : 'Student Name (Bengali) *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.STUDENT_NAME_MAX}
+                  value={nameBn}
+                  onChange={(e) => setNameBn(e.target.value)}
+                  placeholder={lang === 'bn' ? 'যেমন: মুহাম্মদ আব্দুল্লাহ' : 'Student Bengali name'}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {lang === 'bn' ? 'শিক্ষার্থীর নাম (ইংরেজিতে - ঐচ্ছিক)' : 'Student Name (English)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={FIELD_LIMITS.STUDENT_NAME_MAX}
+                  value={nameEn}
+                  onChange={(e) => setNameEn(e.target.value)}
+                  placeholder="Muhammad Abdullah"
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  {lang === 'bn' ? 'ভর্তির তারিখ (ইংরেজি)' : 'Admission Date'}
+                </label>
+                <input
+                  type="date"
+                  value={admissionDate}
+                  onChange={(e) => setAdmissionDate(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {lang === 'bn' ? 'শাখা / শিফট' : 'Section'}
-              </label>
-              <input
-                type="text"
-                maxLength={FIELD_LIMITS.SECTION_MAX}
-                value={section}
-                onChange={(e) => setSection(e.target.value)}
-                placeholder={lang === 'bn' ? 'যেমন: ক / সকাল' : 'e.g. A / Morning'}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="lg:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'পিতার নাম *' : "Father's Name *"}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.FATHER_NAME_MAX}
+                  value={fatherName}
+                  onChange={(e) => setFatherName(e.target.value)}
+                  placeholder={lang === 'bn' ? 'যেমন: মাওলানা আব্দুর রহমান' : "Father's full name"}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'মাতার নাম *' : "Mother's Name *"}
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.MOTHER_NAME_MAX}
+                  value={motherName}
+                  onChange={(e) => setMotherName(e.target.value)}
+                  placeholder={lang === 'bn' ? 'যেমন: মোছাঃ ফাতেমা খাতুন' : "Mother's full name"}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'রক্তের গ্রুপ' : 'Blood Group'}
+                </label>
+                <select
+                  value={bloodGroup}
+                  onChange={(e) => setBloodGroup(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                >
+                  <option value="">{lang === 'bn' ? 'নির্বাচন...' : 'Select...'}</option>
+                  {BLOOD_GROUP_OPTIONS.map((bg) => (
+                    <option key={bg} value={bg}>
+                      {bg}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'জন্ম তারিখ *' : 'Date of Birth *'}
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={birthDate}
+                  onChange={(e) => setBirthDate(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
+
+              <div className="lg:col-span-3">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn'
+                    ? 'অনলাইন জন্ম নিবন্ধন নম্বর (১৭ ডিজিট - ঐচ্ছিক)'
+                    : 'Birth Registration Number (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={FIELD_LIMITS.BIRTH_REG_NO_MAX}
+                  value={birthRegNo}
+                  onChange={(e) => setBirthRegNo(e.target.value)}
+                  placeholder="20151234567890123"
+                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {lang === 'bn' ? 'শিক্ষার্থীর নাম (বাংলায়) *' : 'Student Name (Bengali) *'}
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.STUDENT_NAME_MAX}
-                value={nameBn}
-                onChange={(e) => setNameBn(e.target.value)}
-                placeholder={lang === 'bn' ? 'যেমন: মুহাম্মদ আব্দুল্লাহ' : 'Student Bengali name'}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {lang === 'bn' ? 'শিক্ষার্থীর নাম (ইংরেজিতে - ঐচ্ছিক)' : 'Student Name (English)'}
-              </label>
-              <input
-                type="text"
-                maxLength={FIELD_LIMITS.STUDENT_NAME_MAX}
-                value={nameEn}
-                onChange={(e) => setNameEn(e.target.value)}
-                placeholder="Muhammad Abdullah"
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {lang === 'bn' ? 'ভর্তির তারিখ (ইংরেজি)' : 'Admission Date'}
-              </label>
-              <input
-                type="date"
-                value={admissionDate}
-                onChange={(e) => setAdmissionDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
-            </div>
-          </div>
-
-          {/* Student Personal & Parent Details (Mandatory) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            <div className="lg:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {lang === 'bn' ? 'পিতার নাম *' : "Father's Name *"}
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.FATHER_NAME_MAX}
-                value={fatherName}
-                onChange={(e) => setFatherName(e.target.value)}
-                placeholder={lang === 'bn' ? 'যেমন: মাওলানা আব্দুর রহমান' : "Father's full name"}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
-            </div>
-
-            <div className="lg:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {lang === 'bn' ? 'মাতার নাম *' : "Mother's Name *"}
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.MOTHER_NAME_MAX}
-                value={motherName}
-                onChange={(e) => setMotherName(e.target.value)}
-                placeholder={lang === 'bn' ? 'যেমন: মোছাঃ ফাতেমা খাতুন' : "Mother's full name"}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {lang === 'bn' ? 'রক্তের গ্রুপ' : 'Blood Group'}
-              </label>
-              <select
-                value={bloodGroup}
-                onChange={(e) => setBloodGroup(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              >
-                <option value="">{lang === 'bn' ? 'নির্বাচন...' : 'Select...'}</option>
-                {BLOOD_GROUP_OPTIONS.map((bg) => (
-                  <option key={bg} value={bg}>
-                    {bg}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="lg:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {lang === 'bn' ? 'জন্ম তারিখ *' : 'Date of Birth *'}
-              </label>
-              <input
-                type="date"
-                required
-                value={birthDate}
-                onChange={(e) => setBirthDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
-            </div>
-
-            <div className="lg:col-span-3">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {lang === 'bn'
-                  ? 'অনলাইন জন্ম নিবন্ধন নম্বর (১৭ ডিজিট - ঐচ্ছিক)'
-                  : 'Birth Registration Number (Optional)'}
-              </label>
-              <input
-                type="text"
-                maxLength={FIELD_LIMITS.BIRTH_REG_NO_MAX}
-                value={birthRegNo}
-                onChange={(e) => setBirthRegNo(e.target.value)}
-                placeholder="20151234567890123"
-                className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-              />
-            </div>
-          </div>
-
-          {/* Guardian & Full Address Section */}
-          <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#0B2545]">
-              <Phone className="w-3.5 h-3.5" />
+          {/* Section 3: Guardian, Full Address & Documents */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[#092C44] border-b border-slate-200 pb-2">
+              <Phone className="w-3.5 h-3.5 text-[#136F46]" />
               <span>
                 {lang === 'bn'
-                  ? 'অভিভাবকের পরিচয়, মোবাইল নম্বর ও ঠিকানা'
-                  : 'Guardian Relationship, Mobile Number & Address'}
+                  ? '৩. অভিভাবক, মোবাইল নম্বর ও পূর্ণ ঠিকানা'
+                  : '3. Guardian, Mobile Number & Full Address'}
               </span>
             </div>
 
@@ -565,7 +628,7 @@ export function StudentModal({
                   value={guardianName}
                   onChange={(e) => setGuardianName(e.target.value)}
                   placeholder={lang === 'bn' ? 'যেমন: মাওলানা আব্দুর রহমান' : 'Guardian name'}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
 
@@ -584,7 +647,7 @@ export function StudentModal({
                       setGuardianRelation(e.target.value);
                     }
                   }}
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
                   {GUARDIAN_RELATION_OPTIONS.map((opt) => (
                     <option key={opt.bn} value={opt.bn}>
@@ -608,7 +671,7 @@ export function StudentModal({
                   value={guardianPhone}
                   onChange={(e) => setGuardianPhone(e.target.value)}
                   placeholder="017XXXXXXXX"
-                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
 
@@ -622,7 +685,7 @@ export function StudentModal({
                   value={guardianPhone2}
                   onChange={(e) => setGuardianPhone2(e.target.value)}
                   placeholder="018XXXXXXXX"
-                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
             </div>
@@ -647,143 +710,143 @@ export function StudentModal({
                     ? 'যেমন: বাড়ি নং ১২, রোড ৪, মিরপুর-১০, ঢাকা-১২১৬'
                     : 'e.g. House 12, Road 4, Mirpur-10, Dhaka'
                 }
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
               />
             </div>
-          </div>
 
-          {studentType === 'new' && (
-            <div className="border-t border-slate-200 pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    {lang === 'bn'
-                      ? 'জমা দেওয়া ডকুমেন্টের তালিকা (টিক দিন)'
-                      : 'Document Submission Checklist'}
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {lang === 'bn'
-                      ? `প্রযোজ্য ${formatNumber(applicableDocs.length, 'bn')}টির মধ্যে ${formatNumber(
-                          applicableDocs.filter((d) => submittedDocIds.includes(d.id)).length,
-                          'bn'
-                        )}টি জমা`
-                      : `${applicableDocs.filter((d) => submittedDocIds.includes(d.id)).length} of ${applicableDocs.length} checked`}{' '}
-                    ·{' '}
-                    <span
-                      className={
-                        status === 'complete'
-                          ? 'text-emerald-700 font-semibold'
-                          : status === 'partial'
-                            ? 'text-amber-700 font-semibold'
-                            : 'text-red-700 font-semibold'
-                      }
-                    >
-                      {status === 'complete'
-                        ? t.completeLabel
-                        : status === 'partial'
-                          ? t.partialLabel
-                          : t.pendingLabel}
-                    </span>
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSubmittedDocIds(applicableDocs.map((d) => d.id))}
-                    className="px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
-                  >
-                    {lang === 'bn' ? 'সবগুলো জমা' : 'Check All'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSubmittedDocIds([])}
-                    className="px-2.5 py-1 text-xs font-medium text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
-                  >
-                    {lang === 'bn' ? 'সব বাদ দিন' : 'Clear'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {applicableDocs.map((docItem) => {
-                  const checked = submittedDocIds.includes(docItem.id);
-                  return (
-                    <button
-                      key={docItem.id}
-                      type="button"
-                      onClick={() => toggleDoc(docItem.id)}
-                      className={`flex items-start gap-3 p-3 text-left border rounded-lg transition-colors cursor-pointer ${
-                        checked
-                          ? 'bg-emerald-50/60 border-emerald-300 text-slate-900'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
+            {studentType === 'new' && (
+              <div className="border-t border-slate-200 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-900">
+                      {lang === 'bn'
+                        ? 'জমা দেওয়া ডকুমেন্টের তালিকা (টিক দিন)'
+                        : 'Document Submission Checklist'}
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {lang === 'bn'
+                        ? `প্রযোজ্য ${formatNumber(applicableDocs.length, 'bn')}টির মধ্যে ${formatNumber(
+                            applicableDocs.filter((d) => submittedDocIds.includes(d.id)).length,
+                            'bn'
+                          )}টি জমা`
+                        : `${applicableDocs.filter((d) => submittedDocIds.includes(d.id)).length} of ${applicableDocs.length} checked`}{' '}
+                      ·{' '}
                       <span
-                        className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                        className={
+                          status === 'complete'
+                            ? 'text-[#136F46] font-semibold'
+                            : status === 'partial'
+                              ? 'text-[#B45309] font-semibold'
+                              : 'text-red-700 font-semibold'
+                        }
+                      >
+                        {status === 'complete'
+                          ? t.completeLabel
+                          : status === 'partial'
+                            ? t.partialLabel
+                            : t.pendingLabel}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSubmittedDocIds(applicableDocs.map((d) => d.id))}
+                      className="px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'সবগুলো জমা' : 'Check All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubmittedDocIds([])}
+                      className="px-2.5 py-1 text-xs font-medium text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50 cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'সব বাদ দিন' : 'Clear'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {applicableDocs.map((docItem) => {
+                    const checked = submittedDocIds.includes(docItem.id);
+                    return (
+                      <button
+                        key={docItem.id}
+                        type="button"
+                        onClick={() => toggleDoc(docItem.id)}
+                        className={`flex items-start gap-3 p-3 text-left border rounded-lg transition-colors cursor-pointer ${
                           checked
-                            ? 'bg-emerald-700 border-emerald-700 text-white'
-                            : 'bg-white border-slate-300'
+                            ? 'bg-emerald-50/70 border-[#136F46]/40 text-slate-900'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        {checked && <Check className="w-3 h-3" />}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold leading-snug">
-                          {lang === 'bn' ? docItem.nameBn : docItem.nameEn}
-                        </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          {docItem.isRequired
-                            ? lang === 'bn'
-                              ? 'বাধ্যতামূলক'
-                              : 'Required'
-                            : lang === 'bn'
-                              ? 'ঐচ্ছিক'
-                              : 'Optional'}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
+                        <span
+                          className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                            checked
+                              ? 'bg-[#136F46] border-[#136F46] text-white'
+                              : 'bg-white border-slate-300'
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3" />}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold leading-snug">
+                            {lang === 'bn' ? docItem.nameBn : docItem.nameEn}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {docItem.isRequired
+                              ? lang === 'bn'
+                                ? 'বাধ্যতামূলক'
+                                : 'Required'
+                              : lang === 'bn'
+                                ? 'ঐচ্ছিক'
+                                : 'Optional'}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              {lang === 'bn' ? 'অফিসিয়াল মন্তব্য / নোট (ঐচ্ছিক)' : 'Office Notes (Optional)'}
-            </label>
-            <input
-              type="text"
-              maxLength={FIELD_LIMITS.NOTES_MAX}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder={
-                lang === 'bn'
-                  ? 'যেমন: পূর্ববর্তী শ্রেণি থেকে প্রমোশন বা টিসি জমা দেওয়ার তারিখ'
-                  : 'e.g. Promoted from previous class or TC submission note'
-              }
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
-            />
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {lang === 'bn' ? 'অফিসিয়াল মন্তব্য / নোট (ঐচ্ছিক)' : 'Office Notes (Optional)'}
+              </label>
+              <input
+                type="text"
+                maxLength={FIELD_LIMITS.NOTES_MAX}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder={
+                  lang === 'bn'
+                    ? 'যেমন: পূর্ববর্তী শ্রেণি থেকে প্রমোশন বা টিসি জমা দেওয়ার তারিখ'
+                    : 'e.g. Promoted from previous class or TC submission note'
+                }
+                className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+              />
+            </div>
           </div>
 
           <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              className="min-h-[42px] px-4 py-2 text-sm font-medium text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
             >
               {t.cancel}
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="px-5 py-2.5 text-sm font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+              disabled={saving || Boolean(duplicateRollStudent)}
+              className="min-h-[42px] px-5 py-2 text-sm font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
             >
               {saving ? (lang === 'bn' ? 'সেভ হচ্ছে...' : 'Saving...') : t.save}
             </button>
           </div>
 
-          {/* Hidden / Protected Inside-Edit Danger Zone (Admin Only) */}
+          {/* Protected Inside-Edit Danger Zone (Admin Only) */}
           {studentToEdit && canDelete && onDelete && (
             <div className="pt-4 border-t border-slate-200">
               <button
@@ -808,7 +871,7 @@ export function StudentModal({
               </button>
 
               {showAdvancedZone && (
-                <div className="mt-3 p-4 bg-red-50/70 border border-red-200 rounded-lg space-y-3">
+                <div className="mt-3 p-4 bg-red-50/70 border border-red-200 rounded-xl space-y-3">
                   <div className="flex items-start gap-2.5 text-xs text-red-800">
                     <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
                     <div>

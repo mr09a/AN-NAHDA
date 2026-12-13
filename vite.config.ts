@@ -28,8 +28,8 @@ export default defineConfig(() => {
           short_name: 'An-Nahda',
           description:
             'Cloud-synced Alia madrasa management office for class routine, holidays, notices, fees, admissions, and 2026 annual exam results.',
-          theme_color: '#0B2545',
-          background_color: '#f8fafc',
+          theme_color: '#092C44',
+          background_color: '#f6f8fa',
           display: 'standalone',
           start_url: '.',
           scope: '.',
@@ -96,9 +96,7 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/ and emits version.json for live GitHub OTA update detection.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -111,6 +109,19 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          if (fs.existsSync(distDir)) {
+            const versionPayload = {
+              version: process.env.VITE_APP_VERSION || '1.0.0',
+              buildNumber: Number(process.env.VITE_BUILD_NUMBER || '0') || 0,
+              buildEpoch: Number(process.env.VITE_BUILD_EPOCH || Date.now()) || Date.now(),
+              buildDate: process.env.VITE_BUILD_DATE || new Date().toISOString(),
+              githubRepo: process.env.VITE_GITHUB_REPO || '',
+            };
+            fs.writeFileSync(
+              path.resolve(distDir, 'version.json'),
+              JSON.stringify(versionPayload, null, 2)
+            );
           }
         },
       },

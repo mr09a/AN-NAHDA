@@ -6,6 +6,7 @@ import {
   Clock,
   Download,
   Edit3,
+  LayoutGrid,
   Plus,
   Printer,
   Sparkles,
@@ -13,6 +14,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { getAssetUrl } from '../lib/appVersion';
 import {
   formatNumber,
   getTodayWeekdayKey,
@@ -96,6 +98,7 @@ export function RoutineView({
   const [formTeacherEmail, setFormTeacherEmail] = useState<string>('');
   const [formRoom, setFormRoom] = useState<string>('কক্ষ-১০১');
   const [saving, setSaving] = useState(false);
+  const [weeklyMatrixOpen, setWeeklyMatrixOpen] = useState(false);
 
   const canModifyClass = (classId: string) =>
     canEdit && (!editableClassIds || editableClassIds.includes(classId));
@@ -152,6 +155,19 @@ export function RoutineView({
     () => routines.filter((r) => r.classId === selectedClassId).length,
     [routines, selectedClassId]
   );
+
+  const weeklyMatrixData = useMemo(() => {
+    const workDays = WEEKDAY_OPTIONS.filter((w) => !w.isWeekend);
+    const classSlots = routines.filter((r) => r.classId === selectedClassId);
+    const periodSet = new Set<number>();
+    const map = new Map<string, RoutineEntry>();
+    for (const s of classSlots) {
+      periodSet.add(s.periodOrder);
+      map.set(`${s.dayOfWeek}_${s.periodOrder}`, s);
+    }
+    const periods = Array.from(periodSet).sort((a, b) => a - b);
+    return { workDays, periods, map };
+  }, [routines, selectedClassId]);
 
   const openAddModal = (presetClassId?: string, presetDay?: WeekdayKey) => {
     if (!canEdit) {
@@ -279,11 +295,11 @@ export function RoutineView({
   return (
     <div className="space-y-6">
       {/* Header Control Bar */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+      <section className={`${weeklyMatrixOpen ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4`}>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200">
           <div>
             <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-[#0B2545]" />
+              <Calendar className="w-5 h-5 text-[#092C44]" />
               <span>
                 {lang === 'bn'
                   ? 'ক্লাস রুটিন ও শিক্ষক সময়সূচি'
@@ -298,6 +314,14 @@ export function RoutineView({
           </div>
 
           <div className="no-print flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setWeeklyMatrixOpen(true)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'সাপ্তাহিক ছক' : 'Weekly Grid'}</span>
+            </button>
             <button
               type="button"
               onClick={() => exportRoutineCsv(routines, classes, lang)}
@@ -317,7 +341,7 @@ export function RoutineView({
             <button
               type="button"
               onClick={() => openAddModal()}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{lang === 'bn' ? 'নতুন ক্লাস / পিরিয়ড যোগ' : 'Add Class Slot'}</span>
@@ -333,7 +357,7 @@ export function RoutineView({
               onClick={() => setViewMode('by_class')}
               className={`flex-1 md:flex-initial min-h-[38px] inline-flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                 viewMode === 'by_class'
-                  ? 'bg-white text-[#0B2545] shadow-xs'
+                  ? 'bg-white text-[#092C44] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -345,7 +369,7 @@ export function RoutineView({
               onClick={() => setViewMode('by_teacher')}
               className={`flex-1 md:flex-initial min-h-[38px] inline-flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                 viewMode === 'by_teacher'
-                  ? 'bg-white text-[#0B2545] shadow-xs'
+                  ? 'bg-white text-[#092C44] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -360,7 +384,7 @@ export function RoutineView({
                 <select
                   value={selectedClassId}
                   onChange={(e) => setSelectedClassId(e.target.value)}
-                  className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
                   {sortedClasses.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -373,7 +397,7 @@ export function RoutineView({
                     type="button"
                     disabled={seeding}
                     onClick={() => void handleSeedRoutine()}
-                    className="no-print min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0B2545] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
+                    className="no-print min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-amber-700" />
                     <span>
@@ -390,7 +414,7 @@ export function RoutineView({
               <select
                 value={selectedTeacher}
                 onChange={(e) => setSelectedTeacher(e.target.value)}
-                className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
               >
                 <option value="all">
                   {lang === 'bn'
@@ -415,7 +439,7 @@ export function RoutineView({
             onClick={() => setSelectedDay('all')}
             className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
               selectedDay === 'all'
-                ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                ? 'bg-[#092C44] text-white border-[#092C44]'
                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
             }`}
           >
@@ -431,7 +455,7 @@ export function RoutineView({
                 onClick={() => setSelectedDay(w.key)}
                 className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                    ? 'bg-[#092C44] text-white border-[#092C44]'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -466,7 +490,7 @@ export function RoutineView({
 
       {/* VIEW 1: CLASS TIMETABLE */}
       {viewMode === 'by_class' && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container">
+        <section className={`${weeklyMatrixOpen ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}>
           <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-sm font-bold text-slate-900">
@@ -515,7 +539,7 @@ export function RoutineView({
                   <button
                     type="button"
                     onClick={() => void handleSeedRoutine()}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#0B2545] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>
@@ -526,7 +550,7 @@ export function RoutineView({
                 <button
                   type="button"
                   onClick={() => openAddModal()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'নতুন পিরিয়ড যোগ করুন' : 'Add Period'}</span>
@@ -534,8 +558,69 @@ export function RoutineView({
               </div>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+            <>
+              {/* Mobile Clean Period Cards */}
+              <div className="no-print md:hidden divide-y divide-slate-100">
+                {classRoutines.map((entry) => {
+                  const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
+                  const isConfirming = confirmDeleteId === entry.id;
+                  return (
+                    <div key={entry.id} className="p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-mono-tabular font-semibold text-[#092C44]">
+                            {selectedDay === 'all' && dayObj
+                              ? `${lang === 'bn' ? dayObj.bn : dayObj.en} · `
+                              : ''}
+                            {lang === 'bn' ? 'পিরিয়ড' : 'Period'} {formatNumber(entry.periodOrder, lang)} ·{' '}
+                            {entry.startTime}–{entry.endTime}
+                          </p>
+                          <p className="text-sm font-bold text-slate-900 mt-0.5">
+                            {lang === 'bn' ? entry.subjectBn : entry.subjectEn || entry.subjectBn}
+                          </p>
+                          <p className="text-xs text-[#136F46] font-medium mt-0.5">
+                            {entry.teacherName}
+                            {entry.room ? ` · ${entry.room}` : ''}
+                          </p>
+                        </div>
+                        {canModifyClass(entry.classId) && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(entry)}
+                              className="p-1.5 text-slate-500 hover:text-[#092C44] rounded-lg border border-slate-200 bg-slate-50 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            {isConfirming ? (
+                              <button
+                                type="button"
+                                disabled={deletingId === entry.id}
+                                onClick={() => void handleDelete(entry.id)}
+                                className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded cursor-pointer"
+                              >
+                                {deletingId === entry.id ? '...' : lang === 'bn' ? 'মুছুন' : 'Del'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(entry.id)}
+                                className="p-1.5 text-slate-400 hover:text-red-700 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                     {selectedDay === 'all' && (
@@ -565,7 +650,7 @@ export function RoutineView({
                           </td>
                         )}
                         <td
-                          className={`py-3 ${selectedDay === 'all' ? 'px-3' : 'pl-6 pr-3'} font-mono-tabular font-bold text-[#0B2545] whitespace-nowrap`}
+                          className={`py-3 ${selectedDay === 'all' ? 'px-3' : 'pl-6 pr-3'} font-mono-tabular font-bold text-[#092C44] whitespace-nowrap`}
                         >
                           {formatNumber(entry.periodOrder, lang)}
                         </td>
@@ -575,7 +660,7 @@ export function RoutineView({
                         <td className="py-3 px-3 font-semibold text-slate-900">
                           {lang === 'bn' ? entry.subjectBn : entry.subjectEn || entry.subjectBn}
                         </td>
-                        <td className="py-3 px-3 font-medium text-[#0B2545]">
+                        <td className="py-3 px-3 font-medium text-[#092C44]">
                           {entry.teacherName}
                         </td>
                         <td className="py-3 px-3 text-slate-500 whitespace-nowrap">
@@ -587,7 +672,7 @@ export function RoutineView({
                               <button
                                 type="button"
                                 onClick={() => openEditModal(entry)}
-                                className="p-1.5 text-slate-500 hover:text-[#0B2545] rounded hover:bg-slate-100 cursor-pointer"
+                                className="p-1.5 text-slate-500 hover:text-[#092C44] rounded hover:bg-slate-100 cursor-pointer"
                                 title={lang === 'bn' ? 'সম্পাদনা' : 'Edit'}
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
@@ -635,13 +720,14 @@ export function RoutineView({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </section>
       )}
 
       {/* VIEW 2: TEACHER-WISE SCHEDULE */}
       {viewMode === 'by_teacher' && (
-        <div className="space-y-5">
+        <div className={`${weeklyMatrixOpen ? 'no-print ' : ''}space-y-5`}>
           {/* Teacher Load Summary Cards */}
           {teacherList.length > 0 && (
             <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -656,8 +742,8 @@ export function RoutineView({
                     }
                     className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-[#0B2545] text-white border-[#0B2545]'
-                        : 'bg-white text-slate-900 border-slate-200 hover:border-[#0B2545]'
+                        ? 'bg-[#092C44] text-white border-[#092C44]'
+                        : 'bg-white text-slate-900 border-slate-200 hover:border-[#092C44]'
                     }`}
                   >
                     <p className="text-sm font-bold truncate">{tInfo.name}</p>
@@ -701,54 +787,88 @@ export function RoutineView({
                   : 'No teacher schedule entries found. Add routine slots to see teacher assignments.'}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                      <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'শিক্ষকের নাম' : 'Teacher'}</th>
-                      <th className="py-2.5 px-3">{lang === 'bn' ? 'বার' : 'Day'}</th>
-                      <th className="py-2.5 px-3">{lang === 'bn' ? 'সময় (পিরিয়ড)' : 'Time'}</th>
-                      <th className="py-2.5 px-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
-                      <th className="py-2.5 px-3">{lang === 'bn' ? 'বিষয়' : 'Subject'}</th>
-                      <th className="py-2.5 pr-6 pl-3">{lang === 'bn' ? 'কক্ষ' : 'Room'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {teacherRoutines.map((entry) => {
-                      const cls = classMap.get(entry.classId);
-                      const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
-                      return (
-                        <tr
-                          key={entry.id}
-                          onClick={() => {
-                            if (canModifyClass(entry.classId)) openEditModal(entry);
-                          }}
-                          className="hover:bg-slate-50/80 cursor-pointer"
-                        >
-                          <td className="py-3 pl-6 pr-3 font-semibold text-[#0B2545]">
-                            {entry.teacherName}
-                          </td>
-                          <td className="py-3 px-3 text-slate-700 whitespace-nowrap">
-                            {dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : entry.dayOfWeek}
-                          </td>
-                          <td className="py-3 px-3 font-mono-tabular text-slate-700 whitespace-nowrap">
-                            {entry.startTime} – {entry.endTime} ({formatNumber(entry.periodOrder, lang)})
-                          </td>
-                          <td className="py-3 px-3 font-semibold text-slate-900 whitespace-nowrap">
-                            {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : entry.classId}
-                          </td>
-                          <td className="py-3 px-3 text-slate-700">
-                            {lang === 'bn' ? entry.subjectBn : entry.subjectEn || entry.subjectBn}
-                          </td>
-                          <td className="py-3 pr-6 pl-3 text-slate-500 whitespace-nowrap">
-                            {entry.room || '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                {/* Mobile Cards for Teacher Schedule */}
+                <div className="no-print md:hidden divide-y divide-slate-100">
+                  {teacherRoutines.map((entry) => {
+                    const cls = classMap.get(entry.classId);
+                    const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
+                    return (
+                      <div
+                        key={entry.id}
+                        onClick={() => {
+                          if (canModifyClass(entry.classId)) openEditModal(entry);
+                        }}
+                        className="p-4 space-y-1 cursor-pointer hover:bg-slate-50"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#092C44] font-semibold">
+                          <span>
+                            {dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : entry.dayOfWeek} ·{' '}
+                            {entry.startTime}–{entry.endTime}
+                          </span>
+                          <span>{cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : entry.classId}</span>
+                        </div>
+                        <p className="text-sm font-bold text-slate-900">
+                          {lang === 'bn' ? entry.subjectBn : entry.subjectEn || entry.subjectBn}
+                        </p>
+                        <p className="text-xs text-[#136F46] font-medium">
+                          {entry.teacherName} {entry.room ? `· ${entry.room}` : ''}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                        <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'শিক্ষকের নাম' : 'Teacher'}</th>
+                        <th className="py-2.5 px-3">{lang === 'bn' ? 'বার' : 'Day'}</th>
+                        <th className="py-2.5 px-3">{lang === 'bn' ? 'সময় (পিরিয়ড)' : 'Time'}</th>
+                        <th className="py-2.5 px-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
+                        <th className="py-2.5 px-3">{lang === 'bn' ? 'বিষয়' : 'Subject'}</th>
+                        <th className="py-2.5 pr-6 pl-3">{lang === 'bn' ? 'কক্ষ' : 'Room'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {teacherRoutines.map((entry) => {
+                        const cls = classMap.get(entry.classId);
+                        const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
+                        return (
+                          <tr
+                            key={entry.id}
+                            onClick={() => {
+                              if (canModifyClass(entry.classId)) openEditModal(entry);
+                            }}
+                            className="hover:bg-slate-50/80 cursor-pointer"
+                          >
+                            <td className="py-3 pl-6 pr-3 font-semibold text-[#092C44]">
+                              {entry.teacherName}
+                            </td>
+                            <td className="py-3 px-3 text-slate-700 whitespace-nowrap">
+                              {dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : entry.dayOfWeek}
+                            </td>
+                            <td className="py-3 px-3 font-mono-tabular text-slate-700 whitespace-nowrap">
+                              {entry.startTime} – {entry.endTime} ({formatNumber(entry.periodOrder, lang)})
+                            </td>
+                            <td className="py-3 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                              {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : entry.classId}
+                            </td>
+                            <td className="py-3 px-3 text-slate-700">
+                              {lang === 'bn' ? entry.subjectBn : entry.subjectEn || entry.subjectBn}
+                            </td>
+                            <td className="py-3 pr-6 pl-3 text-slate-500 whitespace-nowrap">
+                              {entry.room || '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         </div>
@@ -934,7 +1054,7 @@ export function RoutineView({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
                 >
                   {saving
                     ? '...'
@@ -944,6 +1064,157 @@ export function RoutineView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Weekly Timetable Matrix Modal */}
+      {weeklyMatrixOpen && (
+        <div
+          className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="print-modal-sheet bg-white border border-slate-200 rounded-2xl w-full max-w-5xl overflow-hidden shadow-2xl my-6">
+            <div className="no-print px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#092C44]">
+                {lang === 'bn'
+                  ? 'সাপ্তাহিক ক্লাস রুটিন ছক (প্রিন্ট প্রিভিউ)'
+                  : 'Printable Weekly Class Timetable Matrix'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'রুটিন ছক প্রিন্ট' : 'Print Grid'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeeklyMatrixOpen(false)}
+                  className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-200 cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 sm:p-8 space-y-5 text-xs">
+              <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                    alt={madrasaName}
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 object-contain shrink-0"
+                  />
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#092C44]">
+                      {madrasaName}
+                    </h2>
+                    <p className="text-xs font-semibold text-[#136F46]">
+                      {selectedClass
+                        ? lang === 'bn'
+                          ? `${selectedClass.nameBn} — সাপ্তাহিক ক্লাস রুটিন (শনি–বৃহঃ)`
+                          : `${selectedClass.nameEn} — Weekly Timetable (Sat–Thu)`
+                        : lang === 'bn'
+                          ? 'সাপ্তাহিক ক্লাস রুটিন'
+                          : 'Weekly Timetable'}
+                    </p>
+                  </div>
+                </div>
+                <div className="no-print">
+                  <select
+                    value={selectedClassId}
+                    onChange={(e) => setSelectedClassId(e.target.value)}
+                    className="min-h-[36px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                  >
+                    {sortedClasses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {lang === 'bn' ? c.nameBn : c.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {weeklyMatrixData.periods.length === 0 ? (
+                <div className="py-10 text-center text-slate-500">
+                  {lang === 'bn'
+                    ? 'এই শ্রেণিতে এখনো কোনো পিরিয়ড যোগ করা হয়নি।'
+                    : 'No routine periods added for this class yet.'}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse border border-slate-300 text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-300 text-[#092C44] font-bold">
+                        <th className="py-2.5 px-2.5 border-r border-slate-300 text-center w-16">
+                          {lang === 'bn' ? 'পিরিয়ড' : 'Period'}
+                        </th>
+                        {weeklyMatrixData.workDays.map((d) => (
+                          <th
+                            key={d.key}
+                            className="py-2.5 px-2.5 border-r border-slate-300 last:border-r-0 text-center"
+                          >
+                            {lang === 'bn' ? d.bn : d.en}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-300">
+                      {weeklyMatrixData.periods.map((periodNum) => (
+                        <tr key={periodNum}>
+                          <td className="py-2.5 px-2 border-r border-slate-300 bg-slate-50 text-center font-mono-tabular font-bold text-[#092C44]">
+                            {formatNumber(periodNum, lang)}
+                          </td>
+                          {weeklyMatrixData.workDays.map((d) => {
+                            const slot = weeklyMatrixData.map.get(`${d.key}_${periodNum}`);
+                            return (
+                              <td
+                                key={d.key}
+                                className="py-2 px-2.5 border-r border-slate-300 last:border-r-0 align-top min-w-[115px]"
+                              >
+                                {slot ? (
+                                  <div className="space-y-0.5">
+                                    <p className="font-bold text-slate-900">
+                                      {lang === 'bn' ? slot.subjectBn : slot.subjectEn || slot.subjectBn}
+                                    </p>
+                                    <p className="text-[10px] font-medium text-[#136F46]">
+                                      {slot.teacherName}
+                                    </p>
+                                    <p className="text-[10px] font-mono-tabular text-slate-500">
+                                      {slot.startTime}–{slot.endTime}
+                                      {slot.room ? ` · ${slot.room}` : ''}
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-300">—</span>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="pt-8 flex items-center justify-between gap-6 text-[11px] text-slate-600">
+                <div className="border-t border-slate-400 pt-1.5 px-4">
+                  {lang === 'bn' ? 'শিক্ষা সচিব / রুটিন কমিটি' : 'Academic Coordinator'}
+                </div>
+                <div className="border-t border-slate-400 pt-1.5 px-4">
+                  {lang === 'bn' ? 'অধ্যক্ষ / মুহতামিমের স্বাক্ষর' : 'Principal Signature'}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}

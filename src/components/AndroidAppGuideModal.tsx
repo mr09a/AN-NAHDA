@@ -58,14 +58,15 @@ jobs:
         run: |
           export VITE_APP_VERSION="1.0.\${{ github.run_number }}"
           export VITE_BUILD_NUMBER="\${{ github.run_number }}"
+          export VITE_BUILD_EPOCH="\$(date +%s000)"
           export VITE_GITHUB_REPO="\${{ github.repository }}"
           export VITE_BUILD_DATE="\$(date -u +'%Y-%m-%d %H:%M UTC')"
           npm run build
 
       - name: Setup Capacitor 6 for Android
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-          node -e "require('fs').writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.annahda.madrasa.office', appName: 'An-Nahda Madrasa', webDir: 'dist', server: { androidScheme: 'https', hostname: 'localhost', allowNavigation: ['accounts.google.com', '*.google.com', '*.googleapis.com', '*.gstatic.com', 'articulate-script-4g33w.firebaseapp.com', '*.firebaseapp.com'] }, android: { overrideUserAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36' } }, null, 2))"
+          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6
+          node -e "require('fs').writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.annahda.madrasa.office', appName: 'An-Nahda Madrasa', webDir: 'dist', server: { androidScheme: 'https', hostname: 'localhost', allowNavigation: ['accounts.google.com', '*.google.com', '*.googleapis.com', '*.gstatic.com', '*.github.io', 'github.com', 'objects.githubusercontent.com', 'articulate-script-4g33w.firebaseapp.com', '*.firebaseapp.com'] }, android: { overrideUserAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36' } }, null, 2))"
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -96,6 +97,14 @@ jobs:
           SDKMGR="\$(find "\$SDK_DIR/cmdline-tools" -name sdkmanager -type f | head -n 1)"
           (yes || true) | "\$SDKMGR" --licenses >/dev/null 2>&1 || true
           "\$SDKMGR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Cache Android Signing Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android
+          key: annahda-android-keystore-v1
+          restore-keys: |
+            annahda-android-keystore-
 
       - name: Build Debug APK
         working-directory: android
@@ -245,7 +254,7 @@ export function AndroidAppGuideModal({
       aria-modal="true"
     >
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl my-6 overflow-hidden shadow-2xl">
-        <div className="px-5 sm:px-6 py-4 bg-[#0B2545] text-white flex items-center justify-between gap-4">
+        <div className="px-5 sm:px-6 py-4 bg-[#092C44] text-white flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <Smartphone className="w-6 h-6 shrink-0 text-amber-400" />
             <div className="min-w-0">
@@ -370,10 +379,10 @@ export function AndroidAppGuideModal({
           )}
 
           {/* METHOD 1: Firebase Hosting Public Deploy + 1-Click PWABuilder .APK */}
-          <div className="bg-slate-50 border-2 border-[#0B2545]/15 rounded-xl p-4 space-y-3.5">
+          <div className="bg-slate-50 border-2 border-[#092C44]/15 rounded-xl p-4 space-y-3.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2.5">
-                <Globe className="w-5 h-5 text-[#0B2545] shrink-0 mt-0.5" />
+                <Globe className="w-5 h-5 text-[#092C44] shrink-0 mt-0.5" />
                 <div>
                   <p className="font-bold text-slate-900 text-sm">
                     {lang === 'bn'
@@ -390,7 +399,7 @@ export function AndroidAppGuideModal({
             </div>
 
             {/* Copyable Deploy Command */}
-            <div className="bg-[#0B2545] text-slate-100 rounded-lg p-3 space-y-2">
+            <div className="bg-[#092C44] text-slate-100 rounded-lg p-3 space-y-2">
               <div className="flex items-center justify-between gap-2 text-[11px] text-amber-300 font-semibold">
                 <span className="inline-flex items-center gap-1.5">
                   <Terminal className="w-3.5 h-3.5" />
@@ -443,7 +452,7 @@ export function AndroidAppGuideModal({
                     setPwabuilderWarning(null);
                   }}
                   placeholder={FIREBASE_PUBLIC_URL}
-                  className="flex-1 min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="flex-1 min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
                 <button
                   type="button"
@@ -482,7 +491,7 @@ export function AndroidAppGuideModal({
               <button
                 type="button"
                 onClick={handleOpenPwaBuilder}
-                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
               >
                 <ExternalLink className="w-4 h-4" />
                 <span>
@@ -494,7 +503,7 @@ export function AndroidAppGuideModal({
               <button
                 type="button"
                 onClick={() => void copyText(publicDeployUrl.trim(), 'public')}
-                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#0B2545] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 {copiedKey === 'public' ? (
                   <Check className="w-4 h-4 text-emerald-700" />
@@ -517,7 +526,7 @@ export function AndroidAppGuideModal({
           {/* METHOD 2: Free Downloadable Android APK Project (.zip) with GitHub Actions Cloud Builder */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
             <div className="flex items-start gap-2.5">
-              <FolderArchive className="w-5 h-5 text-[#0B2545] shrink-0 mt-0.5" />
+              <FolderArchive className="w-5 h-5 text-[#092C44] shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold text-slate-900 text-sm">
                   {lang === 'bn'
@@ -545,7 +554,7 @@ export function AndroidAppGuideModal({
                     onClick={() => setApkProjectUrl(FIREBASE_PUBLIC_URL)}
                     className={`px-2 py-0.5 rounded border cursor-pointer ${
                       apkProjectUrl === FIREBASE_PUBLIC_URL
-                        ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                        ? 'bg-[#092C44] text-white border-[#092C44]'
                         : 'bg-white text-slate-600 border-slate-300'
                     }`}
                   >
@@ -556,7 +565,7 @@ export function AndroidAppGuideModal({
                     onClick={() => setApkProjectUrl(SHARED_PREVIEW_URL)}
                     className={`px-2 py-0.5 rounded border cursor-pointer ${
                       apkProjectUrl === SHARED_PREVIEW_URL
-                        ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                        ? 'bg-[#092C44] text-white border-[#092C44]'
                         : 'bg-white text-slate-600 border-slate-300'
                     }`}
                   >
@@ -568,7 +577,7 @@ export function AndroidAppGuideModal({
                 type="url"
                 value={apkProjectUrl}
                 onChange={(e) => setApkProjectUrl(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
               />
             </div>
 
@@ -576,7 +585,7 @@ export function AndroidAppGuideModal({
               type="button"
               disabled={downloadingZip}
               onClick={() => void handleDownloadApkProject()}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] disabled:opacity-60 transition-colors cursor-pointer"
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4" />
               <span>
@@ -678,7 +687,7 @@ export function AndroidAppGuideModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-5 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] transition-colors cursor-pointer"
+            className="min-h-[40px] px-5 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] transition-colors cursor-pointer"
           >
             {lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
           </button>

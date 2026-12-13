@@ -2,11 +2,11 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { isNativeAndroidApp } from './lib/appVersion.ts';
+import { isRunningInsideBundledApk } from './lib/appVersion.ts';
 import './index.css';
 
-if (isNativeAndroidApp()) {
-  // Inside native Capacitor APK, unregister any Service Worker so local bundled dist/ updates immediately without stale cache
+if (isRunningInsideBundledApk()) {
+  // Inside bundled Capacitor APK (localhost), unregister any Service Worker so local dist/ stays clean
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     void navigator.serviceWorker
       .getRegistrations()
@@ -32,7 +32,14 @@ if (isNativeAndroidApp()) {
       if (registration) {
         setInterval(() => {
           void registration.update();
-        }, 15 * 60 * 1000);
+        }, 5 * 60 * 1000);
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              void registration.update();
+            }
+          });
+        }
       }
     },
   });

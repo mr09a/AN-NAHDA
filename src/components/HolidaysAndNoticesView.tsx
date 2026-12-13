@@ -312,7 +312,7 @@ export function HolidaysAndNoticesView({
               onClick={() => setSubTab('holidays')}
               className={`flex-1 lg:flex-initial min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                 subTab === 'holidays'
-                  ? 'bg-white text-[#0B2545] shadow-xs'
+                  ? 'bg-white text-[#092C44] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -328,7 +328,7 @@ export function HolidaysAndNoticesView({
               onClick={() => setSubTab('notices')}
               className={`flex-1 lg:flex-initial min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                 subTab === 'notices'
-                  ? 'bg-white text-[#0B2545] shadow-xs'
+                  ? 'bg-white text-[#092C44] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -348,7 +348,7 @@ export function HolidaysAndNoticesView({
                   type="button"
                   disabled={seeding}
                   onClick={() => void handleSeedHolidays()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0B2545] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-amber-700" />
                   <span>
@@ -370,7 +370,7 @@ export function HolidaysAndNoticesView({
                 <button
                   type="button"
                   onClick={() => openHolidayModal()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{lang === 'bn' ? 'নতুন ছুটি যোগ' : 'Add Holiday'}</span>
@@ -380,7 +380,7 @@ export function HolidaysAndNoticesView({
               <button
                 type="button"
                 onClick={() => openNoticeModal()}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'নতুন নোটিশ প্রকাশ' : 'Publish Notice'}</span>
@@ -399,7 +399,7 @@ export function HolidaysAndNoticesView({
                 onClick={() => setCategoryFilter(cat)}
                 className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
                   categoryFilter === cat
-                    ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                    ? 'bg-[#092C44] text-white border-[#092C44]'
                     : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -420,7 +420,7 @@ export function HolidaysAndNoticesView({
                 onClick={() => setAudienceFilter(aud)}
                 className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
                   audienceFilter === aud
-                    ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                    ? 'bg-[#092C44] text-white border-[#092C44]'
                     : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -484,7 +484,7 @@ export function HolidaysAndNoticesView({
                 <button
                   type="button"
                   onClick={() => void handleSeedHolidays()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#0B2545] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>
@@ -496,7 +496,7 @@ export function HolidaysAndNoticesView({
                 <button
                   type="button"
                   onClick={() => openHolidayModal()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'নতুন ছুটি যোগ করুন' : 'Add Holiday'}</span>
@@ -553,7 +553,7 @@ export function HolidaysAndNoticesView({
                         {h.endDate !== h.startDate ? ` – ${h.endDate}` : ''} ·{' '}
                         {formatNumber(durationDays, lang)}{' '}
                         {lang === 'bn' ? 'দিন' : durationDays > 1 ? 'days' : 'day'} ·{' '}
-                        <span className="font-sans font-medium text-[#0B2545]">
+                        <span className="font-sans font-medium text-[#092C44]">
                           {HOLIDAY_CATEGORY_LABELS[h.category][lang]}
                         </span>
                       </p>
@@ -565,7 +565,7 @@ export function HolidaysAndNoticesView({
                         <button
                           type="button"
                           onClick={() => openHolidayModal(h)}
-                          className="p-2 text-slate-500 hover:text-[#0B2545] rounded-lg hover:bg-slate-100 cursor-pointer"
+                          className="p-2 text-slate-500 hover:text-[#092C44] rounded-lg hover:bg-slate-100 cursor-pointer"
                           title={lang === 'bn' ? 'সম্পাদনা' : 'Edit'}
                         >
                           <Edit3 className="w-4 h-4" />
@@ -635,7 +635,7 @@ export function HolidaysAndNoticesView({
               <button
                 type="button"
                 onClick={() => openNoticeModal()}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{lang === 'bn' ? 'প্রথম নোটিশ প্রকাশ করুন' : 'Publish First Notice'}</span>
@@ -662,7 +662,7 @@ export function HolidaysAndNoticesView({
                         {n.isPinned && <span>·</span>}
                         <span className="font-mono-tabular">{n.dateKey}</span>
                         <span>·</span>
-                        <span className="font-semibold text-[#0B2545]">
+                        <span className="font-semibold text-[#092C44]">
                           {NOTICE_AUDIENCE_LABELS[n.audience][lang]}
                         </span>
                       </div>
@@ -676,7 +676,7 @@ export function HolidaysAndNoticesView({
                         <button
                           type="button"
                           onClick={() => openNoticeModal(n)}
-                          className="p-2 text-slate-500 hover:text-[#0B2545] rounded-lg hover:bg-slate-100 cursor-pointer"
+                          className="p-2 text-slate-500 hover:text-[#092C44] rounded-lg hover:bg-slate-100 cursor-pointer"
                           title={lang === 'bn' ? 'সম্পাদনা' : 'Edit'}
                         >
                           <Edit3 className="w-4 h-4" />
@@ -852,7 +852,7 @@ export function HolidaysAndNoticesView({
                 <button
                   type="submit"
                   disabled={savingHoliday}
-                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
                 >
                   {savingHoliday ? '...' : lang === 'bn' ? 'সংরক্ষণ করুন' : 'Save'}
                 </button>
@@ -972,7 +972,7 @@ export function HolidaysAndNoticesView({
                 <button
                   type="submit"
                   disabled={savingNotice}
-                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
                 >
                   {savingNotice ? '...' : lang === 'bn' ? 'প্রকাশ করুন' : 'Publish'}
                 </button>

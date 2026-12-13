@@ -264,7 +264,7 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();
-        window.setStatusBarColor(Color.parseColor("#0B2545"));
+        window.setStatusBarColor(Color.parseColor("#092C44"));
 
         webView = new WebView(this);
         setContentView(webView);

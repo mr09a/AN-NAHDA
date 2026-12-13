@@ -92,7 +92,7 @@ export function DailyLogView({
                 ? selectedSnapshot.gregorian.fullBn
                 : selectedSnapshot.gregorian.fullEn}
             </h2>
-            <p className="text-sm font-semibold text-[#0B2545] mt-0.5">
+            <p className="text-sm font-semibold text-[#092C44] mt-0.5">
               {lang === 'bn'
                 ? selectedSnapshot.hijri.fullBn
                 : selectedSnapshot.hijri.fullEn}
@@ -104,14 +104,14 @@ export function DailyLogView({
               type="date"
               value={selectedDateKey}
               onChange={(e) => setSelectedDateKey(e.target.value || todayKey)}
-              className="px-3 py-2 text-xs font-mono-tabular bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+              className="px-3 py-2 text-xs font-mono-tabular bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
             />
             <button
               type="button"
               onClick={() => setSelectedDateKey(todayKey)}
               className={`px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
                 selectedDateKey === todayKey
-                  ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                  ? 'bg-[#092C44] text-white border-[#092C44]'
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
               }`}
             >
@@ -140,7 +140,7 @@ export function DailyLogView({
               onClick={() => setSelectedDateKey(dKey)}
               className={`px-2.5 py-1 text-xs font-mono-tabular border rounded-md transition-colors cursor-pointer ${
                 selectedDateKey === dKey
-                  ? 'bg-[#0B2545] text-white border-[#0B2545]'
+                  ? 'bg-[#092C44] text-white border-[#092C44]'
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
@@ -160,7 +160,7 @@ export function DailyLogView({
           <p className="text-xs font-medium text-slate-500">
             {lang === 'bn' ? 'এই তারিখে নতুন ভর্তি' : 'New Admissions on Date'}
           </p>
-          <p className="mt-2 font-mono-tabular text-3xl font-bold text-[#0B2545]">
+          <p className="mt-2 font-mono-tabular text-3xl font-bold text-[#092C44]">
             {formatNumber(admissionsForDate.length, lang)}
           </p>
           <p className="mt-1 text-xs text-slate-500">{selectedDateKey}</p>
@@ -199,7 +199,7 @@ export function DailyLogView({
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#0B2545]" />
+            <Users className="w-4 h-4 text-[#092C44]" />
             <span>
               {lang === 'bn'
                 ? `${selectedDateKey} তারিখে নতুন ভর্তিকৃত শিক্ষার্থী (${formatNumber(admissionsForDate.length, 'bn')} জন)`
@@ -234,7 +234,7 @@ export function DailyLogView({
                       <td className="py-2.5 pl-6 pr-3 font-mono-tabular text-slate-600">
                         {s.entryTime24 || '—'}
                       </td>
-                      <td className="py-2.5 px-3 font-mono-tabular font-bold text-[#0B2545]">
+                      <td className="py-2.5 px-3 font-mono-tabular font-bold text-[#092C44]">
                         {formatNumber(s.classRoll ?? s.admissionNo, lang)}
                       </td>
                       <td className="py-2.5 px-3 font-semibold text-slate-900">
@@ -247,7 +247,7 @@ export function DailyLogView({
                         <div>
                           {s.guardianName}
                           {s.guardianRelation ? ` (${s.guardianRelation})` : ''} ·{' '}
-                          <span className="font-mono-tabular text-[#0B2545]">{s.guardianPhone}</span>
+                          <span className="font-mono-tabular text-[#092C44]">{s.guardianPhone}</span>
                         </div>
                         {s.address && (
                           <div className="text-[11px] text-slate-500 mt-0.5">{s.address}</div>
@@ -266,7 +266,7 @@ export function DailyLogView({
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
-            <FileText className="w-4 h-4 text-[#0B2545]" />
+            <FileText className="w-4 h-4 text-[#092C44]" />
             <span>
               {lang === 'bn'
                 ? '২৪-ঘণ্টা অফিসিয়াল কার্যক্রমের ধারাবাহিক লগ'
@@ -293,7 +293,7 @@ export function DailyLogView({
                 className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
               >
                 <div className="flex items-start gap-3">
-                  <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#0B2545] shrink-0 mt-0.5">
+                  <span className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#092C44] shrink-0 mt-0.5">
                     <Clock className="w-3.5 h-3.5" />
                     <span>{log.time24}</span>
                   </span>

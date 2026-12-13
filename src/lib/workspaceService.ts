@@ -465,26 +465,22 @@ export async function saveStudentAdmission(
   docTypes: DocumentType[],
   hijriOffsetDays: number
 ): Promise<void> {
-  const isEditing = Boolean(studentId);
   const cleanPhone = toLatinDigits(payload.guardianPhone).replace(/\D/g, '');
   if (
     !payload.admissionNo.trim() ||
     !payload.nameBn.trim() ||
+    !payload.fatherName.trim() ||
+    !payload.motherName.trim() ||
+    !payload.birthDate.trim() ||
     !payload.classId ||
-    (!isEditing && (
-      !payload.fatherName.trim() ||
-      !payload.motherName.trim() ||
-      !payload.birthDate.trim() ||
-      !payload.guardianName.trim() ||
-      !payload.guardianRelation.trim() ||
-      cleanPhone.length < 10 ||
-      !payload.address.trim()
-    ))
+    !payload.guardianName.trim() ||
+    !payload.guardianRelation.trim() ||
+    cleanPhone.length < 10 ||
+    cleanPhone === '01700000000' ||
+    !payload.address.trim()
   ) {
     throw new Error(
-      isEditing
-        ? 'শিক্ষার্থীর নাম, ভর্তি নং ও শ্রেণি বাধ্যতামূলক।'
-        : 'শিক্ষার্থীর নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
+      'শিক্ষার্থীর নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
     );
   }
 
@@ -526,10 +522,32 @@ export async function saveStudentAdmission(
   };
 
   try {
+    let previousClassId: string | null = null;
+    const stuRef = doc(db, 'workspaces', workspaceId, 'students', id);
+
     if (studentId) {
-      await updateDoc(doc(db, 'workspaces', workspaceId, 'students', id), baseData);
+      const existingSnap = await getDoc(stuRef);
+      if (existingSnap.exists()) {
+        const existingData = existingSnap.data() as Partial<StudentAdmission>;
+        previousClassId = existingData.classId || null;
+        if (existingData.createdAt && existingData.createdBy) {
+          await updateDoc(stuRef, baseData);
+        } else {
+          await setDoc(stuRef, {
+            ...baseData,
+            createdBy: existingData.createdBy || sanitizeText(actorName, 128) || 'office',
+            createdAt: existingData.createdAt || serverTimestamp(),
+          });
+        }
+      } else {
+        await setDoc(stuRef, {
+          ...baseData,
+          createdBy: sanitizeText(actorName, 128) || 'office',
+          createdAt: serverTimestamp(),
+        });
+      }
     } else {
-      await setDoc(doc(db, 'workspaces', workspaceId, 'students', id), {
+      await setDoc(stuRef, {
         ...baseData,
         createdBy: sanitizeText(actorName, 128) || 'office',
         createdAt: serverTimestamp(),
@@ -537,6 +555,9 @@ export async function saveStudentAdmission(
     }
 
     await syncClassExistingCount(workspaceId, payload.classId);
+    if (previousClassId && previousClassId !== payload.classId) {
+      await syncClassExistingCount(workspaceId, previousClassId);
+    }
 
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'admission',
@@ -588,6 +609,7 @@ export async function saveBatchExistingStudents(
       !r.guardianName.trim() ||
       !r.guardianRelation.trim() ||
       cleanPhone.length < 10 ||
+      cleanPhone === '01700000000' ||
       !r.address.trim()
     ) {
       throw new Error(
@@ -607,15 +629,23 @@ export async function saveBatchExistingStudents(
     }
   }
 
+  // Deduplicate incoming rows by classRoll (latest row wins)
+  const dedupedRowsMap = new Map<number, BatchExistingStudentInput>();
   for (const r of rows) {
     const roll = Math.max(1, Math.min(5000, Math.round(r.classRoll)));
+    dedupedRowsMap.set(roll, { ...r, classRoll: roll });
+  }
+
+  for (const r of dedupedRowsMap.values()) {
+    const roll = r.classRoll;
     const matchedExisting = existingMap.get(roll);
     const stuId = matchedExisting ? matchedExisting.id : generateCleanId(`old-${cls.id}-r${roll}`);
+    const stuRef = doc(db, 'workspaces', workspaceId, 'students', stuId);
 
-    batch.set(doc(db, 'workspaces', workspaceId, 'students', stuId), {
+    const recordFields = {
       admissionNo: matchedExisting?.admissionNo || `OLD-${cls.order}-${String(roll).padStart(3, '0')}`,
       classRoll: roll,
-      studentType: 'existing',
+      studentType: 'existing' as const,
       nameBn: sanitizeText(r.nameBn, FIELD_LIMITS.STUDENT_NAME_MAX),
       nameEn: sanitizeText(r.nameBn, FIELD_LIMITS.STUDENT_NAME_MAX),
       fatherName: sanitizeText(r.fatherName, FIELD_LIMITS.FATHER_NAME_MAX),
@@ -634,12 +664,22 @@ export async function saveBatchExistingStudents(
       hijriDateLabel: matchedExisting?.hijriDateLabel || cal.hijri.fullBn,
       entryTime24: matchedExisting?.entryTime24 || cal.time24,
       submittedDocIds: matchedExisting?.submittedDocIds || [],
-      docStatus: 'complete',
+      docStatus: 'complete' as const,
       notes: matchedExisting?.notes || 'পূর্ববর্তী শ্রেণির যাচাইকৃত শিক্ষার্থী',
-      createdBy: matchedExisting?.createdBy || sanitizeText(actorName, 128) || 'office',
       updatedAt: serverTimestamp(),
-      ...(matchedExisting ? {} : { createdAt: serverTimestamp() }),
-    });
+    };
+
+    if (matchedExisting && matchedExisting.createdAt && matchedExisting.createdBy) {
+      batch.update(stuRef, recordFields);
+    } else if (!matchedExisting) {
+      batch.set(stuRef, {
+        ...recordFields,
+        createdBy: sanitizeText(actorName, 128) || 'office',
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(stuRef, recordFields);
+    }
     savedCount += 1;
   }
 

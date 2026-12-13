@@ -7,6 +7,7 @@ import {
   query,
 } from 'firebase/firestore';
 import {
+  ArrowLeft,
   Award,
   Banknote,
   Calendar,
@@ -14,12 +15,14 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Eye,
   FileWarning,
   GraduationCap,
   KeyRound,
   LayoutDashboard,
   Lock,
   Menu,
+  RefreshCw,
   Settings,
   ShieldCheck,
   Unlock,
@@ -41,10 +44,14 @@ import { AndroidAppGuideModal } from './components/AndroidAppGuideModal';
 import {
   BUILT_GITHUB_REPO,
   checkGithubLatestRelease,
+  checkGithubPagesLiveVersion,
   getAssetUrl,
+  inferGithubRepoFromLocation,
   isNativeAndroidApp,
+  isRunningInsideBundledApk,
   normalizeGithubRepo,
   type GithubReleaseInfo,
+  type LiveWebUpdateInfo,
 } from './lib/appVersion';
 import { getDualCalendarSnapshot } from './lib/calendar';
 import {
@@ -164,6 +171,9 @@ export default function App() {
   const [dataLoading, setDataLoading] = useState(true);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [navHistory, setNavHistory] = useState<
+    Array<{ tab: ActiveTab; filterClassId: string; filterMissingDocId: string }>
+  >([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [filterClassId, setFilterClassId] = useState<string>('all');
   const [filterMissingDocId, setFilterMissingDocId] = useState<string>('all');
@@ -178,11 +188,22 @@ export default function App() {
   const [androidGuideOpen, setAndroidGuideOpen] = useState(false);
   const [googleUnlocking, setGoogleUnlocking] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<GithubReleaseInfo | null>(null);
+  const [liveWebUpdate, setLiveWebUpdate] = useState<LiveWebUpdateInfo | null>(null);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('annahda_auto_sync_web');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string | null>(null);
+  const [dismissedWebEpoch, setDismissedWebEpoch] = useState<number>(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const workspaceInitStarted = useRef(false);
+  const handleBackRef = useRef<() => void>(() => {});
 
   if (fatalError) {
     throw fatalError;
@@ -285,11 +306,13 @@ export default function App() {
 
     const studentsPath = `workspaces/${activeWorkspaceId}/students`;
     const unsubStudents = onSnapshot(
-      query(collection(db, studentsPath), orderBy('createdAt', 'desc'), limit(500)),
+      query(collection(db, studentsPath), limit(500)),
       (snap) => {
-        setStudents(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StudentAdmission, 'id'>) }))
-        );
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<StudentAdmission, 'id'>),
+        }));
+        setStudents(list);
         markLoaded('students');
       },
       (err) => handleSubError(err, studentsPath)
@@ -435,24 +458,89 @@ export default function App() {
   }, [workspace, members]);
 
   const effectiveGithubRepo = useMemo(
-    () => normalizeGithubRepo(workspace?.githubRepo || BUILT_GITHUB_REPO || ''),
+    () =>
+      normalizeGithubRepo(
+        workspace?.githubRepo || BUILT_GITHUB_REPO || inferGithubRepoFromLocation() || ''
+      ),
     [workspace?.githubRepo]
   );
 
-  // Silently check GitHub Releases once on boot to surface 1-click APK updates when a new GitHub build is ready
+  // Check both GitHub Releases (.APK) and GitHub Pages live web build (version.json) on boot & resume
   useEffect(() => {
     if (!effectiveGithubRepo) return;
     let active = true;
-    void (async () => {
-      const info = await checkGithubLatestRelease(effectiveGithubRepo);
-      if (active && info) {
-        setReleaseInfo(info);
+
+    const runUpdateChecks = async () => {
+      const [rel, web] = await Promise.all([
+        checkGithubLatestRelease(effectiveGithubRepo),
+        checkGithubPagesLiveVersion(effectiveGithubRepo),
+      ]);
+      if (!active) return;
+      if (rel) setReleaseInfo(rel);
+      if (web) {
+        setLiveWebUpdate(web);
+        if (web.hasNewerWebBuild && isRunningInsideBundledApk() && autoSyncEnabled) {
+          // Inside bundled APK with Auto-Sync on: switch seamlessly to offline-cached GitHub Pages live portal
+          window.location.replace(web.pagesUrl);
+        }
       }
-    })();
+    };
+
+    void runUpdateChecks();
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void runUpdateChecks();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
     return () => {
       active = false;
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [effectiveGithubRepo]);
+  }, [effectiveGithubRepo, autoSyncEnabled]);
+
+  // Global Back Button listener (Browser popstate + Capacitor Android hardware Back)
+  useEffect(() => {
+    const onPopState = () => {
+      handleBackRef.current();
+    };
+    window.addEventListener('popstate', onPopState);
+
+    let capRemove: (() => void) | null = null;
+    const capAppPlugin = (window as unknown as {
+      Capacitor?: {
+        Plugins?: {
+          App?: {
+            addListener?: (
+              event: string,
+              cb: () => void
+            ) => Promise<{ remove: () => void }> | { remove: () => void };
+          };
+        };
+      };
+    }).Capacitor?.Plugins?.App;
+
+    if (capAppPlugin?.addListener) {
+      const maybePromise = capAppPlugin.addListener('backButton', () => {
+        handleBackRef.current();
+      });
+      if (maybePromise && typeof (maybePromise as Promise<{ remove: () => void }>).then === 'function') {
+        void (maybePromise as Promise<{ remove: () => void }>).then((handle) => {
+          capRemove = () => handle.remove();
+        });
+      } else if (maybePromise && typeof (maybePromise as { remove: () => void }).remove === 'function') {
+        capRemove = () => (maybePromise as { remove: () => void }).remove();
+      }
+    }
+
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      capRemove?.();
+    };
+  }, []);
 
   // Strict RBAC Resolution:
   // - Viewer: read-only
@@ -729,31 +817,71 @@ export default function App() {
     }
     setCheckingUpdate(true);
     try {
-      const info = await checkGithubLatestRelease(effectiveGithubRepo);
+      const [info, webInfo] = await Promise.all([
+        checkGithubLatestRelease(effectiveGithubRepo),
+        checkGithubPagesLiveVersion(effectiveGithubRepo),
+      ]);
       setReleaseInfo(info);
-      if (!info) {
+      if (webInfo) setLiveWebUpdate(webInfo);
+
+      if (webInfo?.hasNewerWebBuild) {
+        setDismissedWebEpoch(0);
+        if (isRunningInsideBundledApk()) {
+          window.location.replace(webInfo.pagesUrl);
+          return;
+        }
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          await reg?.update();
+        }
         showToast(
           lang === 'bn'
-            ? 'এখনো কোনো GitHub Release পাওয়া যায়নি'
-            : 'No GitHub APK release found yet'
+            ? `নতুন ওয়েব আপডেট (v${webInfo.version}) পাওয়া গেছে — রিফ্রেশ করে নিন`
+            : `New web update (v${webInfo.version}) ready — refresh to apply`
         );
-      } else if (info.hasNewerBuild) {
+      } else if (info?.hasNewerBuild) {
         setDismissedUpdateTag(null);
         showToast(
           lang === 'bn'
-            ? `নতুন আপডেট v${info.version} পাওয়া গেছে!`
-            : `New update v${info.version} available!`
+            ? `নতুন APK আপডেট v${info.version} পাওয়া গেছে!`
+            : `New APK update v${info.version} available!`
         );
       } else {
         showToast(
           lang === 'bn'
-            ? `আপনার অ্যাপটি সর্বশেষ ভার্সনে (v${info.version}) আছে`
-            : `App is up to date (v${info.version})`
+            ? `আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে`
+            : `App is already up to date`
         );
       }
     } finally {
       setCheckingUpdate(false);
     }
+  };
+
+  const handleApplyLiveWebUpdate = async () => {
+    if (!liveWebUpdate) {
+      window.location.reload();
+      return;
+    }
+    try {
+      localStorage.setItem('annahda_auto_sync_web', 'true');
+      setAutoSyncEnabled(true);
+    } catch {
+      // ignore
+    }
+    if (isRunningInsideBundledApk()) {
+      window.location.replace(liveWebUpdate.pagesUrl);
+      return;
+    }
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        await reg?.update();
+      } catch {
+        // ignore
+      }
+    }
+    window.location.reload();
   };
 
   const openUnlockModal = (tab: 'staff_pin' | 'admin_pin' | 'google' = 'admin_pin') => {
@@ -803,6 +931,86 @@ export default function App() {
   ];
 
   const activeNavTitle = navItems.find((n) => n.id === activeTab)?.label || t.navOverview;
+
+  const navigateTo = (
+    nextTab: ActiveTab,
+    opts?: {
+      classId?: string;
+      missingDocId?: string;
+      resetFilters?: boolean;
+      settingsSec?: SettingsSection;
+    }
+  ) => {
+    const sameSpot =
+      nextTab === activeTab &&
+      (opts?.classId === undefined || opts.classId === filterClassId) &&
+      (opts?.missingDocId === undefined || opts.missingDocId === filterMissingDocId);
+
+    if (!sameSpot) {
+      setNavHistory((prev) => [
+        ...prev.slice(-19),
+        {
+          tab: activeTab,
+          filterClassId,
+          filterMissingDocId,
+        },
+      ]);
+      try {
+        window.history.pushState({ annahdaNav: true }, '');
+      } catch {
+        // ignore history error
+      }
+    }
+
+    if (opts?.classId !== undefined) setFilterClassId(opts.classId);
+    if (opts?.missingDocId !== undefined) setFilterMissingDocId(opts.missingDocId);
+    if (opts?.resetFilters) setFilterResetNonce((n) => n + 1);
+    if (opts?.settingsSec !== undefined) {
+      setSettingsSection(opts.settingsSec);
+      setSettingsSectionNonce((n) => n + 1);
+    }
+    setActiveTab(nextTab);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleGlobalBack = () => {
+    if (modalOpen) {
+      setModalOpen(false);
+      return;
+    }
+    if (pinModalOpen) {
+      setPinModalOpen(false);
+      return;
+    }
+    if (androidGuideOpen) {
+      setAndroidGuideOpen(false);
+      return;
+    }
+    if (mobileMenuOpen) {
+      setMobileMenuOpen(false);
+      return;
+    }
+    if (navHistory.length > 0) {
+      const prev = navHistory[navHistory.length - 1];
+      setNavHistory((list) => list.slice(0, -1));
+      setActiveTab(prev.tab);
+      setFilterClassId(prev.filterClassId);
+      setFilterMissingDocId(prev.filterMissingDocId);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (activeTab !== 'overview') {
+      setActiveTab('overview');
+      setFilterClassId('all');
+      setFilterMissingDocId('all');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  handleBackRef.current = handleGlobalBack;
+
+  const showGlobalBackButton = activeTab !== 'overview' || navHistory.length > 0;
 
   const handleOpenAddModal = (classId?: string) => {
     if (!verifyUnlockOrPrompt('নতুন ভর্তি')) return;
@@ -858,34 +1066,36 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 flex flex-col lg:flex-row">
+    <div className="min-h-[100dvh] bg-[#F6F8FA] flex flex-col lg:flex-row">
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* Left Sidebar Navigation */}
+      {/* Light Academic Left Sidebar matched to Madrasa Crest (#092C44 / #136F46 / #E5A913) */}
       <aside
-        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-[100dvh] pb-safe w-64 bg-white border-r border-slate-200 flex flex-col justify-between transition-transform duration-150 lg:translate-x-0 ${
+        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-[100dvh] pb-safe w-64 bg-white text-slate-800 border-r border-slate-200 flex flex-col justify-between transition-transform duration-150 lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <div className="flex-1 overflow-y-auto overscroll-contain">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+          <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
-                alt="An-Nahda Global Model Madrasa"
-                referrerPolicy="no-referrer"
-                className="w-9 h-9 object-contain shrink-0"
-              />
+              <div className="w-10 h-10 rounded-xl bg-[#092C44]/5 border border-slate-200 p-1.5 flex items-center justify-center shrink-0">
+                <img
+                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  alt="An-Nahda Global Model Madrasa"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              </div>
               <div className="min-w-0">
-                <p className="font-display font-bold text-xs text-slate-900 leading-tight truncate">
+                <p className="font-display font-bold text-[13px] text-[#092C44] leading-snug truncate">
                   {madrasaTitle}
                 </p>
-                <p className="text-[11px] font-mono-tabular text-slate-500 mt-0.5">
+                <p className="text-[11px] font-mono-tabular font-semibold text-[#136F46] mt-0.5">
                   {lang === 'bn'
                     ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
                     : `Session ${workspace.academicYear}`}
@@ -902,7 +1112,7 @@ export default function App() {
             </button>
           </div>
 
-          <nav className="p-3 space-y-1">
+          <nav className="p-2.5 space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -910,27 +1120,28 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer active:scale-[0.99] ${
+                  onClick={() => navigateTo(item.id)}
+                  className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 text-xs rounded-xl transition-colors cursor-pointer active:scale-[0.99] border-l-[3px] ${
                     isActive
-                      ? 'bg-[#0B2545] text-white'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-[#092C44]/[0.07] text-[#092C44] font-bold border-[#136F46]'
+                      : 'border-transparent text-slate-600 font-medium hover:bg-slate-100/80 hover:text-slate-900'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 truncate">
-                    <Icon className="w-4 h-4 shrink-0" />
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-[#092C44]' : 'text-slate-400'
+                      }`}
+                    />
                     <span className="truncate">{item.label}</span>
                   </span>
                   {typeof item.count === 'number' && (
                     <span
                       className={`font-mono-tabular text-[11px] ${
                         isActive
-                          ? 'text-slate-200'
+                          ? 'text-[#092C44] font-bold'
                           : item.id === 'missing_docs' && item.count > 0
-                            ? 'text-red-700 font-bold'
+                            ? 'text-[#B45309] font-bold'
                             : 'text-slate-400'
                       }`}
                     >
@@ -943,25 +1154,30 @@ export default function App() {
           </nav>
         </div>
 
-        <div className="p-4 border-t border-slate-200 space-y-2.5 shrink-0 bg-white">
-          <div className="min-w-0 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-            <div className="flex items-center justify-between gap-1 mb-1">
+        <div className="p-3.5 border-t border-slate-200 space-y-2.5 shrink-0 bg-slate-50/70">
+          <div className="min-w-0 bg-white p-3 rounded-xl border border-slate-200">
+            <div className="flex items-center gap-1.5 mb-0.5">
+              {isEditorUnlocked ? (
+                <ShieldCheck className="w-3.5 h-3.5 text-[#136F46] shrink-0" />
+              ) : (
+                <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              )}
               <span className="text-[11px] font-bold text-slate-900 truncate">
                 {canAdmin
                   ? lang === 'bn'
-                    ? '🔓 অ্যাডমিন মোড সচল'
-                    : '🔓 Admin Mode Active'
+                    ? 'অ্যাডমিন মোড সচল'
+                    : 'Admin Mode Active'
                   : currentUserRole === 'moderator' && isEditorUnlocked
                     ? lang === 'bn'
-                      ? '🔓 মডারেটর / স্টাফ সচল'
-                      : '🔓 Moderator Active'
+                      ? 'মডারেটর / স্টাফ সচল'
+                      : 'Moderator Active'
                     : isEditorUnlocked
                       ? lang === 'bn'
-                        ? '🔓 শ্রেণি শিক্ষক সচল'
-                        : '🔓 Class Teacher Active'
+                        ? 'শ্রেণি শিক্ষক সচল'
+                        : 'Class Teacher Active'
                       : lang === 'bn'
-                        ? '👁️ দর্শক মোড (Viewer)'
-                        : '👁️ Viewer Mode'}
+                        ? 'দর্শক মোড (Viewer)'
+                        : 'Viewer Mode'}
               </span>
             </div>
             <p className="text-[10px] text-slate-500 leading-tight truncate">
@@ -988,7 +1204,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openUnlockModal('admin_pin')}
-                  className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-[#0B2545] bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
+                  className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors cursor-pointer"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'অ্যাডমিন আনলক' : 'Admin Unlock'}</span>
@@ -997,20 +1213,20 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleLockSession}
-                className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors cursor-pointer"
+                className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'লক করুন (Viewer)' : 'Lock Session'}</span>
+                <span>{lang === 'bn' ? 'সেশন লক করুন' : 'Lock Session'}</span>
               </button>
             </div>
           ) : (
             <button
               type="button"
               onClick={() => openUnlockModal('admin_pin')}
-              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] transition-colors cursor-pointer"
+              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'অ্যাডমিন / স্টাফ পিন' : 'Admin / Staff PIN'}</span>
+              <span>{lang === 'bn' ? 'অফিস লগইন / আনলক' : 'Office Login'}</span>
             </button>
           )}
         </div>
@@ -1018,33 +1234,47 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean Responsive Top Bar + Dual Calendar Strip */}
-        <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200 pt-safe">
-          <div className="px-3 sm:px-8 py-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+        {/* Clean Institutional Top Bar + Global Back Button + Slim Dual Calendar Strip */}
+        <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200 pt-safe">
+          <div className="px-3 sm:px-8 py-2.5 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center -ml-1 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 shrink-0 cursor-pointer"
+                className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center -ml-1 text-slate-700 hover:text-[#092C44] rounded-lg hover:bg-slate-100 shrink-0 cursor-pointer"
                 aria-label="Open menu"
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <img
-                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
-                alt={madrasaTitle}
-                referrerPolicy="no-referrer"
-                className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
-              />
+
+              {showGlobalBackButton ? (
+                <button
+                  type="button"
+                  onClick={handleGlobalBack}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-[#092C44]/[0.06] border border-[#092C44]/15 rounded-lg hover:bg-[#092C44]/12 transition-colors shrink-0 cursor-pointer active:scale-[0.98]"
+                  aria-label={lang === 'bn' ? 'পেছনে যান' : 'Go Back'}
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
+                </button>
+              ) : (
+                <img
+                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  alt={madrasaTitle}
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 object-contain shrink-0 lg:hidden"
+                />
+              )}
+
               <div className="min-w-0">
-                <p className="font-display text-xs sm:text-sm font-bold text-[#0B2545] truncate leading-tight hidden sm:block">
-                  {madrasaTitle}
-                </p>
-                <p className="font-display text-xs font-bold text-[#0B2545] truncate leading-tight sm:hidden">
-                  {lang === 'bn' ? 'আন-নাহদা মাদ্রাসা' : 'An-Nahda'}
-                </p>
-                <p className="text-[11px] font-medium text-slate-500 truncate leading-tight">
+                <h1 className="font-display text-sm sm:text-base font-bold text-[#092C44] truncate leading-tight">
                   {activeNavTitle}
+                </h1>
+                <p className="text-[11px] text-slate-500 truncate leading-tight hidden sm:block">
+                  {madrasaTitle} ·{' '}
+                  {lang === 'bn'
+                    ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
+                    : `Session ${workspace.academicYear}`}
                 </p>
               </div>
             </div>
@@ -1054,17 +1284,17 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleLockSession}
-                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-[#136F46]/25 rounded-lg hover:bg-emerald-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   title="Click to lock"
                 >
-                  <Unlock className="w-3.5 h-3.5 text-emerald-700" />
+                  <Unlock className="w-3.5 h-3.5 text-[#136F46]" />
                   <span className="hidden sm:inline">
                     {canAdmin
                       ? lang === 'bn'
                         ? 'অ্যাডমিন'
                         : 'Admin'
                       : lang === 'bn'
-                        ? 'স্টাফ আনলকড'
+                        ? 'স্টাফ'
                         : 'Staff'}
                   </span>
                 </button>
@@ -1072,13 +1302,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openUnlockModal('admin_pin')}
-                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <KeyRound className="w-3.5 h-3.5 text-slate-600" />
-                  <span className="hidden sm:inline">
-                    {lang === 'bn' ? 'পিন লগইন' : 'PIN Login'}
-                  </span>
-                  <span className="sm:hidden">{lang === 'bn' ? 'লগইন' : 'Login'}</span>
+                  <KeyRound className="w-3.5 h-3.5 text-[#092C44]" />
+                  <span>{lang === 'bn' ? 'লগইন' : 'Login'}</span>
                 </button>
               )}
               <div className="hidden md:inline-flex">
@@ -1087,44 +1314,44 @@ export default function App() {
               <button
                 type="button"
                 onClick={toggleLang}
-                className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {lang === 'bn' ? 'EN' : 'বাংলা'}
               </button>
               <button
                 type="button"
                 onClick={() => handleOpenAddModal()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
               >
-                <UserPlus className="w-3.5 h-3.5 text-[#0B2545]" />
+                <UserPlus className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{t.newAdmission}</span>
                 <span className="sm:hidden">{lang === 'bn' ? 'ভর্তি' : 'Admit'}</span>
               </button>
             </div>
           </div>
 
-          {/* 24-Hour Gregorian + Arabic/Hijri Calendar Bar (Zero Duplicate Weekdays) */}
-          <div className="px-3 sm:px-8 py-1.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-700">
+          {/* Slim 24-Hour Gregorian + Arabic/Hijri Calendar Strip */}
+          <div className="px-3 sm:px-8 py-1.5 bg-[#F6F8FA] border-t border-slate-200/80 flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-600">
             <div className="flex items-center gap-2 min-w-0 truncate">
-              <span className="font-semibold text-slate-900 truncate">
+              <span className="font-medium text-slate-800 truncate">
                 {lang === 'bn' ? dualCalendar.gregorian.fullBn : dualCalendar.gregorian.fullEn}
               </span>
-              <span className="text-slate-400 shrink-0 hidden md:inline" aria-hidden="true">
-                |
+              <span className="text-slate-300 shrink-0 hidden md:inline" aria-hidden="true">
+                ·
               </span>
-              <span className="font-semibold text-[#0B2545] truncate hidden md:inline">
+              <span className="font-semibold text-[#136F46] truncate hidden md:inline">
                 {lang === 'bn' ? dualCalendar.hijri.fullBn : dualCalendar.hijri.fullEn}
               </span>
             </div>
             <button
               type="button"
-              onClick={() => setActiveTab('daily_log')}
-              className="inline-flex items-center gap-1.5 font-mono-tabular font-semibold text-slate-700 hover:text-[#0B2545] whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => navigateTo('daily_log')}
+              className="inline-flex items-center gap-1.5 font-mono-tabular font-semibold text-slate-700 hover:text-[#092C44] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span className="md:hidden text-[#0B2545] font-sans truncate max-w-[125px]">
+              <span className="md:hidden text-[#136F46] font-sans truncate max-w-[125px]">
                 {lang === 'bn' ? dualCalendar.hijri.weekdayArBn : dualCalendar.hijri.weekdayArScript} ·
               </span>
-              <Clock className="w-3.5 h-3.5" />
+              <Clock className="w-3.5 h-3.5 text-slate-500" />
               <span>{dualCalendar.time24}</span>
             </button>
           </div>
@@ -1132,18 +1359,53 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
-          {releaseInfo?.hasNewerBuild && dismissedUpdateTag !== releaseInfo.tagName && (
-            <div className="no-print mb-4 bg-emerald-50 border border-emerald-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs text-emerald-950">
-                <p className="font-bold">
+          {liveWebUpdate?.hasNewerWebBuild && dismissedWebEpoch !== liveWebUpdate.buildEpoch && (
+            <div className="no-print mb-4 bg-emerald-50 border border-[#136F46]/30 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-slate-900">
+                <p className="font-bold text-[#136F46]">
                   {lang === 'bn'
-                    ? `নতুন অ্যাপ আপডেট (v${releaseInfo.version}) GitHub-এ তৈরি হয়েছে!`
-                    : `New App Update (v${releaseInfo.version}) is ready on GitHub!`}
+                    ? `নতুন GitHub ওয়েব আপডেট (v${liveWebUpdate.version}) পাওয়া গেছে!`
+                    : `New Live GitHub Update (v${liveWebUpdate.version}) is available!`}
                 </p>
-                <p className="text-[11px] text-emerald-800 mt-0.5">
+                <p className="text-[11px] text-slate-600 mt-0.5">
                   {lang === 'bn'
-                    ? 'সর্বশেষ পরিবর্তন ও ফিচার পেতে নিচের বাটনে চাপ দিয়ে সরাসরি নতুন .APK ইনস্টল করুন।'
-                    : 'Tap below to download and install the latest .APK release directly.'}
+                    ? 'কোনো প্যাকেজ কনফ্লিক্ট বা আলাদা APK ইনস্টল ছাড়াই সরাসরি নতুন ফিচার চালু করতে রিফ্রেশ করুন।'
+                    : 'Tap below to apply the latest update immediately without reinstalling any APK.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleApplyLiveWebUpdate()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'অটো-সিঙ্ক ও আপডেট করুন' : 'Sync & Update Now'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedWebEpoch(liveWebUpdate.buildEpoch)}
+                  className="p-1.5 text-slate-500 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                  aria-label="Dismiss web update"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {releaseInfo?.hasNewerBuild && dismissedUpdateTag !== releaseInfo.tagName && (
+            <div className="no-print mb-4 bg-white border border-[#092C44]/20 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="text-xs text-slate-900">
+                <p className="font-bold text-[#092C44]">
+                  {lang === 'bn'
+                    ? `নতুন Android APK (v${releaseInfo.version}) GitHub-এ প্রকাশিত হয়েছে!`
+                    : `New Android APK (v${releaseInfo.version}) is ready on GitHub!`}
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  {lang === 'bn'
+                    ? 'অভিন্ন সাইনিং-কী থাকায় আগের অ্যাপ না মুছেই সরাসরি আপডেট ইনস্টল হবে।'
+                    : 'Signed with the persistent release keystore so it updates cleanly over your existing app.'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1151,15 +1413,15 @@ export default function App() {
                   href={releaseInfo.apkDownloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E]"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'আপডেট ডাউনলোড (.APK)' : 'Download Update'}</span>
+                  <span>{lang === 'bn' ? 'APK আপডেট নিন' : 'Download APK'}</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => setDismissedUpdateTag(releaseInfo.tagName)}
-                  className="p-1.5 text-emerald-700 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                  className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
                   aria-label="Dismiss update banner"
                 >
                   <X className="w-4 h-4" />
@@ -1198,16 +1460,17 @@ export default function App() {
               editableClassIds={editableClassIds}
               lang={lang}
               onSelectClassForStudents={(classId, onlyMissing, missingDocId) => {
-                setFilterClassId(classId);
-                setFilterMissingDocId(missingDocId || 'all');
-                setFilterResetNonce((n) => n + 1);
-                setActiveTab(onlyMissing ? 'missing_docs' : 'students');
+                navigateTo(onlyMissing ? 'missing_docs' : 'students', {
+                  classId,
+                  missingDocId: missingDocId || 'all',
+                  resetFilters: true,
+                });
               }}
-              onOpenClassesTab={() => setActiveTab('classes')}
-              onOpenDailyLog={() => setActiveTab('daily_log')}
-              onOpenRoutineTab={() => setActiveTab('routine')}
-              onOpenHolidaysTab={() => setActiveTab('holidays')}
-              onOpenResultsTab={() => setActiveTab('results')}
+              onOpenClassesTab={() => navigateTo('classes')}
+              onOpenDailyLog={() => navigateTo('daily_log')}
+              onOpenRoutineTab={() => navigateTo('routine')}
+              onOpenHolidaysTab={() => navigateTo('holidays')}
+              onOpenResultsTab={() => navigateTo('results')}
               onQuickAddStudent={(classId) => handleOpenAddModal(classId)}
               onSaveBatchExistingStudents={async (
                 cls: AcademicClass,
@@ -1233,7 +1496,7 @@ export default function App() {
                 return created;
               }}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
-              onOpenFeesTab={() => setActiveTab('fees')}
+              onOpenFeesTab={() => navigateTo('fees')}
             />
           ) : activeTab === 'routine' ? (
             <RoutineView
@@ -1457,9 +1720,7 @@ export default function App() {
                 );
               }}
               onOpenSubjectSettings={() => {
-                setSettingsSection('subjects');
-                setSettingsSectionNonce((n) => n + 1);
-                setActiveTab('settings');
+                navigateTo('settings', { settingsSec: 'subjects' });
               }}
             />
           ) : (
@@ -1580,7 +1841,7 @@ export default function App() {
           )}
         </main>
 
-        {/* Mobile Quick Bottom Navigation Bar (Full Madrasa Ops Focus) */}
+        {/* Mobile Quick Bottom Navigation Bar (Compact <= 60px) */}
         <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-5 pb-safe">
           {[
             {
@@ -1594,9 +1855,9 @@ export default function App() {
               label: lang === 'bn' ? 'রুটিন' : 'Routine',
             },
             {
-              id: 'holidays' as const,
-              icon: CalendarDays,
-              label: lang === 'bn' ? 'ছুটি' : 'Holidays',
+              id: 'students' as const,
+              icon: Users,
+              label: lang === 'bn' ? 'শিক্ষার্থী' : 'Students',
             },
             {
               id: 'fees' as const,
@@ -1610,15 +1871,12 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileMenuOpen(false);
-                }}
+                onClick={() => navigateTo(item.id)}
                 className={`min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer active:scale-[0.97] transition-transform ${
-                  active ? 'text-[#0B2545]' : 'text-slate-500'
+                  active ? 'text-[#092C44]' : 'text-slate-500'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className={`w-4 h-4 ${active ? 'text-[#136F46]' : ''}`} />
                 <span className="truncate max-w-full px-1">{item.label}</span>
               </button>
             );
@@ -1636,19 +1894,19 @@ export default function App() {
 
       {/* 3-Mode Unlock Modal: Email & PIN (Admin/Teacher) | Office Staff PIN | Google */}
       {pinModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full overflow-hidden shadow-xl border border-slate-200">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-5 py-4 bg-[#092C44] text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-[#0B2545]" />
-                <h3 className="font-display font-bold text-sm text-slate-900">
+                <KeyRound className="w-4 h-4 text-[#E5A913]" />
+                <h3 className="font-display font-bold text-sm">
                   {lang === 'bn' ? 'অফিস এডিটিং আনলক' : 'Unlock Office Editing'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setPinModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                className="text-slate-300 hover:text-white p-1 cursor-pointer"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -1666,7 +1924,7 @@ export default function App() {
                   }}
                   className={`min-h-[38px] px-1.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                     unlockModalTab === 'admin_pin'
-                      ? 'bg-white text-[#0B2545] shadow-xs'
+                      ? 'bg-white text-[#092C44] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1680,7 +1938,7 @@ export default function App() {
                   }}
                   className={`min-h-[38px] px-1.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                     unlockModalTab === 'staff_pin'
-                      ? 'bg-white text-[#0B2545] shadow-xs'
+                      ? 'bg-white text-[#092C44] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1694,7 +1952,7 @@ export default function App() {
                   }}
                   className={`min-h-[38px] px-1.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                     unlockModalTab === 'google'
-                      ? 'bg-white text-[#0B2545] shadow-xs'
+                      ? 'bg-white text-[#092C44] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1722,7 +1980,7 @@ export default function App() {
                       onChange={(e) => setStaffPinInput(e.target.value)}
                       placeholder="••••"
                       autoFocus
-                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tracking-widest text-center bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0B2545] focus:outline-none"
+                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tracking-widest text-center bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none"
                     />
                   </div>
 
@@ -1738,7 +1996,7 @@ export default function App() {
                     </button>
                     <button
                       type="submit"
-                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] transition-colors cursor-pointer"
+                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors cursor-pointer"
                     >
                       {lang === 'bn' ? 'আনলক করুন' : 'Unlock'}
                     </button>
@@ -1763,7 +2021,7 @@ export default function App() {
                       onChange={(e) => setAdminEmailInput(e.target.value)}
                       placeholder="name@gmail.com"
                       autoFocus
-                      className="w-full min-h-[42px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0B2545] focus:outline-none"
+                      className="w-full min-h-[42px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none"
                     />
                   </div>
 
@@ -1779,7 +2037,7 @@ export default function App() {
                       value={adminPinInput}
                       onChange={(e) => setAdminPinInput(e.target.value)}
                       placeholder="••••"
-                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tracking-widest text-center bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0B2545] focus:outline-none"
+                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tracking-widest text-center bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none"
                     />
                   </div>
 
@@ -1795,7 +2053,7 @@ export default function App() {
                     </button>
                     <button
                       type="submit"
-                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] transition-colors cursor-pointer"
+                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors cursor-pointer"
                     >
                       {lang === 'bn' ? 'প্রবেশ করুন' : 'Sign In'}
                     </button>
@@ -1821,7 +2079,7 @@ export default function App() {
                           setUnlockModalTab('admin_pin');
                           setPinError(null);
                         }}
-                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                       >
                         <span>
                           {lang === 'bn'
@@ -1847,7 +2105,7 @@ export default function App() {
                           setUnlockModalTab('admin_pin');
                           setPinError(null);
                         }}
-                        className="text-xs font-bold text-[#0B2545] underline cursor-pointer"
+                        className="text-xs font-bold text-[#092C44] underline cursor-pointer"
                       >
                         {lang === 'bn' ? 'ইমেইল ও পিন দিয়ে প্রবেশ করুন →' : 'Switch to Email & PIN →'}
                       </button>
@@ -1861,7 +2119,7 @@ export default function App() {
                     className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl disabled:opacity-60 transition-colors cursor-pointer ${
                       isNativeAndroidApp()
                         ? 'text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200'
-                        : 'text-white bg-[#0B2545] hover:bg-[#133866]'
+                        : 'text-white bg-[#092C44] hover:bg-[#0E3D5E]'
                     }`}
                   >
                     <span>
@@ -1909,8 +2167,8 @@ export default function App() {
 
       {/* Save Feedback Toast */}
       {toastMsg && (
-        <div className="no-print fixed bottom-16 lg:bottom-5 right-4 sm:right-5 z-50 inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg shadow-lg">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+        <div className="no-print fixed bottom-16 lg:bottom-5 right-4 sm:right-5 z-50 inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg shadow-lg">
+          <CheckCircle2 className="w-4 h-4 text-[#E5A913] shrink-0" />
           <span>{toastMsg}</span>
         </div>
       )}

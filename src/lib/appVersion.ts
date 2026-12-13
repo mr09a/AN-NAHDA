@@ -1,7 +1,8 @@
 export const APP_VERSION = (import.meta.env.VITE_APP_VERSION as string | undefined) || '1.0.0';
-export const BUILD_NUMBER = Number(
-  (import.meta.env.VITE_BUILD_NUMBER as string | undefined) || '0'
-) || 0;
+export const BUILD_NUMBER =
+  Number((import.meta.env.VITE_BUILD_NUMBER as string | undefined) || '0') || 0;
+export const BUILD_EPOCH =
+  Number((import.meta.env.VITE_BUILD_EPOCH as string | undefined) || '0') || 0;
 export const BUILD_DATE = (import.meta.env.VITE_BUILD_DATE as string | undefined) || '';
 export const BUILT_GITHUB_REPO =
   (import.meta.env.VITE_GITHUB_REPO as string | undefined) || '';
@@ -12,6 +13,24 @@ export function isNativeAndroidApp(): boolean {
     Capacitor?: { isNativePlatform?: () => boolean };
   }).Capacitor;
   return Boolean(cap?.isNativePlatform?.());
+}
+
+export function isRunningInsideBundledApk(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    isNativeAndroidApp() &&
+    (window.location.hostname === 'localhost' || window.location.protocol === 'capacitor:')
+  );
+}
+
+export function inferGithubRepoFromLocation(): string {
+  if (typeof window === 'undefined') return '';
+  const host = window.location.hostname.toLowerCase();
+  if (!host.endsWith('.github.io')) return '';
+  const owner = host.replace(/\.github\.io$/, '').trim();
+  const pathParts = window.location.pathname.split('/').filter(Boolean);
+  if (!owner || pathParts.length === 0) return '';
+  return `${owner}/${pathParts[0]}`;
 }
 
 export function getAssetUrl(relativePath: string): string {
@@ -73,6 +92,55 @@ export interface GithubReleaseInfo {
   hasNewerBuild: boolean;
 }
 
+export interface LiveWebUpdateInfo {
+  version: string;
+  buildNumber: number;
+  buildEpoch: number;
+  pagesUrl: string;
+  hasNewerWebBuild: boolean;
+}
+
+export async function checkGithubPagesLiveVersion(
+  repoSlug: string
+): Promise<LiveWebUpdateInfo | null> {
+  const clean = normalizeGithubRepo(repoSlug);
+  const pagesUrl = getGithubPagesUrl(clean);
+  if (!pagesUrl) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`${pagesUrl}version.json?t=${Date.now()}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      version?: string;
+      buildNumber?: number;
+      buildEpoch?: number;
+    };
+    const remoteEpoch = Number(data.buildEpoch || 0);
+    const remoteBuild = Number(data.buildNumber || 0);
+    const version = (data.version || '1.0.0').trim();
+    const hasNewerWebBuild =
+      (BUILD_EPOCH > 0 && remoteEpoch > BUILD_EPOCH + 60_000) ||
+      (BUILD_EPOCH === 0 && remoteBuild > BUILD_NUMBER && remoteBuild > 0);
+
+    return {
+      version,
+      buildNumber: remoteBuild,
+      buildEpoch: remoteEpoch,
+      pagesUrl,
+      hasNewerWebBuild,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function checkGithubLatestRelease(
   repoSlug: string
 ): Promise<GithubReleaseInfo | null> {
@@ -102,9 +170,15 @@ export async function checkGithubLatestRelease(
     const apkDownloadUrl =
       apkAsset?.browser_download_url || getGithubLatestApkUrl(clean);
     const version = tagName.replace(/^v/i, '');
-    const hasNewerBuild =
+    const publishedEpoch = data.published_at ? Date.parse(data.published_at) : 0;
+
+    // Detect newer APK reliably using buildEpoch (handles workflow run_number differences) or buildNumber
+    const newerByEpoch =
+      BUILD_EPOCH > 0 && publishedEpoch > 0 && publishedEpoch > BUILD_EPOCH + 120_000;
+    const newerByNumber =
       remoteBuild > 0 &&
       (BUILD_NUMBER > 0 ? remoteBuild > BUILD_NUMBER : version !== APP_VERSION);
+    const hasNewerBuild = newerByEpoch || newerByNumber;
 
     return {
       tagName,

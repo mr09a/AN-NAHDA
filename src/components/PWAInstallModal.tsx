@@ -95,8 +95,8 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
         onClick={() => void handlePrimaryClick()}
         className={`inline-flex items-center gap-1.5 font-semibold border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
           compact
-            ? 'px-2.5 py-1.5 text-xs text-[#0B2545] bg-slate-50 hover:bg-slate-100'
-            : 'px-3 py-1.5 text-xs text-[#0B2545] bg-slate-50 hover:bg-slate-100'
+            ? 'px-2.5 py-1.5 text-xs text-[#092C44] bg-slate-50 hover:bg-slate-100'
+            : 'px-3 py-1.5 text-xs text-[#092C44] bg-slate-50 hover:bg-slate-100'
         }`}
         title={
           lang === 'bn'
@@ -153,7 +153,7 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
                 <button
                   type="button"
                   onClick={() => void install()}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   <span>
@@ -167,7 +167,7 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
               {/* Shareable App URL Box */}
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
                 <p className="font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-[#0B2545]" />
+                  <Smartphone className="w-3.5 h-3.5 text-[#092C44]" />
                   <span>
                     {lang === 'bn'
                       ? 'মোবাইলে খোলার সরাসরি লিংক:'
@@ -181,7 +181,7 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
                   <button
                     type="button"
                     onClick={() => void handleCopyLink()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B2545] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
                   >
                     {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>
@@ -268,7 +268,7 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
               <button
                 type="button"
                 onClick={() => setOpenGuide(false)}
-                className="px-4 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] cursor-pointer"
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
               >
                 {lang === 'bn' ? 'বুঝেছি' : 'Got it'}
               </button>

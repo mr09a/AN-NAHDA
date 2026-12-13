@@ -14,7 +14,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { toLocalDateKey } from '../lib/calendar';
+import { getAssetUrl } from '../lib/appVersion';
+import {
+  getDualCalendarSnapshot,
+  parseDateKeyToLocalNoon,
+  toLocalDateKey,
+} from '../lib/calendar';
 import {
   EXAM_FEE_TERMS,
   FEE_MONTH_OPTIONS,
@@ -106,6 +111,23 @@ export function FeesView({
   const [admissionDraft, setAdmissionDraft] = useState<string>('');
   const [examDraft, setExamDraft] = useState<string>('');
   const [savingStructure, setSavingStructure] = useState<boolean>(false);
+
+  // Official Printable Money Receipt State
+  const [printingReceipt, setPrintingReceipt] = useState<{
+    receiptNo: string;
+    dateKey: string;
+    paidAmount: number;
+    notes: string;
+    student: StudentAdmission;
+    cls?: AcademicClass;
+    feeTypeLabelBn: string;
+    feeTypeLabelEn: string;
+    periodLabelBn: string;
+    periodLabelEn: string;
+    expectedAmount: number;
+    totalPaidForPeriod: number;
+    collectedBy?: string;
+  } | null>(null);
 
   const activePeriod = useMemo(() => {
     const cleanYear = academicYear || String(new Date().getFullYear());
@@ -241,6 +263,37 @@ export function FeesView({
     setNotesDraft('');
   };
 
+  const getFeeTypeLabels = (t: FeeType) =>
+    t === 'monthly'
+      ? { bn: 'মাসিক বেতন', en: 'Monthly Tuition' }
+      : t === 'exam'
+        ? { bn: 'পরীক্ষা ফি', en: 'Exam Fee' }
+        : { bn: 'ভর্তি / সেশন ফি', en: 'Admission / Session Fee' };
+
+  const openReceiptPreview = (
+    payment: FeePayment,
+    student: StudentAdmission,
+    expectedAmount: number,
+    totalPaidForPeriod: number
+  ) => {
+    const labels = getFeeTypeLabels(payment.feeType);
+    setPrintingReceipt({
+      receiptNo: payment.receiptNo || `REC-${payment.dateKey.replace(/-/g, '')}`,
+      dateKey: payment.dateKey,
+      paidAmount: payment.paidAmount,
+      notes: payment.notes || '',
+      student,
+      cls: classMap.get(student.classId),
+      feeTypeLabelBn: labels.bn,
+      feeTypeLabelEn: labels.en,
+      periodLabelBn: payment.periodLabelBn,
+      periodLabelEn: payment.periodLabelEn,
+      expectedAmount,
+      totalPaidForPeriod,
+      collectedBy: payment.collectedBy,
+    });
+  };
+
   const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!collectingStudent) return;
@@ -260,6 +313,16 @@ export function FeesView({
       return;
     }
 
+    const existingForStudent = paymentsByStudentForPeriod.get(collectingStudent.id) || [];
+    const existingPaidTotal = existingForStudent.reduce(
+      (acc, p) => acc + (p.paidAmount || 0),
+      0
+    );
+    const trimmedReceipt = receiptDraft.trim();
+    const generatedReceiptNo =
+      trimmedReceipt ||
+      `REC-${dateDraft.replace(/-/g, '')}-${String(collectingStudent.classRoll ?? 0).padStart(2, '0')}`;
+
     setSavingPayment(true);
     setActionError(null);
     try {
@@ -273,13 +336,29 @@ export function FeesView({
           periodLabelEn: activePeriod.periodLabelEn,
           expectedAmount,
           paidAmount,
-          receiptNo: receiptDraft.trim(),
+          receiptNo: trimmedReceipt,
           dateKey: dateDraft,
           notes: notesDraft.trim(),
         },
         collectingStudent.nameBn
       );
+      const labels = getFeeTypeLabels(feeType);
+      const savedStudent = collectingStudent;
       setCollectingStudent(null);
+      setPrintingReceipt({
+        receiptNo: generatedReceiptNo,
+        dateKey: dateDraft,
+        paidAmount,
+        notes: notesDraft.trim(),
+        student: savedStudent,
+        cls,
+        feeTypeLabelBn: labels.bn,
+        feeTypeLabelEn: labels.en,
+        periodLabelBn: activePeriod.periodLabelBn,
+        periodLabelEn: activePeriod.periodLabelEn,
+        expectedAmount,
+        totalPaidForPeriod: existingPaidTotal + paidAmount,
+      });
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -325,10 +404,12 @@ export function FeesView({
   return (
     <div className="space-y-6">
       {/* Header + 2 Clean Sub-tabs */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section
+        className={`${printingReceipt ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}
+      >
         <div>
           <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
-            <Banknote className="w-5 h-5 text-[#0B2545]" />
+            <Banknote className="w-5 h-5 text-[#092C44]" />
             <span>
               {lang === 'bn'
                 ? 'শ্রেণিভিত্তিক বেতন কাঠামো ও পরীক্ষা ফি'
@@ -348,7 +429,7 @@ export function FeesView({
             onClick={() => setSubTab('collection')}
             className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'collection'
-                ? 'bg-[#0B2545] text-white'
+                ? 'bg-[#092C44] text-white'
                 : 'text-slate-700 hover:text-slate-900'
             }`}
           >
@@ -360,7 +441,7 @@ export function FeesView({
             onClick={() => setSubTab('structure')}
             className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'structure'
-                ? 'bg-[#0B2545] text-white'
+                ? 'bg-[#092C44] text-white'
                 : 'text-slate-700 hover:text-slate-900'
             }`}
           >
@@ -399,7 +480,7 @@ export function FeesView({
                 <select
                   value={selectedClassId}
                   onChange={(e) => setSelectedClassId(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
                   <option value="all">
                     {lang === 'bn' ? 'সকল শ্রেণি (প্লে–১০ম)' : 'All Classes'}
@@ -419,7 +500,7 @@ export function FeesView({
                 <select
                   value={feeType}
                   onChange={(e) => setFeeType(e.target.value as FeeType)}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
                   <option value="monthly">
                     {lang === 'bn' ? 'মাসিক বেতন' : 'Monthly Tuition'}
@@ -451,7 +532,7 @@ export function FeesView({
                   <select
                     value={monthKey}
                     onChange={(e) => setMonthKey(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                   >
                     {FEE_MONTH_OPTIONS.map((m) => (
                       <option key={m.key} value={m.key}>
@@ -463,7 +544,7 @@ export function FeesView({
                   <select
                     value={examTermKey}
                     onChange={(e) => setExamTermKey(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                   >
                     {EXAM_FEE_TERMS.map((term) => (
                       <option key={term.key} value={term.key}>
@@ -485,7 +566,7 @@ export function FeesView({
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as 'all' | 'paid' | 'due')}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
                   <option value="all">{lang === 'bn' ? 'সকল শিক্ষার্থী' : 'All Students'}</option>
                   <option value="due">{lang === 'bn' ? 'বকেয়া / আংশিক' : 'Due / Partial'}</option>
@@ -506,7 +587,7 @@ export function FeesView({
                       ? 'নাম, রোল বা অভিভাবকের মোবাইল দিয়ে খুঁজুন...'
                       : 'Search by student name, roll, or phone...'
                   }
-                  className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -531,12 +612,12 @@ export function FeesView({
           </section>
 
           {/* 3 Summary KPI Cards */}
-          <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+          <section className={`${printingReceipt ? 'no-print ' : ''}grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4`}>
             <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
               <p className="text-xs font-medium text-slate-500">
                 {lang === 'bn' ? 'নির্ধারিত মোট ফি' : 'Total Expected'}
               </p>
-              <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-[#0B2545]">
+              <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-[#092C44]">
                 ৳ {formatNumber(totals.expected, lang)}
               </p>
               <p className="mt-1 text-[11px] text-slate-500">
@@ -550,10 +631,10 @@ export function FeesView({
               <p className="text-xs font-medium text-slate-500">
                 {lang === 'bn' ? 'মোট আদায়' : 'Total Collected'}
               </p>
-              <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-emerald-700">
+              <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-[#136F46]">
                 ৳ {formatNumber(totals.collected, lang)}
               </p>
-              <p className="mt-1 text-[11px] text-emerald-700 font-medium">
+              <p className="mt-1 text-[11px] text-[#136F46] font-medium">
                 {lang === 'bn'
                   ? `পরিশোধিত: ${formatNumber(totals.paidCount, 'bn')} জন`
                   : `Fully Paid: ${totals.paidCount}`}
@@ -576,7 +657,7 @@ export function FeesView({
           </section>
 
           {/* Student Fee List */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container">
+          <section className={`${printingReceipt ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}>
             <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-slate-900">
                 {lang === 'bn'
@@ -662,13 +743,30 @@ export function FeesView({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-end">
+                        <div className="flex items-center justify-end gap-2">
+                          {row.payments.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openReceiptPreview(
+                                  row.payments[row.payments.length - 1],
+                                  row.student,
+                                  row.expectedAmount,
+                                  row.paidAmount
+                                )
+                              }
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>{lang === 'bn' ? 'রসিদ' : 'Receipt'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openCollectModal(row)}
                             className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
                               editable
-                                ? 'bg-[#0B2545] text-white hover:bg-[#133866]'
+                                ? 'bg-[#092C44] text-white hover:bg-[#0E3D5E]'
                                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                             }`}
                           >
@@ -676,8 +774,8 @@ export function FeesView({
                             <span>
                               {row.payments.length > 0
                                 ? lang === 'bn'
-                                  ? 'রসিদ / জমা'
-                                  : 'Receipts / Pay'
+                                  ? 'আরও জমা'
+                                  : 'Add Pay'
                                 : lang === 'bn'
                                   ? 'ফি জমা নিন'
                                   : 'Collect Fee'}
@@ -709,7 +807,7 @@ export function FeesView({
                         const editable = canModifyClass(row.student.classId);
                         return (
                           <tr key={row.student.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 pl-6 pr-3 font-mono-tabular font-bold text-[#0B2545]">
+                            <td className="py-3 pl-6 pr-3 font-mono-tabular font-bold text-[#092C44]">
                               {formatNumber(row.student.classRoll ?? row.student.admissionNo, lang)}
                             </td>
                             <td className="py-3 px-3">
@@ -759,26 +857,46 @@ export function FeesView({
                               </span>
                             </td>
                             <td className="no-print py-3 pl-3 pr-6 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => openCollectModal(row)}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
-                                  editable
-                                    ? 'bg-[#0B2545] text-white hover:bg-[#133866]'
-                                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                }`}
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                <span>
-                                  {row.payments.length > 0
-                                    ? lang === 'bn'
-                                      ? 'রসিদ / জমা'
-                                      : 'Receipts / Pay'
-                                    : lang === 'bn'
-                                      ? 'ফি জমা নিন'
-                                      : 'Collect Fee'}
-                                </span>
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                {row.payments.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openReceiptPreview(
+                                        row.payments[row.payments.length - 1],
+                                        row.student,
+                                        row.expectedAmount,
+                                        row.paidAmount
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                                    title={lang === 'bn' ? 'অফিসিয়াল রসিদ প্রিন্ট' : 'Print Receipt'}
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                    <span>{lang === 'bn' ? 'রসিদ' : 'Receipt'}</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openCollectModal(row)}
+                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                                    editable
+                                      ? 'bg-[#092C44] text-white hover:bg-[#0E3D5E]'
+                                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                  }`}
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>
+                                    {row.payments.length > 0
+                                      ? lang === 'bn'
+                                        ? 'আরও জমা'
+                                        : 'Pay'
+                                      : lang === 'bn'
+                                        ? 'ফি জমা নিন'
+                                        : 'Collect Fee'}
+                                  </span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -816,7 +934,7 @@ export function FeesView({
               <button
                 type="button"
                 onClick={onOpenAdminLogin}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-lg hover:bg-[#133866] shrink-0 cursor-pointer"
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
               >
                 <Shield className="w-3.5 h-3.5" />
                 <span>{lang === 'bn' ? 'অ্যাডমিন আনলক' : 'Admin Unlock'}</span>
@@ -915,7 +1033,7 @@ export function FeesView({
                                   type="button"
                                   disabled={savingStructure}
                                   onClick={() => void handleSaveClassStructure(cls)}
-                                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0B2545] rounded-lg disabled:opacity-60 cursor-pointer"
+                                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg disabled:opacity-60 cursor-pointer"
                                 >
                                   {savingStructure ? '...' : lang === 'bn' ? 'সংরক্ষণ' : 'Save'}
                                 </button>
@@ -927,7 +1045,7 @@ export function FeesView({
                                 <p className="text-[10px] font-sans text-slate-500">
                                   {lang === 'bn' ? 'মাসিক বেতন' : 'Monthly'}
                                 </p>
-                                <p className="font-bold text-[#0B2545] mt-0.5">
+                                <p className="font-bold text-[#092C44] mt-0.5">
                                   ৳{formatNumber(rates.monthlyFee, lang)}
                                 </p>
                               </div>
@@ -995,7 +1113,7 @@ export function FeesView({
                                     className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
                                   />
                                 ) : (
-                                  <span className="font-bold text-[#0B2545]">
+                                  <span className="font-bold text-[#092C44]">
                                     ৳{formatNumber(rates.monthlyFee, lang)}
                                   </span>
                                 )}
@@ -1038,7 +1156,7 @@ export function FeesView({
                                         type="button"
                                         disabled={savingStructure}
                                         onClick={() => void handleSaveClassStructure(cls)}
-                                        className="px-3 py-1 text-[11px] font-semibold text-white bg-[#0B2545] rounded disabled:opacity-60 cursor-pointer"
+                                        className="px-3 py-1 text-[11px] font-semibold text-white bg-[#092C44] rounded disabled:opacity-60 cursor-pointer"
                                       >
                                         {savingStructure ? '...' : lang === 'bn' ? 'সেভ' : 'Save'}
                                       </button>
@@ -1083,17 +1201,17 @@ export function FeesView({
       {/* COLLECT / RECEIPT MODAL */}
       {collectingStudent && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          className="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl my-6">
-            <div className="px-5 py-4 bg-[#0B2545] text-white flex items-center justify-between gap-3">
+            <div className="px-5 py-4 bg-[#092C44] text-white flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="font-display text-sm font-bold truncate">
                   {lang === 'bn' ? 'বেতন / ফি জমা রসিদ' : 'Collect Student Fee'}
                 </h3>
-                <p className="text-[11px] text-slate-300 truncate">
+                <p className="text-[11px] text-slate-200 truncate">
                   {collectingStudent.nameBn} ·{' '}
                   {lang === 'bn' ? activePeriod.periodLabelBn : activePeriod.periodLabelEn}
                 </p>
@@ -1111,45 +1229,74 @@ export function FeesView({
               {modalExistingPayments.length > 0 && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2">
                   <p className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#136F46]" />
                     <span>
                       {lang === 'bn' ? 'পূর্ববর্তী জমার রসিদসমূহ:' : 'Recorded Payments:'}
                     </span>
                   </p>
                   <div className="divide-y divide-emerald-200/70">
-                    {modalExistingPayments.map((p) => (
-                      <div
-                        key={p.id}
-                        className="py-1.5 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-mono-tabular font-semibold text-emerald-950">
-                            ৳{formatNumber(p.paidAmount, lang)} · {p.receiptNo}
-                          </p>
-                          <p className="text-[10px] text-emerald-800 truncate">
-                            {p.dateKey} {p.notes ? `· ${p.notes}` : ''}
-                          </p>
+                    {modalExistingPayments.map((p) => {
+                      const cls = classMap.get(collectingStudent.classId);
+                      const rates = getClassFeeRates(cls);
+                      const expectedAmount =
+                        feeType === 'monthly'
+                          ? rates.monthlyFee
+                          : feeType === 'exam'
+                            ? rates.examFee
+                            : rates.admissionFee;
+                      const totalPaid = modalExistingPayments.reduce(
+                        (acc, item) => acc + (item.paidAmount || 0),
+                        0
+                      );
+                      return (
+                        <div
+                          key={p.id}
+                          className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-mono-tabular font-semibold text-emerald-950">
+                              ৳{formatNumber(p.paidAmount, lang)} · {p.receiptNo}
+                            </p>
+                            <p className="text-[10px] text-emerald-800 truncate">
+                              {p.dateKey} {p.notes ? `· ${p.notes}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const targetStu = collectingStudent;
+                                setCollectingStudent(null);
+                                openReceiptPreview(p, targetStu, expectedAmount, totalPaid);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#092C44] bg-white border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
+                              title={lang === 'bn' ? 'রসিদ প্রিন্ট' : 'Print Receipt'}
+                            >
+                              <Printer className="w-3 h-3" />
+                              <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
+                            </button>
+                            {canAdmin && (
+                              <button
+                                type="button"
+                                disabled={deletingPayId === p.id}
+                                onClick={async () => {
+                                  setDeletingPayId(p.id);
+                                  try {
+                                    await onDeleteFeePayment(p.id);
+                                  } finally {
+                                    setDeletingPayId(null);
+                                  }
+                                }}
+                                className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                                title={lang === 'bn' ? 'রসিদ মুছুন' : 'Delete receipt'}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        {canAdmin && (
-                          <button
-                            type="button"
-                            disabled={deletingPayId === p.id}
-                            onClick={async () => {
-                              setDeletingPayId(p.id);
-                              try {
-                                await onDeleteFeePayment(p.id);
-                              } finally {
-                                setDeletingPayId(null);
-                              }
-                            }}
-                            className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                            title={lang === 'bn' ? 'রসিদ মুছুন' : 'Delete receipt'}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1165,7 +1312,7 @@ export function FeesView({
                     required
                     value={payAmountDraft}
                     onChange={(e) => setPayAmountDraft(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular font-bold bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                    className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular font-bold bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
                   />
                 </div>
                 <div>
@@ -1176,7 +1323,7 @@ export function FeesView({
                     type="date"
                     value={dateDraft}
                     onChange={(e) => setDateDraft(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
                   />
                 </div>
               </div>
@@ -1191,7 +1338,7 @@ export function FeesView({
                   value={receiptDraft}
                   onChange={(e) => setReceiptDraft(e.target.value)}
                   placeholder="REC-2026-..."
-                  className="w-full min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
 
@@ -1205,7 +1352,7 @@ export function FeesView({
                   value={notesDraft}
                   onChange={(e) => setNotesDraft(e.target.value)}
                   placeholder={lang === 'bn' ? 'যেমন: পূর্ণ বেতন আদায় / এতিম ফান্ড ছাড়' : 'e.g. Full tuition received'}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B2545]"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
 
@@ -1220,19 +1367,194 @@ export function FeesView({
                 <button
                   type="submit"
                   disabled={savingPayment}
-                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#0B2545] rounded-xl hover:bg-[#133866] disabled:opacity-60 cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
                 >
                   {savingPayment
                     ? '...'
                     : lang === 'bn'
-                      ? 'ফি সংরক্ষণ করুন'
-                      : 'Save Fee Payment'}
+                      ? 'ফি সংরক্ষণ ও রসিদ'
+                      : 'Save & Receipt'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* OFFICIAL PRINTABLE MONEY RECEIPT MODAL */}
+      {printingReceipt && (() => {
+        const cal = getDualCalendarSnapshot(parseDateKeyToLocalNoon(printingReceipt.dateKey), 0);
+        const remainingDue = Math.max(
+          0,
+          printingReceipt.expectedAmount - printingReceipt.totalPaidForPeriod
+        );
+        return (
+          <div
+            className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="print-modal-sheet bg-white border border-slate-200 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-6">
+              <div className="no-print px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#092C44]">
+                  {lang === 'bn' ? 'অফিসিয়াল টাকার রসিদ (প্রিন্ট প্রিভিউ)' : 'Official Money Receipt'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'রসিদ প্রিন্ট করুন' : 'Print Receipt'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintingReceipt(null)}
+                    className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-200 cursor-pointer"
+                    aria-label="Close"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-6 sm:p-8 space-y-5 text-xs">
+                <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                      alt={madrasaName}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 object-contain shrink-0"
+                    />
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-[#092C44]">
+                        {madrasaName}
+                      </h2>
+                      <p className="text-[11px] font-semibold text-[#136F46]">
+                        {lang === 'bn'
+                          ? 'অফিসিয়াল বেতন ও ফি আদায় রসিদ'
+                          : 'Official Tuition & Fee Receipt'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="sm:text-right space-y-0.5 font-mono-tabular">
+                    <p className="text-xs font-bold text-[#092C44]">
+                      {lang === 'bn' ? 'রসিদ নং:' : 'Receipt #'} {printingReceipt.receiptNo}
+                    </p>
+                    <p className="text-[11px] text-slate-600">{cal.gregorian.fullBn}</p>
+                    <p className="text-[11px] text-[#136F46]">{cal.hijri.fullBn}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F6F8FA] border border-slate-200 rounded-xl p-4">
+                  <div>
+                    <span className="text-slate-500">{lang === 'bn' ? 'শিক্ষার্থীর নাম:' : 'Student:'} </span>
+                    <span className="font-bold text-slate-900">
+                      {printingReceipt.student.nameBn}
+                      {printingReceipt.student.nameEn ? ` (${printingReceipt.student.nameEn})` : ''}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">{lang === 'bn' ? 'শ্রেণি ও রোল:' : 'Class & Roll:'} </span>
+                    <span className="font-bold text-[#092C44]">
+                      {printingReceipt.cls
+                        ? lang === 'bn'
+                          ? printingReceipt.cls.nameBn
+                          : printingReceipt.cls.nameEn
+                        : printingReceipt.student.classId}{' '}
+                      · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
+                      {formatNumber(printingReceipt.student.classRoll ?? '-', lang)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">{lang === 'bn' ? 'অভিভাবক:' : 'Guardian:'} </span>
+                    <span className="font-semibold text-slate-800">
+                      {printingReceipt.student.guardianName}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">{lang === 'bn' ? 'মোবাইল:' : 'Mobile:'} </span>
+                    <span className="font-mono-tabular font-semibold text-slate-800">
+                      {printingReceipt.student.guardianPhone}
+                    </span>
+                  </div>
+                </div>
+
+                <table className="w-full text-left border-collapse border border-slate-200">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-semibold text-slate-700">
+                      <th className="py-2.5 px-3 border-r border-slate-200">
+                        {lang === 'bn' ? 'বিবরণ ও মেয়াদ' : 'Fee Description & Period'}
+                      </th>
+                      <th className="py-2.5 px-3 border-r border-slate-200 text-right">
+                        {lang === 'bn' ? 'নির্ধারিত ফি' : 'Payable'}
+                      </th>
+                      <th className="py-2.5 px-3 text-right">
+                        {lang === 'bn' ? 'বর্তমান জমা' : 'Paid Now'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="border-b border-slate-200">
+                      <td className="py-3 px-3 border-r border-slate-200">
+                        <p className="font-semibold text-slate-900">
+                          {lang === 'bn'
+                            ? printingReceipt.feeTypeLabelBn
+                            : printingReceipt.feeTypeLabelEn}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {lang === 'bn'
+                            ? printingReceipt.periodLabelBn
+                            : printingReceipt.periodLabelEn}
+                          {printingReceipt.notes ? ` · ${printingReceipt.notes}` : ''}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 border-r border-slate-200 text-right font-mono-tabular text-slate-700">
+                        ৳ {formatNumber(printingReceipt.expectedAmount, lang)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#136F46] text-sm">
+                        ৳ {formatNumber(printingReceipt.paidAmount, lang)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5 font-semibold">
+                  <span>
+                    {lang === 'bn' ? 'এই পর্বে মোট জমা:' : 'Total Paid:'}{' '}
+                    <span className="font-mono-tabular text-[#136F46]">
+                      ৳ {formatNumber(printingReceipt.totalPaidForPeriod, lang)}
+                    </span>
+                  </span>
+                  <span>
+                    {lang === 'bn' ? 'অবশিষ্ট বকেয়া:' : 'Remaining Due:'}{' '}
+                    <span
+                      className={`font-mono-tabular ${
+                        remainingDue > 0 ? 'text-red-700' : 'text-[#136F46]'
+                      }`}
+                    >
+                      ৳ {formatNumber(remainingDue, lang)}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="pt-10 flex items-center justify-between gap-6 text-[11px] text-slate-600">
+                  <div className="border-t border-slate-400 pt-1.5 px-4">
+                    {lang === 'bn' ? 'অভিভাবকের স্বাক্ষর' : 'Guardian Signature'}
+                  </div>
+                  <div className="border-t border-slate-400 pt-1.5 px-4 text-right">
+                    {lang === 'bn' ? 'অফিস আদায়কারীর স্বাক্ষর ও সিল' : 'Collector Signature & Seal'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
