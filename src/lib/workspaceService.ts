@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -17,6 +18,22 @@ import { normalizeGithubRepo } from './appVersion';
 import { getDualCalendarSnapshot } from './calendar';
 import { getBoardSubjectsForClass } from './curriculum';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  hashPin,
+  sanitizeBackupClass,
+  sanitizeBackupDailyLog,
+  sanitizeBackupDocType,
+  sanitizeBackupFeePayment,
+  sanitizeBackupHoliday,
+  sanitizeBackupMember,
+  sanitizeBackupNotice,
+  sanitizeBackupResult,
+  sanitizeBackupRoutine,
+  sanitizeBackupStudent,
+  sanitizeBackupSubject,
+  sanitizeCsvCell,
+  sanitizePlainRecord,
+} from './security';
 import {
   computeDocStatus,
   DEFAULT_2026_HOLIDAYS,
@@ -86,8 +103,6 @@ export function getCachedWorkspace(): Workspace | null {
       madrasaNameEn: parsed.madrasaNameEn || 'An-Nahda Global Model Madrasa',
       academicYear: parsed.academicYear || String(new Date().getFullYear()),
       hijriOffsetDays: typeof parsed.hijriOffsetDays === 'number' ? parsed.hijriOffsetDays : 0,
-      staffPin: parsed.staffPin,
-      adminPin: parsed.adminPin,
       githubRepo: parsed.githubRepo,
       ownerId: parsed.ownerId || 'admin-system',
       ownerEmail: parsed.ownerEmail || 'aaalamin804@gmail.com',
@@ -111,8 +126,6 @@ export function cacheWorkspace(ws: Workspace): void {
         madrasaNameEn: ws.madrasaNameEn,
         academicYear: ws.academicYear,
         hijriOffsetDays: ws.hijriOffsetDays ?? 0,
-        staffPin: ws.staffPin,
-        adminPin: ws.adminPin,
         githubRepo: ws.githubRepo,
         ownerId: ws.ownerId,
         ownerEmail: ws.ownerEmail,
@@ -238,7 +251,7 @@ export async function updateWorkspaceProfile(
   staffPin?: string,
   adminPin?: string,
   githubRepo?: string
-): Promise<void> {
+): Promise<{ staffPinHash?: string; adminPinHash?: string }> {
   const path = `workspaces/${workspaceId}`;
   const safeOffset = Math.max(-2, Math.min(2, Math.round(hijriOffsetDays)));
   const payload: Record<string, unknown> = {
@@ -248,11 +261,18 @@ export async function updateWorkspaceProfile(
     hijriOffsetDays: safeOffset,
     updatedAt: serverTimestamp(),
   };
+  let staffPinHash: string | undefined;
+  let adminPinHash: string | undefined;
+
   if (staffPin !== undefined && staffPin.trim().length > 0) {
-    payload.staffPin = sanitizeText(staffPin, 32);
+    staffPinHash = await hashPin(workspaceId, sanitizeText(staffPin, 32));
+    payload.staffPinHash = staffPinHash;
+    payload.staffPin = deleteField();
   }
   if (adminPin !== undefined && adminPin.trim().length > 0) {
-    payload.adminPin = sanitizeText(adminPin, 32);
+    adminPinHash = await hashPin(workspaceId, sanitizeText(adminPin, 32));
+    payload.adminPinHash = adminPinHash;
+    payload.adminPin = deleteField();
   }
   if (githubRepo !== undefined) {
     payload.githubRepo = normalizeGithubRepo(githubRepo);
@@ -262,6 +282,7 @@ export async function updateWorkspaceProfile(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+  return { staffPinHash, adminPinHash };
 }
 
 export async function saveWorkspaceMember(
@@ -281,13 +302,20 @@ export async function saveWorkspaceMember(
   const cleanPin = sanitizeText(payload.accessPin || '', 32);
 
   try {
-    await setDoc(doc(db, 'workspaces', workspaceId, 'members', memberId), {
+    const memberData: Record<string, unknown> = {
       email: normalizedEmail,
       displayName: sanitizeText(payload.displayName || normalizedEmail.split('@')[0], 120),
       role: payload.role,
       assignedClassIds: payload.role === 'teacher' ? payload.assignedClassIds.slice(0, 20) : [],
-      accessPin: cleanPin,
+      accessPin: deleteField(),
       updatedAt: serverTimestamp(),
+    };
+    if (cleanPin.length > 0) {
+      memberData.accessPinHash = await hashPin(workspaceId, cleanPin);
+    }
+
+    await setDoc(doc(db, 'workspaces', workspaceId, 'members', memberId), memberData, {
+      merge: true,
     });
 
     const nextStaffEmails = Array.from(
@@ -1043,9 +1071,7 @@ export function exportStudentsCsv(
   const csvContent =
     '\uFEFF' +
     [headers, ...rows]
-      .map((row) =>
-        row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
-      )
+      .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
       .join('\n');
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1182,9 +1208,7 @@ export function exportFeePaymentsCsv(
   const csvContent =
     '\uFEFF' +
     [headers, ...rows]
-      .map((row) =>
-        row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
-      )
+      .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
       .join('\n');
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1322,9 +1346,7 @@ export function exportRoutineCsv(
   const csvContent =
     '\uFEFF' +
     [headers, ...rows]
-      .map((row) =>
-        row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
-      )
+      .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
       .join('\n');
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1560,14 +1582,22 @@ export function exportFullWorkspaceBackup(data: {
   dailyLogs: DailyLog[];
 }): string {
   const nowIso = new Date().toISOString();
+  const safeWsExport = { ...(serializeFirestoreValue(data.workspace) as Record<string, unknown>) };
+  delete safeWsExport.staffPin;
+  delete safeWsExport.adminPin;
+
   const backup: FullWorkspaceBackup = {
     schemaVersion: 1,
     exportedAt: nowIso,
     workspaceId: data.workspace.id,
-    workspace: serializeFirestoreValue(data.workspace) as Record<string, unknown>,
+    workspace: safeWsExport,
     classes: data.classes.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
     docTypes: data.docTypes.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    members: data.members.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    members: data.members.map((x) => {
+      const m = { ...(serializeFirestoreValue(x) as Record<string, unknown>) };
+      delete m.accessPin;
+      return m;
+    }),
     students: data.students.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
     examSubjects: data.examSubjects.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
     examResults: data.examResults.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
@@ -1606,29 +1636,32 @@ export function parseFullWorkspaceBackup(jsonText: string): FullWorkspaceBackup 
   } catch {
     throw new Error('ফাইলটি সঠিক JSON ব্যাকআপ ফরম্যাটে নেই।');
   }
-  if (!raw || typeof raw !== 'object') {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('ব্যাকআপ ফাইলের গঠন সঠিক নয়।');
   }
-  const obj = raw as Partial<FullWorkspaceBackup>;
+  const obj = sanitizePlainRecord(raw);
   if (!Array.isArray(obj.students) || !Array.isArray(obj.classes)) {
     throw new Error('এই ফাইলে শ্রেণি বা শিক্ষার্থীর ব্যাকআপ ডেটা পাওয়া যায়নি।');
   }
+  const cleanArray = (arr: unknown): Array<Record<string, unknown>> =>
+    Array.isArray(arr) ? arr.slice(0, 2000).map((item) => sanitizePlainRecord(item)) : [];
+
   return {
     schemaVersion: 1,
-    exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
-    workspaceId: typeof obj.workspaceId === 'string' ? obj.workspaceId : 'madrasa-annahda-global',
-    workspace: (obj.workspace && typeof obj.workspace === 'object' ? obj.workspace : {}) as Record<string, unknown>,
-    classes: Array.isArray(obj.classes) ? obj.classes : [],
-    docTypes: Array.isArray(obj.docTypes) ? obj.docTypes : [],
-    members: Array.isArray(obj.members) ? obj.members : [],
-    students: Array.isArray(obj.students) ? obj.students : [],
-    examSubjects: Array.isArray(obj.examSubjects) ? obj.examSubjects : [],
-    examResults: Array.isArray(obj.examResults) ? obj.examResults : [],
-    feePayments: Array.isArray(obj.feePayments) ? obj.feePayments : [],
-    routines: Array.isArray(obj.routines) ? obj.routines : [],
-    holidays: Array.isArray(obj.holidays) ? obj.holidays : [],
-    notices: Array.isArray(obj.notices) ? obj.notices : [],
-    dailyLogs: Array.isArray(obj.dailyLogs) ? obj.dailyLogs : [],
+    exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt.slice(0, 64) : new Date().toISOString(),
+    workspaceId: typeof obj.workspaceId === 'string' ? obj.workspaceId.slice(0, 128) : 'madrasa-annahda-global',
+    workspace: sanitizePlainRecord(obj.workspace),
+    classes: cleanArray(obj.classes),
+    docTypes: cleanArray(obj.docTypes),
+    members: cleanArray(obj.members),
+    students: cleanArray(obj.students),
+    examSubjects: cleanArray(obj.examSubjects),
+    examResults: cleanArray(obj.examResults),
+    feePayments: cleanArray(obj.feePayments),
+    routines: cleanArray(obj.routines),
+    holidays: cleanArray(obj.holidays),
+    notices: cleanArray(obj.notices),
+    dailyLogs: cleanArray(obj.dailyLogs),
   };
 }
 
@@ -1646,8 +1679,8 @@ export async function restoreFullWorkspaceBackup(
   let restoredCount = 0;
 
   try {
-    // 1. Restore workspace profile settings safely
-    const ws = backup.workspace || {};
+    // 1. Restore workspace profile settings safely (strictly allowlisted, no plaintext PIN restore)
+    const ws = sanitizePlainRecord(backup.workspace);
     const wsUpdate: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
     };
@@ -1660,7 +1693,7 @@ export async function restoreFullWorkspaceBackup(
     if (typeof ws.academicYear === 'string' && ws.academicYear.trim()) {
       wsUpdate.academicYear = sanitizeText(ws.academicYear, FIELD_LIMITS.ACADEMIC_YEAR_MAX);
     }
-    if (typeof ws.hijriOffsetDays === 'number') {
+    if (typeof ws.hijriOffsetDays === 'number' && Number.isFinite(ws.hijriOffsetDays)) {
       wsUpdate.hijriOffsetDays = Math.max(-2, Math.min(2, Math.round(ws.hijriOffsetDays)));
     }
     if (typeof ws.githubRepo === 'string') {
@@ -1668,9 +1701,11 @@ export async function restoreFullWorkspaceBackup(
     }
     await updateDoc(doc(db, 'workspaces', workspaceId), wsUpdate);
 
-    // 2. Collect batched writes across subcollections respecting firestore.rules create/update invariants
+    // 2. Collect schema-validated writes (structural classes/documentTypes written first)
     type Op = { refPath: [string, string]; mode: 'set' | 'update'; data: Record<string, unknown> };
+    const priorityOps: Op[] = [];
     const ops: Op[] = [];
+    const cleanActor = sanitizeText(actorName, 128) || 'office';
 
     const cleanDocId = (rawId: unknown, prefix: string): string => {
       const s = String(rawId || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
@@ -1678,44 +1713,55 @@ export async function restoreFullWorkspaceBackup(
     };
 
     for (const item of backup.classes) {
-      const id = cleanDocId(item.id, 'cls');
-      const { id: _id, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _u;
-      ops.push({ refPath: ['classes', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+      const rec = sanitizePlainRecord(item);
+      const id = cleanDocId(rec.id, 'cls');
+      priorityOps.push({
+        refPath: ['classes', id],
+        mode: 'set',
+        data: { ...sanitizeBackupClass(rec), updatedAt: serverTimestamp() },
+      });
     }
 
     for (const item of backup.docTypes) {
-      const id = cleanDocId(item.id, 'doc');
-      const { id: _id, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _u;
-      ops.push({ refPath: ['documentTypes', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+      const rec = sanitizePlainRecord(item);
+      const id = cleanDocId(rec.id, 'doc');
+      priorityOps.push({
+        refPath: ['documentTypes', id],
+        mode: 'set',
+        data: { ...sanitizeBackupDocType(rec), updatedAt: serverTimestamp() },
+      });
     }
 
     for (const item of backup.members) {
-      const id = cleanDocId(item.id, 'mem');
-      const { id: _id, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _u;
-      ops.push({ refPath: ['members', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+      const rec = sanitizePlainRecord(item);
+      const cleanMem = sanitizeBackupMember(rec);
+      if (!cleanMem.email || typeof cleanMem.email !== 'string' || !cleanMem.email.includes('@')) continue;
+      const id = cleanDocId(rec.id, 'mem');
+      ops.push({
+        refPath: ['members', id],
+        mode: 'set',
+        data: { ...cleanMem, updatedAt: serverTimestamp() },
+      });
     }
 
     for (const item of backup.students) {
-      const id = cleanDocId(item.id, 'stu');
-      const { id: _id, createdAt: _c, updatedAt: _u, createdBy, ...rest } = item;
-      void _id;
-      void _c;
-      void _u;
+      const rec = sanitizePlainRecord(item);
+      const id = cleanDocId(rec.id, 'stu');
+      const cleanStu = sanitizeBackupStudent(rec, cleanActor);
       if (existingIds.students.has(id)) {
-        ops.push({ refPath: ['students', id], mode: 'update', data: { ...rest, updatedAt: serverTimestamp() } });
+        const { createdBy: _cb, ...updateFields } = cleanStu;
+        void _cb;
+        ops.push({
+          refPath: ['students', id],
+          mode: 'update',
+          data: { ...updateFields, updatedAt: serverTimestamp() },
+        });
       } else {
         ops.push({
           refPath: ['students', id],
           mode: 'set',
           data: {
-            ...rest,
-            createdBy: typeof createdBy === 'string' && createdBy.trim() ? sanitizeText(createdBy, 128) : sanitizeText(actorName, 128) || 'office',
+            ...cleanStu,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           },
@@ -1724,95 +1770,117 @@ export async function restoreFullWorkspaceBackup(
     }
 
     for (const item of backup.examSubjects) {
-      const id = cleanDocId(item.id, 'subj');
-      const { id: _id, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _u;
-      ops.push({ refPath: ['examSubjects', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+      const rec = sanitizePlainRecord(item);
+      const id = cleanDocId(rec.id, 'subj');
+      ops.push({
+        refPath: ['examSubjects', id],
+        mode: 'set',
+        data: { ...sanitizeBackupSubject(rec), updatedAt: serverTimestamp() },
+      });
     }
 
     for (const item of backup.examResults) {
-      const id = cleanDocId(item.id, 'res');
-      const { id: _id, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _u;
-      ops.push({ refPath: ['examResults', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+      const rec = sanitizePlainRecord(item);
+      const cleanRes = sanitizeBackupResult(rec, cleanActor);
+      if (!cleanRes.studentId || !cleanRes.classId) continue;
+      const id = cleanDocId(rec.id, 'res');
+      ops.push({
+        refPath: ['examResults', id],
+        mode: 'set',
+        data: { ...cleanRes, updatedAt: serverTimestamp() },
+      });
     }
 
     for (const item of backup.feePayments) {
-      const id = cleanDocId(item.id, 'pay');
-      const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _c;
-      void _u;
+      const rec = sanitizePlainRecord(item);
+      const cleanPay = sanitizeBackupFeePayment(rec, cleanActor);
+      if (!cleanPay.studentId || !cleanPay.classId) continue;
+      const id = cleanDocId(rec.id, 'pay');
       if (existingIds.feePayments.has(id)) {
-        ops.push({ refPath: ['feePayments', id], mode: 'update', data: { ...rest, updatedAt: serverTimestamp() } });
+        ops.push({
+          refPath: ['feePayments', id],
+          mode: 'update',
+          data: { ...cleanPay, updatedAt: serverTimestamp() },
+        });
       } else {
         ops.push({
           refPath: ['feePayments', id],
           mode: 'set',
-          data: { ...rest, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+          data: { ...cleanPay, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
         });
       }
     }
 
     for (const item of backup.routines) {
-      const id = cleanDocId(item.id, 'rtn');
-      const { id: _id, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _u;
-      ops.push({ refPath: ['routines', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+      const rec = sanitizePlainRecord(item);
+      const id = cleanDocId(rec.id, 'rtn');
+      ops.push({
+        refPath: ['routines', id],
+        mode: 'set',
+        data: { ...sanitizeBackupRoutine(rec, cleanActor), updatedAt: serverTimestamp() },
+      });
     }
 
     for (const item of backup.holidays) {
-      const id = cleanDocId(item.id, 'hol');
-      const { id: _id, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _u;
-      ops.push({ refPath: ['holidays', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+      const rec = sanitizePlainRecord(item);
+      const id = cleanDocId(rec.id, 'hol');
+      ops.push({
+        refPath: ['holidays', id],
+        mode: 'set',
+        data: { ...sanitizeBackupHoliday(rec, cleanActor), updatedAt: serverTimestamp() },
+      });
     }
 
     for (const item of backup.notices) {
-      const id = cleanDocId(item.id, 'ntc');
-      const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
-      void _id;
-      void _c;
-      void _u;
+      const rec = sanitizePlainRecord(item);
+      const id = cleanDocId(rec.id, 'ntc');
+      const cleanNotice = sanitizeBackupNotice(rec, cleanActor);
       if (existingIds.notices.has(id)) {
-        ops.push({ refPath: ['notices', id], mode: 'update', data: { ...rest, updatedAt: serverTimestamp() } });
+        ops.push({
+          refPath: ['notices', id],
+          mode: 'update',
+          data: { ...cleanNotice, updatedAt: serverTimestamp() },
+        });
       } else {
         ops.push({
           refPath: ['notices', id],
           mode: 'set',
-          data: { ...rest, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+          data: { ...cleanNotice, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
         });
       }
     }
 
     for (const item of backup.dailyLogs) {
-      const id = cleanDocId(item.id, 'log');
-      if (existingIds.dailyLogs.has(id)) continue; // dailyLogs disallow update in rules
-      const { id: _id, createdAt: _c, ...rest } = item;
-      void _id;
-      void _c;
-      ops.push({ refPath: ['dailyLogs', id], mode: 'set', data: { ...rest, createdAt: serverTimestamp() } });
+      const rec = sanitizePlainRecord(item);
+      const id = cleanDocId(rec.id, 'log');
+      if (existingIds.dailyLogs.has(id)) continue;
+      ops.push({
+        refPath: ['dailyLogs', id],
+        mode: 'set',
+        data: { ...sanitizeBackupDailyLog(rec, cleanActor), createdAt: serverTimestamp() },
+      });
     }
 
-    const CHUNK = 300;
-    for (let i = 0; i < ops.length; i += CHUNK) {
-      const slice = ops.slice(i, i + CHUNK);
-      const batch = writeBatch(db);
-      for (const op of slice) {
-        const ref = doc(db, 'workspaces', workspaceId, op.refPath[0], op.refPath[1]);
-        if (op.mode === 'update') {
-          batch.update(ref, op.data);
-        } else {
-          batch.set(ref, op.data);
+    const commitOps = async (queue: Op[]) => {
+      const CHUNK = 300;
+      for (let i = 0; i < queue.length; i += CHUNK) {
+        const slice = queue.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const op of slice) {
+          const ref = doc(db, 'workspaces', workspaceId, op.refPath[0], op.refPath[1]);
+          if (op.mode === 'update') {
+            batch.update(ref, op.data);
+          } else {
+            batch.set(ref, op.data);
+          }
+          restoredCount += 1;
         }
-        restoredCount += 1;
+        await batch.commit();
       }
-      await batch.commit();
-    }
+    };
+
+    await commitOps(priorityOps);
+    await commitOps(ops);
 
     try {
       localStorage.setItem(BACKUP_STORAGE_KEY, new Date().toISOString());

@@ -1,5 +1,6 @@
 // Universal Print + Mobile WebView / APK Printable HTML & PDF Export Helper
 import type { LangMode } from '../types/madrasa';
+import { escapeHtml, sanitizeStylesheetUrl, stripUnsafeDomNodes } from './security';
 
 export interface SmartPrintOptions {
   /** CSS selector or HTMLElement to capture for standalone printable export fallback */
@@ -25,21 +26,25 @@ function sanitizeFilename(name: string): string {
 function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): string {
   const clone = sourceEl.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('.no-print').forEach((el) => el.remove());
+  stripUnsafeDomNodes(clone);
 
-  // Collect inline styles & linked stylesheets so Tailwind utility classes render crisply
+  // Collect inline styles & verified linked stylesheets so Tailwind utility classes render crisply
   const styleTags = Array.from(
     document.querySelectorAll('style, link[rel="stylesheet"]')
   )
     .map((node) => {
       if (node.tagName === 'LINK') {
         const link = node as HTMLLinkElement;
-        return `<link rel="stylesheet" href="${link.href}" />`;
+        const safeHref = sanitizeStylesheetUrl(link.href || '');
+        return safeHref ? `<link rel="stylesheet" href="${escapeHtml(safeHref)}" />` : '';
       }
-      return `<style>${node.textContent || ''}</style>`;
+      const cssText = (node.textContent || '').replace(/<\/style/gi, '<\\/style');
+      return `<style>${cssText}</style>`;
     })
+    .filter(Boolean)
     .join('\n');
 
-  const safeTitle = title.replace(/[<>&"]/g, '');
+  const safeTitle = escapeHtml(title.slice(0, 140));
 
   return `<!doctype html>
 <html lang="bn">

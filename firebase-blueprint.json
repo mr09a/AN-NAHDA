@@ -11,6 +11,8 @@
         "hijriOffsetDays": { "type": "number" },
         "staffPin": { "type": "string", "maxLength": 32 },
         "adminPin": { "type": "string", "maxLength": 32 },
+        "staffPinHash": { "type": "string", "maxLength": 128 },
+        "adminPinHash": { "type": "string", "maxLength": 128 },
         "githubRepo": { "type": "string", "maxLength": 160 },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerEmail": { "type": "string", "minLength": 3, "maxLength": 160 },

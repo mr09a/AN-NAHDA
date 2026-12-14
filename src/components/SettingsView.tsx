@@ -36,7 +36,10 @@ import {
   getGithubLatestApkUrl,
   getGithubPagesDomain,
   getGithubPagesUrl,
+  getRememberedGithubRepo,
   normalizeGithubRepo,
+  saveRememberedGithubRepo,
+  type GithubCommitUpdateInfo,
   type GithubReleaseInfo,
   type LiveWebUpdateInfo,
 } from '../lib/appVersion';
@@ -80,9 +83,11 @@ interface SettingsViewProps {
   sectionNonce?: number;
   releaseInfo?: GithubReleaseInfo | null;
   liveWebUpdate?: LiveWebUpdateInfo | null;
+  commitInfo?: GithubCommitUpdateInfo | null;
   checkingUpdate?: boolean;
   onCheckForUpdate?: () => Promise<void>;
   onApplyLiveWebUpdate?: () => Promise<void>;
+  onMarkCommitSeen?: (sha: string) => void;
   onOpenAndroidGuide?: () => void;
   onOpenAdminLogin?: () => void;
   backupHealth?: {
@@ -171,9 +176,11 @@ export function SettingsView({
   sectionNonce = 0,
   releaseInfo,
   liveWebUpdate,
+  commitInfo,
   checkingUpdate = false,
   onCheckForUpdate,
   onApplyLiveWebUpdate,
+  onMarkCommitSeen,
   onOpenAndroidGuide,
   onOpenAdminLogin,
   backupHealth,
@@ -243,12 +250,12 @@ export function SettingsView({
   const [hijriOffsetDays, setHijriOffsetDays] = useState<number>(
     workspace.hijriOffsetDays ?? 0
   );
-  const [staffPin, setStaffPin] = useState(workspace.staffPin || '');
-  const [adminPin, setAdminPin] = useState(workspace.adminPin || '');
+  const [staffPin, setStaffPin] = useState('');
+  const [adminPin, setAdminPin] = useState('');
   const [showStaffPin, setShowStaffPin] = useState(false);
   const [showAdminPin, setShowAdminPin] = useState(false);
   const [githubRepo, setGithubRepo] = useState(
-    workspace.githubRepo || BUILT_GITHUB_REPO || ''
+    workspace.githubRepo || BUILT_GITHUB_REPO || getRememberedGithubRepo() || ''
   );
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -258,17 +265,15 @@ export function SettingsView({
     setMadrasaNameEn(workspace.madrasaNameEn);
     setAcademicYear(workspace.academicYear);
     setHijriOffsetDays(workspace.hijriOffsetDays ?? 0);
-    setStaffPin(workspace.staffPin || '');
-    setAdminPin(workspace.adminPin || '');
-    setGithubRepo(workspace.githubRepo || BUILT_GITHUB_REPO || '');
+    setStaffPin('');
+    setAdminPin('');
+    setGithubRepo(workspace.githubRepo || BUILT_GITHUB_REPO || getRememberedGithubRepo() || '');
   }, [
     workspace.id,
     workspace.madrasaNameBn,
     workspace.madrasaNameEn,
     workspace.academicYear,
     workspace.hijriOffsetDays,
-    workspace.staffPin,
-    workspace.adminPin,
     workspace.githubRepo,
   ]);
 
@@ -391,7 +396,7 @@ export function SettingsView({
     setMemberEmail(m.email);
     setMemberName(m.displayName);
     setMemberRole(m.role);
-    setMemberPin(m.accessPin || '');
+    setMemberPin('');
     setMemberClassIds(m.assignedClassIds || []);
   };
 
@@ -733,37 +738,71 @@ export function SettingsView({
               onSubmit={async (e) => {
                 e.preventDefault();
                 setSavingProfile(true);
-                await runWithErrorHandling(
-                  () =>
-                    onUpdateProfile(
-                      madrasaNameBn.trim(),
-                      madrasaNameEn.trim(),
-                      academicYear.trim(),
-                      hijriOffsetDays,
-                      staffPin.trim(),
-                      adminPin.trim(),
-                      githubRepo.trim()
-                    ),
-                  lang === 'bn'
-                    ? 'প্রোফাইল আপডেট করা যায়নি'
-                    : 'Failed to update profile'
-                );
-                setSavingProfile(false);
+                setActionError(null);
+                try {
+                  await onUpdateProfile(
+                    madrasaNameBn.trim(),
+                    madrasaNameEn.trim(),
+                    academicYear.trim(),
+                    hijriOffsetDays,
+                    staffPin.trim(),
+                    adminPin.trim(),
+                    githubRepo.trim()
+                  );
+                  saveRememberedGithubRepo(githubRepo.trim());
+                  setStaffPin('');
+                  setAdminPin('');
+                } catch (err) {
+                  setActionError(
+                    err instanceof Error
+                      ? err.message
+                      : lang === 'bn'
+                        ? 'প্রোফাইল আপডেট করা যায়নি'
+                        : 'Failed to update profile'
+                  );
+                } finally {
+                  setSavingProfile(false);
+                }
               }}
               className="mt-4 space-y-4"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {lang === 'bn' ? 'অফিস স্টাফ পিন (Staff PIN)' : 'Office Staff PIN'}
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {lang === 'bn' ? 'অফিস স্টাফ পিন (Staff PIN)' : 'Office Staff PIN'}
+                    </label>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                        workspace.staffPinHash?.startsWith('sha256:')
+                          ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {workspace.staffPinHash?.startsWith('sha256:')
+                        ? lang === 'bn'
+                          ? 'SHA-256 সুরক্ষিত'
+                          : 'SHA-256 Protected'
+                        : workspace.staffPin
+                          ? lang === 'bn'
+                            ? 'পিন সচল — আপডেট করুন'
+                            : 'Legacy PIN — Re-save'
+                          : lang === 'bn'
+                            ? 'ডিফল্ট পিন'
+                            : 'Default PIN'}
+                    </span>
+                  </div>
                   <div className="relative">
                     <input
                       type={showStaffPin ? 'text' : 'password'}
                       maxLength={32}
                       value={staffPin}
                       onChange={(e) => setStaffPin(e.target.value)}
-                      placeholder={lang === 'bn' ? 'নতুন পিন লিখুন...' : 'Enter new PIN...'}
+                      placeholder={
+                        lang === 'bn'
+                          ? 'নতুন পিন লিখুন (ফাঁকা রাখলে আগেরটি থাকবে)'
+                          : 'New PIN (blank keeps current)'
+                      }
                       className="w-full px-3 py-2 pr-10 text-sm font-mono bg-white border border-slate-200 rounded-lg"
                     />
                     <button
@@ -777,22 +816,47 @@ export function SettingsView({
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">
                     {lang === 'bn'
-                      ? 'ভর্তি, রুটিন, বেতন ও নম্বর এন্ট্রির জন্য নির্ধারিত গোপন পিন।'
-                      : 'Private PIN for staff entry access.'}
+                      ? 'নিরাপত্তার জন্য পিন এনক্রিপ্ট করে রাখা হয়। পরিবর্তন করতে চাইলে নতুন পিন লিখুন।'
+                      : 'Stored securely as a salted SHA-256 hash. Enter a new PIN only to change it.'}
                   </p>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {lang === 'bn' ? 'অ্যাডমিন মাস্টার পিন (Admin PIN)' : 'Admin Master PIN'}
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      {lang === 'bn' ? 'অ্যাডমিন মাস্টার পিন (Admin PIN)' : 'Admin Master PIN'}
+                    </label>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                        workspace.adminPinHash?.startsWith('sha256:')
+                          ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {workspace.adminPinHash?.startsWith('sha256:')
+                        ? lang === 'bn'
+                          ? 'SHA-256 সুরক্ষিত'
+                          : 'SHA-256 Protected'
+                        : workspace.adminPin
+                          ? lang === 'bn'
+                            ? 'পিন সচল — আপডেট করুন'
+                            : 'Legacy PIN — Re-save'
+                          : lang === 'bn'
+                            ? 'ডিফল্ট পিন'
+                            : 'Default PIN'}
+                    </span>
+                  </div>
                   <div className="relative">
                     <input
                       type={showAdminPin ? 'text' : 'password'}
                       maxLength={32}
                       value={adminPin}
                       onChange={(e) => setAdminPin(e.target.value)}
-                      placeholder={lang === 'bn' ? 'নতুন অ্যাডমিন পিন...' : 'Enter admin PIN...'}
+                      placeholder={
+                        lang === 'bn'
+                          ? 'নতুন অ্যাডমিন পিন (ফাঁকা রাখলে আগেরটি থাকবে)'
+                          : 'New Admin PIN (blank keeps current)'
+                      }
                       className="w-full px-3 py-2 pr-10 text-sm font-mono bg-white border border-slate-200 rounded-lg"
                     />
                     <button
@@ -806,8 +870,8 @@ export function SettingsView({
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">
                     {lang === 'bn'
-                      ? 'মোবাইল বা অ্যাপ থেকে Google ছাড়াই পূর্ণ অ্যাডমিন লগইনের গোপন পিন।'
-                      : 'Allows full Admin unlock without Google popup.'}
+                      ? 'মোবাইল বা অ্যাপ থেকে পূর্ণ অ্যাডমিন লগইনের এনক্রিপ্টেড মাস্টার পিন।'
+                      : 'Encrypted master PIN for Admin login across mobile APK and web.'}
                   </p>
                 </div>
               </div>
@@ -938,7 +1002,7 @@ export function SettingsView({
 
             {(() => {
               const activeRepo = normalizeGithubRepo(
-                workspace.githubRepo || githubRepo || BUILT_GITHUB_REPO
+                workspace.githubRepo || githubRepo || BUILT_GITHUB_REPO || getRememberedGithubRepo()
               );
               const latestApkUrl = getGithubLatestApkUrl(activeRepo);
               const pagesUrl = getGithubPagesUrl(activeRepo);
@@ -949,17 +1013,17 @@ export function SettingsView({
                   {onCheckForUpdate && (
                     <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5">
-                          <GitBranch className="w-3.5 h-3.5 text-[#092C44]" />
-                          <span>
-                            {activeRepo || (lang === 'bn' ? 'রিপো যুক্ত নেই' : 'Repo not set')}
+                        <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 min-w-0">
+                          <GitBranch className="w-3.5 h-3.5 text-[#092C44] shrink-0" />
+                          <span className="truncate">
+                            {activeRepo || (lang === 'bn' ? 'GitHub রিপো যুক্ত নেই' : 'Repo not set')}
                           </span>
                         </span>
                         <button
                           type="button"
-                          disabled={checkingUpdate || !activeRepo}
+                          disabled={checkingUpdate}
                           onClick={() => void onCheckForUpdate()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#092C44] bg-white border border-slate-300 rounded hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#092C44] bg-white border border-slate-300 rounded hover:bg-slate-100 disabled:opacity-50 cursor-pointer shrink-0"
                         >
                           <RefreshCw
                             className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`}
@@ -967,6 +1031,14 @@ export function SettingsView({
                           <span>{lang === 'bn' ? 'আপডেট চেক' : 'Check Update'}</span>
                         </button>
                       </div>
+
+                      {!activeRepo && (
+                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-950 leading-relaxed">
+                          {lang === 'bn'
+                            ? 'GitHub থেকে অটোমেটিক আপডেট নোটিশ পেতে বাম পাশের ফর্মে আপনার রিপোজিটরি ("username/repo-name") লিখে সংরক্ষণ করুন।'
+                            : 'Enter your GitHub "owner/repo" in the form on the left and save to receive automatic commit, web, and APK update notices.'}
+                        </div>
+                      )}
 
                       {liveWebUpdate?.hasNewerWebBuild && onApplyLiveWebUpdate && (
                         <div className="bg-emerald-50 border border-[#136F46]/30 rounded-lg p-2.5 space-y-2">
@@ -990,6 +1062,41 @@ export function SettingsView({
                                 : 'Sync & Update App Now'}
                             </span>
                           </button>
+                        </div>
+                      )}
+
+                      {commitInfo && (
+                        <div
+                          className={`rounded-lg p-2.5 border text-[11px] space-y-1.5 ${
+                            commitInfo.hasNewerCommit
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                              : 'bg-white border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold inline-flex items-center gap-1.5">
+                              <GitBranch className="w-3 h-3 shrink-0" />
+                              <span>
+                                {commitInfo.hasNewerCommit
+                                  ? lang === 'bn'
+                                    ? `GitHub-এ নতুন কোড পুশ হয়েছে (#${commitInfo.shortSha})`
+                                    : `New Commit on GitHub (#${commitInfo.shortSha})`
+                                  : lang === 'bn'
+                                    ? `সর্বশেষ GitHub কমিট: #${commitInfo.shortSha}`
+                                    : `Latest GitHub Commit: #${commitInfo.shortSha}`}
+                              </span>
+                            </span>
+                            {commitInfo.hasNewerCommit && onMarkCommitSeen && (
+                              <button
+                                type="button"
+                                onClick={() => onMarkCommitSeen(commitInfo.sha)}
+                                className="text-[10px] font-bold text-[#136F46] underline cursor-pointer shrink-0"
+                              >
+                                {lang === 'bn' ? 'দেখা হয়েছে' : 'Mark Seen'}
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] opacity-90 truncate">{commitInfo.message}</p>
                         </div>
                       )}
 
@@ -1113,6 +1220,22 @@ export function SettingsView({
                   <span>{lang === 'bn' ? 'APK ও GitHub গাইড' : 'APK & GitHub Guide'}</span>
                 </button>
               )}
+            </div>
+
+            <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 text-[11px] text-sky-950 space-y-1">
+              <p className="font-bold flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                <span>
+                  {lang === 'bn'
+                    ? 'APK ইন্সটলেশন কনফ্লিক্ট সমাধান:'
+                    : 'Resolving APK Installation Conflicts:'}
+                </span>
+              </p>
+              <p className="leading-relaxed">
+                {lang === 'bn'
+                  ? 'যদি নতুন APK ইন্সটলের সময় "App not installed" বা কনফ্লিক্ট এরর দেখায়, তবে আগের অ্যাপটি আনইনস্টল করে নতুন APK ইনস্টল করুন। অথবা ঝামেলা এড়াতে সরাসরি উপরের "অটো-সিঙ্ক ও আপডেট করুন" (Web OTA) ব্যবহার করুন—এটিতে কোনো ফাইল বা সাইন কনফ্লিক্ট হয় না।'
+                  : 'If you encounter an installation conflict or "App not installed" error when updating the APK, simply uninstall the older version first or use the Web OTA update button above (which has zero installation conflicts).'}
+              </p>
             </div>
           </section>
 
@@ -1601,10 +1724,17 @@ export function SettingsView({
                               : 'Class Teacher'
                           : ROLE_LABELS[m.role][lang]}
                       </span>
-                      {m.accessPin && m.accessPin.trim().length > 0 && (
+                      {((m.accessPinHash && m.accessPinHash.startsWith('sha256:')) ||
+                        (m.accessPin && m.accessPin.trim().length > 0)) && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
                           <KeyRound className="w-2.5 h-2.5" />
-                          {lang === 'bn' ? 'ব্যক্তিগত পিন সচল' : 'PIN Set'}
+                          {m.accessPinHash?.startsWith('sha256:')
+                            ? lang === 'bn'
+                              ? 'এনক্রিপ্টেড পিন সচল'
+                              : 'Encrypted PIN Set'
+                            : lang === 'bn'
+                              ? 'ব্যক্তিগত পিন সচল'
+                              : 'PIN Set'}
                         </span>
                       )}
                       {m.role === 'teacher' && (
@@ -1750,7 +1880,11 @@ export function SettingsView({
                     maxLength={32}
                     value={memberPin}
                     onChange={(e) => setMemberPin(e.target.value)}
-                    placeholder={lang === 'bn' ? 'যেমন: 4589 (ঐচ্ছিক)' : 'Optional PIN'}
+                    placeholder={
+                      lang === 'bn'
+                        ? 'নতুন পিন লিখুন (ফাঁকা রাখলে আগেরটি থাকবে)'
+                        : 'New PIN (blank keeps existing)'
+                    }
                     className="w-full px-3 py-2 pr-9 text-xs font-mono bg-white border border-slate-200 rounded-lg"
                   />
                   <button

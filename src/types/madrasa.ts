@@ -82,6 +82,8 @@ export interface Workspace {
   hijriOffsetDays?: number;
   staffPin?: string;
   adminPin?: string;
+  staffPinHash?: string;
+  adminPinHash?: string;
   githubRepo?: string;
   ownerId: string;
   ownerEmail: string;
@@ -97,6 +99,7 @@ export interface WorkspaceMember {
   role: StaffRole;
   assignedClassIds: string[];
   accessPin?: string;
+  accessPinHash?: string;
   updatedAt: Timestamp | null;
 }
 

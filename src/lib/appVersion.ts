@@ -82,6 +82,30 @@ export function parseVersionBuildNumber(tagOrVersion: string): number {
   return match ? parseInt(match[1], 10) : 0;
 }
 
+const REMEMBERED_GITHUB_REPO_KEY = 'annahda_github_repo_v1';
+const SEEN_COMMIT_SHA_KEY = 'annahda_seen_commit_sha_v1';
+
+export function getRememberedGithubRepo(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return normalizeGithubRepo(localStorage.getItem(REMEMBERED_GITHUB_REPO_KEY) || '');
+  } catch {
+    return '';
+  }
+}
+
+export function saveRememberedGithubRepo(rawRepo: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const clean = normalizeGithubRepo(rawRepo);
+    if (clean) {
+      localStorage.setItem(REMEMBERED_GITHUB_REPO_KEY, clean);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export interface GithubReleaseInfo {
   tagName: string;
   version: string;
@@ -98,6 +122,15 @@ export interface LiveWebUpdateInfo {
   buildEpoch: number;
   pagesUrl: string;
   hasNewerWebBuild: boolean;
+}
+
+export interface GithubCommitUpdateInfo {
+  sha: string;
+  shortSha: string;
+  message: string;
+  committedAt: string;
+  commitUrl: string;
+  hasNewerCommit: boolean;
 }
 
 export async function checkGithubPagesLiveVersion(
@@ -124,8 +157,9 @@ export async function checkGithubPagesLiveVersion(
     const remoteBuild = Number(data.buildNumber || 0);
     const version = (data.version || '1.0.0').trim();
     const hasNewerWebBuild =
-      (BUILD_EPOCH > 0 && remoteEpoch > BUILD_EPOCH + 60_000) ||
-      (BUILD_EPOCH === 0 && remoteBuild > BUILD_NUMBER && remoteBuild > 0);
+      (BUILD_EPOCH > 0 && remoteEpoch > BUILD_EPOCH + 30_000) ||
+      (BUILD_NUMBER > 0 && remoteBuild > BUILD_NUMBER) ||
+      (BUILD_EPOCH === 0 && BUILD_NUMBER === 0 && (remoteBuild > 0 || remoteEpoch > 0));
 
     return {
       version,
@@ -173,7 +207,7 @@ export async function checkGithubLatestRelease(
     const version = tagName.replace(/^v/i, '');
     const publishedEpoch = data.published_at ? Date.parse(data.published_at) : 0;
 
-    // Detect newer APK reliably using buildEpoch (handles workflow run_number differences) or buildNumber
+    // Detect newer APK reliably using buildEpoch or buildNumber (or unversioned local preview builds)
     const newerByEpoch =
       BUILD_EPOCH > 0 && publishedEpoch > 0 && publishedEpoch > BUILD_EPOCH + 120_000;
     const newerByNumber =
@@ -194,6 +228,78 @@ export async function checkGithubLatestRelease(
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+export async function checkGithubLatestCommit(
+  repoSlug: string
+): Promise<GithubCommitUpdateInfo | null> {
+  const clean = normalizeGithubRepo(repoSlug);
+  if (!clean) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(`https://api.github.com/repos/${clean}/commits?per_page=1&t=${Date.now()}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) return null;
+    const list = (await res.json()) as Array<{
+      sha?: string;
+      html_url?: string;
+      commit?: {
+        message?: string;
+        committer?: { date?: string };
+        author?: { date?: string };
+      };
+    }>;
+    const latest = Array.isArray(list) ? list[0] : null;
+    const sha = (latest?.sha || '').trim();
+    if (!sha) return null;
+
+    const committedAt =
+      latest?.commit?.committer?.date || latest?.commit?.author?.date || '';
+    const commitEpoch = committedAt ? Date.parse(committedAt) : 0;
+    const rawMsg = (latest?.commit?.message || '').split('\n')[0].trim();
+
+    let seenSha = '';
+    try {
+      seenSha = localStorage.getItem(SEEN_COMMIT_SHA_KEY) || '';
+      if (!seenSha) {
+        localStorage.setItem(SEEN_COMMIT_SHA_KEY, sha);
+        seenSha = sha;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const newerByEpoch =
+      BUILD_EPOCH > 0 && commitEpoch > 0 && commitEpoch > BUILD_EPOCH + 120_000;
+    const newerBySha = Boolean(seenSha && seenSha !== sha);
+
+    return {
+      sha,
+      shortSha: sha.slice(0, 7),
+      message: rawMsg.slice(0, 120) || 'Repository updated',
+      committedAt,
+      commitUrl: latest?.html_url || `https://github.com/${clean}`,
+      hasNewerCommit: newerByEpoch || newerBySha,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function markGithubCommitSeen(sha: string): void {
+  if (typeof window === 'undefined' || !sha.trim()) return;
+  try {
+    localStorage.setItem(SEEN_COMMIT_SHA_KEY, sha.trim());
+  } catch {
+    // ignore
   }
 }
 

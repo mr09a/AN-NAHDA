@@ -153,17 +153,19 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid || 'public-viewer',
-      email: auth.currentUser?.email || 'office@annahda.edu',
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: string })?.code || '';
+  console.error('Firestore Operation Failed:', { operationType, path, code });
+
+  if (code === 'permission-denied' || /missing or insufficient permissions/i.test(rawMessage)) {
+    throw new Error(
+      'অনুমতি প্রয়োজন: এই পরিবর্তনটি সংরক্ষণ করতে অনুগ্রহ করে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে যাচাই করুন। (Permission denied — verified admin Google sign-in required for protected settings)'
+    );
+  }
+  if (code === 'unavailable' || /offline/i.test(rawMessage)) {
+    throw new Error('ইন্টারনেট সংযোগ বিচ্ছিন্ন রয়েছে; অনলাইন হলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে।');
+  }
+  throw new Error('ডেটাবেজ সংযোগে সাময়িক সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
 }
 
 export async function testConnection(): Promise<void> {

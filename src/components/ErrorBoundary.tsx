@@ -38,10 +38,10 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="text-sm text-slate-600 leading-relaxed mb-4">
               ডেটা লোড বা সংরক্ষণের সময় একটি ত্রুটি ঘটেছে। অনুগ্রহ করে পৃষ্ঠাটি রিলোড করুন অথবা পুনরায় সাইন-ইন করে চেষ্টা করুন।
             </p>
-            {this.state.errorMessage && (
-              <pre className="text-xs font-mono-tabular bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-700 overflow-x-auto mb-5 whitespace-pre-wrap break-all">
-                {this.state.errorMessage}
-              </pre>
+            {this.state.errorMessage && !this.state.errorMessage.trim().startsWith('{') && (
+              <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-700 mb-5 break-words">
+                {this.state.errorMessage.slice(0, 220)}
+              </div>
             )}
             <button
               type="button"

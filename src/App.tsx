@@ -50,13 +50,18 @@ import {
   applyCleanWebUpdateAndReload,
   BUILT_GITHUB_REPO,
   checkAndRecordPostUpdate,
+  checkGithubLatestCommit,
   checkGithubLatestRelease,
   checkGithubPagesLiveVersion,
   getAssetUrl,
+  getRememberedGithubRepo,
   inferGithubRepoFromLocation,
   isNativeAndroidApp,
   isRunningInsideBundledApk,
+  markGithubCommitSeen,
   normalizeGithubRepo,
+  saveRememberedGithubRepo,
+  type GithubCommitUpdateInfo,
   type GithubReleaseInfo,
   type LiveWebUpdateInfo,
 } from './lib/appVersion';
@@ -87,7 +92,9 @@ import {
   signInWithGoogle,
 } from './lib/firebase';
 import { formatNumber, getMissingDocs, getPortalRoleMeta, UI_TEXT, verifyGuardianAccess } from './lib/i18n';
+import { isSafeHttpsUrl, verifyPinMatch } from './lib/security';
 import {
+  cacheWorkspace,
   deleteFeePayment,
   deleteHolidayEntry,
   deleteNoticeEntry,
@@ -156,6 +163,7 @@ export default function App() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [workspace, setWorkspace] = useState<Workspace | null>(() => getCachedWorkspace());
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(() => !getCachedWorkspace());
+  const [bootSplashDone, setBootSplashDone] = useState<boolean>(false);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   // Unlock Mode: 'viewer' | 'guardian' | 'staff_pin' | 'admin_pin' | 'google'
@@ -255,6 +263,9 @@ export default function App() {
   const [googleUnlocking, setGoogleUnlocking] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<GithubReleaseInfo | null>(null);
   const [liveWebUpdate, setLiveWebUpdate] = useState<LiveWebUpdateInfo | null>(null);
+  const [commitInfo, setCommitInfo] = useState<GithubCommitUpdateInfo | null>(null);
+  const [dismissedCommitSha, setDismissedCommitSha] = useState<string>('');
+  const [previewRole, setPreviewRole] = useState<ActivePortalRole | null>(null);
   const [postUpdatedVersion, setPostUpdatedVersion] = useState<string | null>(null);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() => {
     try {
@@ -290,10 +301,15 @@ export default function App() {
     throw fatalError;
   }
 
-  // Live 24-hour clock ticker
+  // Live 24-hour clock ticker & smooth brand opening splash gate
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const splashTimer = setTimeout(() => setBootSplashDone(true), 750);
+    return () => clearTimeout(splashTimer);
   }, []);
 
   const showToast = (msg: string) => {
@@ -558,23 +574,30 @@ export default function App() {
   const effectiveGithubRepo = useMemo(
     () =>
       normalizeGithubRepo(
-        workspace?.githubRepo || BUILT_GITHUB_REPO || inferGithubRepoFromLocation() || ''
+        workspace?.githubRepo ||
+          BUILT_GITHUB_REPO ||
+          getRememberedGithubRepo() ||
+          inferGithubRepoFromLocation() ||
+          ''
       ),
     [workspace?.githubRepo]
   );
 
-  // Check both GitHub Releases (.APK) and GitHub Pages live web build (version.json) on boot & resume
+  // Check GitHub Releases (.APK), GitHub Pages live build (version.json), and latest commits on boot & resume
   useEffect(() => {
     if (!effectiveGithubRepo) return;
+    saveRememberedGithubRepo(effectiveGithubRepo);
     let active = true;
 
     const runUpdateChecks = async () => {
-      const [rel, web] = await Promise.all([
+      const [rel, web, commit] = await Promise.all([
         checkGithubLatestRelease(effectiveGithubRepo),
         checkGithubPagesLiveVersion(effectiveGithubRepo),
+        checkGithubLatestCommit(effectiveGithubRepo),
       ]);
       if (!active) return;
       if (rel) setReleaseInfo(rel);
+      if (commit) setCommitInfo(commit);
       if (web) {
         setLiveWebUpdate(web);
         if (web.hasNewerWebBuild && isRunningInsideBundledApk() && autoSyncEnabled) {
@@ -949,17 +972,23 @@ export default function App() {
       });
     }
 
-    if (liveWebUpdate?.hasNewerWebBuild || releaseInfo?.hasNewerBuild) {
+    if (
+      liveWebUpdate?.hasNewerWebBuild ||
+      releaseInfo?.hasNewerBuild ||
+      (commitInfo?.hasNewerCommit && dismissedCommitSha !== commitInfo.sha)
+    ) {
       items.push({
         id: 'app-update',
         severity: 'success',
         title:
           lang === 'bn'
-            ? `নতুন অ্যাপ আপডেট প্রস্তুত`
-            : 'New App Update Available',
+            ? 'নতুন অ্যাপ / GitHub আপডেট পাওয়া গেছে'
+            : 'New App / GitHub Update Available',
         desc: liveWebUpdate?.hasNewerWebBuild
           ? `Web v${liveWebUpdate.version}`
-          : `APK v${releaseInfo?.version}`,
+          : releaseInfo?.hasNewerBuild
+            ? `APK v${releaseInfo.version}`
+            : `Commit ${commitInfo?.shortSha}: ${commitInfo?.message || ''}`,
         targetTab: canAdmin ? 'settings' : 'overview',
         settingsSec: canAdmin ? 'general' : undefined,
       });
@@ -981,6 +1010,8 @@ export default function App() {
     missingDocsCount,
     liveWebUpdate,
     releaseInfo,
+    commitInfo,
+    dismissedCommitSha,
     lang,
   ]);
 
@@ -1083,360 +1114,7 @@ export default function App() {
     portalRole,
   ]);
 
-  const t = UI_TEXT[lang];
-
-  if (workspaceLoading || !workspace) {
-    return (
-      <div className="min-h-[100dvh] bg-[#F6F8FA] flex flex-col items-center justify-center p-6 text-center relative overflow-hidden">
-        <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
-        <div className="relative w-28 h-28 flex items-center justify-center mb-5 animate-crest-fade-up">
-          <div className="absolute inset-0 rounded-full border-2 border-[#E5A913]/25" />
-          <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#E5A913] border-r-[#136F46] animate-crest-orbit" />
-          <div className="w-20 h-20 rounded-2xl bg-white border border-slate-200 shadow-sm p-2.5 flex items-center justify-center">
-            <img
-              src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
-              alt="An-Nahda Madrasa"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain"
-            />
-          </div>
-        </div>
-        <p className="text-[11px] font-semibold text-[#136F46] tracking-wide mb-1 animate-crest-fade-up">
-          {lang === 'bn' ? 'বিসমিল্লাহির রাহমানির রাহিম' : 'Bismillahir Rahmanir Rahim'}
-        </p>
-        <h2 className="font-display text-lg font-bold text-[#092C44] animate-crest-fade-up">
-          {lang === 'bn' ? 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা' : 'An-Nahda Global Model Madrasa'}
-        </h2>
-        <p className="text-xs text-slate-500 mt-1 animate-crest-fade-up">
-          {lang === 'bn' ? 'ডিজিটাল অফিস পোর্টাল চালু হচ্ছে...' : 'Opening Digital Office Portal...'}
-        </p>
-        <div className="w-44 h-1 bg-[#092C44]/10 rounded-full overflow-hidden mt-4">
-          <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] animate-crest-sweep" />
-        </div>
-      </div>
-    );
-  }
-
-  const madrasaTitle =
-    lang === 'bn' ? workspace.madrasaNameBn : workspace.madrasaNameEn;
-  const canAdminOrMod = canAdmin || canManageSubjects;
-
-  const handleUnlockSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const correctPin = workspace?.staffPin?.trim() || '1234';
-    if (staffPinInput.trim() === correctPin) {
-      setUnlockMode('staff_pin');
-      setVerifiedEmail(null);
-      try {
-        localStorage.setItem('annahda_unlock_mode', 'staff_pin');
-        localStorage.removeItem('annahda_verified_email');
-        sessionStorage.setItem('annahda_unlock_mode', 'staff_pin');
-        sessionStorage.removeItem('annahda_verified_email');
-        sessionStorage.removeItem('annahda_unlocked');
-      } catch {
-        // ignore
-      }
-      setPinModalOpen(false);
-      setStaffPinInput('');
-      setPinError(null);
-      showToast(lang === 'bn' ? 'স্টাফ এডিটিং মোড আনলক হয়েছে' : 'Staff edit mode unlocked');
-    } else {
-      setPinError(
-        lang === 'bn'
-          ? 'ভুল পিন! সঠিক স্টাফ পিন দিন।'
-          : 'Incorrect Staff PIN!'
-      );
-    }
-  };
-
-  const handleAdminPinSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const email = adminEmailInput.trim().toLowerCase();
-    const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
-    const isPrimaryAdmin =
-      email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
-    const member = members.find((m) => m.email.toLowerCase() === email);
-
-    if (!isPrimaryAdmin && !member) {
-      setPinError(
-        lang === 'bn'
-          ? `এই জিমেইলটি (${adminEmailInput.trim()}) স্টাফ বা অ্যাডমিন তালিকায় যুক্ত নেই। অ্যাডমিনকে সেটিংস → স্টাফ রোলে যুক্ত করতে বলুন।`
-          : `Email (${adminEmailInput.trim()}) is not in the authorized staff list.`
-      );
-      return;
-    }
-
-    const enteredPin = adminPinInput.trim();
-    const memberPersonalPin = member?.accessPin?.trim() || '';
-    const workspaceAdminPin = workspace?.adminPin?.trim() || '7860';
-    const workspaceStaffPin = workspace?.staffPin?.trim() || '1234';
-    const isAdminAccount = isPrimaryAdmin || member?.role === 'admin';
-
-    const pinValid =
-      (memberPersonalPin.length > 0 && enteredPin === memberPersonalPin) ||
-      (isAdminAccount && enteredPin === workspaceAdminPin) ||
-      (!isAdminAccount && memberPersonalPin.length === 0 && enteredPin === workspaceStaffPin);
-
-    if (!pinValid) {
-      setPinError(
-        lang === 'bn'
-          ? 'ভুল পিন! সঠিক গোপন পিন দিন।'
-          : 'Incorrect PIN! Please enter the valid PIN.'
-      );
-      return;
-    }
-
-    setUnlockMode('admin_pin');
-    setVerifiedEmail(email);
-    try {
-      localStorage.setItem('annahda_unlock_mode', 'admin_pin');
-      localStorage.setItem('annahda_verified_email', email);
-      sessionStorage.setItem('annahda_unlock_mode', 'admin_pin');
-      sessionStorage.setItem('annahda_verified_email', email);
-      sessionStorage.removeItem('annahda_unlocked');
-    } catch {
-      // ignore
-    }
-    setPinModalOpen(false);
-    setAdminPinInput('');
-    setPinError(null);
-
-    const roleLabelBn = isAdminAccount
-      ? 'অ্যাডমিন'
-      : member?.role === 'moderator'
-        ? 'মডারেটর'
-        : 'শ্রেণি শিক্ষক';
-    const roleLabelEn = isAdminAccount
-      ? 'Admin'
-      : member?.role === 'moderator'
-        ? 'Moderator'
-        : 'Class Teacher';
-
-    showToast(
-      lang === 'bn'
-        ? `${roleLabelBn} হিসেবে লগইন হয়েছে (${email})`
-        : `Signed in as ${roleLabelEn} (${email})`
-    );
-  };
-
-  const handleGoogleVerifyUnlock = async () => {
-    setGoogleUnlocking(true);
-    setPinError(null);
-    try {
-      const rawEmail = await signInWithGoogle();
-      if (!rawEmail) return;
-      const email = rawEmail.trim().toLowerCase();
-      const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
-      const isPrimaryAdmin = email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
-      const member = members.find((m) => m.email.toLowerCase() === email);
-
-      if (!isPrimaryAdmin && !member) {
-        setPinError(
-          lang === 'bn'
-            ? `এই জিমেইলটি (${rawEmail}) অ্যাডমিন বা অনুমোদিত স্টাফ তালিকায় নেই।`
-            : `This Google account (${rawEmail}) is not in the authorized staff list.`
-        );
-        return;
-      }
-
-      setUnlockMode('google');
-      setVerifiedEmail(email);
-      try {
-        localStorage.setItem('annahda_unlock_mode', 'google');
-        localStorage.setItem('annahda_verified_email', email);
-        sessionStorage.setItem('annahda_unlock_mode', 'google');
-        sessionStorage.setItem('annahda_verified_email', email);
-        sessionStorage.removeItem('annahda_unlocked');
-      } catch {
-        // ignore
-      }
-      setPinModalOpen(false);
-      const isAdm = isPrimaryAdmin || member?.role === 'admin';
-      showToast(
-        lang === 'bn'
-          ? `${isAdm ? 'অ্যাডমিন' : 'স্টাফ'} হিসেবে (${rawEmail}) আনলক হয়েছে`
-          : `Unlocked as ${isAdm ? 'Admin' : 'Staff'} (${rawEmail})`
-      );
-    } catch (err) {
-      setPinError(formatGoogleAuthError(err, lang));
-    } finally {
-      setGoogleUnlocking(false);
-    }
-  };
-
-  const handleGuardianLoginSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = verifyGuardianAccess(students, classes, guardianPhoneInput, guardianVerifyInput);
-    if (res.errorReason === 'invalid_phone') {
-      setPinError(
-        lang === 'bn'
-          ? 'সঠিক ১১ সংখ্যার অভিভাবক মোবাইল নম্বর লিখুন।'
-          : 'Please enter a valid 11-digit guardian phone number.'
-      );
-      return;
-    }
-    if (res.errorReason === 'not_found') {
-      setPinError(
-        lang === 'bn'
-          ? 'এই মোবাইল নম্বর দিয়ে কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি। অফিসে যোগাযোগ করে নম্বর যাচাই করুন।'
-          : 'No student record found matching this phone number.'
-      );
-      return;
-    }
-    if (res.errorReason === 'verification_mismatch') {
-      setPinError(
-        lang === 'bn'
-          ? 'মোবাইল নম্বর মিলেছে, তবে শিক্ষার্থীর রোল, ভর্তি নম্বর বা নাম মেলেনি। আবার যাচাই করুন।'
-          : 'Phone matched, but student roll, admission no, or name did not match.'
-      );
-      return;
-    }
-
-    const cleanPhone = guardianPhoneInput.trim();
-    const cleanVerify = guardianVerifyInput.trim();
-    setUnlockMode('guardian');
-    setVerifiedEmail(null);
-    setGuardianPhoneKey(cleanPhone);
-    setGuardianVerifyKey(cleanVerify);
-    try {
-      localStorage.setItem('annahda_unlock_mode', 'guardian');
-      localStorage.setItem('annahda_guardian_phone', cleanPhone);
-      localStorage.setItem('annahda_guardian_verify', cleanVerify);
-      localStorage.removeItem('annahda_verified_email');
-      sessionStorage.setItem('annahda_unlock_mode', 'guardian');
-      sessionStorage.setItem('annahda_guardian_phone', cleanPhone);
-      sessionStorage.setItem('annahda_guardian_verify', cleanVerify);
-      sessionStorage.removeItem('annahda_verified_email');
-      sessionStorage.removeItem('annahda_unlocked');
-    } catch {
-      // ignore
-    }
-    setActiveTab('overview');
-    setNavHistory([]);
-    setPinModalOpen(false);
-    setPinError(null);
-    const firstChild = res.matchedStudents[0];
-    showToast(
-      lang === 'bn'
-        ? `স্বাগতম — ${firstChild?.nameBn || 'সন্তান'}-এর অভিভাবক পোর্টাল চালু হয়েছে`
-        : `Welcome to Guardian Portal (${firstChild?.nameEn || firstChild?.nameBn || 'Student'})`
-    );
-  };
-
-  const handleLockSession = () => {
-    setUnlockMode('viewer');
-    setVerifiedEmail(null);
-    setGuardianPhoneKey('');
-    setGuardianVerifyKey('');
-    try {
-      localStorage.removeItem('annahda_unlock_mode');
-      localStorage.removeItem('annahda_verified_email');
-      localStorage.removeItem('annahda_guardian_phone');
-      localStorage.removeItem('annahda_guardian_verify');
-      sessionStorage.removeItem('annahda_unlock_mode');
-      sessionStorage.removeItem('annahda_verified_email');
-      sessionStorage.removeItem('annahda_guardian_phone');
-      sessionStorage.removeItem('annahda_guardian_verify');
-      sessionStorage.removeItem('annahda_unlocked');
-    } catch {
-      // ignore
-    }
-    setActiveTab('overview');
-    setNavHistory([]);
-    showToast(lang === 'bn' ? 'সেশন লগআউট সম্পন্ন হয়েছে' : 'Signed out cleanly');
-  };
-
-  const handleCheckGithubUpdate = async () => {
-    if (!effectiveGithubRepo) {
-      showToast(
-        lang === 'bn'
-          ? 'প্রথমে সেটিংসে আপনার GitHub রিপোজিটরি যুক্ত করুন'
-          : 'Configure your GitHub repository in Settings first'
-      );
-      return;
-    }
-    setCheckingUpdate(true);
-    try {
-      const [info, webInfo] = await Promise.all([
-        checkGithubLatestRelease(effectiveGithubRepo),
-        checkGithubPagesLiveVersion(effectiveGithubRepo),
-      ]);
-      setReleaseInfo(info);
-      if (webInfo) setLiveWebUpdate(webInfo);
-
-      if (webInfo?.hasNewerWebBuild) {
-        setDismissedWebEpoch(0);
-        if (isRunningInsideBundledApk()) {
-          await applyCleanWebUpdateAndReload(webInfo.pagesUrl);
-          return;
-        }
-        if ('serviceWorker' in navigator) {
-          const reg = await navigator.serviceWorker.getRegistration();
-          await reg?.update();
-        }
-        showToast(
-          lang === 'bn'
-            ? `নতুন ওয়েব আপডেট (v${webInfo.version}) পাওয়া গেছে — রিফ্রেশ করে নিন`
-            : `New web update (v${webInfo.version}) ready — refresh to apply`
-        );
-      } else if (info?.hasNewerBuild) {
-        setDismissedUpdateTag(null);
-        showToast(
-          lang === 'bn'
-            ? `নতুন APK আপডেট v${info.version} পাওয়া গেছে!`
-            : `New APK update v${info.version} available!`
-        );
-      } else {
-        showToast(
-          lang === 'bn'
-            ? `আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে`
-            : `App is already up to date`
-        );
-      }
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
-
-  const handleApplyLiveWebUpdate = async () => {
-    try {
-      localStorage.setItem('annahda_auto_sync_web', 'true');
-      setAutoSyncEnabled(true);
-    } catch {
-      // ignore
-    }
-    await applyCleanWebUpdateAndReload(liveWebUpdate?.pagesUrl);
-  };
-
-  const openUnlockModal = (
-    tab: 'guardian' | 'staff_pin' | 'admin_pin' | 'google' = 'guardian'
-  ) => {
-    setUnlockModalTab(tab);
-    setPinError(null);
-    setPinModalOpen(true);
-  };
-
-  const verifyUnlockOrPrompt = (actionTitleBn: string) => {
-    if (isEditorUnlocked) return true;
-    openUnlockModal('admin_pin');
-    showToast(
-      lang === 'bn'
-        ? `${actionTitleBn} করার জন্য আপনার ইমেইল ও পিন বা অফিস পিন দিয়ে লগইন করুন`
-        : 'Please unlock with Email & PIN or Staff PIN to proceed'
-    );
-    return false;
-  };
-
-  const verifyAdminOrPrompt = (actionTitleBn: string) => {
-    if (canAdmin) return true;
-    openUnlockModal('admin_pin');
-    showToast(
-      lang === 'bn'
-        ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন ইমেইল-পিন বা Google দিয়ে করা যাবে`
-        : 'Admin Email & PIN or Google verification required'
-    );
-    return false;
-  };
+  // allowedTabsForRole & auto-tab guard moved above splash early-return to preserve hook order
 
   const allowedTabsForRole = useMemo<ActiveTab[]>(() => {
     switch (portalRole) {
@@ -1493,6 +1171,410 @@ export default function App() {
     }
   }, [allowedTabsForRole, activeTab]);
 
+  const t = UI_TEXT[lang];
+
+  if (workspaceLoading || !workspace || !bootSplashDone) {
+    return (
+      <div className="min-h-[100dvh] bg-[#F6F8FA] flex flex-col items-center justify-center p-6 text-center relative overflow-hidden">
+        <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
+        <div className="relative w-28 h-28 flex items-center justify-center mb-5 animate-crest-fade-up">
+          <div className="absolute inset-0 rounded-full border-2 border-[#E5A913]/25" />
+          <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#E5A913] border-r-[#136F46] animate-crest-orbit" />
+          <div className="w-20 h-20 rounded-2xl bg-white border border-slate-200 shadow-sm p-2.5 flex items-center justify-center">
+            <img
+              src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+              alt="An-Nahda Madrasa"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-contain"
+            />
+          </div>
+        </div>
+        <p className="text-[11px] font-semibold text-[#136F46] tracking-wide mb-1 animate-crest-fade-up">
+          {lang === 'bn' ? 'বিসমিল্লাহির রাহমানির রাহিম' : 'Bismillahir Rahmanir Rahim'}
+        </p>
+        <h2 className="font-display text-lg font-bold text-[#092C44] animate-crest-fade-up">
+          {lang === 'bn' ? 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা' : 'An-Nahda Global Model Madrasa'}
+        </h2>
+        <p className="text-xs text-slate-500 mt-1 animate-crest-fade-up">
+          {lang === 'bn' ? 'ডিজিটাল অফিস পোর্টাল চালু হচ্ছে...' : 'Opening Digital Office Portal...'}
+        </p>
+        <div className="w-44 h-1 bg-[#092C44]/10 rounded-full overflow-hidden mt-4">
+          <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] animate-crest-sweep" />
+        </div>
+      </div>
+    );
+  }
+
+  const madrasaTitle =
+    lang === 'bn' ? workspace.madrasaNameBn : workspace.madrasaNameEn;
+  const canAdminOrMod = canAdmin || canManageSubjects;
+
+  const handleUnlockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const legacyFallback =
+      !workspace?.staffPinHash && !workspace?.staffPin ? '1234' : workspace?.staffPin;
+    const isValid = await verifyPinMatch(
+      workspace.id,
+      staffPinInput,
+      workspace?.staffPinHash,
+      legacyFallback
+    );
+    if (isValid) {
+      setUnlockMode('staff_pin');
+      setVerifiedEmail(null);
+      setPreviewRole(null);
+      try {
+        localStorage.setItem('annahda_unlock_mode', 'staff_pin');
+        localStorage.removeItem('annahda_verified_email');
+        sessionStorage.setItem('annahda_unlock_mode', 'staff_pin');
+        sessionStorage.removeItem('annahda_verified_email');
+        sessionStorage.removeItem('annahda_unlocked');
+      } catch {
+        // ignore
+      }
+      setPinModalOpen(false);
+      setStaffPinInput('');
+      setPinError(null);
+      showToast(lang === 'bn' ? 'স্টাফ এডিটিং মোড আনলক হয়েছে' : 'Staff edit mode unlocked');
+    } else {
+      setPinError(
+        lang === 'bn'
+          ? 'ভুল পিন! সঠিক স্টাফ পিন দিন।'
+          : 'Incorrect Staff PIN!'
+      );
+    }
+  };
+
+  const handleAdminPinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = adminEmailInput.trim().toLowerCase();
+    const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
+    const isPrimaryAdmin =
+      email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
+    const member = members.find((m) => m.email.toLowerCase() === email);
+
+    if (!isPrimaryAdmin && !member) {
+      setPinError(
+        lang === 'bn'
+          ? `এই জিমেইলটি (${adminEmailInput.trim()}) স্টাফ বা অ্যাডমিন তালিকায় যুক্ত নেই। অ্যাডমিনকে সেটিংস → স্টাফ রোলে যুক্ত করতে বলুন।`
+          : `Email (${adminEmailInput.trim()}) is not in the authorized staff list.`
+      );
+      return;
+    }
+
+    const enteredPin = adminPinInput.trim();
+    const isAdminAccount = isPrimaryAdmin || member?.role === 'admin';
+    const hasPersonalPin = Boolean(
+      (member?.accessPinHash && member.accessPinHash.startsWith('sha256:')) ||
+        (member?.accessPin && member.accessPin.trim().length > 0)
+    );
+
+    const memberPersonalValid = member
+      ? await verifyPinMatch(workspace.id, enteredPin, member.accessPinHash, member.accessPin)
+      : false;
+    const adminFallback =
+      !workspace?.adminPinHash && !workspace?.adminPin ? '7860' : workspace?.adminPin;
+    const staffFallback =
+      !workspace?.staffPinHash && !workspace?.staffPin ? '1234' : workspace?.staffPin;
+
+    const adminValid = isAdminAccount
+      ? await verifyPinMatch(workspace.id, enteredPin, workspace?.adminPinHash, adminFallback)
+      : false;
+    const staffValid =
+      !isAdminAccount && !hasPersonalPin
+        ? await verifyPinMatch(workspace.id, enteredPin, workspace?.staffPinHash, staffFallback)
+        : false;
+
+    const pinValid = memberPersonalValid || adminValid || staffValid;
+
+    if (!pinValid) {
+      setPinError(
+        lang === 'bn'
+          ? 'ভুল পিন! সঠিক গোপন পিন দিন।'
+          : 'Incorrect PIN! Please enter the valid PIN.'
+      );
+      return;
+    }
+
+    setUnlockMode('admin_pin');
+    setVerifiedEmail(email);
+    setPreviewRole(null);
+    try {
+      localStorage.setItem('annahda_unlock_mode', 'admin_pin');
+      localStorage.setItem('annahda_verified_email', email);
+      sessionStorage.setItem('annahda_unlock_mode', 'admin_pin');
+      sessionStorage.setItem('annahda_verified_email', email);
+      sessionStorage.removeItem('annahda_unlocked');
+    } catch {
+      // ignore
+    }
+    setPinModalOpen(false);
+    setAdminPinInput('');
+    setPinError(null);
+
+    const roleLabelBn = isAdminAccount
+      ? 'অ্যাডমিন'
+      : member?.role === 'moderator'
+        ? 'মডারেটর'
+        : member && member.assignedClassIds.length > 0
+          ? 'শ্রেণি শিক্ষক'
+          : 'বিষয় শিক্ষক';
+    const roleLabelEn = isAdminAccount
+      ? 'Admin'
+      : member?.role === 'moderator'
+        ? 'Moderator'
+        : member && member.assignedClassIds.length > 0
+          ? 'Class Teacher'
+          : 'Subject Teacher';
+
+    showToast(
+      lang === 'bn'
+        ? `${roleLabelBn} হিসেবে লগইন হয়েছে (${email})`
+        : `Signed in as ${roleLabelEn} (${email})`
+    );
+  };
+
+  const handleGoogleVerifyUnlock = async () => {
+    setGoogleUnlocking(true);
+    setPinError(null);
+    try {
+      const rawEmail = await signInWithGoogle();
+      if (!rawEmail) return;
+      const email = rawEmail.trim().toLowerCase();
+      const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
+      const isPrimaryAdmin = email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
+      const member = members.find((m) => m.email.toLowerCase() === email);
+
+      if (!isPrimaryAdmin && !member) {
+        setPinError(
+          lang === 'bn'
+            ? `এই জিমেইলটি (${rawEmail}) অ্যাডমিন বা অনুমোদিত স্টাফ তালিকায় নেই।`
+            : `This Google account (${rawEmail}) is not in the authorized staff list.`
+        );
+        return;
+      }
+
+      setUnlockMode('google');
+      setVerifiedEmail(email);
+      setPreviewRole(null);
+      try {
+        localStorage.setItem('annahda_unlock_mode', 'google');
+        localStorage.setItem('annahda_verified_email', email);
+        sessionStorage.setItem('annahda_unlock_mode', 'google');
+        sessionStorage.setItem('annahda_verified_email', email);
+        sessionStorage.removeItem('annahda_unlocked');
+      } catch {
+        // ignore
+      }
+      setPinModalOpen(false);
+      const isAdm = isPrimaryAdmin || member?.role === 'admin';
+      showToast(
+        lang === 'bn'
+          ? `${isAdm ? 'অ্যাডমিন' : 'স্টাফ'} হিসেবে (${rawEmail}) আনলক হয়েছে`
+          : `Unlocked as ${isAdm ? 'Admin' : 'Staff'} (${rawEmail})`
+      );
+    } catch (err) {
+      setPinError(formatGoogleAuthError(err, lang));
+    } finally {
+      setGoogleUnlocking(false);
+    }
+  };
+
+  const handleGuardianLoginSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = verifyGuardianAccess(students, classes, guardianPhoneInput, guardianVerifyInput);
+    if (res.errorReason === 'invalid_phone') {
+      setPinError(
+        lang === 'bn'
+          ? 'সঠিক ১১ সংখ্যার অভিভাবক মোবাইল নম্বর লিখুন।'
+          : 'Please enter a valid 11-digit guardian phone number.'
+      );
+      return;
+    }
+    if (res.errorReason === 'not_found') {
+      setPinError(
+        lang === 'bn'
+          ? 'এই মোবাইল নম্বর দিয়ে কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি। অফিসে যোগাযোগ করে নম্বর যাচাই করুন।'
+          : 'No student record found matching this phone number.'
+      );
+      return;
+    }
+    if (res.errorReason === 'verification_mismatch') {
+      setPinError(
+        lang === 'bn'
+          ? 'মোবাইল নম্বর মিলেছে, তবে শিক্ষার্থীর রোল, ভর্তি নম্বর বা নাম মেলেনি। আবার যাচাই করুন।'
+          : 'Phone matched, but student roll, admission no, or name did not match.'
+      );
+      return;
+    }
+
+    const cleanPhone = guardianPhoneInput.trim();
+    const cleanVerify = guardianVerifyInput.trim();
+    setUnlockMode('guardian');
+    setVerifiedEmail(null);
+    setPreviewRole(null);
+    setGuardianPhoneKey(cleanPhone);
+    setGuardianVerifyKey(cleanVerify);
+    try {
+      localStorage.setItem('annahda_unlock_mode', 'guardian');
+      localStorage.setItem('annahda_guardian_phone', cleanPhone);
+      localStorage.setItem('annahda_guardian_verify', cleanVerify);
+      localStorage.removeItem('annahda_verified_email');
+      sessionStorage.setItem('annahda_unlock_mode', 'guardian');
+      sessionStorage.setItem('annahda_guardian_phone', cleanPhone);
+      sessionStorage.setItem('annahda_guardian_verify', cleanVerify);
+      sessionStorage.removeItem('annahda_verified_email');
+      sessionStorage.removeItem('annahda_unlocked');
+    } catch {
+      // ignore
+    }
+    setActiveTab('overview');
+    setNavHistory([]);
+    setPinModalOpen(false);
+    setPinError(null);
+    const firstChild = res.matchedStudents[0];
+    showToast(
+      lang === 'bn'
+        ? `স্বাগতম — ${firstChild?.nameBn || 'সন্তান'}-এর অভিভাবক পোর্টাল চালু হয়েছে`
+        : `Welcome to Guardian Portal (${firstChild?.nameEn || firstChild?.nameBn || 'Student'})`
+    );
+  };
+
+  const handleLockSession = () => {
+    setUnlockMode('viewer');
+    setVerifiedEmail(null);
+    setPreviewRole(null);
+    setGuardianPhoneKey('');
+    setGuardianVerifyKey('');
+    try {
+      localStorage.removeItem('annahda_unlock_mode');
+      localStorage.removeItem('annahda_verified_email');
+      localStorage.removeItem('annahda_guardian_phone');
+      localStorage.removeItem('annahda_guardian_verify');
+      sessionStorage.removeItem('annahda_unlock_mode');
+      sessionStorage.removeItem('annahda_verified_email');
+      sessionStorage.removeItem('annahda_guardian_phone');
+      sessionStorage.removeItem('annahda_guardian_verify');
+      sessionStorage.removeItem('annahda_unlocked');
+    } catch {
+      // ignore
+    }
+    setActiveTab('overview');
+    setNavHistory([]);
+    showToast(lang === 'bn' ? 'সেশন লগআউট সম্পন্ন হয়েছে' : 'Signed out cleanly');
+  };
+
+  const handleMarkCommitSeen = (sha: string) => {
+    markGithubCommitSeen(sha);
+    setDismissedCommitSha(sha);
+    setCommitInfo((cur) =>
+      cur && cur.sha === sha ? { ...cur, hasNewerCommit: false } : cur
+    );
+  };
+
+  const handleCheckGithubUpdate = async () => {
+    if (!effectiveGithubRepo) {
+      showToast(
+        lang === 'bn'
+          ? 'প্রথমে সেটিংসে আপনার GitHub রিপোজিটরি যুক্ত করুন'
+          : 'Configure your GitHub repository in Settings first'
+      );
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const [info, webInfo, commit] = await Promise.all([
+        checkGithubLatestRelease(effectiveGithubRepo),
+        checkGithubPagesLiveVersion(effectiveGithubRepo),
+        checkGithubLatestCommit(effectiveGithubRepo),
+      ]);
+      setReleaseInfo(info);
+      if (webInfo) setLiveWebUpdate(webInfo);
+      if (commit) setCommitInfo(commit);
+
+      if (webInfo?.hasNewerWebBuild) {
+        setDismissedWebEpoch(0);
+        if (isRunningInsideBundledApk()) {
+          await applyCleanWebUpdateAndReload(webInfo.pagesUrl);
+          return;
+        }
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          await reg?.update();
+        }
+        showToast(
+          lang === 'bn'
+            ? `নতুন ওয়েব আপডেট (v${webInfo.version}) পাওয়া গেছে — রিফ্রেশ করে নিন`
+            : `New web update (v${webInfo.version}) ready — refresh to apply`
+        );
+      } else if (info?.hasNewerBuild) {
+        setDismissedUpdateTag(null);
+        showToast(
+          lang === 'bn'
+            ? `নতুন APK আপডেট v${info.version} পাওয়া গেছে!`
+            : `New APK update v${info.version} available!`
+        );
+      } else if (commit?.hasNewerCommit) {
+        setDismissedCommitSha('');
+        showToast(
+          lang === 'bn'
+            ? `GitHub-এ নতুন কমিট (${commit.shortSha}) পাওয়া গেছে!`
+            : `New GitHub commit (${commit.shortSha}) detected!`
+        );
+      } else {
+        showToast(
+          lang === 'bn'
+            ? 'আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে'
+            : 'App is already up to date'
+        );
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleApplyLiveWebUpdate = async () => {
+    try {
+      localStorage.setItem('annahda_auto_sync_web', 'true');
+      setAutoSyncEnabled(true);
+    } catch {
+      // ignore
+    }
+    await applyCleanWebUpdateAndReload(liveWebUpdate?.pagesUrl);
+  };
+
+  const openUnlockModal = (
+    tab: 'guardian' | 'staff_pin' | 'admin_pin' | 'google' = 'guardian'
+  ) => {
+    setUnlockModalTab(tab);
+    setPinError(null);
+    setPinModalOpen(true);
+  };
+
+  const verifyUnlockOrPrompt = (actionTitleBn: string) => {
+    if (isEditorUnlocked) return true;
+    openUnlockModal('admin_pin');
+    showToast(
+      lang === 'bn'
+        ? `${actionTitleBn} করার জন্য আপনার ইমেইল ও পিন বা অফিস পিন দিয়ে লগইন করুন`
+        : 'Please unlock with Email & PIN or Staff PIN to proceed'
+    );
+    return false;
+  };
+
+  const verifyAdminOrPrompt = (actionTitleBn: string) => {
+    if (canAdmin) return true;
+    openUnlockModal('admin_pin');
+    showToast(
+      lang === 'bn'
+        ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন ইমেইল-পিন বা Google দিয়ে করা যাবে`
+        : 'Admin Email & PIN or Google verification required'
+    );
+    return false;
+  };
+
+  // allowedTabsForRole & tab guard moved above splash early-return
+
   const allNavItems: Array<{
     id: ActiveTab;
     label: string;
@@ -1521,6 +1603,9 @@ export default function App() {
 
   const navItems = allNavItems.filter((item) => allowedTabsForRole.includes(item.id));
   const roleMeta = getPortalRoleMeta(portalRole, lang);
+  const displayRole: ActivePortalRole = canAdmin && previewRole ? previewRole : portalRole;
+  const isPreviewingOtherRole = canAdmin && previewRole !== null && previewRole !== portalRole;
+  const displayRoleMeta = getPortalRoleMeta(displayRole, lang);
 
   const activeNavTitle = navItems.find((n) => n.id === activeTab)?.label || t.navOverview;
 
@@ -1984,22 +2069,31 @@ export default function App() {
 
         <div className="p-3.5 border-t border-slate-200 space-y-2.5 shrink-0 bg-slate-50/70">
           <div className="min-w-0 bg-white p-3 rounded-xl border border-slate-200">
-            <div className="flex items-center gap-1.5 mb-0.5">
-              {portalRole !== 'viewer' ? (
-                <ShieldCheck className="w-3.5 h-3.5 text-[#136F46] shrink-0" />
-              ) : (
-                <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <div className="flex items-center justify-between gap-1.5 mb-0.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {displayRole !== 'viewer' ? (
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#136F46] shrink-0" />
+                ) : (
+                  <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                )}
+                <span className="text-[11px] font-bold text-slate-900 truncate">
+                  {displayRoleMeta.label}
+                </span>
+              </div>
+              {isPreviewingOtherRole && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 shrink-0">
+                  {lang === 'bn' ? 'প্রিভিউ' : 'Preview'}
+                </span>
               )}
-              <span className="text-[11px] font-bold text-slate-900 truncate">
-                {roleMeta.label}
-              </span>
             </div>
             <p className="text-[10px] text-slate-500 leading-tight truncate">
-              {activeMember?.displayName ||
-                verifiedEmail ||
-                (portalRole === 'guardian'
-                  ? guardianStudents[0]?.guardianName || guardianPhoneKey
-                  : roleMeta.description)}
+              {isPreviewingOtherRole
+                ? displayRoleMeta.description
+                : activeMember?.displayName ||
+                  verifiedEmail ||
+                  (portalRole === 'guardian'
+                    ? guardianStudents[0]?.guardianName || guardianPhoneKey
+                    : roleMeta.description)}
             </p>
           </div>
 
@@ -2093,11 +2187,19 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleLockSession}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-[#136F46]/25 rounded-lg hover:bg-emerald-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                    isPreviewingOtherRole
+                      ? 'text-amber-900 bg-amber-50 border-amber-300 hover:bg-amber-100'
+                      : 'text-[#136F46] bg-emerald-50 border-[#136F46]/25 hover:bg-emerald-100'
+                  }`}
                   title={lang === 'bn' ? 'লগআউট করতে চাপুন' : 'Click to sign out'}
                 >
-                  <Unlock className="w-3.5 h-3.5 text-[#136F46]" />
-                  <span className="hidden sm:inline">{roleMeta.shortLabel}</span>
+                  <Unlock className={`w-3.5 h-3.5 ${isPreviewingOtherRole ? 'text-amber-700' : 'text-[#136F46]'}`} />
+                  <span className="hidden sm:inline">
+                    {isPreviewingOtherRole
+                      ? `${displayRoleMeta.shortLabel} (${lang === 'bn' ? 'প্রিভিউ' : 'Preview'})`
+                      : displayRoleMeta.shortLabel}
+                  </span>
                 </button>
               ) : (
                 <button
@@ -2291,6 +2393,54 @@ export default function App() {
             </div>
           )}
 
+          {commitInfo?.hasNewerCommit &&
+            dismissedCommitSha !== commitInfo.sha &&
+            !liveWebUpdate?.hasNewerWebBuild && (
+            <div className="no-print mb-4 bg-white border border-[#136F46]/30 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="text-xs text-slate-900 min-w-0">
+                <p className="font-bold text-[#136F46]">
+                  {lang === 'bn'
+                    ? `GitHub-এ নতুন কোড আপডেট (${commitInfo.shortSha}) পাওয়া গেছে!`
+                    : `New GitHub commit (${commitInfo.shortSha}) detected!`}
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5 truncate">
+                  {commitInfo.message}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                {isSafeHttpsUrl(commitInfo.commitUrl) && (
+                  <a
+                    href={commitInfo.commitUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200"
+                  >
+                    <span>{lang === 'bn' ? 'GitHub দেখুন' : 'View Commit'}</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleMarkCommitSeen(commitInfo.sha);
+                    void handleApplyLiveWebUpdate();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'আপডেট / রিফ্রেশ' : 'Sync & Refresh'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleMarkCommitSeen(commitInfo.sha)}
+                  className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  aria-label="Dismiss commit alert"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {backupHealth.isEmergencyDue &&
             !emergencyBackupDismissed &&
             !dataLoading &&
@@ -2361,11 +2511,58 @@ export default function App() {
               <div className="h-56 bg-white border border-slate-200 rounded-2xl animate-pulse" />
             </div>
           ) : activeTab === 'overview' || activeTab === 'classes' ? (
-            <OverviewAndClassesView
-              mode={activeTab}
-              portalRole={portalRole}
-              activeMember={activeMember}
-              verifiedEmail={verifiedEmail}
+            <>
+              {canAdmin && activeTab === 'overview' && (
+                <div className="no-print mb-4 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 text-xs text-slate-700">
+                    <Eye className="w-3.5 h-3.5 text-[#092C44] shrink-0" />
+                    <span className="font-bold text-[#092C44]">
+                      {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ:' : 'Dashboard Preview:'}
+                    </span>
+                    <span className="text-[11px] text-slate-500 hidden sm:inline">
+                      {lang === 'bn'
+                        ? 'অন্যান্য রোলের ইউজাররা অ্যাপে কেমন দেখবেন তা যাচাই করুন'
+                        : 'Inspect how each user role sees their dedicated dashboard'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'admin', bn: 'অ্যাডমিন', en: 'Admin' },
+                        { id: 'moderator', bn: 'মডারেটর', en: 'Moderator' },
+                        { id: 'class_teacher', bn: 'শ্রেণি শিক্ষক', en: 'Class Teacher' },
+                        { id: 'subject_teacher', bn: 'বিষয় শিক্ষক', en: 'Subject Teacher' },
+                        { id: 'guardian', bn: 'অভিভাবক', en: 'Guardian' },
+                        { id: 'viewer', bn: 'দর্শক', en: 'Viewer' },
+                      ] as Array<{ id: ActivePortalRole; bn: string; en: string }>
+                    ).map((opt) => {
+                      const active = displayRole === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setPreviewRole(opt.id === portalRole ? null : opt.id)
+                          }
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#092C44] text-white border-[#092C44]'
+                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                          }`}
+                        >
+                          {lang === 'bn' ? opt.bn : opt.en}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <OverviewAndClassesView
+                mode={activeTab}
+                portalRole={displayRole}
+                isPreviewMode={isPreviewingOtherRole}
+                activeMember={activeMember}
+                verifiedEmail={verifiedEmail}
               madrasaNameBn={workspace.madrasaNameBn}
               madrasaNameEn={workspace.madrasaNameEn}
               academicYear={workspace.academicYear}
@@ -2425,6 +2622,7 @@ export default function App() {
               onOpenSettingsTab={() => navigateTo('settings', { settingsSec: 'general' })}
               onOpenLoginModal={(tab) => openUnlockModal(tab || 'guardian')}
             />
+            </>
           ) : activeTab === 'routine' ? (
             <RoutineView
               madrasaName={madrasaTitle}
@@ -2686,9 +2884,11 @@ export default function App() {
               sectionNonce={settingsSectionNonce}
               releaseInfo={releaseInfo}
               liveWebUpdate={liveWebUpdate}
+              commitInfo={commitInfo}
               checkingUpdate={checkingUpdate}
               onCheckForUpdate={handleCheckGithubUpdate}
               onApplyLiveWebUpdate={handleApplyLiveWebUpdate}
+              onMarkCommitSeen={handleMarkCommitSeen}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
               onOpenAdminLogin={() => openUnlockModal('admin_pin')}
               backupHealth={backupHealth}
@@ -2713,7 +2913,7 @@ export default function App() {
               onTestNotification={handleTestNotification}
               onUpdateProfile={async (nameBn, nameEn, year, offset, nextStaffPin, nextAdminPin, nextGithubRepo) => {
                 if (!verifyAdminOrPrompt('পিন ও সাধারণ সেটিংস পরিবর্তন')) return;
-                await updateWorkspaceProfile(
+                const updatedHashes = await updateWorkspaceProfile(
                   workspace.id,
                   nameBn,
                   nameEn,
@@ -2723,24 +2923,29 @@ export default function App() {
                   nextAdminPin,
                   nextGithubRepo
                 );
-                setWorkspace((w) =>
-                  w
-                    ? {
-                        ...w,
-                        madrasaNameBn: nameBn,
-                        madrasaNameEn: nameEn,
-                        academicYear: year,
-                        hijriOffsetDays: offset,
-                        staffPin: nextStaffPin,
-                        adminPin: nextAdminPin,
-                        githubRepo: normalizeGithubRepo(nextGithubRepo),
-                      }
-                    : null
-                );
+                const nextRepo = normalizeGithubRepo(nextGithubRepo);
+                saveRememberedGithubRepo(nextRepo);
+                setWorkspace((w) => {
+                  if (!w) return null;
+                  const nextWs: Workspace = {
+                    ...w,
+                    madrasaNameBn: nameBn,
+                    madrasaNameEn: nameEn,
+                    academicYear: year,
+                    hijriOffsetDays: offset,
+                    staffPinHash: updatedHashes.staffPinHash ?? w.staffPinHash,
+                    adminPinHash: updatedHashes.adminPinHash ?? w.adminPinHash,
+                    githubRepo: nextRepo,
+                  };
+                  delete nextWs.staffPin;
+                  delete nextWs.adminPin;
+                  cacheWorkspace(nextWs);
+                  return nextWs;
+                });
                 showToast(
                   lang === 'bn'
-                    ? 'সাধারণ তথ্য, পিন ও GitHub রিপো আপডেট হয়েছে'
-                    : 'Profile, PINs & GitHub repo updated'
+                    ? 'সাধারণ তথ্য, এনক্রিপ্টেড পিন ও GitHub রিপো আপডেট হয়েছে'
+                    : 'Profile, encrypted PINs & GitHub repo updated'
                 );
               }}
               onSaveMember={async (payload) => {
@@ -3013,7 +3218,7 @@ export default function App() {
                   </div>
                 </form>
               ) : unlockModalTab === 'staff_pin' ? (
-                <form onSubmit={handleUnlockSubmit} className="space-y-3.5">
+                <form onSubmit={(e) => void handleUnlockSubmit(e)} className="space-y-3.5">
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {lang === 'bn'
                       ? 'রুটিন, ছুটি, বেতন, ভর্তি ও পরীক্ষার নম্বর এন্ট্রির জন্য অফিসের নির্ধারিত গোপন স্টাফ পিন দিন।'
@@ -3055,7 +3260,7 @@ export default function App() {
                   </div>
                 </form>
               ) : unlockModalTab === 'admin_pin' ? (
-                <form onSubmit={handleAdminPinSubmit} className="space-y-3.5">
+                <form onSubmit={(e) => void handleAdminPinSubmit(e)} className="space-y-3.5">
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {lang === 'bn'
                       ? 'অ্যাডমিন, মডারেটর বা সেটিংসে যুক্ত করা যেকোনো শিক্ষক আপনার অনুমোদিত Gmail ও গোপন পিন দিয়ে সরাসরি লগইন করুন।'

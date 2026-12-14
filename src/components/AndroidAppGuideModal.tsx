@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { generateAndroidApkProjectZip } from '../lib/androidApkProjectZip';
 import { useBackLayer } from '../lib/backNavigation';
+import { isSafeHttpsUrl } from '../lib/security';
 import { usePWAInstall } from '../lib/usePWAInstall';
 import type { LangMode } from '../types/madrasa';
 
@@ -205,7 +206,15 @@ export function AndroidAppGuideModal({
 
   const handleDownloadApkProject = async () => {
     const target = (apkProjectUrl || SHARED_PREVIEW_URL).trim();
-    if (!target.startsWith('http')) return;
+    if (!isSafeHttpsUrl(target)) {
+      setPwabuilderWarning(
+        lang === 'bn'
+          ? 'অবৈধ লিংক: অনুগ্রহ করে একটি নিরাপদ https:// লিংক দিন।'
+          : 'Invalid URL: please enter a valid https:// URL.'
+      );
+      return;
+    }
+    setPwabuilderWarning(null);
     setDownloadingZip(true);
     try {
       const zipBlob = await generateAndroidApkProjectZip(target);
@@ -217,6 +226,14 @@ export function AndroidAppGuideModal({
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
+    } catch (err) {
+      setPwabuilderWarning(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'APK প্রজেক্ট তৈরি করা যায়নি'
+            : 'Failed to generate APK project'
+      );
     } finally {
       setDownloadingZip(false);
     }
@@ -224,7 +241,7 @@ export function AndroidAppGuideModal({
 
   const handleOpenPwaBuilder = () => {
     const trimmed = publicDeployUrl.trim();
-    if (!trimmed || !trimmed.startsWith('https://')) {
+    if (!isSafeHttpsUrl(trimmed)) {
       setPwabuilderWarning(
         lang === 'bn'
           ? 'অনুগ্রহ করে একটি পাবলিক https:// লিংক দিন (যেমন https://articulate-script-4g33w.web.app)।'

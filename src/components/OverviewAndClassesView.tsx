@@ -59,6 +59,7 @@ interface OverviewAndClassesViewProps {
   hijriOffsetDays: number;
   canEditClasses: boolean;
   editableClassIds: string[] | null;
+  isPreviewMode?: boolean;
   lang: LangMode;
   onSelectClassForStudents: (
     classId: string,
@@ -151,6 +152,7 @@ export function OverviewAndClassesView({
   hijriOffsetDays,
   canEditClasses,
   editableClassIds,
+  isPreviewMode = false,
   lang,
   onSelectClassForStudents,
   onOpenClassesTab,
@@ -496,6 +498,7 @@ export function OverviewAndClassesView({
           notices={notices}
           hijriOffsetDays={hijriOffsetDays}
           editableClassIds={editableClassIds}
+          isPreviewMode={isPreviewMode}
           lang={lang}
           onSelectClassForStudents={onSelectClassForStudents}
           onOpenClassesTab={onOpenClassesTab}

@@ -1,4 +1,6 @@
 // Pure TypeScript zero-dependency ZIP (STORE method) builder + real Android WebView APK project generator
+import { getAssetUrl } from './appVersion';
+import { isSafeHttpsUrl } from './security';
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -109,11 +111,15 @@ export function createZipBlob(entries: ZipEntryInput[]): Blob {
 export async function generateAndroidApkProjectZip(
   liveAppUrl: string
 ): Promise<Blob> {
-  const sanitizedUrl = liveAppUrl.trim().replace(/"/g, '');
+  const trimmedUrl = liveAppUrl.trim();
+  if (!isSafeHttpsUrl(trimmedUrl)) {
+    throw new Error('অকার্যকর লিংক: অনুগ্রহ করে একটি নিরাপদ https:// লিংক দিন।');
+  }
+  const sanitizedUrl = trimmedUrl.replace(/["'<>\\]/g, '');
 
   let iconBytes: Uint8Array | null = null;
   try {
-    const resp = await fetch('/pwa-512x512.png');
+    const resp = await fetch(getAssetUrl('pwa-512x512.png'));
     if (resp.ok) {
       iconBytes = new Uint8Array(await resp.arrayBuffer());
     }
