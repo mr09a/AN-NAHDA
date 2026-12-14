@@ -972,6 +972,27 @@ export default function App() {
       });
     }
 
+    if (canManageStudents) {
+      const incompleteStudents = students.filter(
+        (s) => !s.guardianPhone || !s.fatherName || s.guardianPhone.trim().length < 10
+      );
+      if (incompleteStudents.length > 0) {
+        items.push({
+          id: 'incomplete-students',
+          severity: 'info',
+          title:
+            lang === 'bn'
+              ? `${formatNumber(incompleteStudents.length, 'bn')} জন শিক্ষার্থীর পূর্ণাঙ্গ তথ্য (অভিভাবক/মোবাইল) অসম্পূর্ণ`
+              : `${incompleteStudents.length} students have incomplete profile info`,
+          desc:
+            lang === 'bn'
+              ? 'শিক্ষার্থী তালিকায় গিয়ে তাদের পূর্ণাঙ্গ তথ্য (পিতা-মাতা, ফোন ও ঠিকানা) আপডেট করুন।'
+              : 'Update student profiles with guardian contact details in students list.',
+          targetTab: 'students',
+        });
+      }
+    }
+
     if (
       liveWebUpdate?.hasNewerWebBuild ||
       releaseInfo?.hasNewerBuild ||

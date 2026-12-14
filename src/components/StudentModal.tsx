@@ -364,23 +364,31 @@ export function StudentModal({
     setMissingAttempted(true);
 
     const parsedRoll = Math.max(1, parseInt(classRoll, 10) || 1);
-    if (
-      !admissionNo.trim() ||
-      !nameBn.trim() ||
-      !fatherName.trim() ||
-      !motherName.trim() ||
-      !classId ||
-      !guardianName.trim() ||
-      !guardianRelation.trim() ||
-      !phoneIsValid ||
-      !address.trim()
-    ) {
+    const isExisting = studentType === 'existing';
+    if (!admissionNo.trim() || !nameBn.trim() || !classId) {
       setError(
         lang === 'bn'
-          ? 'অনুগ্রহ করে শিক্ষার্থীর নাম, পিতা-মাতার নাম, অভিভাবকের নাম, সঠিক মোবাইল নম্বর (কমপক্ষে ১০ সংখ্যা) এবং পূর্ণ ঠিকানা পূরণ করুন।'
-          : 'Required fields missing: Student Name, Father & Mother Name, Guardian Name, valid Mobile Number, and Full Address.'
+          ? 'শিক্ষার্থীর নাম, ভর্তি নং এবং শ্রেণি বাধ্যতামূলক।'
+          : 'Student Name, Admission No, and Class are required.'
       );
       return;
+    }
+    if (!isExisting) {
+      if (
+        !fatherName.trim() ||
+        !motherName.trim() ||
+        !guardianName.trim() ||
+        !guardianRelation.trim() ||
+        !phoneIsValid ||
+        !address.trim()
+      ) {
+        setError(
+          lang === 'bn'
+            ? 'নতুন ভর্তির ক্ষেত্রে পিতা-মাতা, অভিভাবক, সঠিক মোবাইল নম্বর এবং ঠিকানা বাধ্যতামূলক।'
+            : 'For new admissions, parents, guardian, valid mobile number, and address are mandatory.'
+        );
+        return;
+      }
     }
 
     if (duplicateRollStudent) {
