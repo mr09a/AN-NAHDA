@@ -150,8 +150,9 @@ export async function checkGithubLatestRelease(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
-    const res = await fetch(`https://api.github.com/repos/${clean}/releases/latest`, {
+    const res = await fetch(`https://api.github.com/repos/${clean}/releases/latest?t=${Date.now()}`, {
       signal: controller.signal,
+      cache: 'no-store',
       headers: { Accept: 'application/vnd.github+json' },
     });
     if (!res.ok) return null;
@@ -194,4 +195,83 @@ export async function checkGithubLatestRelease(
   } finally {
     clearTimeout(timer);
   }
+}
+
+const INSTALLED_BUILD_KEY = 'annahda_installed_build_v1';
+const PENDING_UPDATE_FLAG_KEY = 'annahda_pending_update_flag_v1';
+
+export function checkAndRecordPostUpdate(): { updatedToVersion: string } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const rawPrev = localStorage.getItem(INSTALLED_BUILD_KEY);
+    const pendingFlag = localStorage.getItem(PENDING_UPDATE_FLAG_KEY);
+    const currentSignature = {
+      version: APP_VERSION,
+      buildNumber: BUILD_NUMBER,
+      buildEpoch: BUILD_EPOCH,
+    };
+    localStorage.setItem(INSTALLED_BUILD_KEY, JSON.stringify(currentSignature));
+    if (pendingFlag) {
+      localStorage.removeItem(PENDING_UPDATE_FLAG_KEY);
+      return { updatedToVersion: APP_VERSION };
+    }
+    if (!rawPrev) return null;
+    const prev = JSON.parse(rawPrev) as {
+      version?: string;
+      buildNumber?: number;
+      buildEpoch?: number;
+    };
+    const isNewer =
+      (BUILD_NUMBER > 0 && typeof prev.buildNumber === 'number' && BUILD_NUMBER > prev.buildNumber) ||
+      (BUILD_EPOCH > 0 && typeof prev.buildEpoch === 'number' && BUILD_EPOCH > prev.buildEpoch + 30_000) ||
+      (prev.version && prev.version !== APP_VERSION && BUILD_NUMBER >= (prev.buildNumber || 0));
+    return isNewer ? { updatedToVersion: APP_VERSION } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function applyCleanWebUpdateAndReload(pagesUrl?: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('annahda_auto_sync_web', 'true');
+    localStorage.setItem(PENDING_UPDATE_FLAG_KEY, String(Date.now()));
+  } catch {
+    // ignore
+  }
+
+  if (isRunningInsideBundledApk() && pagesUrl) {
+    const sep = pagesUrl.includes('?') ? '&' : '?';
+    window.location.replace(`${pagesUrl}${sep}_v=${Date.now()}`);
+    return;
+  }
+
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch {
+    // ignore cache cleanup failures
+  }
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(
+        regs.map(async (r) => {
+          await r.update().catch(() => undefined);
+          if (r.waiting) {
+            r.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+        })
+      );
+    }
+  } catch {
+    // ignore SW errors
+  }
+
+  const targetUrl = new URL(window.location.href);
+  targetUrl.searchParams.set('_upd', String(Date.now()));
+  window.location.replace(targetUrl.toString());
 }

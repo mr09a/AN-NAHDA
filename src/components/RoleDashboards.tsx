@@ -1,0 +1,2238 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Award,
+  Banknote,
+  Bell,
+  BookOpen,
+  Calendar,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  FileWarning,
+  GraduationCap,
+  KeyRound,
+  Layers,
+  Pin,
+  Plus,
+  Receipt,
+  ShieldCheck,
+  Smartphone,
+  UserCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { getAssetUrl } from '../lib/appVersion';
+import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
+import {
+  formatNumber,
+  getAcademicSeasonPhase,
+  getClassFeeRates,
+  getMissingDocs,
+  getPortalRoleMeta,
+  getTodayWeekdayKey,
+  HOLIDAY_CATEGORY_LABELS,
+  LEVEL_LABELS,
+  NOTICE_AUDIENCE_LABELS,
+  resolveSiblingFeePlan,
+  WEEKDAY_OPTIONS,
+} from '../lib/i18n';
+import type {
+  AcademicClass,
+  ActivePortalRole,
+  ClassLevel,
+  DailyLog,
+  DocumentType,
+  ExamResult,
+  FeePayment,
+  HolidayEntry,
+  LangMode,
+  NoticeEntry,
+  RoutineEntry,
+  StudentAdmission,
+  WeekdayKey,
+  WorkspaceMember,
+} from '../types/madrasa';
+
+export interface RoleDashboardProps {
+  portalRole: ActivePortalRole;
+  activeMember: WorkspaceMember | null;
+  verifiedEmail: string | null;
+  madrasaNameBn: string;
+  madrasaNameEn: string;
+  academicYear: string;
+  classes: AcademicClass[];
+  docTypes: DocumentType[];
+  students: StudentAdmission[];
+  guardianStudents: StudentAdmission[];
+  feePayments: FeePayment[];
+  examResults: ExamResult[];
+  dailyLogs: DailyLog[];
+  routines: RoutineEntry[];
+  holidays: HolidayEntry[];
+  notices: NoticeEntry[];
+  hijriOffsetDays: number;
+  editableClassIds: string[] | null;
+  lang: LangMode;
+  onSelectClassForStudents: (
+    classId: string,
+    onlyMissing?: boolean,
+    missingDocId?: string
+  ) => void;
+  onOpenClassesTab: () => void;
+  onOpenDailyLog: () => void;
+  onOpenRoutineTab: () => void;
+  onOpenHolidaysTab: () => void;
+  onOpenResultsTab: () => void;
+  onOpenFeesTab: () => void;
+  onOpenSettingsTab: () => void;
+  onQuickAddStudent: (classId?: string) => void;
+  onOpenBatchPrevModal: () => void;
+  onOpenAndroidGuide: () => void;
+  onOpenLoginModal: (tab?: 'admin_pin' | 'staff_pin' | 'google' | 'guardian') => void;
+}
+
+const MONTH_NAMES_BN = [
+  'জানুয়ারি',
+  'ফেব্রুয়ারি',
+  'মার্চ',
+  'এপ্রিল',
+  'মে',
+  'জুন',
+  'জুলাই',
+  'আগস্ট',
+  'সেপ্টেম্বর',
+  'অক্টোবর',
+  'নভেম্বর',
+  'ডিসেম্বর',
+];
+
+const MONTH_NAMES_EN = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function RoleDashboards({
+  portalRole,
+  activeMember,
+  verifiedEmail,
+  madrasaNameBn,
+  madrasaNameEn,
+  academicYear,
+  classes,
+  docTypes,
+  students,
+  guardianStudents,
+  feePayments,
+  examResults,
+  dailyLogs,
+  routines,
+  holidays,
+  notices,
+  hijriOffsetDays,
+  editableClassIds,
+  lang,
+  onSelectClassForStudents,
+  onOpenClassesTab,
+  onOpenDailyLog,
+  onOpenRoutineTab,
+  onOpenHolidaysTab,
+  onOpenResultsTab,
+  onOpenFeesTab,
+  onOpenSettingsTab,
+  onQuickAddStudent,
+  onOpenBatchPrevModal,
+  onOpenAndroidGuide,
+  onOpenLoginModal,
+}: RoleDashboardProps) {
+  const sortedClasses = useMemo(
+    () => [...classes].sort((a, b) => a.order - b.order),
+    [classes]
+  );
+  const classMap = useMemo(
+    () => new Map(sortedClasses.map((c) => [c.id, c])),
+    [sortedClasses]
+  );
+  const sortedDocs = useMemo(
+    () => [...docTypes].sort((a, b) => a.order - b.order),
+    [docTypes]
+  );
+
+  const todayDate = useMemo(() => new Date(), []);
+  const todayCal = useMemo(
+    () => getDualCalendarSnapshot(todayDate, hijriOffsetDays),
+    [todayDate, hijriOffsetDays]
+  );
+  const todayKey = toLocalDateKey(todayDate);
+  const currentMonthPrefix = todayKey.slice(0, 7);
+  const currentMonthNumKey = String(todayDate.getMonth() + 1).padStart(2, '0');
+  const currentMonthPeriodKey = `${academicYear || String(todayDate.getFullYear())}-${currentMonthNumKey}`;
+  const currentMonthLabel =
+    lang === 'bn'
+      ? MONTH_NAMES_BN[todayDate.getMonth()] || ''
+      : MONTH_NAMES_EN[todayDate.getMonth()] || '';
+  const todayWeekday = getTodayWeekdayKey(todayDate);
+  const season = useMemo(() => getAcademicSeasonPhase(todayDate), [todayDate]);
+  const roleMeta = useMemo(() => getPortalRoleMeta(portalRole, lang), [portalRole, lang]);
+
+  const [routineDay, setRoutineDay] = useState<WeekdayKey>(
+    todayWeekday === 'fri' ? 'sat' : todayWeekday
+  );
+  const [teacherAllSchedule, setTeacherAllSchedule] = useState(false);
+  const [selectedChildId, setSelectedChildId] = useState<string>(
+    () => guardianStudents[0]?.id || ''
+  );
+
+  const activeChild = useMemo(() => {
+    if (guardianStudents.length === 0) return null;
+    return guardianStudents.find((s) => s.id === selectedChildId) || guardianStudents[0];
+  }, [guardianStudents, selectedChildId]);
+
+  const siblingPlan = useMemo(
+    () => resolveSiblingFeePlan(students, classes),
+    [students, classes]
+  );
+
+  // Scoped students for Class Teacher vs full roster
+  const scopedStudents = useMemo(() => {
+    if (portalRole === 'class_teacher' && editableClassIds) {
+      const set = new Set(editableClassIds);
+      return students.filter((s) => set.has(s.classId));
+    }
+    return students;
+  }, [portalRole, editableClassIds, students]);
+
+  const scopedClasses = useMemo(() => {
+    if (portalRole === 'class_teacher' && editableClassIds) {
+      const set = new Set(editableClassIds);
+      return sortedClasses.filter((c) => set.has(c.id));
+    }
+    return sortedClasses;
+  }, [portalRole, editableClassIds, sortedClasses]);
+
+  // Holiday & Notice snapshots
+  const activeHolidayToday = useMemo(
+    () => holidays.find((h) => todayKey >= h.startDate && todayKey <= h.endDate) || null,
+    [holidays, todayKey]
+  );
+  const upcomingHolidays = useMemo(
+    () =>
+      [...holidays]
+        .filter((h) => h.endDate >= todayKey)
+        .sort((a, b) => a.startDate.localeCompare(b.startDate)),
+    [holidays, todayKey]
+  );
+  const nextHoliday = activeHolidayToday || upcomingHolidays[0] || null;
+  const nextHolidayDays = useMemo(() => {
+    if (!nextHoliday) return null;
+    if (todayKey >= nextHoliday.startDate && todayKey <= nextHoliday.endDate) return 0;
+    const a = new Date(`${todayKey}T12:00:00`).getTime();
+    const b = new Date(`${nextHoliday.startDate}T12:00:00`).getTime();
+    return Math.max(0, Math.round((b - a) / 86400000));
+  }, [nextHoliday, todayKey]);
+
+  const roleFilteredNotices = useMemo(() => {
+    return [...notices]
+      .filter((n) => {
+        if (portalRole === 'guardian') {
+          return n.audience === 'all' || n.audience === 'guardians';
+        }
+        if (portalRole === 'subject_teacher' || portalRole === 'class_teacher') {
+          return n.audience === 'all' || n.audience === 'teachers';
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+        return b.dateKey.localeCompare(a.dateKey);
+      });
+  }, [notices, portalRole]);
+
+  // Financial & Academic Metrics (respects Class Teacher scoping)
+  const metrics = useMemo(() => {
+    const studentIdSet = new Set(scopedStudents.map((s) => s.id));
+    let docsMissingCount = 0;
+    const missingList: Array<{ student: StudentAdmission; missingCount: number }> = [];
+
+    for (const s of scopedStudents) {
+      if (s.studentType === 'existing') continue;
+      const { missingRequired } = getMissingDocs(s, sortedDocs);
+      if (missingRequired.length > 0) {
+        docsMissingCount += 1;
+        missingList.push({ student: s, missingCount: missingRequired.length });
+      }
+    }
+
+    let monthlyExpected = 0;
+    let monthlyCollected = 0;
+    let monthlyPaidStudents = 0;
+
+    const paidByStudentForMonth = new Map<string, number>();
+    for (const p of feePayments) {
+      if (!studentIdSet.has(p.studentId)) continue;
+      if (p.feeType === 'monthly' && p.periodKey === currentMonthPeriodKey) {
+        paidByStudentForMonth.set(
+          p.studentId,
+          (paidByStudentForMonth.get(p.studentId) || 0) + (p.paidAmount || 0)
+        );
+      }
+    }
+
+    for (const s of scopedStudents) {
+      const cls = classMap.get(s.classId);
+      const base = getClassFeeRates(cls).monthlyFee;
+      const factor = siblingPlan.byStudentId.get(s.id)?.feeFactor ?? 1;
+      const exp = Math.round(base * factor);
+      const paid = paidByStudentForMonth.get(s.id) || 0;
+      monthlyExpected += exp;
+      monthlyCollected += paid;
+      if (exp === 0 || paid >= exp) monthlyPaidStudents += 1;
+    }
+
+    const todayReceipts = feePayments.filter((p) => p.dateKey === todayKey);
+    const todayCollectedTotal = todayReceipts.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
+
+    const monthReceipts = feePayments.filter((p) => p.dateKey.startsWith(currentMonthPrefix));
+    const monthTotalAllFees = monthReceipts.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
+
+    const currentYearStr = academicYear || String(todayDate.getFullYear());
+    const scopedResults = examResults.filter(
+      (r) => studentIdSet.has(r.studentId) && r.examYear === currentYearStr
+    );
+    const evaluatedCount = scopedResults.length;
+    const passedCount = scopedResults.filter((r) => r.passed).length;
+    const todayLogs = dailyLogs.filter((l) => l.dateKey === todayCal.dateKey);
+
+    return {
+      totalStudents: scopedStudents.length,
+      docsMissingCount,
+      missingList: missingList.slice(0, 5),
+      monthlyExpected,
+      monthlyCollected,
+      monthlyDue: Math.max(0, monthlyExpected - monthlyCollected),
+      monthlyPaidStudents,
+      monthlyDueStudents: Math.max(0, scopedStudents.length - monthlyPaidStudents),
+      todayReceiptsCount: todayReceipts.length,
+      todayCollectedTotal,
+      monthReceiptsCount: monthReceipts.length,
+      monthTotalAllFees,
+      evaluatedCount,
+      passedCount,
+      todayLogs,
+    };
+  }, [
+    scopedStudents,
+    sortedDocs,
+    feePayments,
+    currentMonthPeriodKey,
+    classMap,
+    siblingPlan,
+    todayKey,
+    currentMonthPrefix,
+    academicYear,
+    todayDate,
+    examResults,
+    dailyLogs,
+    todayCal.dateKey,
+  ]);
+
+  // Routine filters per role
+  const classOrderMap = useMemo(
+    () => new Map(sortedClasses.map((c) => [c.id, c.order])),
+    [sortedClasses]
+  );
+
+  const teacherMatchedRoutines = useMemo(() => {
+    const emailLow = (verifiedEmail || '').trim().toLowerCase();
+    const nameLow = (activeMember?.displayName || '').trim().toLowerCase();
+    return routines.filter((r) => {
+      const rEmail = (r.teacherEmail || '').trim().toLowerCase();
+      const rName = (r.teacherName || '').trim().toLowerCase();
+      if (emailLow && rEmail && rEmail === emailLow) return true;
+      if (nameLow && rName && (rName === nameLow || rName.includes(nameLow) || nameLow.includes(rName))) {
+        return true;
+      }
+      return false;
+    });
+  }, [routines, verifiedEmail, activeMember]);
+
+  const roleDayRoutines = useMemo(() => {
+    let source = routines;
+    if (portalRole === 'class_teacher' && editableClassIds) {
+      const set = new Set(editableClassIds);
+      source = routines.filter((r) => set.has(r.classId));
+    } else if (portalRole === 'subject_teacher' && !teacherAllSchedule && teacherMatchedRoutines.length > 0) {
+      source = teacherMatchedRoutines;
+    } else if (portalRole === 'guardian' && activeChild) {
+      source = routines.filter((r) => r.classId === activeChild.classId);
+    }
+
+    return source
+      .filter((r) => r.dayOfWeek === routineDay)
+      .sort((a, b) => {
+        if (a.periodOrder !== b.periodOrder) return a.periodOrder - b.periodOrder;
+        return (classOrderMap.get(a.classId) ?? 99) - (classOrderMap.get(b.classId) ?? 99);
+      });
+  }, [
+    routines,
+    portalRole,
+    editableClassIds,
+    teacherAllSchedule,
+    teacherMatchedRoutines,
+    activeChild,
+    routineDay,
+    classOrderMap,
+  ]);
+
+  const dayTotalPeriodsCount = useMemo(
+    () => routines.filter((r) => r.dayOfWeek === routineDay).length,
+    [routines, routineDay]
+  );
+
+  const dayActiveTeachersCount = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of routines) {
+      if (r.dayOfWeek === routineDay && r.teacherName.trim()) {
+        set.add(r.teacherName.trim());
+      }
+    }
+    return set.size;
+  }, [routines, routineDay]);
+
+  const madrasaTitle = lang === 'bn' ? madrasaNameBn : madrasaNameEn;
+  const levelGroups: ClassLevel[] = ['pre_primary', 'ebtedayee', 'dakhil'];
+
+  const studentsByClass = useMemo(() => {
+    const map = new Map<string, StudentAdmission[]>();
+    for (const c of sortedClasses) map.set(c.id, []);
+    for (const s of students) {
+      map.get(s.classId)?.push(s);
+    }
+    return map;
+  }, [sortedClasses, students]);
+
+  // =========================================================================
+  // 1. DEDICATED GUARDIAN DASHBOARD (100% Child & Family Centered)
+  // =========================================================================
+  if (portalRole === 'guardian') {
+    if (!activeChild) {
+      return (
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
+          <p className="text-sm font-bold text-[#092C44]">
+            {lang === 'bn'
+              ? 'এই অভিভাবক সেশনের সাথে কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি'
+              : 'No student records linked to this guardian session'}
+          </p>
+          <button
+            type="button"
+            onClick={() => onOpenLoginModal('guardian')}
+            className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl cursor-pointer"
+          >
+            {lang === 'bn' ? 'পুনরায় যাচাই করুন' : 'Verify Again'}
+          </button>
+        </div>
+      );
+    }
+
+    const childClass = classMap.get(activeChild.classId);
+    const childRates = getClassFeeRates(childClass);
+    const childSibling = siblingPlan.byStudentId.get(activeChild.id);
+    const childMonthlyExpected = childSibling
+      ? Math.round(childRates.monthlyFee * childSibling.feeFactor)
+      : childRates.monthlyFee;
+    const childPayments = feePayments.filter((p) => p.studentId === activeChild.id);
+    const childMonthPaid = childPayments
+      .filter((p) => p.feeType === 'monthly' && p.periodKey === currentMonthPeriodKey)
+      .reduce((acc, p) => acc + (p.paidAmount || 0), 0);
+    const childMonthDue = Math.max(0, childMonthlyExpected - childMonthPaid);
+    const childSessionPaid = childPayments.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
+    const childMissing = getMissingDocs(activeChild, sortedDocs);
+    const childResult =
+      examResults.find(
+        (r) =>
+          r.studentId === activeChild.id &&
+          r.examYear === (academicYear || String(todayDate.getFullYear()))
+      ) || examResults.find((r) => r.studentId === activeChild.id);
+
+    return (
+      <div className="space-y-5 animate-crest-fade-up">
+        {/* Guardian Header + Sibling Switcher */}
+        <section className="relative overflow-hidden bg-white rounded-2xl border border-slate-200 px-5 py-5 sm:px-7">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-1">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="w-14 h-14 rounded-2xl bg-[#092C44] text-white flex items-center justify-center font-display font-bold text-xl shrink-0">
+                {(activeChild.nameBn || activeChild.nameEn || 'S').trim().charAt(0)}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#136F46]">
+                  {roleMeta.label} · {madrasaTitle}
+                </p>
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#092C44] leading-snug mt-0.5 truncate">
+                  {activeChild.nameBn}
+                </h1>
+                <p className="text-xs text-slate-600 mt-1 tabular-nums">
+                  {childClass ? (lang === 'bn' ? childClass.nameBn : childClass.nameEn) : activeChild.classId}{' '}
+                  · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
+                  {formatNumber(activeChild.classRoll ?? activeChild.admissionNo, lang)} ·{' '}
+                  {lang === 'bn' ? 'ভর্তি নং' : 'Adm.'} {activeChild.admissionNo}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenFeesTab}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                <Receipt className="w-4 h-4 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'বেতন রসিদ ও হিসাব' : 'Fee Receipts'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenResultsTab}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#092C44] bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+              >
+                <Award className="w-4 h-4 text-[#136F46]" />
+                <span>{lang === 'bn' ? 'মার্কশিট দেখুন' : 'View Marksheet'}</span>
+              </button>
+            </div>
+          </div>
+
+          {guardianStudents.length > 1 && (
+            <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-500 mr-1">
+                {lang === 'bn' ? 'আপনার সন্তানবৃন্দ:' : 'Your Children:'}
+              </span>
+              {guardianStudents.map((child) => {
+                const cCls = classMap.get(child.classId);
+                const cSib = siblingPlan.byStudentId.get(child.id);
+                const selected = child.id === activeChild.id;
+                return (
+                  <button
+                    key={child.id}
+                    type="button"
+                    onClick={() => setSelectedChildId(child.id)}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[#092C44] text-white border-[#092C44]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{child.nameBn}</span>
+                    <span className={`ml-1.5 text-[10px] ${selected ? 'text-[#E5A913]' : 'text-slate-500'}`}>
+                      ({cCls ? (lang === 'bn' ? cCls.nameBn : cCls.nameEn) : child.classId}
+                      {cSib?.isLinked
+                        ? cSib.effectiveRole === 'half'
+                          ? lang === 'bn'
+                            ? ' · ৫০% ছাড়'
+                            : ' · 50%'
+                          : lang === 'bn'
+                            ? ' · মূল ফি'
+                            : ' · Full'
+                        : ''}
+                      )
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 4 Child KPI Cards */}
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <button
+            type="button"
+            onClick={onOpenFeesTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? `${currentMonthLabel} মাসের বেতন` : `${currentMonthLabel} Tuition`}
+              </p>
+              <Banknote className="w-4 h-4 text-[#136F46]" />
+            </div>
+            <p
+              className={`mt-2.5 font-mono-tabular text-xl sm:text-2xl font-bold ${
+                childMonthDue === 0 ? 'text-[#136F46]' : 'text-[#B45309]'
+              }`}
+            >
+              {childMonthDue === 0
+                ? lang === 'bn'
+                  ? 'পরিশোধিত'
+                  : 'Paid'
+                : `৳${formatNumber(childMonthDue, lang)} ${lang === 'bn' ? 'বাকি' : 'Due'}`}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+              {lang === 'bn'
+                ? `মাসিক নির্ধারিত: ৳${formatNumber(childMonthlyExpected, 'bn')}`
+                : `Monthly Rate: ৳${childMonthlyExpected}`}
+              {childSibling?.isLinked && childSibling.effectiveRole === 'half'
+                ? lang === 'bn'
+                  ? ' (৫০% সহোদর ছাড়)'
+                  : ' (50% Sibling)'
+                : ''}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenFeesTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'সেশনে মোট পরিশোধ' : 'Total Paid (Session)'}
+              </p>
+              <Receipt className="w-4 h-4 text-[#092C44]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-xl sm:text-2xl font-bold text-[#092C44]">
+              ৳{formatNumber(childSessionPaid, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+              {lang === 'bn'
+                ? `মোট ${formatNumber(childPayments.length, 'bn')}টি রসিদ সংরক্ষিত`
+                : `${childPayments.length} receipts recorded`}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenResultsTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#136F46] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'পরীক্ষার ফলাফল' : 'Exam Result'}
+              </p>
+              <Award className="w-4 h-4 text-[#B45309]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-xl sm:text-2xl font-bold text-slate-900">
+              {childResult
+                ? `${childResult.letterGrade} (${formatNumber(childResult.gpa.toFixed(2), lang)})`
+                : lang === 'bn'
+                  ? 'অপেক্ষমাণ'
+                  : 'Pending'}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+              {childResult
+                ? lang === 'bn'
+                  ? `মোট নম্বর: ${formatNumber(childResult.totalObtained, 'bn')} / ${formatNumber(childResult.totalFullMarks, 'bn')}`
+                  : `Marks: ${childResult.totalObtained} / ${childResult.totalFullMarks}`
+                : lang === 'bn'
+                  ? 'ফলাফল প্রকাশিত হলে এখানে দেখা যাবে'
+                  : 'Will appear once published'}
+            </p>
+          </button>
+
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 text-left">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'অফিসে কাগজপত্র' : 'Office Documents'}
+              </p>
+              {childMissing.missingRequired.length === 0 ? (
+                <CheckCircle2 className="w-4 h-4 text-[#136F46]" />
+              ) : (
+                <FileWarning className="w-4 h-4 text-[#B45309]" />
+              )}
+            </div>
+            <p
+              className={`mt-2.5 font-mono-tabular text-xl sm:text-2xl font-bold ${
+                childMissing.missingRequired.length === 0 ? 'text-[#136F46]' : 'text-[#B45309]'
+              }`}
+            >
+              {childMissing.missingRequired.length === 0
+                ? lang === 'bn'
+                  ? 'সম্পূর্ণ জমা'
+                  : 'Complete'
+                : lang === 'bn'
+                  ? `${formatNumber(childMissing.missingRequired.length, 'bn')}টি বাকি`
+                  : `${childMissing.missingRequired.length} Pending`}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500 truncate">
+              {childMissing.missingRequired.length === 0
+                ? lang === 'bn'
+                  ? 'সকল আবশ্যিক কাগজ জমা হয়েছে'
+                  : 'All required docs received'
+                : childMissing.missingRequired.map((d) => d.nameBn).join(', ')}
+            </p>
+          </div>
+        </section>
+
+        {/* Child Profile & Missing Doc Reminder + Recent Payments */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44] flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-[#136F46]" />
+                <span>{lang === 'bn' ? 'সর্বশেষ বেতন রসিদসমূহ' : 'Recent Fee Receipts'}</span>
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenFeesTab}
+                className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'সব রসিদ ও প্রিন্ট →' : 'All & Print →'}
+              </button>
+            </div>
+            {childPayments.length === 0 ? (
+              <div className="p-6 text-xs text-slate-500 text-center">
+                {lang === 'bn'
+                  ? 'এখনো কোনো বেতন বা ফি রসিদ এন্ট্রি হয়নি।'
+                  : 'No fee receipts recorded yet.'}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {childPayments.slice(0, 5).map((p) => (
+                  <div key={p.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">
+                        {lang === 'bn' ? p.periodLabelBn : p.periodLabelEn}
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-mono-tabular">
+                        {p.dateKey} {p.receiptNo ? `· #${p.receiptNo}` : ''}
+                      </p>
+                    </div>
+                    <span className="font-mono-tabular font-bold text-[#136F46] shrink-0">
+                      ৳{formatNumber(p.paidAmount, lang)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="px-5 py-4 border-t border-slate-100 bg-slate-50/70 space-y-1.5 text-xs">
+              <p className="font-bold text-[#092C44]">
+                {lang === 'bn' ? 'শিক্ষার্থীর পারিবারিক তথ্য' : 'Student & Family Details'}
+              </p>
+              <p className="text-slate-600">
+                {lang === 'bn' ? 'পিতা:' : 'Father:'} <strong className="text-slate-800">{activeChild.fatherName || '—'}</strong> ·{' '}
+                {lang === 'bn' ? 'মাতা:' : 'Mother:'} <strong className="text-slate-800">{activeChild.motherName || '—'}</strong>
+              </p>
+              <p className="text-slate-600">
+                {lang === 'bn' ? 'অভিভাবকের মোবাইল:' : 'Guardian Phone:'}{' '}
+                <strong className="font-mono-tabular text-slate-800">{activeChild.guardianPhone}</strong> ·{' '}
+                {activeChild.address || '—'}
+              </p>
+            </div>
+          </section>
+
+          {/* Child's Class Routine & Guardian Notices */}
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between">
+            <div>
+              <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44] flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#136F46]" />
+                  <span>
+                    {lang === 'bn'
+                      ? `${childClass?.nameBn || ''} — ক্লাস রুটিন`
+                      : `${childClass?.nameEn || ''} — Class Routine`}
+                  </span>
+                </h2>
+                <select
+                  value={routineDay}
+                  onChange={(e) => setRoutineDay(e.target.value as WeekdayKey)}
+                  className="min-h-[32px] px-2.5 py-1 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
+                    <option key={w.key} value={w.key}>
+                      {lang === 'bn' ? w.bn : w.en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {roleDayRoutines.length === 0 ? (
+                <p className="p-5 text-xs text-slate-500 text-center">
+                  {lang === 'bn' ? 'নির্বাচিত দিনে কোনো ক্লাস রুটিন নেই।' : 'No classes scheduled on this day.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {roleDayRoutines.map((r) => (
+                    <div key={r.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 truncate">
+                          {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {r.teacherName} {r.room ? `(${r.room})` : ''}
+                        </p>
+                      </div>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-[#092C44] shrink-0">
+                        {r.startTime} – {r.endTime}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-4 border-t border-slate-100 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-[#092C44]" />
+                  <span>{lang === 'bn' ? 'অভিভাবক নোটিশ ও ছুটি' : 'Guardian Notices & Holidays'}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenHolidaysTab}
+                  className="text-[11px] font-semibold text-[#092C44] hover:underline cursor-pointer"
+                >
+                  {lang === 'bn' ? 'সব দেখুন →' : 'View All →'}
+                </button>
+              </div>
+              {roleFilteredNotices.slice(0, 2).map((n) => (
+                <div key={n.id} className="py-1.5 border-t border-slate-100 first:border-t-0">
+                  <p className="text-xs font-semibold text-slate-900">
+                    {n.isPinned ? '📌 ' : ''}
+                    {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
+                  </p>
+                  <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                </div>
+              ))}
+              {nextHoliday && (
+                <p className="text-[11px] font-medium text-[#136F46] pt-1">
+                  {lang === 'bn'
+                    ? `আসন্ন ছুটি: ${nextHoliday.titleBn} (${nextHoliday.startDate})`
+                    : `Next Holiday: ${nextHoliday.titleEn || nextHoliday.titleBn} (${nextHoliday.startDate})`}
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 2. SUBJECT TEACHER DASHBOARD (Teaching Periods, Marks Entry, No Financial Clutter)
+  // =========================================================================
+  if (portalRole === 'subject_teacher') {
+    const teacherNameDisplay = activeMember?.displayName || verifiedEmail || (lang === 'bn' ? 'শিক্ষক' : 'Teacher');
+    const teacherWeeklyCount = teacherMatchedRoutines.length;
+    const teacherSubjects = new Set(teacherMatchedRoutines.map((r) => r.subjectBn));
+
+    return (
+      <div className="space-y-5 animate-crest-fade-up">
+        <section className="relative overflow-hidden bg-white rounded-2xl border border-slate-200 px-5 py-5 sm:px-7">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-1">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#092C44]/[0.05] border border-slate-200 p-2 flex items-center justify-center shrink-0">
+                <img
+                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  alt={madrasaNameEn}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#136F46]">
+                  {roleMeta.label} · {lang === 'bn' ? season.badgeBn : season.badgeEn}
+                </p>
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#092C44] leading-snug mt-0.5 truncate">
+                  {lang === 'bn' ? `আসসালামু আলাইকুম, ${teacherNameDisplay}` : `Welcome, ${teacherNameDisplay}`}
+                </h1>
+                <p className="text-xs text-slate-600 mt-1">{roleMeta.description}</p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenResultsTab}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                <Award className="w-4 h-4 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'পরীক্ষার নম্বর এন্ট্রি' : 'Exam Marks Entry'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenRoutineTab}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#092C44] bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+              >
+                <Calendar className="w-4 h-4 text-[#136F46]" />
+                <span>{lang === 'bn' ? 'সাপ্তাহিক রুটিন' : 'Weekly Routine'}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'নির্বাচিত দিনে ক্লাস' : 'Periods Selected Day'}
+              </p>
+              <Clock className="w-4 h-4 text-[#092C44]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-[#092C44]">
+              {formatNumber(roleDayRoutines.length, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              {teacherMatchedRoutines.length > 0 && !teacherAllSchedule
+                ? lang === 'bn'
+                  ? 'আপনার নির্ধারিত পিরিয়ড'
+                  : 'Your assigned periods'
+                : lang === 'bn'
+                  ? 'মাদ্রাসার মোট পিরিয়ড'
+                  : 'Total madrasa periods'}
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'সাপ্তাহিক আমার ক্লাস' : 'My Weekly Periods'}
+              </p>
+              <BookOpen className="w-4 h-4 text-[#136F46]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-[#136F46]">
+              {formatNumber(teacherWeeklyCount, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              {lang === 'bn'
+                ? `${formatNumber(teacherSubjects.size, 'bn')}টি বিষয়ে পাঠদান`
+                : `${teacherSubjects.size} subjects assigned`}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenResultsTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'রেজাল্ট প্রস্তুত' : 'Evaluated Results'}
+              </p>
+              <Award className="w-4 h-4 text-[#B45309]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
+              {formatNumber(metrics.evaluatedCount, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              {lang === 'bn' ? 'নম্বর এন্ট্রি পাতায় যান →' : 'Open Marks Entry →'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenHolidaysTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'ছুটি ও নোটিশ' : 'Holidays & Notices'}
+              </p>
+              <CalendarDays className="w-4 h-4 text-[#B45309]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
+              {formatNumber(roleFilteredNotices.length, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-[#B45309] truncate">
+              {nextHoliday
+                ? `${nextHoliday.titleBn}`
+                : lang === 'bn'
+                  ? 'প্রতি শুক্রবার সাপ্তাহিক ছুটি'
+                  : 'Friday Weekly Off'}
+            </p>
+          </button>
+        </section>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Teacher Timetable */}
+          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44]">
+                  {teacherMatchedRoutines.length > 0 && !teacherAllSchedule
+                    ? lang === 'bn'
+                      ? 'আমার আজকের পাঠদান সূচি'
+                      : 'My Teaching Schedule'
+                    : lang === 'bn'
+                      ? 'মাদ্রাসার দৈনিক ক্লাস রুটিন'
+                      : 'Daily Class Schedule'}
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                {teacherMatchedRoutines.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTeacherAllSchedule((v) => !v)}
+                    className="px-2.5 py-1 text-[11px] font-semibold text-[#092C44] bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                  >
+                    {teacherAllSchedule
+                      ? lang === 'bn'
+                        ? 'শুধু আমার ক্লাস'
+                        : 'My Classes Only'
+                      : lang === 'bn'
+                        ? 'সকল ক্লাস দেখুন'
+                        : 'Show All'}
+                  </button>
+                )}
+                <select
+                  value={routineDay}
+                  onChange={(e) => setRoutineDay(e.target.value as WeekdayKey)}
+                  className="min-h-[32px] px-2.5 py-1 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
+                    <option key={w.key} value={w.key}>
+                      {lang === 'bn' ? w.bn : w.en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {roleDayRoutines.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                {lang === 'bn'
+                  ? 'নির্বাচিত দিনে কোনো পিরিয়ড নির্ধারিত নেই।'
+                  : 'No periods scheduled on this day.'}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {roleDayRoutines.map((r) => {
+                  const cls = classMap.get(r.classId);
+                  return (
+                    <div key={r.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 truncate">
+                          {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId} ·{' '}
+                          <span className="text-[#136F46]">
+                            {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {r.teacherName} {r.room ? `(${r.room})` : ''}
+                        </p>
+                      </div>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-[#092C44] shrink-0">
+                        {r.startTime} – {r.endTime}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Teacher Notices & Holidays */}
+          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44]">
+                {lang === 'bn' ? 'শিক্ষকদের নোটিশ ও ছুটি' : 'Notices & Holidays'}
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenHolidaysTab}
+                className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'সব দেখুন →' : 'View All →'}
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {roleFilteredNotices.slice(0, 4).map((n) => (
+                <div key={n.id} className="px-5 py-3 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                    {n.isPinned && <Pin className="w-3 h-3 text-[#B45309]" />}
+                    <span className="font-mono-tabular">{n.dateKey}</span>
+                    <span>·</span>
+                    <span className="text-[#136F46] font-medium">
+                      {NOTICE_AUDIENCE_LABELS[n.audience][lang]}
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-slate-900">
+                    {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
+                  </p>
+                  <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                </div>
+              ))}
+              {roleFilteredNotices.length === 0 && (
+                <p className="p-6 text-xs text-slate-500 text-center">
+                  {lang === 'bn' ? 'এখনো কোনো নোটিশ নেই।' : 'No notices posted.'}
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 3. CLASS TEACHER DASHBOARD (Homeroom Roster, Docs, Fees & Marks for Assigned Class)
+  // =========================================================================
+  if (portalRole === 'class_teacher') {
+    const assignedNames = scopedClasses
+      .map((c) => (lang === 'bn' ? c.nameBn : c.nameEn))
+      .join(', ');
+    const teacherLabel = activeMember?.displayName || verifiedEmail || (lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher');
+
+    return (
+      <div className="space-y-5 animate-crest-fade-up">
+        <section className="relative overflow-hidden bg-white rounded-2xl border border-slate-200 px-5 py-5 sm:px-7">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-1">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#092C44]/[0.05] border border-slate-200 p-2 flex items-center justify-center shrink-0">
+                <img
+                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  alt={madrasaNameEn}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#136F46]">
+                  {roleMeta.label} · {assignedNames}
+                </p>
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#092C44] leading-snug mt-0.5 truncate">
+                  {teacherLabel}
+                </h1>
+                <p className="text-xs text-slate-600 mt-1">
+                  {lang === 'bn'
+                    ? `দায়িত্বপ্রাপ্ত শ্রেণির শিক্ষার্থী, কাগজপত্র, মাসিক বেতন ও পরীক্ষার নম্বর তদারকি।`
+                    : `Homeroom supervision for ${assignedNames}.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', false)}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                <Users className="w-4 h-4 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'আমার শ্রেণির শিক্ষার্থী' : 'My Class Roster'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onQuickAddStudent(scopedClasses[0]?.id)}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#092C44] bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4 text-[#136F46]" />
+                <span>{lang === 'bn' ? 'নতুন শিক্ষার্থী' : 'Add Student'}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', false)}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'আমার শ্রেণির শিক্ষার্থী' : 'My Class Students'}
+              </p>
+              <Users className="w-4 h-4 text-[#092C44]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-[#092C44]">
+              {formatNumber(metrics.totalStudents, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500 truncate">{assignedNames}</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', true)}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#B45309] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'কাগজপত্র বাকি' : 'Pending Documents'}
+              </p>
+              <FileWarning className="w-4 h-4 text-[#B45309]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
+              {formatNumber(metrics.docsMissingCount, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              {metrics.docsMissingCount > 0
+                ? lang === 'bn'
+                  ? 'বাকি তালিকা দেখুন →'
+                  : 'View pending list →'
+                : lang === 'bn'
+                  ? 'সবার কাগজপত্র জমা হয়েছে'
+                  : 'All docs complete'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenFeesTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#136F46] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? `${currentMonthLabel} বেতন আদায়` : `${currentMonthLabel} Tuition`}
+              </p>
+              <Banknote className="w-4 h-4 text-[#136F46]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-[#136F46]">
+              {formatNumber(metrics.monthlyPaidStudents, lang)}/{formatNumber(metrics.totalStudents, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+              {lang === 'bn'
+                ? `আদায় ৳${formatNumber(metrics.monthlyCollected, 'bn')} · বাকি ${formatNumber(metrics.monthlyDueStudents, 'bn')} জন`
+                : `৳${metrics.monthlyCollected} collected · ${metrics.monthlyDueStudents} due`}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenResultsTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'রেজাল্ট এন্ট্রি সম্পন্ন' : 'Results Evaluated'}
+              </p>
+              <Award className="w-4 h-4 text-[#B45309]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
+              {formatNumber(metrics.evaluatedCount, lang)}/{formatNumber(metrics.totalStudents, lang)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              {lang === 'bn' ? 'নম্বর এন্ট্রি ও মার্কশিট →' : 'Marks & Marksheets →'}
+            </p>
+          </button>
+        </section>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44]">
+                {lang === 'bn' ? 'আমার শ্রেণির আজকের রুটিন' : 'My Class Today Schedule'}
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenRoutineTab}
+                className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'পূর্ণ রুটিন →' : 'Full Routine →'}
+              </button>
+            </div>
+            {roleDayRoutines.length === 0 ? (
+              <p className="p-6 text-xs text-slate-500 text-center">
+                {lang === 'bn' ? 'আজকের দিনে কোনো ক্লাস নির্ধারিত নেই।' : 'No periods scheduled today.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {roleDayRoutines.slice(0, 6).map((r) => (
+                  <div key={r.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 truncate">
+                        {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {r.teacherName} {r.room ? `(${r.room})` : ''}
+                      </p>
+                    </div>
+                    <span className="font-mono-tabular text-[11px] font-semibold text-[#092C44] shrink-0">
+                      {r.startTime} – {r.endTime}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44]">
+                {lang === 'bn' ? 'কাগজপত্র বাকি থাকা শিক্ষার্থী ও নোটিশ' : 'Pending Docs & Notices'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', true)}
+                className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'তালিকা →' : 'Full List →'}
+              </button>
+            </div>
+            {metrics.missingList.length > 0 ? (
+              <div className="divide-y divide-slate-100">
+                {metrics.missingList.map(({ student, missingCount }) => (
+                  <button
+                    key={student.id}
+                    type="button"
+                    onClick={() => onSelectClassForStudents(student.classId, true)}
+                    className="w-full px-5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 text-left cursor-pointer"
+                  >
+                    <span className="font-semibold text-slate-900 truncate">
+                      {lang === 'bn' ? 'রোল' : 'R'} {formatNumber(student.classRoll ?? student.admissionNo, lang)} ·{' '}
+                      {student.nameBn}
+                    </span>
+                    <span className="font-mono-tabular font-semibold text-[#B45309] shrink-0">
+                      {formatNumber(missingCount, lang)} {lang === 'bn' ? 'টি বাকি' : 'pending'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="p-5 text-xs text-[#136F46] font-medium">
+                {lang === 'bn'
+                  ? 'আমার শ্রেণির সবার আবশ্যিক কাগজপত্র জমা হয়েছে।'
+                  : 'All mandatory documents in your class are complete.'}
+              </p>
+            )}
+            {roleFilteredNotices[0] && (
+              <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/70">
+                <p className="text-[11px] font-bold text-[#092C44]">
+                  {lang === 'bn' ? 'সর্বশেষ নোটিশ:' : 'Latest Notice:'} {roleFilteredNotices[0].titleBn}
+                </p>
+                <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">
+                  {roleFilteredNotices[0].bodyBn}
+                </p>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 4. VIEWER / PUBLIC PORTAL (Non-sensitive overview + Clean Role Login Launcher)
+  // =========================================================================
+  if (portalRole === 'viewer') {
+    return (
+      <div className="space-y-5 animate-crest-fade-up">
+        <section className="relative overflow-hidden bg-white rounded-2xl border border-slate-200 px-5 py-5 sm:px-7">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 pt-1">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#092C44]/[0.04] border border-slate-200 p-2 flex items-center justify-center shrink-0">
+                <img
+                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  alt={madrasaNameEn}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#136F46]">
+                  {lang === 'bn'
+                    ? `শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')} · ${season.badgeBn}`
+                    : `Session ${academicYear} · ${season.badgeEn}`}
+                </p>
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#092C44] leading-snug mt-0.5">
+                  {madrasaTitle}
+                </h1>
+                <p className="text-xs text-slate-600 mt-1">
+                  {lang === 'bn'
+                    ? 'আপনার পদবি বা অভিভাবক পরিচয় অনুযায়ী প্রবেশ করে নিজস্ব ড্যাশবোর্ড ব্যবহার করুন।'
+                    : 'Sign in with your Admin, Staff, Teacher, or Guardian credentials to open your portal.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenLoginModal('guardian')}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer"
+              >
+                <UserCheck className="w-4 h-4 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'অভিভাবক প্রবেশ (সন্তানের তথ্য)' : 'Guardian Portal'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLoginModal('admin_pin')}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'অ্যাডমিন / শিক্ষক লগইন' : 'Staff & Teacher Login'}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Clean Role Cards */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <button
+            type="button"
+            onClick={() => onOpenLoginModal('guardian')}
+            className="bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#136F46] crest-card-hover cursor-pointer space-y-2"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-[#092C44]">
+                {lang === 'bn' ? 'অভিভাবক পোর্টাল' : 'Guardian Portal'}
+              </span>
+              <UserCheck className="w-4 h-4 text-[#136F46]" />
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {lang === 'bn'
+                ? 'অভিভাবকের মোবাইল ও সন্তানের রোল দিয়ে ঢুকে সন্তানের বেতন রসিদ, পরীক্ষার রেজাল্ট ও রুটিন দেখুন।'
+                : "Sign in with Guardian Mobile & child's Roll to view tuition receipts, exam results, and routine."}
+            </p>
+            <p className="text-xs font-bold text-[#136F46]">
+              {lang === 'bn' ? 'অভিভাবক প্রবেশ →' : 'Open Guardian Portal →'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenLoginModal('admin_pin')}
+            className="bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer space-y-2"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-[#092C44]">
+                {lang === 'bn' ? 'শিক্ষক ও শ্রেণি শিক্ষক' : 'Teachers & Class Teachers'}
+              </span>
+              <GraduationCap className="w-4 h-4 text-[#092C44]" />
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {lang === 'bn'
+                ? 'ইমেইল ও গোপন পিন দিয়ে নিজস্ব পাঠদান রুটিন, দায়িত্বপ্রাপ্ত শ্রেণির তালিকা ও নম্বর এন্ট্রি করুন।'
+                : 'Sign in with your Gmail & PIN for your teaching schedule, homeroom roster, and marks entry.'}
+            </p>
+            <p className="text-xs font-bold text-[#092C44]">
+              {lang === 'bn' ? 'শিক্ষক লগইন →' : 'Teacher Sign In →'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenLoginModal('staff_pin')}
+            className="bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer space-y-2"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-[#092C44]">
+                {lang === 'bn' ? 'অ্যাডমিন ও মডারেটর ডেস্ক' : 'Admin & Moderator Office'}
+              </span>
+              <ShieldCheck className="w-4 h-4 text-[#092C44]" />
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {lang === 'bn'
+                ? 'অফিস পিন বা অ্যাডমিন অ্যাকাউন্ট দিয়ে বেতন আদায়, ভর্তি, রুটিন, ছুটি এবং সেটিংস পরিচালনা করুন।'
+                : 'Unlock full fee collection, admissions, routine, holidays, and institutional settings.'}
+            </p>
+            <p className="text-xs font-bold text-[#092C44]">
+              {lang === 'bn' ? 'অফিস লগইন →' : 'Office Sign In →'}
+            </p>
+          </button>
+        </section>
+
+        {/* Public Routine & Notices */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44]">
+                {lang === 'bn' ? 'ছুটির ক্যালেন্ডার ও ঘোষণা' : 'Holidays & Public Notices'}
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenHolidaysTab}
+                className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'সব দেখুন →' : 'View All →'}
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {roleFilteredNotices.slice(0, 3).map((n) => (
+                <div key={n.id} className="px-5 py-3 space-y-1">
+                  <p className="text-xs font-bold text-slate-900">
+                    {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
+                  </p>
+                  <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                </div>
+              ))}
+              {upcomingHolidays.slice(0, 3).map((h) => (
+                <div key={h.id} className="px-5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-slate-800 truncate">
+                    {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-[#092C44] shrink-0">
+                    {h.startDate}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44]">
+                {lang === 'bn' ? 'আজকের ক্লাস রুটিন' : 'Today Class Routine'}
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenRoutineTab}
+                className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'পূর্ণ রুটিন →' : 'Full Routine →'}
+              </button>
+            </div>
+            {roleDayRoutines.length === 0 ? (
+              <p className="p-6 text-xs text-slate-500 text-center">
+                {lang === 'bn' ? 'আজকের রুটিন প্রদর্শনের জন্য নির্ধারিত নেই।' : 'No periods scheduled today.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {roleDayRoutines.slice(0, 5).map((r) => {
+                  const cls = classMap.get(r.classId);
+                  return (
+                    <div key={r.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <span className="font-semibold text-slate-800 truncate">
+                        {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId} ·{' '}
+                        {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-slate-600 shrink-0">
+                        {r.startTime} – {r.endTime}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 5. ADMIN & MODERATOR DASHBOARDS (Year-Round Institutional Command / Office Desk)
+  // =========================================================================
+  const isAdmin = portalRole === 'admin';
+  const primarySeasonalAction = () => {
+    if (season.primaryAction === 'students') {
+      onQuickAddStudent();
+    } else if (season.primaryAction === 'results') {
+      onOpenResultsTab();
+    } else {
+      onOpenFeesTab();
+    }
+  };
+
+  const primarySeasonalLabel =
+    season.primaryAction === 'students'
+      ? lang === 'bn'
+        ? 'নতুন শিক্ষার্থী ভর্তি'
+        : 'New Admission'
+      : season.primaryAction === 'results'
+        ? lang === 'bn'
+          ? 'পরীক্ষা ও রেজাল্ট প্যানেল'
+          : 'Exams & Results'
+        : lang === 'bn'
+          ? 'মাসিক বেতন ও রসিদ'
+          : 'Tuition & Receipts';
+
+  return (
+    <div className="space-y-6 animate-crest-fade-up">
+      {/* Year-Round Crest Header (Adapts cleanly across Jan-Feb Admissions vs Mar-Dec Academic Cycle) */}
+      <section className="relative overflow-hidden bg-white rounded-2xl border border-slate-200 px-5 py-5 sm:px-7 sm:py-6">
+        <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
+
+        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5 pt-1">
+          <div className="flex items-start gap-4 min-w-0">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#092C44]/[0.04] border border-slate-200 p-2 flex items-center justify-center shrink-0">
+              <img
+                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                alt={madrasaNameEn}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#136F46] tracking-wide">
+                {roleMeta.label} · {lang === 'bn' ? season.badgeBn : season.badgeEn}
+              </p>
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#092C44] leading-snug text-balance mt-0.5">
+                {madrasaTitle}
+              </h1>
+              <p className="text-xs text-slate-600 mt-1">
+                {lang === 'bn' ? season.subtitleBn : season.subtitleEn}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={primarySeasonalAction}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Banknote className="w-4 h-4 text-[#E5A913] shrink-0" />
+              <span>{primarySeasonalLabel}</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onQuickAddStudent()}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#092C44] bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-[#136F46] shrink-0" />
+              <span>{lang === 'bn' ? 'নতুন শিক্ষার্থী' : 'Add Student'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 4 Balanced Institutional / Office KPIs */}
+      {isAdmin ? (
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => onSelectClassForStudents('all', false)}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'মোট সক্রিয় শিক্ষার্থী' : 'Active Students'}
+              </p>
+              <Users className="w-4 h-4 text-[#092C44] shrink-0" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-[#092C44]">
+              {formatNumber(metrics.totalStudents, lang)}
+            </p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 tabular-nums">
+              {lang === 'bn'
+                ? `${formatNumber(sortedClasses.length, 'bn')}টি শ্রেণি · শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')}`
+                : `${sortedClasses.length} classes · Session ${academicYear}`}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenFeesTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#136F46] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? `${currentMonthLabel} বেতন আদায়` : `${currentMonthLabel} Collection`}
+              </p>
+              <Banknote className="w-4 h-4 text-[#136F46] shrink-0" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-[#136F46]">
+              ৳{formatNumber(metrics.monthTotalAllFees, lang)}
+            </p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-[#136F46] font-medium tabular-nums">
+              {lang === 'bn'
+                ? `${formatNumber(metrics.monthReceiptsCount, 'bn')}টি রসিদ · পরিশোধিত ${formatNumber(metrics.monthlyPaidStudents, 'bn')} জন`
+                : `${metrics.monthReceiptsCount} receipts · ${metrics.monthlyPaidStudents} paid`}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenResultsTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'বার্ষিক রেজাল্ট অগ্রগতি' : 'Exam Evaluation'}
+              </p>
+              <Award className="w-4 h-4 text-[#B45309] shrink-0" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              {formatNumber(metrics.evaluatedCount, lang)}
+              <span className="text-sm font-normal text-slate-400">
+                /{formatNumber(metrics.totalStudents, lang)}
+              </span>
+            </p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 tabular-nums">
+              {metrics.evaluatedCount > 0
+                ? lang === 'bn'
+                  ? `উত্তীর্ণ ${formatNumber(metrics.passedCount, 'bn')} জন`
+                  : `${metrics.passedCount} passed`
+                : lang === 'bn'
+                  ? 'নম্বর এন্ট্রি শুরু করুন →'
+                  : 'Start marks entry →'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectClassForStudents('all', metrics.docsMissingCount > 0)}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#B45309] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'কাগজপত্র ও ছুটি' : 'Docs & Schedule'}
+              </p>
+              <FileWarning className="w-4 h-4 text-[#B45309] shrink-0" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              {formatNumber(metrics.docsMissingCount, lang)}
+            </p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 truncate">
+              {metrics.docsMissingCount > 0
+                ? lang === 'bn'
+                  ? 'জনের কাগজপত্র বাকি'
+                  : 'students missing docs'
+                : lang === 'bn'
+                  ? 'সকল কাগজপত্র সম্পূর্ণ'
+                  : 'All documents complete'}
+            </p>
+          </button>
+        </section>
+      ) : (
+        /* MODERATOR OFFICE DESK KPIs */
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <button
+            type="button"
+            onClick={onOpenFeesTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#136F46] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'আজকের ক্যাশ আদায়' : "Today's Collection"}
+              </p>
+              <Banknote className="w-4 h-4 text-[#136F46]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#136F46]">
+              ৳{formatNumber(metrics.todayCollectedTotal, lang)}
+            </p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 tabular-nums">
+              {lang === 'bn'
+                ? `আজ ${formatNumber(metrics.todayReceiptsCount, 'bn')}টি রসিদ কাটা হয়েছে`
+                : `${metrics.todayReceiptsCount} receipts today`}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenFeesTab}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#B45309] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? `${currentMonthLabel} বকেয়া` : `${currentMonthLabel} Due`}
+              </p>
+              <Receipt className="w-4 h-4 text-[#B45309]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
+              {formatNumber(metrics.monthlyDueStudents, lang)}
+              <span className="text-xs font-sans font-medium text-slate-500 ml-1">
+                {lang === 'bn' ? 'জন' : 'due'}
+              </span>
+            </p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-[#B45309] tabular-nums">
+              {lang === 'bn'
+                ? `আনুমানিক বকেয়া ৳${formatNumber(metrics.monthlyDue, 'bn')}`
+                : `Est. due ৳${metrics.monthlyDue}`}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectClassForStudents('all', true)}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#B45309] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'কাগজপত্র বাকি' : 'Pending Docs'}
+              </p>
+              <FileWarning className="w-4 h-4 text-[#B45309]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
+              {formatNumber(metrics.docsMissingCount, lang)}
+            </p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500">
+              {lang === 'bn' ? 'তাগাদা ও যাচাই তালিকা →' : 'Follow up missing docs →'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenDailyLog}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-500">
+                {lang === 'bn' ? 'আজকের অফিস কার্যক্রম' : "Today's Activity"}
+              </p>
+              <Clock className="w-4 h-4 text-[#092C44]" />
+            </div>
+            <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#092C44]">
+              {formatNumber(metrics.todayLogs.length, lang)}
+            </p>
+            <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500">
+              {lang === 'bn' ? 'দৈনিক রেজিস্টার দেখুন →' : 'View Daily Register →'}
+            </p>
+          </button>
+        </section>
+      )}
+
+      {/* Unified Quick Action Bar */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 px-1">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            {lang === 'bn' ? 'অফিস কার্যক্রম' : 'Office Operations'}
+          </span>
+          <div className="flex items-center gap-3">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenSettingsTab}
+                className="text-[11px] font-semibold text-[#136F46] hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'সেটিংস ও ব্যাকআপ' : 'Settings & Backup'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenAndroidGuide}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#092C44] hover:underline cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-[#136F46]" />
+              <span>{lang === 'bn' ? 'মোবাইল অ্যাপ সিঙ্ক' : 'App Sync'}</span>
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <button
+            type="button"
+            onClick={onOpenFeesTab}
+            className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200/80 rounded-xl hover:bg-[#092C44] hover:text-white hover:border-[#092C44] transition-colors cursor-pointer"
+          >
+            <Banknote className="w-4 h-4 text-[#136F46] shrink-0" />
+            <span className="truncate">{lang === 'bn' ? 'বেতন ও রসিদ' : 'Tuition & Fees'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenRoutineTab}
+            className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200/80 rounded-xl hover:bg-[#092C44] hover:text-white hover:border-[#092C44] transition-colors cursor-pointer"
+          >
+            <Clock className="w-4 h-4 text-[#092C44] shrink-0" />
+            <span className="truncate">{lang === 'bn' ? 'ক্লাস রুটিন' : 'Class Routine'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenResultsTab}
+            className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200/80 rounded-xl hover:bg-[#092C44] hover:text-white hover:border-[#092C44] transition-colors cursor-pointer"
+          >
+            <Award className="w-4 h-4 text-[#B45309] shrink-0" />
+            <span className="truncate">{lang === 'bn' ? 'পরীক্ষা ও রেজাল্ট' : 'Exam Results'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenHolidaysTab}
+            className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200/80 rounded-xl hover:bg-[#092C44] hover:text-white hover:border-[#092C44] transition-colors cursor-pointer"
+          >
+            <CalendarDays className="w-4 h-4 text-[#B45309] shrink-0" />
+            <span className="truncate">{lang === 'bn' ? 'ছুটি ও নোটিশ' : 'Holidays & Notices'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenClassesTab}
+            className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200/80 rounded-xl hover:bg-[#092C44] hover:text-white hover:border-[#092C44] transition-colors cursor-pointer"
+          >
+            <GraduationCap className="w-4 h-4 text-[#092C44] shrink-0" />
+            <span className="truncate">{lang === 'bn' ? 'শ্রেণি ও রোল' : 'Classes & Rolls'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenBatchPrevModal}
+            className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200/80 rounded-xl hover:bg-[#092C44] hover:text-white hover:border-[#092C44] transition-colors cursor-pointer"
+          >
+            <Layers className="w-4 h-4 text-[#136F46] shrink-0" />
+            <span className="truncate">{lang === 'bn' ? 'একসাথে রোল এন্ট্রি' : 'Batch Roster'}</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 2-Column Operational Matrix */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* LEFT COLUMN */}
+        <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between">
+          <div>
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44] flex items-center gap-2">
+                  <CalendarDays className="w-4 h-4 text-[#136F46] shrink-0" />
+                  <span>
+                    {isAdmin
+                      ? lang === 'bn'
+                        ? 'আর্থিক, ছুটি ও নোটিশ সারসংক্ষেপ'
+                        : 'Tuition, Holidays & Notices'
+                      : lang === 'bn'
+                        ? 'কাগজপত্র বাকি ও অফিস নোটিশ'
+                        : 'Pending Docs & Office Notices'}
+                  </span>
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {todayWeekday === 'fri'
+                    ? lang === 'bn'
+                      ? 'আজ শুক্রবার — সাপ্তাহিক ছুটি'
+                      : 'Friday — Weekly Off'
+                    : activeHolidayToday
+                      ? lang === 'bn'
+                        ? `আজ ছুটি: ${activeHolidayToday.titleBn}`
+                        : `Holiday Today: ${activeHolidayToday.titleEn}`
+                      : lang === 'bn'
+                        ? 'আজ মাদ্রাসা খোলা · সাপ্তাহিক ছুটি শুক্রবার'
+                        : 'Madrasa Open Today · Friday Off'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenHolidaysTab}
+                className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer shrink-0"
+              >
+                {lang === 'bn' ? 'ক্যালেন্ডার →' : 'Calendar →'}
+              </button>
+            </div>
+
+            {isAdmin ? (
+              <div className="px-5 py-3.5 border-b border-slate-100 grid grid-cols-2 gap-3 text-xs bg-slate-50/50">
+                <div>
+                  <p className="text-[11px] text-slate-500">
+                    {lang === 'bn' ? `${currentMonthLabel} বেতন অগ্রগতি` : `${currentMonthLabel} Tuition`}
+                  </p>
+                  <p className="font-mono-tabular font-bold text-[#092C44] mt-0.5">
+                    ৳{formatNumber(metrics.monthlyCollected, lang)}{' '}
+                    <span className="font-normal text-slate-500">
+                      / ৳{formatNumber(metrics.monthlyExpected, lang)}
+                    </span>
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-slate-500">
+                    {lang === 'bn' ? 'আজকের নগদ আদায়' : "Today's Cash"}
+                  </p>
+                  <p className="font-mono-tabular font-bold text-[#136F46] mt-0.5">
+                    ৳{formatNumber(metrics.todayCollectedTotal, lang)} (
+                    {formatNumber(metrics.todayReceiptsCount, lang)}{' '}
+                    {lang === 'bn' ? 'রসিদ' : 'rec'})
+                  </p>
+                </div>
+              </div>
+            ) : (
+              metrics.missingList.length > 0 && (
+                <div className="px-5 py-3 border-b border-slate-100">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-bold text-slate-700">
+                      {lang === 'bn' ? 'ডকুমেন্ট তাগাদা তালিকা' : 'Students Missing Docs'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectClassForStudents('all', true)}
+                      className="text-[11px] font-semibold text-[#092C44] hover:underline cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'সব দেখুন →' : 'See All →'}
+                    </button>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {metrics.missingList.slice(0, 3).map(({ student, missingCount }) => (
+                      <div key={student.id} className="py-1.5 flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-800 truncate">
+                          {student.nameBn} ({classMap.get(student.classId)?.nameBn || student.classId})
+                        </span>
+                        <span className="font-mono-tabular text-[11px] font-semibold text-[#B45309]">
+                          {formatNumber(missingCount, lang)} {lang === 'bn' ? 'টি' : 'docs'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            )}
+
+            {/* Upcoming Holidays */}
+            <div className="px-5 pt-3.5 pb-2">
+              <div className="flex items-center justify-between mb-1.5">
+                <h3 className="text-xs font-bold text-slate-700">
+                  {lang === 'bn' ? 'আসন্ন ছুটি' : 'Upcoming Holidays'}
+                </h3>
+                {nextHolidayDays !== null && nextHolidayDays > 0 && (
+                  <span className="text-[11px] font-mono-tabular font-semibold text-[#136F46]">
+                    {lang === 'bn'
+                      ? `${formatNumber(nextHolidayDays, 'bn')} দিন পর`
+                      : `In ${nextHolidayDays}d`}
+                  </span>
+                )}
+              </div>
+              {upcomingHolidays.length === 0 ? (
+                <p className="py-2 text-xs text-slate-500">
+                  {lang === 'bn' ? 'আসন্ন কোনো ছুটি নির্ধারিত নেই।' : 'No upcoming holidays.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {upcomingHolidays.slice(0, 3).map((h) => (
+                    <div key={h.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-slate-800 truncate">
+                        {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}{' '}
+                        <span className="text-[11px] text-slate-400">
+                          · {HOLIDAY_CATEGORY_LABELS[h.category][lang]}
+                        </span>
+                      </span>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-[#092C44] shrink-0">
+                        {h.startDate}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Notices */}
+            <div className="px-5 py-3.5 border-t border-slate-100">
+              <div className="flex items-center justify-between mb-1.5">
+                <h3 className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-[#092C44]" />
+                  <span>{lang === 'bn' ? 'সাম্প্রতিক নোটিশ' : 'Latest Notices'}</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={onOpenHolidaysTab}
+                  className="text-[11px] font-semibold text-[#092C44] hover:underline cursor-pointer"
+                >
+                  {lang === 'bn' ? 'নোটিশ বোর্ড →' : 'Notice Board →'}
+                </button>
+              </div>
+              {roleFilteredNotices.slice(0, 2).map((n) => (
+                <div key={n.id} className="py-2 border-t border-slate-100 first:border-t-0 space-y-0.5">
+                  <p className="text-xs font-bold text-slate-900">
+                    {n.isPinned ? '📌 ' : ''}
+                    {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
+                  </p>
+                  <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                </div>
+              ))}
+              {roleFilteredNotices.length === 0 && (
+                <p className="text-xs text-slate-500">
+                  {lang === 'bn' ? 'কোনো নোটিশ প্রকাশিত হয়নি।' : 'No notices posted.'}
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* RIGHT COLUMN: Daily Class Routine Preview */}
+        <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between">
+          <div>
+            <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44] flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#136F46]" />
+                  <span>{lang === 'bn' ? 'দৈনিক ক্লাস রুটিন' : 'Daily Class Schedule'}</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  {lang === 'bn'
+                    ? `${formatNumber(dayTotalPeriodsCount, 'bn')}টি পিরিয়ড · ${formatNumber(dayActiveTeachersCount, 'bn')} জন শিক্ষক`
+                    : `${dayTotalPeriodsCount} periods · ${dayActiveTeachersCount} teachers`}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={routineDay}
+                  onChange={(e) => setRoutineDay(e.target.value as WeekdayKey)}
+                  className="min-h-[34px] px-2.5 py-1 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                >
+                  {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
+                    <option key={w.key} value={w.key}>
+                      {lang === 'bn' ? w.bn : w.en}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={onOpenRoutineTab}
+                  className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  {lang === 'bn' ? 'পূর্ণ রুটিন →' : 'Full Routine →'}
+                </button>
+              </div>
+            </div>
+
+            {roleDayRoutines.length === 0 ? (
+              <div className="p-8 text-center space-y-3">
+                <p className="text-xs text-slate-600">
+                  {routines.length === 0
+                    ? lang === 'bn'
+                      ? 'ক্লাস রুটিন পাতা থেকে ১ ক্লিকেই আদর্শ আলিয়া রুটিন তৈরি করতে পারবেন।'
+                      : 'Create your daily class routine in one click from Class Routine.'
+                    : lang === 'bn'
+                      ? 'নির্বাচিত দিনে কোনো ক্লাস নির্ধারিত নেই।'
+                      : 'No classes scheduled on this day.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenRoutineTab}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'রুটিন পরিচালনা করুন' : 'Manage Routine'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {roleDayRoutines.slice(0, 6).map((r) => {
+                  const cls = classMap.get(r.classId);
+                  return (
+                    <div
+                      key={r.id}
+                      className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 truncate">
+                          {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId} ·{' '}
+                          <span className="font-normal text-slate-700">
+                            {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#092C44] font-medium truncate">
+                          {r.teacherName} {r.room ? `(${r.room})` : ''}
+                        </p>
+                      </div>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-slate-600 shrink-0">
+                        {r.startTime} – {r.endTime}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Department & Class Distribution Summary */}
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44] flex items-center gap-2">
+              <GraduationCap className="w-4 h-4 text-[#136F46]" />
+              <span>
+                {lang === 'bn'
+                  ? 'বিভাগ ও শ্রেণিভিত্তিক শিক্ষার্থী অবস্থান'
+                  : 'Department & Class Overview'}
+              </span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {lang === 'bn'
+                ? 'প্লে থেকে দাখিল ১০ম শ্রেণি পর্যন্ত শ্রেণিভিত্তিক শিক্ষার্থীর সংখ্যা ও পরবর্তী রোল'
+                : 'Verified class-wise student count and next roll from Play to Class 10'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenClassesTab}
+            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-[#092C44] bg-slate-100 rounded-xl hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span>{lang === 'bn' ? 'শ্রেণি ও রোল ব্যবস্থাপনা' : 'Classes & Rolls'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100 border-b border-slate-100">
+          {levelGroups.map((lvl) => {
+            const lvlClasses = sortedClasses.filter((c) => c.level === lvl);
+            if (lvlClasses.length === 0) return null;
+            let lvlPrev = 0;
+            let lvlNew = 0;
+            for (const c of lvlClasses) {
+              const list = studentsByClass.get(c.id) || [];
+              lvlPrev += list.filter((s) => s.studentType === 'existing').length;
+              lvlNew += list.filter((s) => s.studentType !== 'existing').length;
+            }
+            const lvlTotal = lvlPrev + lvlNew;
+
+            return (
+              <button
+                key={lvl}
+                type="button"
+                onClick={onOpenClassesTab}
+                className="p-5 text-left hover:bg-slate-50/80 transition-colors cursor-pointer space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#092C44]">
+                    {LEVEL_LABELS[lvl][lang]}
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-slate-500">
+                    {formatNumber(lvlClasses.length, lang)}{' '}
+                    {lang === 'bn' ? 'শ্রেণি' : 'classes'}
+                  </span>
+                </div>
+                <p className="font-mono-tabular text-2xl font-bold text-slate-900">
+                  {formatNumber(lvlTotal, lang)}{' '}
+                  <span className="text-xs font-sans font-medium text-slate-500">
+                    {lang === 'bn' ? 'জন শিক্ষার্থী' : 'students'}
+                  </span>
+                </p>
+                <p className="text-xs text-slate-600 tabular-nums">
+                  {lang === 'bn'
+                    ? `নিয়মিত ${formatNumber(lvlPrev, 'bn')} · নতুন ${formatNumber(lvlNew, 'bn')}`
+                    : `Continuing ${lvlPrev} · New ${lvlNew}`}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="px-5 sm:px-6 py-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2.5">
+            {sortedClasses.map((cls) => {
+              const list = studentsByClass.get(cls.id) || [];
+              const prevCount = list.filter((s) => s.studentType === 'existing').length;
+              const newCount = list.filter((s) => s.studentType !== 'existing').length;
+              const total = prevCount + newCount;
+              const scaleMax = Math.max(cls.targetSeats || 40, total, 1);
+              const prevPct = Math.round((prevCount / scaleMax) * 100);
+              const newPct = Math.round((newCount / scaleMax) * 100);
+
+              return (
+                <button
+                  key={cls.id}
+                  type="button"
+                  onClick={() => onSelectClassForStudents(cls.id, false)}
+                  className="text-left py-1.5 group cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs mb-1">
+                    <span className="font-semibold text-slate-800 group-hover:text-[#092C44] truncate">
+                      {lang === 'bn' ? cls.nameBn : cls.nameEn}
+                    </span>
+                    <span className="font-mono-tabular text-[11px] font-bold text-slate-700 shrink-0">
+                      {formatNumber(total, lang)} {lang === 'bn' ? 'জন' : ''}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden flex">
+                    {prevPct > 0 && (
+                      <div
+                        className="h-full bg-[#092C44]"
+                        style={{ width: `${Math.min(100, prevPct)}%` }}
+                      />
+                    )}
+                    {newPct > 0 && (
+                      <div
+                        className="h-full bg-[#136F46]"
+                        style={{ width: `${Math.min(100 - prevPct, newPct)}%` }}
+                      />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

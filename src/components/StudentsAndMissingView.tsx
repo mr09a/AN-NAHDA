@@ -1,5 +1,8 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeft,
+  Award,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -8,11 +11,13 @@ import {
   Download,
   Edit3,
   FileText,
+  Link2,
   MapPin,
   Phone,
   Plus,
   Printer,
   Search,
+  UserMinus,
   X,
 } from 'lucide-react';
 import {
@@ -20,9 +25,12 @@ import {
   formatNumber,
   getApplicableDocs,
   getMissingDocs,
+  resolveSiblingFeePlan,
   UI_TEXT,
 } from '../lib/i18n';
 import { getAssetUrl } from '../lib/appVersion';
+import { useBackLayer } from '../lib/backNavigation';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import { exportStudentsCsv } from '../lib/workspaceService';
 import type {
   AcademicClass,
@@ -47,6 +55,7 @@ interface StudentsAndMissingViewProps {
   onAddStudent: (classId?: string) => void;
   onEditStudent: (student: StudentAdmission) => void;
   onToggleDoc: (student: StudentAdmission, docId: string) => Promise<void>;
+  onRemoveStudent?: (student: StudentAdmission, reasonBn?: string) => Promise<void>;
   onNotify?: (msg: string) => void;
 }
 
@@ -66,6 +75,7 @@ export function StudentsAndMissingView({
   onAddStudent,
   onEditStudent,
   onToggleDoc,
+  onRemoveStudent,
   onNotify,
 }: StudentsAndMissingViewProps) {
   const t = UI_TEXT[lang];
@@ -81,6 +91,10 @@ export function StudentsAndMissingView({
     () => new Map(sortedClasses.map((c) => [c.id, c])),
     [sortedClasses]
   );
+  const siblingPlan = useMemo(
+    () => resolveSiblingFeePlan(students, classes),
+    [students, classes]
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new'>('all');
@@ -89,6 +103,25 @@ export function StudentsAndMissingView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [profileStudent, setProfileStudent] = useState<StudentAdmission | null>(null);
+  const [removingStudent, setRemovingStudent] = useState<StudentAdmission | null>(null);
+  const [removeReason, setRemoveReason] = useState('অভিভাবকের আবেদনে অন্যত্র ভর্তি / ছাড়পত্র');
+  const [removeConduct, setRemoveConduct] = useState('অত্যন্ত ভালো ও ভদ্র (Excellent)');
+  const [removingBusy, setRemovingBusy] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [tcModal, setTcModal] = useState<{
+    student: StudentAdmission;
+    reason: string;
+    conduct: string;
+    issueDate: string;
+  } | null>(null);
+
+  const profileSheetRef = useRef<HTMLDivElement | null>(null);
+  const tcSheetRef = useRef<HTMLDivElement | null>(null);
+  const rosterPrintRef = useRef<HTMLDivElement | null>(null);
+
+  useBackLayer(Boolean(profileStudent), 'student-profile-modal', () => setProfileStudent(null));
+  useBackLayer(Boolean(removingStudent), 'student-remove-modal', () => setRemovingStudent(null));
+  useBackLayer(Boolean(tcModal), 'student-tc-modal', () => setTcModal(null));
 
   useEffect(() => {
     if (filterResetNonce > 0) {
@@ -220,9 +253,11 @@ export function StudentsAndMissingView({
     }
   };
 
+  const anyPrintOverlayOpen = Boolean(profileStudent || tcModal);
+
   return (
     <div className="space-y-4">
-      <div className={`${profileStudent ? 'no-print ' : ''}hidden print-only mb-4 pb-3 border-b border-slate-300`}>
+      <div className={`${anyPrintOverlayOpen ? 'no-print ' : ''}hidden print-only mb-4 pb-3 border-b border-slate-300`}>
         <div className="flex items-center gap-3">
           <img
             src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
@@ -269,7 +304,21 @@ export function StudentsAndMissingView({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() =>
+                triggerSmartPrint({
+                  targetElement: rosterPrintRef.current,
+                  title:
+                    mode === 'missing_docs'
+                      ? lang === 'bn'
+                        ? 'বাকি ডকুমেন্ট তালিকা'
+                        : 'Pending Documents Report'
+                      : lang === 'bn'
+                        ? 'শিক্ষার্থী ও অভিভাবক তালিকা'
+                        : 'Student Register',
+                  lang,
+                  onNotify,
+                })
+              }
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
@@ -376,7 +425,10 @@ export function StudentsAndMissingView({
       </div>
 
       {/* Main Data List + Table */}
-      <div className={`${profileStudent ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}>
+      <div
+        ref={rosterPrintRef}
+        className={`${anyPrintOverlayOpen ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
+      >
         {filteredStudents.length === 0 ? (
           <div className="p-12 text-center">
             <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto mb-3" />
@@ -412,12 +464,13 @@ export function StudentsAndMissingView({
                 const isExpanded = expandedStudentId === stu.id;
                 const isComplete = missingRequired.length === 0;
                 const editable = canModifyClass(stu.classId);
+                const sibInfo = siblingPlan.byStudentId.get(stu.id);
 
                 return (
                   <div key={stu.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-tabular">
                           <span className="font-bold text-[#092C44]">
                             {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '-', lang)}
                           </span>
@@ -435,6 +488,18 @@ export function StudentsAndMissingView({
                                 ? 'নতুন'
                                 : 'New'}
                           </span>
+                          {sibInfo?.isLinked && (
+                            <span
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-sans text-[10px] font-bold ${
+                                sibInfo.effectiveRole === 'half'
+                                  ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
+                                  : 'bg-slate-100 text-[#092C44] border border-slate-200'
+                              }`}
+                            >
+                              <Link2 className="w-2.5 h-2.5" />
+                              {sibInfo.effectiveRole === 'half' ? 'সাবলিংক ৫০%' : 'সাবলিংক ১০০%'}
+                            </span>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -557,14 +622,29 @@ export function StudentsAndMissingView({
                         </button>
                       )}
                       {editable && (
-                        <button
-                          type="button"
-                          onClick={() => onEditStudent(stu)}
-                          className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-                        >
-                          <Edit3 className="w-3 h-3" />
-                          <span>{t.edit}</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onEditStudent(stu)}
+                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>{t.edit}</span>
+                          </button>
+                          {onRemoveStudent && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRemoveError(null);
+                                setRemovingStudent(stu);
+                              }}
+                              className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+                            >
+                              <UserMinus className="w-3 h-3" />
+                              <span>{lang === 'bn' ? 'বিদায় / মাইনাস' : 'Remove / TC'}</span>
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -619,15 +699,31 @@ export function StudentsAndMissingView({
                           </div>
                         </td>
                         <td className="py-3 px-3">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedStudentId(isExpanded ? null : stu.id)
-                            }
-                            className="text-left font-semibold text-slate-900 hover:text-[#092C44] hover:underline cursor-pointer"
-                          >
-                            {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedStudentId(isExpanded ? null : stu.id)
+                              }
+                              className="text-left font-semibold text-slate-900 hover:text-[#092C44] hover:underline cursor-pointer"
+                            >
+                              {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                            </button>
+                            {siblingPlan.byStudentId.get(stu.id)?.isLinked && (
+                              <span
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  siblingPlan.byStudentId.get(stu.id)?.effectiveRole === 'half'
+                                    ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
+                                    : 'bg-slate-100 text-[#092C44] border border-slate-200'
+                                }`}
+                              >
+                                <Link2 className="w-2.5 h-2.5" />
+                                {siblingPlan.byStudentId.get(stu.id)?.effectiveRole === 'half'
+                                  ? 'সাবলিংক ৫০%'
+                                  : 'সাবলিংক ১০০%'}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             {stu.admissionDate}
                             {stu.hijriDateLabel ? ` · ${stu.hijriDateLabel}` : ''}
@@ -776,15 +872,31 @@ export function StudentsAndMissingView({
                                 </button>
                               )}
                             {editable ? (
-                              <button
-                                type="button"
-                                onClick={() => onEditStudent(stu)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer"
-                                title={t.edit}
-                              >
-                                <Edit3 className="w-3 h-3" />
-                                <span>{t.edit}</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onEditStudent(stu)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer"
+                                  title={t.edit}
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>{t.edit}</span>
+                                </button>
+                                {onRemoveStudent && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRemoveError(null);
+                                      setRemovingStudent(stu);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+                                    title={lang === 'bn' ? 'বিদায় / তালিকা থেকে মাইনাস' : 'Remove / TC'}
+                                  >
+                                    <UserMinus className="w-3 h-3" />
+                                    <span>{lang === 'bn' ? 'মাইনাস' : 'Remove'}</span>
+                                  </button>
+                                )}
+                              </>
                             ) : (
                               <span className="text-[11px] text-slate-400">
                                 {lang === 'bn' ? 'শুধু দেখা' : 'Read-only'}
@@ -946,38 +1058,83 @@ export function StudentsAndMissingView({
         const applicable = getApplicableDocs(sortedDocs, profileStudent.classId);
         return (
           <div
-            className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+            className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-2 sm:p-4 pt-safe overflow-y-auto"
             role="dialog"
             aria-modal="true"
           >
-            <div className="print-modal-sheet bg-white border border-slate-200 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl my-6">
-              <div className="no-print px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#092C44]">
-                  {lang === 'bn'
-                    ? 'শিক্ষার্থী ভর্তি ও প্রোফাইল (প্রিন্ট প্রিভিউ)'
-                    : 'Official Student Admission Profile'}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'প্রোফাইল প্রিন্ট করুন' : 'Print Profile'}</span>
-                  </button>
+            <div
+              ref={profileSheetRef}
+              className="print-modal-sheet bg-white border border-slate-200 rounded-2xl w-full max-w-2xl max-h-[94dvh] flex flex-col overflow-hidden shadow-2xl my-1 sm:my-6 animate-modal-pop"
+            >
+              <div className="no-print sticky top-0 z-20 px-3 sm:px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
                     onClick={() => setProfileStudent(null)}
-                    className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-200 cursor-pointer"
-                    aria-label="Close"
+                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
                   >
-                    <X className="w-4 h-4" />
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
+                  </button>
+                  <span className="text-xs font-bold text-[#092C44] truncate">
+                    {lang === 'bn'
+                      ? 'শিক্ষার্থী প্রোফাইল'
+                      : 'Student Profile'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const stu = profileStudent;
+                      setProfileStudent(null);
+                      setTcModal({
+                        student: stu,
+                        reason: 'প্রাতিষ্ঠানিক পড়াশোনা / অভিভাবকের আবেদনে সনদ প্রদান',
+                        conduct: 'অত্যন্ত ভালো ও ভদ্র (Excellent)',
+                        issueDate: new Date().toISOString().slice(0, 10),
+                      });
+                    }}
+                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'ছাড়পত্র / TC' : 'TC'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportPrintableHtmlFile(
+                        profileSheetRef.current,
+                        `${profileStudent.nameBn}_Profile`,
+                        lang,
+                        onNotify
+                      )
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    title={lang === 'bn' ? 'PDF / প্রিন্ট ফাইল সেভ করুন' : 'Save Printable File'}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'PDF / ফাইল' : 'File'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerSmartPrint({
+                        targetElement: profileSheetRef.current,
+                        title: `${profileStudent.nameBn}_Profile`,
+                        lang,
+                        onNotify,
+                      })
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
                   </button>
                 </div>
               </div>
 
-              <div className="p-6 sm:p-8 space-y-5 text-xs">
+              <div className="p-5 sm:p-8 space-y-5 text-xs overflow-y-auto flex-1">
                 <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
@@ -1148,6 +1305,308 @@ export function StudentsAndMissingView({
                   </div>
                   <div className="border-t border-slate-400 pt-1.5 px-3">
                     {lang === 'bn' ? 'অধ্যক্ষ / মুহতামিম' : 'Principal Signature'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* STUDENT DEPARTURE / SUBTRACTION (মাইনাস) + TRANSFER CERTIFICATE MODAL */}
+      {removingStudent && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-2 sm:p-4 pt-safe overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[94dvh] flex flex-col overflow-hidden shadow-2xl my-1 sm:my-6 animate-modal-pop">
+            <div className="px-5 py-4 bg-[#092C44] text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <UserMinus className="w-4 h-4 text-[#E5A913] shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm font-bold truncate">
+                    {lang === 'bn'
+                      ? 'শিক্ষার্থী বিদায়, ছাড়পত্র (TC) ও তালিকা থেকে মাইনাস'
+                      : 'Student Transfer Out (TC) & Remove'}
+                  </h3>
+                  <p className="text-[11px] text-slate-200 truncate">
+                    {removingStudent.nameBn} ·{' '}
+                    {classMap.get(removingStudent.classId)?.nameBn || removingStudent.classId} ·{' '}
+                    {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(removingStudent.classRoll ?? '-', lang)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRemovingStudent(null)}
+                className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {removeError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-3.5 py-2.5">
+                  {removeError}
+                </div>
+              )}
+
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2.5 text-amber-950">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <p className="text-[11px] leading-relaxed">
+                  {lang === 'bn'
+                    ? 'কোনো শিক্ষার্থী মাদ্রাসা ছেড়ে চলে গেলে আগে তার ছাড়পত্র (TC) প্রিন্ট করতে পারেন, এরপর নিচের লাল বাটনে ক্লিক করে শিক্ষার্থী তালিকা থেকে মাইনাস করলে মোট শিক্ষার্থী সংখ্যাও স্বয়ংক্রিয়ভাবে কমে যাবে।'
+                    : 'If a student is leaving, you can print their Transfer Certificate (TC) first, then click the red button below to subtract them from the active roll and totals.'}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'বিদায় / ছাড়পত্রের কারণ' : 'Reason for Leaving'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={removeReason}
+                  onChange={(e) => setRemoveReason(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[
+                    'অভিভাবকের আবেদনে অন্যত্র ভর্তি',
+                    'শ্রেণি উত্তীর্ণ / পাঠ সমাপ্ত',
+                    'পারিবারিক / ঠিকানা পরিবর্তন',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setRemoveReason(preset)}
+                      className="px-2 py-1 text-[10px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'চরিত্র ও আচরণ মূল্যায়ন (TC সনদে থাকবে)' : 'Conduct & Character Note'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={removeConduct}
+                  onChange={(e) => setRemoveConduct(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTcModal({
+                      student: removingStudent,
+                      reason: removeReason,
+                      conduct: removeConduct,
+                      issueDate: new Date().toISOString().slice(0, 10),
+                    });
+                  }}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 cursor-pointer"
+                >
+                  <Award className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'ছাড়পত্র (TC) প্রিন্ট প্রিভিউ' : 'Preview & Print TC'}</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRemovingStudent(null)}
+                    className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  {onRemoveStudent && (
+                    <button
+                      type="button"
+                      disabled={removingBusy}
+                      onClick={async () => {
+                        setRemovingBusy(true);
+                        setRemoveError(null);
+                        try {
+                          await onRemoveStudent(removingStudent, removeReason);
+                          setRemovingStudent(null);
+                        } catch (err) {
+                          setRemoveError(
+                            err instanceof Error
+                              ? err.message
+                              : lang === 'bn'
+                                ? 'শিক্ষার্থী মাইনাস করা যায়নি'
+                                : 'Could not remove student'
+                          );
+                        } finally {
+                          setRemovingBusy(false);
+                        }
+                      }}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-xl hover:bg-red-800 disabled:opacity-60 cursor-pointer"
+                    >
+                      <UserMinus className="w-3.5 h-3.5" />
+                      <span>
+                        {removingBusy
+                          ? lang === 'bn'
+                            ? 'মাইনাস হচ্ছে...'
+                            : 'Removing...'
+                          : lang === 'bn'
+                            ? 'তালিকা থেকে মাইনাস করুন'
+                            : 'Confirm Remove (-1)'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* OFFICIAL PRINTABLE TRANSFER CERTIFICATE (TC) & TESTIMONIAL */}
+      {tcModal && (() => {
+        const cls = classMap.get(tcModal.student.classId);
+        return (
+          <div
+            className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-start sm:items-center justify-center p-2 sm:p-4 pt-safe overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              ref={tcSheetRef}
+              className="print-modal-sheet bg-white border-2 border-[#092C44] rounded-2xl w-full max-w-2xl max-h-[94dvh] flex flex-col overflow-hidden shadow-2xl my-1 sm:my-6 animate-modal-pop"
+            >
+              <div className="no-print sticky top-0 z-20 px-3 sm:px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setTcModal(null)}
+                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
+                  </button>
+                  <span className="text-xs font-bold text-[#092C44] truncate">
+                    {lang === 'bn'
+                      ? 'ছাড়পত্র (TC) ও প্রশংসাপত্র'
+                      : 'Transfer Certificate'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportPrintableHtmlFile(
+                        tcSheetRef.current,
+                        `TC_${tcModal.student.nameBn}`,
+                        lang,
+                        onNotify
+                      )
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    title={lang === 'bn' ? 'PDF / প্রিন্ট ফাইল সেভ করুন' : 'Save Printable File'}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'PDF / ফাইল' : 'File'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerSmartPrint({
+                        targetElement: tcSheetRef.current,
+                        title: `TC_${tcModal.student.nameBn}`,
+                        lang,
+                        onNotify,
+                      })
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'প্রিন্ট করুন' : 'Print'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-5 sm:p-10 space-y-6 text-xs text-slate-800 overflow-y-auto flex-1">
+                <div className="h-2 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
+
+                <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-4">
+                  <div className="flex items-center gap-3.5">
+                    <img
+                      src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                      alt={madrasaName}
+                      className="w-16 h-16 object-contain shrink-0"
+                    />
+                    <div>
+                      <h2 className="font-display text-xl font-bold text-[#092C44]">
+                        {madrasaName}
+                      </h2>
+                      <p className="text-xs font-bold text-[#136F46] mt-0.5">
+                        {lang === 'bn'
+                          ? 'ছাড়পত্র (Transfer Certificate) ও চারিত্রিক প্রশংসাপত্র'
+                          : 'Transfer Certificate & Character Testimonial'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right font-mono-tabular text-[11px] space-y-0.5">
+                    <p className="font-bold text-[#092C44]">
+                      TC-{tcModal.student.admissionNo}
+                    </p>
+                    <p className="text-slate-600">
+                      {lang === 'bn' ? 'তারিখ:' : 'Date:'} {tcModal.issueDate}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="leading-loose text-sm bg-[#F6F8FA] border border-slate-200 rounded-xl p-5 space-y-3">
+                  <p>
+                    এই মর্মে প্রত্যয়ন করা যাচ্ছে যে,{' '}
+                    <span className="font-bold text-[#092C44]">{tcModal.student.nameBn}</span>
+                    {tcModal.student.nameEn ? ` (${tcModal.student.nameEn})` : ''},{' '}
+                    পিতা:{' '}
+                    <span className="font-semibold">{tcModal.student.fatherName || tcModal.student.guardianName}</span>,{' '}
+                    মাতা:{' '}
+                    <span className="font-semibold">{tcModal.student.motherName || '—'}</span>,{' '}
+                    জন্ম তারিখ:{' '}
+                    <span className="font-mono-tabular font-semibold">{tcModal.student.birthDate || '—'}</span>,{' '}
+                    ঠিকানা: {tcModal.student.address || '—'}।
+                  </p>
+                  <p>
+                    সে অত্র মাদ্রাসার{' '}
+                    <span className="font-bold text-[#092C44]">
+                      {cls ? cls.nameBn : tcModal.student.classId}
+                    </span>
+                    -এর নিয়মিত শিক্ষার্থী ছিল (শ্রেণি রোল:{' '}
+                    <span className="font-mono-tabular font-bold">
+                      {formatNumber(tcModal.student.classRoll ?? '-', 'bn')}
+                    </span>
+                    , ভর্তি নং:{' '}
+                    <span className="font-mono-tabular font-bold">{tcModal.student.admissionNo}</span>)।
+                    মাদ্রাসায় অধ্যয়নকালে তার স্বভাব-চরিত্র ও আচরণ{' '}
+                    <span className="font-bold text-[#136F46]">{tcModal.conduct}</span> ছিল এবং অত্র
+                    প্রতিষ্ঠানের কোনো বকেয়া পাওনা নেই।
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    ছাড়পত্র প্রদানের কারণ: <span className="font-semibold text-slate-900">{tcModal.reason}</span>।
+                    আমি তার সর্বাঙ্গীণ মঙ্গল ও দ্বীনি-দুনিয়াবি উন্নতি কামনা করি।
+                  </p>
+                </div>
+
+                <div className="pt-12 flex items-center justify-between gap-6 text-[11px] text-slate-700">
+                  <div className="border-t border-slate-400 pt-1.5 px-4">
+                    {lang === 'bn' ? 'অফিস সহকারী / শ্রেণি শিক্ষক' : 'Office / Class Teacher'}
+                  </div>
+                  <div className="border-t border-slate-400 pt-1.5 px-4 text-right font-semibold text-[#092C44]">
+                    {lang === 'bn' ? 'অধ্যক্ষ / মুহতামিম (সিল ও স্বাক্ষর)' : 'Principal / Muhtamim'}
                   </div>
                 </div>
               </div>

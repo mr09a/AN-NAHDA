@@ -101,7 +101,8 @@ service cloud.firestore {
           'admissionNo', 'classRoll', 'studentType', 'nameBn', 'nameEn',
           'fatherName', 'motherName', 'birthDate', 'birthRegNo', 'bloodGroup',
           'classId', 'section', 'guardianName', 'guardianRelation', 'guardianPhone',
-          'guardianPhone2', 'address', 'admissionDate', 'hijriDateLabel', 'entryTime24',
+          'guardianPhone2', 'siblingGroupId', 'siblingFeeRole',
+          'address', 'admissionDate', 'hijriDateLabel', 'entryTime24',
           'submittedDocIds', 'docStatus', 'notes', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.admissionNo is string && data.admissionNo.size() >= 1 && data.admissionNo.size() <= 40
@@ -113,6 +114,8 @@ service cloud.firestore {
         && data.section is string && data.section.size() <= 40
         && data.guardianName is string && data.guardianName.size() >= 1 && data.guardianName.size() <= 120
         && data.guardianPhone is string && data.guardianPhone.size() <= 25
+        && (!('siblingGroupId' in data) || (data.siblingGroupId is string && data.siblingGroupId.size() <= 64))
+        && (!('siblingFeeRole' in data) || data.siblingFeeRole in ['auto', 'full', 'half'])
         && data.admissionDate is string && data.admissionDate.size() >= 4 && data.admissionDate.size() <= 30
         && data.submittedDocIds is list && data.submittedDocIds.size() <= 40
         && (data.submittedDocIds.size() == 0 || data.submittedDocIds[0] is string)
@@ -341,6 +344,7 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(resultId);
         allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
         allow create, update: if isValidId(workspaceId) && isValidId(resultId) && workspaceExists(workspaceId) && isValidExamResult(incoming()) && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(resultId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
       }
 
       match /feePayments/{paymentId} {
@@ -355,6 +359,7 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(logId);
         allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
         allow create: if isValidId(workspaceId) && isValidId(logId) && workspaceExists(workspaceId) && isValidDailyLog(incoming()) && incoming().createdAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(logId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
       }
 
       match /routines/{routineId} {

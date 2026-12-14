@@ -38,8 +38,10 @@ import {
   type ExamSubject,
   type FeePayment,
   type FeePaymentPayload,
+  type HolidayEntry,
   type HolidayEntryPayload,
   type LangMode,
+  type NoticeEntry,
   type NoticeEntryPayload,
   type RoutineEntry,
   type RoutineEntryPayload,
@@ -47,6 +49,7 @@ import {
   type StudentAdmission,
   type StudentFormPayload,
   type Workspace,
+  type WorkspaceMember,
 } from '../types/madrasa';
 
 export function sanitizeText(value: string, maxLength: number): string {
@@ -66,6 +69,61 @@ export function emailToMemberId(email: string): string {
     .slice(0, 128);
 }
 
+export const WORKSPACE_CACHE_KEY = 'annahda_workspace_cache_v1';
+
+export function getCachedWorkspace(): Workspace | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(WORKSPACE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Workspace>;
+    if (!parsed || typeof parsed.id !== 'string' || !parsed.madrasaNameBn) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      madrasaNameBn: parsed.madrasaNameBn,
+      madrasaNameEn: parsed.madrasaNameEn || 'An-Nahda Global Model Madrasa',
+      academicYear: parsed.academicYear || String(new Date().getFullYear()),
+      hijriOffsetDays: typeof parsed.hijriOffsetDays === 'number' ? parsed.hijriOffsetDays : 0,
+      staffPin: parsed.staffPin,
+      adminPin: parsed.adminPin,
+      githubRepo: parsed.githubRepo,
+      ownerId: parsed.ownerId || 'admin-system',
+      ownerEmail: parsed.ownerEmail || 'aaalamin804@gmail.com',
+      staffEmails: Array.isArray(parsed.staffEmails) ? parsed.staffEmails : ['aaalamin804@gmail.com'],
+      createdAt: null,
+      updatedAt: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function cacheWorkspace(ws: Workspace): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      WORKSPACE_CACHE_KEY,
+      JSON.stringify({
+        id: ws.id,
+        madrasaNameBn: ws.madrasaNameBn,
+        madrasaNameEn: ws.madrasaNameEn,
+        academicYear: ws.academicYear,
+        hijriOffsetDays: ws.hijriOffsetDays ?? 0,
+        staffPin: ws.staffPin,
+        adminPin: ws.adminPin,
+        githubRepo: ws.githubRepo,
+        ownerId: ws.ownerId,
+        ownerEmail: ws.ownerEmail,
+        staffEmails: ws.staffEmails,
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
   const workspaceId = 'madrasa-annahda-global';
   const wsRef = doc(db, 'workspaces', workspaceId);
@@ -74,7 +132,9 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
   try {
     const snap = await getDoc(wsRef);
     if (snap.exists()) {
-      return { id: snap.id, ...(snap.data() as Omit<Workspace, 'id'>) };
+      const ws = { id: snap.id, ...(snap.data() as Omit<Workspace, 'id'>) };
+      cacheWorkspace(ws);
+      return ws;
     }
   } catch {
     // If get fails, try query or create
@@ -84,7 +144,9 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
     const snap = await getDocs(query(collection(db, 'workspaces'), limit(5)));
     if (!snap.empty) {
       const d = snap.docs[0];
-      return { id: d.id, ...(d.data() as Omit<Workspace, 'id'>) };
+      const ws = { id: d.id, ...(d.data() as Omit<Workspace, 'id'>) };
+      cacheWorkspace(ws);
+      return ws;
     }
   } catch {
     // If list fails, create default
@@ -151,7 +213,7 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
     handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/seed`);
   }
 
-  return {
+  const createdWs: Workspace = {
     id: workspaceId,
     madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
     madrasaNameEn: 'An-Nahda Global Model Madrasa',
@@ -163,6 +225,8 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
     createdAt: null,
     updatedAt: null,
   };
+  cacheWorkspace(createdWs);
+  return createdWs;
 }
 
 export async function updateWorkspaceProfile(
@@ -471,7 +535,6 @@ export async function saveStudentAdmission(
     !payload.nameBn.trim() ||
     !payload.fatherName.trim() ||
     !payload.motherName.trim() ||
-    !payload.birthDate.trim() ||
     !payload.classId ||
     !payload.guardianName.trim() ||
     !payload.guardianRelation.trim() ||
@@ -480,7 +543,7 @@ export async function saveStudentAdmission(
     !payload.address.trim()
   ) {
     throw new Error(
-      'শিক্ষার্থীর নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
+      'শিক্ষার্থীর নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
     );
   }
 
@@ -511,6 +574,11 @@ export async function saveStudentAdmission(
     guardianRelation: sanitizeText(payload.guardianRelation, FIELD_LIMITS.GUARDIAN_RELATION_MAX) || 'পিতা',
     guardianPhone: sanitizeText(toLatinDigits(payload.guardianPhone), FIELD_LIMITS.GUARDIAN_PHONE_MAX),
     guardianPhone2: sanitizeText(toLatinDigits(payload.guardianPhone2), FIELD_LIMITS.GUARDIAN_PHONE_MAX),
+    siblingGroupId: sanitizeText(payload.siblingGroupId || '', 64),
+    siblingFeeRole:
+      payload.siblingFeeRole === 'full' || payload.siblingFeeRole === 'half'
+        ? payload.siblingFeeRole
+        : ('auto' as const),
     address: sanitizeText(payload.address, FIELD_LIMITS.ADDRESS_MAX),
     admissionDate: sanitizeText(payload.admissionDate, FIELD_LIMITS.ADMISSION_DATE_MAX) || cal.dateKey,
     hijriDateLabel: cal.hijri.fullBn,
@@ -581,7 +649,7 @@ export interface BatchExistingStudentInput {
   nameBn: string;
   fatherName: string;
   motherName: string;
-  birthDate: string;
+  birthDate?: string;
   guardianName: string;
   guardianRelation: string;
   guardianPhone: string;
@@ -605,7 +673,6 @@ export async function saveBatchExistingStudents(
       !r.nameBn.trim() ||
       !r.fatherName.trim() ||
       !r.motherName.trim() ||
-      !r.birthDate.trim() ||
       !r.guardianName.trim() ||
       !r.guardianRelation.trim() ||
       cleanPhone.length < 10 ||
@@ -613,7 +680,7 @@ export async function saveBatchExistingStudents(
       !r.address.trim()
     ) {
       throw new Error(
-        `সারি #${i + 1} (রোল ${r.classRoll}): শিক্ষার্থীর নাম, পিতা-মাতার নাম, জন্ম তারিখ, অভিভাবকের নাম, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা দেওয়া বাধ্যতামূলক।`
+        `সারি #${i + 1} (রোল ${r.classRoll}): শিক্ষার্থীর নাম, পিতা-মাতার নাম, অভিভাবকের নাম, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা দেওয়া বাধ্যতামূলক।`
       );
     }
   }
@@ -650,7 +717,7 @@ export async function saveBatchExistingStudents(
       nameEn: sanitizeText(r.nameBn, FIELD_LIMITS.STUDENT_NAME_MAX),
       fatherName: sanitizeText(r.fatherName, FIELD_LIMITS.FATHER_NAME_MAX),
       motherName: sanitizeText(r.motherName, FIELD_LIMITS.MOTHER_NAME_MAX),
-      birthDate: sanitizeText(r.birthDate, FIELD_LIMITS.BIRTH_DATE_MAX),
+      birthDate: sanitizeText(r.birthDate || '', FIELD_LIMITS.BIRTH_DATE_MAX),
       birthRegNo: matchedExisting?.birthRegNo || '',
       bloodGroup: matchedExisting?.bloodGroup || '',
       classId: cls.id,
@@ -747,7 +814,13 @@ export async function toggleStudentDocument(
 export async function deleteStudentAdmission(
   workspaceId: string,
   studentId: string,
-  classId?: string
+  classId?: string,
+  logInfo?: {
+    actorName: string;
+    hijriOffsetDays: number;
+    studentName: string;
+    reasonBn?: string;
+  }
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/students/${studentId}`;
   try {
@@ -755,9 +828,71 @@ export async function deleteStudentAdmission(
     if (classId) {
       await syncClassExistingCount(workspaceId, classId);
     }
+    if (logInfo) {
+      const reasonText = logInfo.reasonBn?.trim() ? ` (${logInfo.reasonBn.trim()})` : '';
+      await writeDailyLog(workspaceId, logInfo.actorName, logInfo.hijriOffsetDays, {
+        actionType: 'admission',
+        classId: classId || '',
+        studentId,
+        studentName: logInfo.studentName,
+        summaryBn: `${logInfo.studentName} — তালিকা থেকে বিদায়/মাইনাস করা হয়েছে${reasonText}`,
+        summaryEn: `${logInfo.studentName} removed / transferred out from active roster`,
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function promoteStudentsToClass(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  fromClass: AcademicClass,
+  toClass: AcademicClass,
+  items: Array<{
+    student: StudentAdmission;
+    newRoll: number;
+    markAsExisting: boolean;
+  }>
+): Promise<number> {
+  if (items.length === 0) return 0;
+  const CHUNK_SIZE = 320;
+  try {
+    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+      const slice = items.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const item of slice) {
+        const stuRef = doc(db, 'workspaces', workspaceId, 'students', item.student.id);
+        const nextType = item.markAsExisting ? ('existing' as const) : item.student.studentType || ('existing' as const);
+        batch.update(stuRef, {
+          classId: toClass.id,
+          classRoll: Math.max(1, Math.min(5000, Math.round(item.newRoll))),
+          studentType: nextType,
+          docStatus: item.markAsExisting ? ('complete' as const) : item.student.docStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    await syncClassExistingCount(workspaceId, fromClass.id);
+    if (toClass.id !== fromClass.id) {
+      await syncClassExistingCount(workspaceId, toClass.id);
+    }
+
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+      actionType: 'admission',
+      classId: toClass.id,
+      studentId: toClass.id,
+      studentName: `${fromClass.nameBn} → ${toClass.nameBn}`,
+      summaryBn: `বার্ষিক প্রোমোশন: ${fromClass.nameBn} থেকে ${items.length} জন শিক্ষার্থী ${toClass.nameBn}-তে উত্তীর্ণ হয়েছে`,
+      summaryEn: `Promoted ${items.length} students from ${fromClass.nameEn} to ${toClass.nameEn}`,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `workspaces/${workspaceId}/students`);
+  }
+  return items.length;
 }
 
 export async function seedBoardSubjectsForClass(
@@ -1335,3 +1470,371 @@ export async function deleteNoticeEntry(
   }
 }
 
+// ---------- Full Workspace Data Backup & Emergency Restore ----------
+
+export const BACKUP_STORAGE_KEY = 'annahda_last_backup_at';
+export const BACKUP_OVERDUE_DAYS = 7;
+
+export interface FullWorkspaceBackup {
+  schemaVersion: 1;
+  exportedAt: string;
+  workspaceId: string;
+  workspace: Record<string, unknown>;
+  classes: Array<Record<string, unknown>>;
+  docTypes: Array<Record<string, unknown>>;
+  members: Array<Record<string, unknown>>;
+  students: Array<Record<string, unknown>>;
+  examSubjects: Array<Record<string, unknown>>;
+  examResults: Array<Record<string, unknown>>;
+  feePayments: Array<Record<string, unknown>>;
+  routines: Array<Record<string, unknown>>;
+  holidays: Array<Record<string, unknown>>;
+  notices: Array<Record<string, unknown>>;
+  dailyLogs: Array<Record<string, unknown>>;
+}
+
+function serializeFirestoreValue(val: unknown): unknown {
+  if (val === null || val === undefined) return val;
+  if (typeof val === 'object' && val !== null && 'toDate' in val && typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    try {
+      return (val as { toDate: () => Date }).toDate().toISOString();
+    } catch {
+      return null;
+    }
+  }
+  if (Array.isArray(val)) return val.map(serializeFirestoreValue);
+  if (typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      out[k] = serializeFirestoreValue(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+export function getLastBackupTimestamp(): string | null {
+  try {
+    return localStorage.getItem(BACKUP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function getBackupHealthStatus(studentCount: number): {
+  lastBackupAt: string | null;
+  daysSinceBackup: number | null;
+  isEmergencyDue: boolean;
+} {
+  const lastBackupAt = getLastBackupTimestamp();
+  if (studentCount === 0) {
+    return { lastBackupAt, daysSinceBackup: null, isEmergencyDue: false };
+  }
+  if (!lastBackupAt) {
+    return { lastBackupAt: null, daysSinceBackup: null, isEmergencyDue: true };
+  }
+  const ms = Date.now() - new Date(lastBackupAt).getTime();
+  if (!Number.isFinite(ms)) {
+    return { lastBackupAt, daysSinceBackup: null, isEmergencyDue: true };
+  }
+  const daysSinceBackup = Math.max(0, Math.floor(ms / (1000 * 60 * 60 * 24)));
+  return {
+    lastBackupAt,
+    daysSinceBackup,
+    isEmergencyDue: daysSinceBackup >= BACKUP_OVERDUE_DAYS,
+  };
+}
+
+export function exportFullWorkspaceBackup(data: {
+  workspace: Workspace;
+  classes: AcademicClass[];
+  docTypes: DocumentType[];
+  members: WorkspaceMember[];
+  students: StudentAdmission[];
+  examSubjects: ExamSubject[];
+  examResults: ExamResult[];
+  feePayments: FeePayment[];
+  routines: RoutineEntry[];
+  holidays: HolidayEntry[];
+  notices: NoticeEntry[];
+  dailyLogs: DailyLog[];
+}): string {
+  const nowIso = new Date().toISOString();
+  const backup: FullWorkspaceBackup = {
+    schemaVersion: 1,
+    exportedAt: nowIso,
+    workspaceId: data.workspace.id,
+    workspace: serializeFirestoreValue(data.workspace) as Record<string, unknown>,
+    classes: data.classes.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    docTypes: data.docTypes.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    members: data.members.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    students: data.students.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    examSubjects: data.examSubjects.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    examResults: data.examResults.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    feePayments: data.feePayments.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    routines: data.routines.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    holidays: data.holidays.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    notices: data.notices.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    dailyLogs: data.dailyLogs.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+  };
+
+  const json = JSON.stringify(backup, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  const stamp = nowIso.slice(0, 16).replace(/[:T]/g, '-');
+  link.download = `annahda-full-backup-${stamp}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+
+  try {
+    localStorage.setItem(BACKUP_STORAGE_KEY, nowIso);
+  } catch {
+    // ignore storage errors
+  }
+
+  return nowIso;
+}
+
+export function parseFullWorkspaceBackup(jsonText: string): FullWorkspaceBackup {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(jsonText);
+  } catch {
+    throw new Error('ফাইলটি সঠিক JSON ব্যাকআপ ফরম্যাটে নেই।');
+  }
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('ব্যাকআপ ফাইলের গঠন সঠিক নয়।');
+  }
+  const obj = raw as Partial<FullWorkspaceBackup>;
+  if (!Array.isArray(obj.students) || !Array.isArray(obj.classes)) {
+    throw new Error('এই ফাইলে শ্রেণি বা শিক্ষার্থীর ব্যাকআপ ডেটা পাওয়া যায়নি।');
+  }
+  return {
+    schemaVersion: 1,
+    exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
+    workspaceId: typeof obj.workspaceId === 'string' ? obj.workspaceId : 'madrasa-annahda-global',
+    workspace: (obj.workspace && typeof obj.workspace === 'object' ? obj.workspace : {}) as Record<string, unknown>,
+    classes: Array.isArray(obj.classes) ? obj.classes : [],
+    docTypes: Array.isArray(obj.docTypes) ? obj.docTypes : [],
+    members: Array.isArray(obj.members) ? obj.members : [],
+    students: Array.isArray(obj.students) ? obj.students : [],
+    examSubjects: Array.isArray(obj.examSubjects) ? obj.examSubjects : [],
+    examResults: Array.isArray(obj.examResults) ? obj.examResults : [],
+    feePayments: Array.isArray(obj.feePayments) ? obj.feePayments : [],
+    routines: Array.isArray(obj.routines) ? obj.routines : [],
+    holidays: Array.isArray(obj.holidays) ? obj.holidays : [],
+    notices: Array.isArray(obj.notices) ? obj.notices : [],
+    dailyLogs: Array.isArray(obj.dailyLogs) ? obj.dailyLogs : [],
+  };
+}
+
+export async function restoreFullWorkspaceBackup(
+  workspaceId: string,
+  actorName: string,
+  backup: FullWorkspaceBackup,
+  existingIds: {
+    students: Set<string>;
+    feePayments: Set<string>;
+    notices: Set<string>;
+    dailyLogs: Set<string>;
+  }
+): Promise<number> {
+  let restoredCount = 0;
+
+  try {
+    // 1. Restore workspace profile settings safely
+    const ws = backup.workspace || {};
+    const wsUpdate: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof ws.madrasaNameBn === 'string' && ws.madrasaNameBn.trim()) {
+      wsUpdate.madrasaNameBn = sanitizeText(ws.madrasaNameBn, FIELD_LIMITS.MADRASA_NAME_MAX);
+    }
+    if (typeof ws.madrasaNameEn === 'string' && ws.madrasaNameEn.trim()) {
+      wsUpdate.madrasaNameEn = sanitizeText(ws.madrasaNameEn, FIELD_LIMITS.MADRASA_NAME_MAX);
+    }
+    if (typeof ws.academicYear === 'string' && ws.academicYear.trim()) {
+      wsUpdate.academicYear = sanitizeText(ws.academicYear, FIELD_LIMITS.ACADEMIC_YEAR_MAX);
+    }
+    if (typeof ws.hijriOffsetDays === 'number') {
+      wsUpdate.hijriOffsetDays = Math.max(-2, Math.min(2, Math.round(ws.hijriOffsetDays)));
+    }
+    if (typeof ws.githubRepo === 'string') {
+      wsUpdate.githubRepo = normalizeGithubRepo(ws.githubRepo);
+    }
+    await updateDoc(doc(db, 'workspaces', workspaceId), wsUpdate);
+
+    // 2. Collect batched writes across subcollections respecting firestore.rules create/update invariants
+    type Op = { refPath: [string, string]; mode: 'set' | 'update'; data: Record<string, unknown> };
+    const ops: Op[] = [];
+
+    const cleanDocId = (rawId: unknown, prefix: string): string => {
+      const s = String(rawId || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+      return s || generateCleanId(prefix);
+    };
+
+    for (const item of backup.classes) {
+      const id = cleanDocId(item.id, 'cls');
+      const { id: _id, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _u;
+      ops.push({ refPath: ['classes', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+    }
+
+    for (const item of backup.docTypes) {
+      const id = cleanDocId(item.id, 'doc');
+      const { id: _id, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _u;
+      ops.push({ refPath: ['documentTypes', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+    }
+
+    for (const item of backup.members) {
+      const id = cleanDocId(item.id, 'mem');
+      const { id: _id, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _u;
+      ops.push({ refPath: ['members', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+    }
+
+    for (const item of backup.students) {
+      const id = cleanDocId(item.id, 'stu');
+      const { id: _id, createdAt: _c, updatedAt: _u, createdBy, ...rest } = item;
+      void _id;
+      void _c;
+      void _u;
+      if (existingIds.students.has(id)) {
+        ops.push({ refPath: ['students', id], mode: 'update', data: { ...rest, updatedAt: serverTimestamp() } });
+      } else {
+        ops.push({
+          refPath: ['students', id],
+          mode: 'set',
+          data: {
+            ...rest,
+            createdBy: typeof createdBy === 'string' && createdBy.trim() ? sanitizeText(createdBy, 128) : sanitizeText(actorName, 128) || 'office',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+    }
+
+    for (const item of backup.examSubjects) {
+      const id = cleanDocId(item.id, 'subj');
+      const { id: _id, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _u;
+      ops.push({ refPath: ['examSubjects', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+    }
+
+    for (const item of backup.examResults) {
+      const id = cleanDocId(item.id, 'res');
+      const { id: _id, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _u;
+      ops.push({ refPath: ['examResults', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+    }
+
+    for (const item of backup.feePayments) {
+      const id = cleanDocId(item.id, 'pay');
+      const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _c;
+      void _u;
+      if (existingIds.feePayments.has(id)) {
+        ops.push({ refPath: ['feePayments', id], mode: 'update', data: { ...rest, updatedAt: serverTimestamp() } });
+      } else {
+        ops.push({
+          refPath: ['feePayments', id],
+          mode: 'set',
+          data: { ...rest, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+        });
+      }
+    }
+
+    for (const item of backup.routines) {
+      const id = cleanDocId(item.id, 'rtn');
+      const { id: _id, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _u;
+      ops.push({ refPath: ['routines', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+    }
+
+    for (const item of backup.holidays) {
+      const id = cleanDocId(item.id, 'hol');
+      const { id: _id, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _u;
+      ops.push({ refPath: ['holidays', id], mode: 'set', data: { ...rest, updatedAt: serverTimestamp() } });
+    }
+
+    for (const item of backup.notices) {
+      const id = cleanDocId(item.id, 'ntc');
+      const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = item;
+      void _id;
+      void _c;
+      void _u;
+      if (existingIds.notices.has(id)) {
+        ops.push({ refPath: ['notices', id], mode: 'update', data: { ...rest, updatedAt: serverTimestamp() } });
+      } else {
+        ops.push({
+          refPath: ['notices', id],
+          mode: 'set',
+          data: { ...rest, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+        });
+      }
+    }
+
+    for (const item of backup.dailyLogs) {
+      const id = cleanDocId(item.id, 'log');
+      if (existingIds.dailyLogs.has(id)) continue; // dailyLogs disallow update in rules
+      const { id: _id, createdAt: _c, ...rest } = item;
+      void _id;
+      void _c;
+      ops.push({ refPath: ['dailyLogs', id], mode: 'set', data: { ...rest, createdAt: serverTimestamp() } });
+    }
+
+    const CHUNK = 300;
+    for (let i = 0; i < ops.length; i += CHUNK) {
+      const slice = ops.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (const op of slice) {
+        const ref = doc(db, 'workspaces', workspaceId, op.refPath[0], op.refPath[1]);
+        if (op.mode === 'update') {
+          batch.update(ref, op.data);
+        } else {
+          batch.set(ref, op.data);
+        }
+        restoredCount += 1;
+      }
+      await batch.commit();
+    }
+
+    try {
+      localStorage.setItem(BACKUP_STORAGE_KEY, new Date().toISOString());
+    } catch {
+      // ignore
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/restore`);
+  }
+
+  return restoredCount;
+}
+
+export function isIncompleteStudentRecord(s: StudentAdmission): boolean {
+  const cleanPhone = toLatinDigits(s.guardianPhone || '').replace(/\D/g, '');
+  const validPhone = cleanPhone.length >= 10 && cleanPhone !== '01700000000';
+  return (
+    !(s.nameBn || '').trim() ||
+    !(s.fatherName || '').trim() ||
+    !(s.motherName || '').trim() ||
+    !(s.guardianName || '').trim() ||
+    !validPhone ||
+    !(s.address || '').trim()
+  );
+}

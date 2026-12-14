@@ -30,7 +30,131 @@
     />
   </head>
   <body class="bg-[#F6F8FA] text-slate-900 antialiased selection:bg-[#092C44]/15 selection:text-[#092C44]">
-    <div id="root"></div>
+    <div id="root">
+      <style>
+        .ah-boot {
+          min-height: 100dvh;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 24px;
+          background: radial-gradient(circle at 50% 24%, rgba(19, 111, 70, 0.08), transparent 55%),
+            radial-gradient(circle at 80% 85%, rgba(229, 169, 19, 0.09), transparent 50%),
+            #F6F8FA;
+          font-family: "Hind Siliguri", "Plus Jakarta Sans", system-ui, sans-serif;
+        }
+        .ah-boot-card {
+          position: relative;
+          width: 100%;
+          max-width: 340px;
+          background: #ffffff;
+          border: 1px solid #E2E8F0;
+          border-radius: 24px;
+          padding: 32px 24px 28px;
+          text-align: center;
+          box-shadow: 0 20px 45px -20px rgba(9, 44, 68, 0.22);
+          overflow: hidden;
+        }
+        .ah-boot-ribbon {
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 4px;
+          background: linear-gradient(90deg, #092C44 0%, #136F46 55%, #E5A913 100%);
+        }
+        .ah-boot-emblem {
+          position: relative;
+          width: 84px;
+          height: 84px;
+          margin: 0 auto 16px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .ah-boot-ring {
+          position: absolute;
+          inset: 0;
+          border-radius: 9999px;
+          border: 2.5px solid rgba(9, 44, 68, 0.1);
+          border-top-color: #E5A913;
+          border-right-color: #136F46;
+          animation: ahSpin 1.15s linear infinite;
+        }
+        .ah-boot-logo-wrap {
+          width: 68px;
+          height: 68px;
+          border-radius: 20px;
+          background: rgba(9, 44, 68, 0.04);
+          border: 1px solid rgba(9, 44, 68, 0.1);
+          padding: 8px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .ah-boot-logo {
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+        }
+        .ah-boot-bismillah {
+          font-size: 11px;
+          font-weight: 600;
+          color: #136F46;
+          letter-spacing: 0.02em;
+          margin: 0 0 4px;
+        }
+        .ah-boot-title {
+          font-size: 17px;
+          font-weight: 700;
+          color: #092C44;
+          margin: 0;
+          line-height: 1.35;
+        }
+        .ah-boot-sub {
+          font-size: 11.5px;
+          color: #64748B;
+          margin: 4px 0 18px;
+        }
+        .ah-boot-track {
+          height: 4px;
+          width: 100%;
+          background: #E2E8F0;
+          border-radius: 9999px;
+          overflow: hidden;
+        }
+        .ah-boot-bar {
+          height: 100%;
+          width: 45%;
+          border-radius: 9999px;
+          background: linear-gradient(90deg, #092C44, #136F46, #E5A913);
+          animation: ahSweep 1.2s ease-in-out infinite;
+        }
+        @keyframes ahSpin {
+          to { transform: rotate(360deg); }
+        }
+        @keyframes ahSweep {
+          0% { transform: translateX(-100%); }
+          100% { transform: translateX(260%); }
+        }
+      </style>
+      <div class="ah-boot">
+        <div class="ah-boot-card">
+          <div class="ah-boot-ribbon"></div>
+          <div class="ah-boot-emblem">
+            <div class="ah-boot-ring"></div>
+            <div class="ah-boot-logo-wrap">
+              <img src="./assets/aistudio/favicon_dab5621c.png" alt="An-Nahda" class="ah-boot-logo" />
+            </div>
+          </div>
+          <p class="ah-boot-bismillah">বিসমিল্লাহির রাহমানির রাহিম</p>
+          <h1 class="ah-boot-title">আন-নাহদা গ্লোবাল মডেল মাদ্রাসা</h1>
+          <p class="ah-boot-sub">ডিজিটাল অফিস পোর্টাল চালু হচ্ছে...</p>
+          <div class="ah-boot-track"><div class="ah-boot-bar"></div></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

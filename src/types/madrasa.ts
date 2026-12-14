@@ -10,6 +10,14 @@ export type StudentType = 'existing' | 'new';
 
 export type StaffRole = 'admin' | 'moderator' | 'teacher';
 
+export type ActivePortalRole =
+  | 'admin'
+  | 'moderator'
+  | 'class_teacher'
+  | 'subject_teacher'
+  | 'guardian'
+  | 'viewer';
+
 export type LetterGrade = 'A+' | 'A' | 'A-' | 'B' | 'C' | 'D' | 'F';
 
 export type FeeType = 'monthly' | 'exam' | 'admission';
@@ -116,6 +124,8 @@ export interface DocumentType {
   updatedAt: Timestamp | null;
 }
 
+export type SiblingFeeRole = 'auto' | 'full' | 'half';
+
 export interface StudentAdmission {
   id: string;
   admissionNo: string;
@@ -134,6 +144,8 @@ export interface StudentAdmission {
   guardianRelation?: string;
   guardianPhone: string;
   guardianPhone2?: string;
+  siblingGroupId?: string;
+  siblingFeeRole?: SiblingFeeRole;
   address?: string;
   admissionDate: string; // YYYY-MM-DD
   hijriDateLabel?: string;
@@ -163,6 +175,8 @@ export interface StudentFormPayload {
   guardianRelation: string;
   guardianPhone: string;
   guardianPhone2: string;
+  siblingGroupId?: string;
+  siblingFeeRole?: SiblingFeeRole;
   address: string;
   admissionDate: string;
   submittedDocIds: string[];

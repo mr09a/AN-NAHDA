@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { CalendarDays, Clock, FileText, Printer, Users } from 'lucide-react';
 import {
   getDualCalendarSnapshot,
@@ -6,6 +6,7 @@ import {
   toLocalDateKey,
 } from '../lib/calendar';
 import { formatNumber } from '../lib/i18n';
+import { triggerSmartPrint } from '../lib/printDocument';
 import type {
   AcademicClass,
   DailyLog,
@@ -20,6 +21,7 @@ interface DailyLogViewProps {
   dailyLogs: DailyLog[];
   hijriOffsetDays: number;
   lang: LangMode;
+  onNotify?: (msg: string) => void;
 }
 
 export function DailyLogView({
@@ -29,9 +31,11 @@ export function DailyLogView({
   dailyLogs,
   hijriOffsetDays,
   lang,
+  onNotify,
 }: DailyLogViewProps) {
   const todayKey = toLocalDateKey(new Date());
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
+  const dailyReportRef = useRef<HTMLDivElement | null>(null);
 
   const selectedSnapshot = useMemo(() => {
     const dt = parseDateKeyToLocalNoon(selectedDateKey);
@@ -77,7 +81,7 @@ export function DailyLogView({
   };
 
   return (
-    <div className="space-y-6">
+    <div ref={dailyReportRef} className="space-y-6">
       {/* Dual Calendar Date Selector Banner */}
       <section className="bg-white border border-slate-200 rounded-xl p-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-200">
@@ -119,7 +123,14 @@ export function DailyLogView({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() =>
+                triggerSmartPrint({
+                  targetElement: dailyReportRef.current,
+                  title: `${madrasaName} - Daily_Report_${selectedDateKey}`,
+                  lang,
+                  onNotify,
+                })
+              }
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />

@@ -1,5 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, MapPin, Phone, ShieldAlert, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Link2,
+  MapPin,
+  Phone,
+  PlusCircle,
+  ShieldAlert,
+  Sparkles,
+  Unlink,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { useBackLayer } from '../lib/backNavigation';
 import {
   BLOOD_GROUP_OPTIONS,
   computeDocStatus,
@@ -7,6 +23,7 @@ import {
   getApplicableDocs,
   getNextClassRoll,
   GUARDIAN_RELATION_OPTIONS,
+  resolveSiblingFeePlan,
   toLatinDigits,
   UI_TEXT,
 } from '../lib/i18n';
@@ -15,6 +32,7 @@ import {
   type AcademicClass,
   type DocumentType,
   type LangMode,
+  type SiblingFeeRole,
   type StudentAdmission,
   type StudentFormPayload,
   type StudentType,
@@ -74,17 +92,50 @@ export function StudentModal({
   const [guardianRelation, setGuardianRelation] = useState('পিতা');
   const [guardianPhone, setGuardianPhone] = useState('');
   const [guardianPhone2, setGuardianPhone2] = useState('');
+  const [siblingGroupId, setSiblingGroupId] = useState('');
+  const [siblingFeeRole, setSiblingFeeRole] = useState<SiblingFeeRole>('auto');
+  const [siblingSearch, setSiblingSearch] = useState('');
   const [address, setAddress] = useState('');
   const [admissionDate, setAdmissionDate] = useState('');
   const [submittedDocIds, setSubmittedDocIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingAction, setSavingAction] = useState<'close' | 'next'>('close');
   const [error, setError] = useState<string | null>(null);
+  const [missingAttempted, setMissingAttempted] = useState(false);
+  const [quickSavedNotice, setQuickSavedNotice] = useState<string | null>(null);
+  const [guardianSyncSource, setGuardianSyncSource] = useState<'father' | 'mother' | 'none'>('father');
+  const [recentAddresses, setRecentAddresses] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('annahda_recent_addresses_v1');
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5)
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const nameBnInputRef = useRef<HTMLInputElement | null>(null);
 
   // Protected inside-modal Danger Zone state (hidden by default)
   const [showAdvancedZone, setShowAdvancedZone] = useState(false);
   const [confirmDeleteStep, setConfirmDeleteStep] = useState<0 | 1>(0);
   const [deleting, setDeleting] = useState(false);
+
+  const rememberRecentAddress = (addr: string) => {
+    const clean = addr.trim();
+    if (clean.length < 3) return;
+    setRecentAddresses((prev) => {
+      const next = [clean, ...prev.filter((a) => a !== clean)].slice(0, 5);
+      try {
+        localStorage.setItem('annahda_recent_addresses_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const computeSuggestedRoll = (targetClassId: string, type: StudentType): number => {
     const cls = classes.find((c) => c.id === targetClassId);
@@ -103,6 +154,8 @@ export function StudentModal({
     setShowAdvancedZone(false);
     setConfirmDeleteStep(0);
     setDeleting(false);
+    setMissingAttempted(false);
+    setQuickSavedNotice(null);
 
     if (studentToEdit) {
       setStudentType(studentToEdit.studentType || 'new');
@@ -121,10 +174,14 @@ export function StudentModal({
       setGuardianRelation(studentToEdit.guardianRelation || 'পিতা');
       setGuardianPhone(studentToEdit.guardianPhone);
       setGuardianPhone2(studentToEdit.guardianPhone2 || '');
+      setSiblingGroupId(studentToEdit.siblingGroupId || '');
+      setSiblingFeeRole(studentToEdit.siblingFeeRole || 'auto');
+      setSiblingSearch('');
       setAddress(studentToEdit.address || '');
       setAdmissionDate(studentToEdit.admissionDate);
       setSubmittedDocIds(studentToEdit.submittedDocIds);
       setNotes(studentToEdit.notes);
+      setGuardianSyncSource('none');
     } else {
       const initClassId = defaultClassId || allowedClasses[0]?.id || 'play';
       const nextRoll = computeSuggestedRoll(initClassId, 'new');
@@ -147,13 +204,90 @@ export function StudentModal({
       setGuardianRelation('পিতা');
       setGuardianPhone('');
       setGuardianPhone2('');
+      setSiblingGroupId('');
+      setSiblingFeeRole('auto');
+      setSiblingSearch('');
       setAddress('');
       setAdmissionDate(new Date().toISOString().slice(0, 10));
       setSubmittedDocIds([]);
       setNotes('');
+      setGuardianSyncSource('father');
     }
     setError(null);
   }, [isOpen, studentToEdit, defaultClassId]);
+
+  useBackLayer(isOpen, 'student-editor-modal', onClose);
+
+  const draftSiblingResolution = useMemo(() => {
+    const draftId = studentToEdit?.id || '__draft_student__';
+    const draftStudent: StudentAdmission = {
+      id: draftId,
+      admissionNo: admissionNo || 'DRAFT',
+      classRoll: Math.max(1, parseInt(classRoll, 10) || 1),
+      studentType,
+      nameBn: nameBn || (lang === 'bn' ? 'বর্তমান শিক্ষার্থী' : 'Current Student'),
+      nameEn: nameEn || 'Current Student',
+      fatherName,
+      motherName,
+      classId: classId || 'play',
+      section,
+      guardianName: guardianName || fatherName || 'Guardian',
+      guardianRelation,
+      guardianPhone,
+      guardianPhone2,
+      siblingGroupId,
+      siblingFeeRole,
+      admissionDate: admissionDate || new Date().toISOString().slice(0, 10),
+      submittedDocIds,
+      docStatus: 'pending',
+      notes,
+      createdBy: 'office',
+      createdAt: null,
+      updatedAt: null,
+    };
+    const mergedList = studentToEdit
+      ? allStudents.map((s) => (s.id === studentToEdit.id ? draftStudent : s))
+      : [...allStudents, draftStudent];
+    const plan = resolveSiblingFeePlan(mergedList, classes);
+    return plan.byStudentId.get(draftId) || null;
+  }, [
+    allStudents,
+    classes,
+    studentToEdit,
+    admissionNo,
+    classRoll,
+    studentType,
+    nameBn,
+    nameEn,
+    fatherName,
+    motherName,
+    classId,
+    section,
+    guardianName,
+    guardianRelation,
+    guardianPhone,
+    guardianPhone2,
+    siblingGroupId,
+    siblingFeeRole,
+    admissionDate,
+    submittedDocIds,
+    notes,
+    lang,
+  ]);
+
+  const manualSiblingCandidates = useMemo(() => {
+    const q = siblingSearch.trim().toLowerCase();
+    if (!q) return [];
+    const linkedIds = new Set((draftSiblingResolution?.siblings || []).map((s) => s.id));
+    return allStudents
+      .filter((s) => {
+        if (studentToEdit && s.id === studentToEdit.id) return false;
+        if (linkedIds.has(s.id)) return false;
+        const hay = `${s.nameBn} ${s.nameEn} ${s.fatherName || ''} ${s.guardianName} ${s.guardianPhone} ${s.classRoll ?? ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 5);
+  }, [siblingSearch, allStudents, studentToEdit, draftSiblingResolution]);
 
   if (!isOpen) return null;
 
@@ -211,29 +345,40 @@ export function StudentModal({
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const digitsOnlyPhone = toLatinDigits(guardianPhone).replace(/\D/g, '');
+  const phoneIsValid = digitsOnlyPhone.length >= 10 && digitsOnlyPhone !== '01700000000';
+
+  const requiredStatus = {
+    name: nameBn.trim().length > 0,
+    parents: fatherName.trim().length > 0 && motherName.trim().length > 0,
+    guardian: guardianName.trim().length > 0 && guardianRelation.trim().length > 0,
+    phone: phoneIsValid,
+    address: address.trim().length > 0,
+  };
+  const completedCount = Object.values(requiredStatus).filter(Boolean).length;
+  const totalRequiredGroups = 5;
+
+  const performSave = async (afterMode: 'close' | 'next') => {
     setError(null);
+    setQuickSavedNotice(null);
+    setMissingAttempted(true);
 
     const parsedRoll = Math.max(1, parseInt(classRoll, 10) || 1);
-    const digitsOnlyPhone = toLatinDigits(guardianPhone).replace(/\D/g, '');
     if (
       !admissionNo.trim() ||
       !nameBn.trim() ||
       !fatherName.trim() ||
       !motherName.trim() ||
-      !birthDate.trim() ||
       !classId ||
       !guardianName.trim() ||
       !guardianRelation.trim() ||
-      digitsOnlyPhone.length < 10 ||
-      digitsOnlyPhone === '01700000000' ||
+      !phoneIsValid ||
       !address.trim()
     ) {
       setError(
         lang === 'bn'
-          ? 'অনুগ্রহ করে রোল, ভর্তি নং, শিক্ষার্থীর নাম, পিতার নাম, মাতার নাম, জন্ম তারিখ, শ্রেণি, অভিভাবকের নাম, সম্পর্ক, সঠিক মোবাইল নম্বর (কমপক্ষে ১০ সংখ্যা) এবং পূর্ণ ঠিকানা দিন।'
-          : 'All essential fields are required: Roll, Admission No, Student Name, Father & Mother Name, Date of Birth, Class, Guardian Name & Relation, valid Mobile Number, and Full Address.'
+          ? 'অনুগ্রহ করে শিক্ষার্থীর নাম, পিতা-মাতার নাম, অভিভাবকের নাম, সঠিক মোবাইল নম্বর (কমপক্ষে ১০ সংখ্যা) এবং পূর্ণ ঠিকানা পূরণ করুন।'
+          : 'Required fields missing: Student Name, Father & Mother Name, Guardian Name, valid Mobile Number, and Full Address.'
       );
       return;
     }
@@ -248,6 +393,7 @@ export function StudentModal({
     }
 
     setSaving(true);
+    setSavingAction(afterMode);
     try {
       await onSave(
         {
@@ -267,6 +413,8 @@ export function StudentModal({
           guardianRelation: guardianRelation.trim(),
           guardianPhone: guardianPhone.trim(),
           guardianPhone2: guardianPhone2.trim(),
+          siblingGroupId: siblingGroupId.trim(),
+          siblingFeeRole,
           address: address.trim(),
           admissionDate: admissionDate || new Date().toISOString().slice(0, 10),
           submittedDocIds,
@@ -274,12 +422,52 @@ export function StudentModal({
         },
         studentToEdit ? studentToEdit.id : null
       );
-      onClose();
+      rememberRecentAddress(address);
+
+      if (afterMode === 'next' && !studentToEdit) {
+        const savedName = nameBn.trim();
+        const nextRoll = parsedRoll + 1;
+        const clsObj = classes.find((c) => c.id === classId);
+        setClassRoll(String(nextRoll));
+        setAdmissionNo(
+          `${academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(nextRoll).padStart(3, '0')}`
+        );
+        setNameBn('');
+        setNameEn('');
+        setFatherName('');
+        setMotherName('');
+        setBirthDate('');
+        setBirthRegNo('');
+        setBloodGroup('');
+        setGuardianName('');
+        setGuardianRelation('পিতা');
+        setGuardianPhone('');
+        setGuardianPhone2('');
+        setSiblingGroupId('');
+        setSiblingFeeRole('auto');
+        setSubmittedDocIds([]);
+        setNotes('');
+        setMissingAttempted(false);
+        setGuardianSyncSource('father');
+        setQuickSavedNotice(
+          lang === 'bn'
+            ? `"${savedName}" (রোল ${formatNumber(parsedRoll, 'bn')}) সংরক্ষিত হয়েছে — এখন পরবর্তী শিক্ষার্থী লিখুন`
+            : `Saved "${savedName}" (Roll ${parsedRoll}) — ready for next student`
+        );
+        setTimeout(() => nameBnInputRef.current?.focus(), 60);
+      } else {
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save student record');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performSave('close');
   };
 
   const handleProtectedDelete = async () => {
@@ -297,12 +485,12 @@ export function StudentModal({
 
   return (
     <div
-      className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-start sm:items-center justify-center p-2.5 sm:p-4 pt-safe overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl my-4 sm:my-8 overflow-hidden shadow-xl">
-        <div className="px-5 sm:px-6 py-4 bg-[#092C44] text-white flex items-center justify-between gap-4">
+      <div className="animate-modal-pop bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[94dvh] flex flex-col my-auto overflow-hidden shadow-2xl">
+        <div className="px-5 sm:px-6 py-4 bg-[#092C44] text-white flex items-center justify-between gap-4 border-b-2 border-[#E5A913]/60">
           <div>
             <h2 className="font-display text-base sm:text-lg font-bold">
               {studentToEdit
@@ -310,13 +498,13 @@ export function StudentModal({
                   ? 'শিক্ষার্থীর তথ্য, অভিভাবক ও ডকুমেন্ট সম্পাদনা'
                   : 'Edit Student, Guardian & Documents'
                 : lang === 'bn'
-                  ? 'নতুন শিক্ষার্থী ভর্তি / পূর্ববর্তী এন্ট্রি'
-                  : 'New Admission / Existing Student Entry'}
+                  ? 'দ্রুত শিক্ষার্থী ভর্তি ফরম (পূর্ণ তথ্য আবশ্যক)'
+                  : 'Fast Full-Info Admission Form'}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
               {lang === 'bn'
-                ? 'পূর্ববর্তী শিক্ষার্থীদের পরের রোল থেকেই নতুন ভর্তির রোল স্বয়ংক্রিয়ভাবে নির্ধারিত হয়'
-                : 'New admission rolls continue sequentially right after existing class students'}
+                ? 'নাম, পিতা-মাতা, মোবাইল ও ঠিকানা বাধ্যতামূলক — ১-ট্যাপ শর্টকাটে দ্রুত পূরণ করুন'
+                : 'Name, parents, phone, and address are required — use 1-tap helpers for speed'}
             </p>
           </div>
           <button
@@ -329,7 +517,48 @@ export function StudentModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-6 max-h-[82vh] overflow-y-auto">
+        {/* Live Required Fields Progress Strip */}
+        <div className="px-5 sm:px-6 py-2.5 bg-[#F6F8FA] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { ok: requiredStatus.name, label: lang === 'bn' ? 'নাম' : 'Name' },
+              { ok: requiredStatus.parents, label: lang === 'bn' ? 'পিতা-মাতা' : 'Parents' },
+              { ok: requiredStatus.guardian, label: lang === 'bn' ? 'অভিভাবক' : 'Guardian' },
+              { ok: requiredStatus.phone, label: lang === 'bn' ? 'মোবাইল' : 'Phone' },
+              { ok: requiredStatus.address, label: lang === 'bn' ? 'ঠিকানা' : 'Address' },
+            ].map((item) => (
+              <span
+                key={item.label}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold border transition-colors ${
+                  item.ok
+                    ? 'bg-emerald-50 border-[#136F46]/30 text-[#136F46]'
+                    : 'bg-white border-slate-200 text-slate-500'
+                }`}
+              >
+                {item.ok && <Check className="w-3 h-3 shrink-0" />}
+                <span>{item.label}</span>
+              </span>
+            ))}
+          </div>
+          <span
+            className={`font-mono-tabular font-bold ${
+              completedCount === totalRequiredGroups ? 'text-[#136F46]' : 'text-[#092C44]'
+            }`}
+          >
+            {lang === 'bn'
+              ? `পূর্ণতা: ${formatNumber(completedCount, 'bn')}/${formatNumber(totalRequiredGroups, 'bn')}`
+              : `${completedCount}/${totalRequiredGroups} Complete`}
+          </span>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-6 max-h-[78vh] overflow-y-auto">
+          {quickSavedNotice && (
+            <div className="text-xs font-bold text-[#136F46] bg-emerald-50 border border-emerald-300 rounded-xl p-3 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{quickSavedNotice}</span>
+            </div>
+          )}
+
           {error && (
             <div className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -448,6 +677,22 @@ export function StudentModal({
                   placeholder={lang === 'bn' ? 'যেমন: ক / সকাল' : 'e.g. A / Morning'}
                   className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {['ক', 'খ', 'নূরাণী', 'হিফজ'].map((secOpt) => (
+                    <button
+                      key={secOpt}
+                      type="button"
+                      onClick={() => setSection(section === secOpt ? '' : secOpt)}
+                      className={`px-2 py-0.5 text-[10px] font-semibold rounded border cursor-pointer transition-colors ${
+                        section === secOpt
+                          ? 'bg-[#092C44] text-white border-[#092C44]'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {secOpt}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -488,13 +733,18 @@ export function StudentModal({
                   {lang === 'bn' ? 'শিক্ষার্থীর নাম (বাংলায়) *' : 'Student Name (Bengali) *'}
                 </label>
                 <input
+                  ref={nameBnInputRef}
                   type="text"
                   required
                   maxLength={FIELD_LIMITS.STUDENT_NAME_MAX}
                   value={nameBn}
                   onChange={(e) => setNameBn(e.target.value)}
                   placeholder={lang === 'bn' ? 'যেমন: মুহাম্মদ আব্দুল্লাহ' : 'Student Bengali name'}
-                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className={`w-full min-h-[42px] px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
+                    missingAttempted && !nameBn.trim()
+                      ? 'border-red-400 bg-red-50/30 focus:border-red-600'
+                      : 'border-slate-200 focus:border-[#092C44]'
+                  }`}
                 />
               </div>
 
@@ -508,7 +758,7 @@ export function StudentModal({
                   value={nameEn}
                   onChange={(e) => setNameEn(e.target.value)}
                   placeholder="Muhammad Abdullah"
-                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
 
@@ -520,13 +770,13 @@ export function StudentModal({
                   type="date"
                   value={admissionDate}
                   onChange={(e) => setAdmissionDate(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className="w-full min-h-[42px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              <div className="lg:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <div className="lg:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {lang === 'bn' ? 'পিতার নাম *' : "Father's Name *"}
                 </label>
@@ -535,13 +785,24 @@ export function StudentModal({
                   required
                   maxLength={FIELD_LIMITS.FATHER_NAME_MAX}
                   value={fatherName}
-                  onChange={(e) => setFatherName(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFatherName(val);
+                    if (guardianSyncSource === 'father') {
+                      setGuardianName(val);
+                      setGuardianRelation('পিতা');
+                    }
+                  }}
                   placeholder={lang === 'bn' ? 'যেমন: মাওলানা আব্দুর রহমান' : "Father's full name"}
-                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className={`w-full min-h-[42px] px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
+                    missingAttempted && !fatherName.trim()
+                      ? 'border-red-400 bg-red-50/30 focus:border-red-600'
+                      : 'border-slate-200 focus:border-[#092C44]'
+                  }`}
                 />
               </div>
 
-              <div className="lg:col-span-2">
+              <div className="lg:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {lang === 'bn' ? 'মাতার নাম *' : "Mother's Name *"}
                 </label>
@@ -550,48 +811,38 @@ export function StudentModal({
                   required
                   maxLength={FIELD_LIMITS.MOTHER_NAME_MAX}
                   value={motherName}
-                  onChange={(e) => setMotherName(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setMotherName(val);
+                    if (guardianSyncSource === 'mother') {
+                      setGuardianName(val);
+                      setGuardianRelation('মাতা');
+                    }
+                  }}
                   placeholder={lang === 'bn' ? 'যেমন: মোছাঃ ফাতেমা খাতুন' : "Mother's full name"}
-                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className={`w-full min-h-[42px] px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
+                    missingAttempted && !motherName.trim()
+                      ? 'border-red-400 bg-red-50/30 focus:border-red-600'
+                      : 'border-slate-200 focus:border-[#092C44]'
+                  }`}
                 />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'রক্তের গ্রুপ' : 'Blood Group'}
-                </label>
-                <select
-                  value={bloodGroup}
-                  onChange={(e) => setBloodGroup(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
-                >
-                  <option value="">{lang === 'bn' ? 'নির্বাচন...' : 'Select...'}</option>
-                  {BLOOD_GROUP_OPTIONS.map((bg) => (
-                    <option key={bg} value={bg}>
-                      {bg}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <div className="lg:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'জন্ম তারিখ *' : 'Date of Birth *'}
+                  {lang === 'bn' ? 'জন্ম তারিখ (ঐচ্ছিক)' : 'Date of Birth (Optional)'}
                 </label>
                 <input
                   type="date"
-                  required
                   value={birthDate}
                   onChange={(e) => setBirthDate(e.target.value)}
                   className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
 
-              <div className="lg:col-span-3">
+              <div className="lg:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn'
-                    ? 'অনলাইন জন্ম নিবন্ধন নম্বর (১৭ ডিজিট - ঐচ্ছিক)'
-                    : 'Birth Registration Number (Optional)'}
+                  {lang === 'bn' ? 'জন্ম নিবন্ধন নং (ঐচ্ছিক)' : 'Birth Reg No (Optional)'}
                 </label>
                 <input
                   type="text"
@@ -602,18 +853,76 @@ export function StudentModal({
                   className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
+
+              <div className="lg:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'রক্তের গ্রুপ (১ ট্যাপ)' : 'Blood Group'}
+                </label>
+                <div className="flex flex-wrap gap-1">
+                  {BLOOD_GROUP_OPTIONS.map((bg) => (
+                    <button
+                      key={bg}
+                      type="button"
+                      onClick={() => setBloodGroup(bloodGroup === bg ? '' : bg)}
+                      className={`px-2 py-1 text-[11px] font-mono-tabular font-bold rounded border cursor-pointer transition-colors ${
+                        bloodGroup === bg
+                          ? 'bg-[#092C44] text-white border-[#092C44]'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {bg}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
 
           {/* Section 3: Guardian, Full Address & Documents */}
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[#092C44] border-b border-slate-200 pb-2">
-              <Phone className="w-3.5 h-3.5 text-[#136F46]" />
-              <span>
-                {lang === 'bn'
-                  ? '৩. অভিভাবক, মোবাইল নম্বর ও পূর্ণ ঠিকানা'
-                  : '3. Guardian, Mobile Number & Full Address'}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[#092C44]">
+                <Phone className="w-3.5 h-3.5 text-[#136F46]" />
+                <span>
+                  {lang === 'bn'
+                    ? '৩. অভিভাবক, মোবাইল নম্বর ও পূর্ণ ঠিকানা'
+                    : '3. Guardian, Mobile Number & Full Address'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGuardianSyncSource('father');
+                    setGuardianRelation('পিতা');
+                    if (fatherName.trim()) setGuardianName(fatherName);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer transition-colors ${
+                    guardianSyncSource === 'father'
+                      ? 'bg-[#092C44] text-white border-[#092C44]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <UserCheck className="w-3 h-3" />
+                  <span>{lang === 'bn' ? 'পিতাই অভিভাবক' : 'Father is Guardian'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGuardianSyncSource('mother');
+                    setGuardianRelation('মাতা');
+                    if (motherName.trim()) setGuardianName(motherName);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer transition-colors ${
+                    guardianSyncSource === 'mother'
+                      ? 'bg-[#136F46] text-white border-[#136F46]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <UserCheck className="w-3 h-3" />
+                  <span>{lang === 'bn' ? 'মাতাই অভিভাবক' : 'Mother is Guardian'}</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -626,9 +935,16 @@ export function StudentModal({
                   required
                   maxLength={FIELD_LIMITS.GUARDIAN_NAME_MAX}
                   value={guardianName}
-                  onChange={(e) => setGuardianName(e.target.value)}
+                  onChange={(e) => {
+                    setGuardianSyncSource('none');
+                    setGuardianName(e.target.value);
+                  }}
                   placeholder={lang === 'bn' ? 'যেমন: মাওলানা আব্দুর রহমান' : 'Guardian name'}
-                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className={`w-full min-h-[42px] px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
+                    missingAttempted && !guardianName.trim()
+                      ? 'border-red-400 bg-red-50/30 focus:border-red-600'
+                      : 'border-slate-200 focus:border-[#092C44]'
+                  }`}
                 />
               </div>
 
@@ -647,7 +963,7 @@ export function StudentModal({
                       setGuardianRelation(e.target.value);
                     }
                   }}
-                  className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
                   {GUARDIAN_RELATION_OPTIONS.map((opt) => (
                     <option key={opt.bn} value={opt.bn}>
@@ -671,7 +987,11 @@ export function StudentModal({
                   value={guardianPhone}
                   onChange={(e) => setGuardianPhone(e.target.value)}
                   placeholder="017XXXXXXXX"
-                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className={`w-full min-h-[42px] px-3 py-2 text-sm font-mono-tabular bg-white border rounded-lg focus:outline-none ${
+                    missingAttempted && !phoneIsValid
+                      ? 'border-red-400 bg-red-50/30 focus:border-red-600'
+                      : 'border-slate-200 focus:border-[#092C44]'
+                  }`}
                 />
               </div>
 
@@ -685,7 +1005,7 @@ export function StudentModal({
                   value={guardianPhone2}
                   onChange={(e) => setGuardianPhone2(e.target.value)}
                   placeholder="018XXXXXXXX"
-                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  className="w-full min-h-[42px] px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
               </div>
             </div>
@@ -710,8 +1030,245 @@ export function StudentModal({
                     ? 'যেমন: বাড়ি নং ১২, রোড ৪, মিরপুর-১০, ঢাকা-১২১৬'
                     : 'e.g. House 12, Road 4, Mirpur-10, Dhaka'
                 }
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                className={`w-full px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
+                  missingAttempted && !address.trim()
+                    ? 'border-red-400 bg-red-50/30 focus:border-red-600'
+                    : 'border-slate-200 focus:border-[#092C44]'
+                }`}
               />
+              {recentAddresses.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                    <Sparkles className="w-3 h-3 text-[#E5A913]" />
+                    <span>{lang === 'bn' ? 'সাম্প্রতিক ঠিকানা (১ ট্যাপ):' : 'Recent:'}</span>
+                  </span>
+                  {recentAddresses.map((addrOpt) => (
+                    <button
+                      key={addrOpt}
+                      type="button"
+                      onClick={() => setAddress(addrOpt)}
+                      className="px-2 py-0.5 text-[10px] font-medium text-[#092C44] bg-slate-100 border border-slate-200 rounded hover:bg-[#092C44] hover:text-white transition-colors truncate max-w-[200px] cursor-pointer"
+                    >
+                      {addrOpt}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Sibling Sub-Link & 100%/50% Fee Rule Panel */}
+            <div className="bg-[#F6F8FA] border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-[#092C44] text-white flex items-center justify-center shrink-0">
+                    <Users className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900">
+                      {lang === 'bn'
+                        ? 'সহোদর / সাবলিংক ও ফি নিয়ম (১ জন ফুল · বাকিরা ৫০% হাফ)'
+                        : 'Sibling Sub-Link & Fee Rule (1 Full · Others 50% Half)'}
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      {lang === 'bn'
+                        ? 'পিতার নাম অথবা অভিভাবকের মোবাইল নম্বর মিলে গেলে স্বয়ংক্রিয় সাবলিংক হয়'
+                        : 'Auto-linked by matching father name or guardian mobile number'}
+                    </p>
+                  </div>
+                </div>
+
+                {draftSiblingResolution?.isLinked && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                      draftSiblingResolution.effectiveRole === 'full'
+                        ? 'bg-[#092C44] text-white'
+                        : 'bg-[#136F46] text-white'
+                    }`}
+                  >
+                    <Link2 className="w-3 h-3" />
+                    <span>
+                      {draftSiblingResolution.effectiveRole === 'full'
+                        ? lang === 'bn'
+                          ? '১০০% ফুল ফি'
+                          : '100% Full Fee'
+                        : lang === 'bn'
+                          ? '৫০% হাফ ফি'
+                          : '50% Half Fee'}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {draftSiblingResolution?.isLinked && (
+                <div className="bg-white border border-emerald-200 rounded-lg p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold text-[#136F46]">
+                      {lang === 'bn'
+                        ? `সাবলিংক শনাক্ত (${formatNumber(draftSiblingResolution.siblings.length, 'bn')} জন ভাই-বোন) — ${
+                            draftSiblingResolution.matchReason === 'phone'
+                              ? 'মোবাইল নম্বর মিলেছে'
+                              : draftSiblingResolution.matchReason === 'father'
+                                ? 'পিতার নাম মিলেছে'
+                                : draftSiblingResolution.matchReason === 'manual'
+                                  ? 'ম্যানুয়াল লিংক'
+                                  : 'নম্বর ও নাম মিলেছে'
+                          }`
+                        : `Linked Family (${draftSiblingResolution.siblings.length} siblings)`}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSiblingGroupId(`solo-${studentToEdit?.id || Date.now()}`);
+                        setSiblingFeeRole('full');
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 cursor-pointer"
+                    >
+                      <Unlink className="w-3 h-3" />
+                      <span>{lang === 'bn' ? 'সাবলিংক আলাদা করুন' : 'Unlink'}</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {draftSiblingResolution.siblings.map((sib) => {
+                      const sibCls = classes.find((c) => c.id === sib.classId);
+                      const isCurrent = sib.id === (studentToEdit?.id || '__draft_student__');
+                      const isFull = sib.id === draftSiblingResolution.fullPayerId || sib.siblingFeeRole === 'full';
+                      return (
+                        <span
+                          key={sib.id}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] border ${
+                            isCurrent
+                              ? 'bg-[#092C44]/5 border-[#092C44]/30 font-bold text-[#092C44]'
+                              : 'bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <span>{sib.nameBn}</span>
+                          <span className="text-slate-400">
+                            ({sibCls ? sibCls.nameBn : sib.classId})
+                          </span>
+                          <span
+                            className={`font-bold ${
+                              isFull ? 'text-[#092C44]' : 'text-[#136F46]'
+                            }`}
+                          >
+                            {isFull ? '১০০%' : '৫০%'}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    {lang === 'bn' ? 'সাবলিংক ফি নিয়ম' : 'Sibling Fee Rule'}
+                  </label>
+                  <select
+                    value={siblingFeeRole}
+                    onChange={(e) => setSiblingFeeRole(e.target.value as SiblingFeeRole)}
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  >
+                    <option value="auto">
+                      {lang === 'bn'
+                        ? 'স্বয়ংক্রিয় (১ জন ফুল ১০০%, বাকিরা হাফ ৫০%)'
+                        : 'Auto (1 Full 100%, Siblings Half 50%)'}
+                    </option>
+                    <option value="full">
+                      {lang === 'bn' ? 'পূর্ণ ফি নির্ধারণ করুন (১০০%)' : 'Force Full Fee (100%)'}
+                    </option>
+                    <option value="half">
+                      {lang === 'bn' ? 'হাফ ফি নির্ধারণ করুন (৫০%)' : 'Force Half Fee (50%)'}
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    {lang === 'bn'
+                      ? 'অন্য শিক্ষার্থীর সাথে ম্যানুয়াল সাবলিংক (ঐচ্ছিক)'
+                      : 'Manual Sibling Link (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={siblingSearch}
+                    onChange={(e) => setSiblingSearch(e.target.value)}
+                    placeholder={
+                      lang === 'bn'
+                        ? 'ভাই/বোনের নাম বা মোবাইল লিখে খুঁজুন...'
+                        : 'Search sibling name or phone...'
+                    }
+                    className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  />
+                </div>
+              </div>
+
+              {siblingGroupId.startsWith('solo-') && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                  <span>
+                    {lang === 'bn'
+                      ? 'এই শিক্ষার্থীকে ম্যানুয়ালি সাবলিংক থেকে আলাদা রাখা হয়েছে।'
+                      : 'Manually unlinked from auto sibling detection.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSiblingGroupId('');
+                      setSiblingFeeRole('auto');
+                    }}
+                    className="font-semibold text-[#092C44] underline cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'পুনরায় অটো করুন' : 'Reset Auto'}
+                  </button>
+                </div>
+              )}
+
+              {manualSiblingCandidates.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
+                  {manualSiblingCandidates.map((cand) => {
+                    const candCls = classes.find((c) => c.id === cand.classId);
+                    const sharedGid =
+                      cand.siblingGroupId && !cand.siblingGroupId.startsWith('solo-')
+                        ? cand.siblingGroupId
+                        : `fam-${cand.id.slice(0, 12)}`;
+                    return (
+                      <div
+                        key={cand.id}
+                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">
+                            {cand.nameBn}{' '}
+                            <span className="text-[11px] font-normal text-slate-500">
+                              ({candCls?.nameBn || cand.classId} · রোল {formatNumber(cand.classRoll ?? '-', lang)})
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            পিতা: {cand.fatherName || '-'} · {cand.guardianPhone}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSiblingGroupId(cand.siblingGroupId && !cand.siblingGroupId.startsWith('solo-') ? cand.siblingGroupId : sharedGid);
+                            if (!cand.siblingGroupId && !fatherName.trim() && cand.fatherName) {
+                              setFatherName(cand.fatherName);
+                            }
+                            if (!cand.siblingGroupId && !guardianPhone.trim() && cand.guardianPhone) {
+                              setGuardianPhone(cand.guardianPhone);
+                            }
+                            setSiblingSearch('');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#092C44] rounded-md hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
+                        >
+                          <Link2 className="w-3 h-3" />
+                          <span>{lang === 'bn' ? 'লিংক করুন' : 'Link'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {studentType === 'new' && (
@@ -829,20 +1386,43 @@ export function StudentModal({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[42px] px-4 py-2 text-sm font-medium text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
             >
               {t.cancel}
             </button>
+            {!studentToEdit && (
+              <button
+                type="button"
+                disabled={saving || Boolean(duplicateRollStudent)}
+                onClick={() => void performSave('next')}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer active:scale-[0.98] transition-all"
+              >
+                <PlusCircle className="w-4 h-4 shrink-0" />
+                <span>
+                  {saving && savingAction === 'next'
+                    ? lang === 'bn'
+                      ? 'সেভ হচ্ছে...'
+                      : 'Saving...'
+                    : lang === 'bn'
+                      ? 'সংরক্ষণ ও আরেকজন ভর্তি'
+                      : 'Save & Add Next'}
+                </span>
+              </button>
+            )}
             <button
               type="submit"
               disabled={saving || Boolean(duplicateRollStudent)}
-              className="min-h-[42px] px-5 py-2 text-sm font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
+              className="min-h-[44px] px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer active:scale-[0.98] transition-all"
             >
-              {saving ? (lang === 'bn' ? 'সেভ হচ্ছে...' : 'Saving...') : t.save}
+              {saving && savingAction === 'close'
+                ? lang === 'bn'
+                  ? 'সেভ হচ্ছে...'
+                  : 'Saving...'
+                : t.save}
             </button>
           </div>
 

@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   BookOpen,
+  Download,
   Edit3,
   FileSpreadsheet,
   Plus,
@@ -9,6 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
+import { useBackLayer } from '../lib/backNavigation';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import {
   calculateStudentExamSummary,
@@ -35,6 +39,7 @@ interface ExamResultsViewProps {
   examResults: ExamResult[];
   editableClassIds: string[] | null;
   canManageSubjects: boolean;
+  readOnlyGuardian?: boolean;
   lang: LangMode;
   onSeedBoardSubjects: (classId: string) => Promise<void>;
   onSaveResult: (
@@ -42,6 +47,7 @@ interface ExamResultsViewProps {
     studentName: string
   ) => Promise<void>;
   onOpenSubjectSettings: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export function ExamResultsView({
@@ -55,32 +61,48 @@ export function ExamResultsView({
   examResults,
   editableClassIds,
   canManageSubjects,
+  readOnlyGuardian = false,
   lang,
   onSeedBoardSubjects,
   onSaveResult,
   onOpenSubjectSettings,
+  onNotify,
 }: ExamResultsViewProps) {
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
     [classes]
   );
+  const visibleClasses = useMemo(() => {
+    if (!readOnlyGuardian) return sortedClasses;
+    const childClassIds = new Set(students.map((s) => s.classId));
+    const filtered = sortedClasses.filter((c) => childClassIds.has(c.id));
+    return filtered.length > 0 ? filtered : sortedClasses;
+  }, [readOnlyGuardian, sortedClasses, students]);
 
   const [selectedClassId, setSelectedClassId] = useState<string>(
-    () => (editableClassIds && editableClassIds[0]) || sortedClasses[0]?.id || 'class-6'
+    () =>
+      (readOnlyGuardian && students[0]?.classId) ||
+      (editableClassIds && editableClassIds[0]) ||
+      visibleClasses[0]?.id ||
+      'class-6'
   );
   const [seeding, setSeeding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (sortedClasses.length === 0) return;
-    if (editableClassIds && editableClassIds.length > 0 && !editableClassIds.includes(selectedClassId)) {
+    if (visibleClasses.length === 0) return;
+    if (
+      editableClassIds &&
+      editableClassIds.length > 0 &&
+      !editableClassIds.includes(selectedClassId)
+    ) {
       setSelectedClassId(editableClassIds[0]);
       return;
     }
-    if (!sortedClasses.some((c) => c.id === selectedClassId)) {
-      setSelectedClassId(sortedClasses[0].id);
+    if (!visibleClasses.some((c) => c.id === selectedClassId)) {
+      setSelectedClassId(visibleClasses[0].id);
     }
-  }, [sortedClasses, editableClassIds, selectedClassId]);
+  }, [visibleClasses, editableClassIds, selectedClassId]);
 
   // Marks Entry Modal State
   const [editingStudent, setEditingStudent] = useState<StudentAdmission | null>(null);
@@ -89,14 +111,21 @@ export function ExamResultsView({
 
   // Printable Marksheet Modal State
   const [marksheetStudent, setMarksheetStudent] = useState<StudentAdmission | null>(null);
+  const tabulationRef = useRef<HTMLElement | null>(null);
+  const marksheetSheetRef = useRef<HTMLDivElement | null>(null);
+
+  useBackLayer(Boolean(editingStudent), 'exam-marks-modal', () => setEditingStudent(null));
+  useBackLayer(Boolean(marksheetStudent), 'exam-marksheet-modal', () =>
+    setMarksheetStudent(null)
+  );
 
   const examYear = academicYear || '2026';
   const examTitle =
     lang === 'bn' ? `বার্ষিক পরীক্ষা ${formatNumber(examYear, 'bn')}` : `Annual Exam ${examYear}`;
 
-  const classObj = sortedClasses.find((c) => c.id === selectedClassId);
+  const classObj = visibleClasses.find((c) => c.id === selectedClassId);
   const canEditSelectedClass =
-    !editableClassIds || editableClassIds.includes(selectedClassId);
+    !readOnlyGuardian && (!editableClassIds || editableClassIds.includes(selectedClassId));
 
   const classSubjects = useMemo(
     () =>
@@ -252,14 +281,14 @@ export function ExamResultsView({
               onChange={(e) => setSelectedClassId(e.target.value)}
               className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
             >
-              {sortedClasses.map((c) => (
+              {visibleClasses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {lang === 'bn' ? c.nameBn : c.nameEn}
                 </option>
               ))}
             </select>
 
-            {canManageSubjects && (
+            {canManageSubjects && !readOnlyGuardian && (
               <button
                 type="button"
                 onClick={onOpenSubjectSettings}
@@ -270,14 +299,23 @@ export function ExamResultsView({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'ট্যাবুলেশন শিট প্রিন্ট' : 'Print Tabulation'}</span>
-            </button>
+            {!readOnlyGuardian && (
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: tabulationRef.current,
+                    title: `${madrasaNameBn} - ${examTitle} - ${classObj?.nameBn || ''}`,
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'ট্যাবুলেশন শিট প্রিন্ট' : 'Print Tabulation'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -338,7 +376,7 @@ export function ExamResultsView({
               {actionError}
             </div>
           )}
-          {canManageSubjects ? (
+          {canManageSubjects && !readOnlyGuardian ? (
             <button
               type="button"
               disabled={seeding}
@@ -374,15 +412,22 @@ export function ExamResultsView({
             </button>
           ) : (
             <p className="mt-4 text-xs text-amber-700 font-medium">
-              {lang === 'bn'
-                ? 'বিষয় লোড করার জন্য অ্যাডমিন বা মডারেটরকে অনুরোধ করুন।'
-                : 'Please ask an Admin or Moderator to load subjects for this class.'}
+              {readOnlyGuardian
+                ? lang === 'bn'
+                  ? 'এই শ্রেণির বার্ষিক পরীক্ষার ফলাফল এখনো প্রকাশিত হয়নি।'
+                  : 'Exam results for this class have not been published yet.'
+                : lang === 'bn'
+                  ? 'বিষয় লোড করার জন্য অ্যাডমিন বা মডারেটরকে অনুরোধ করুন।'
+                  : 'Please ask an Admin or Moderator to load subjects for this class.'}
             </p>
           )}
         </section>
       ) : (
         /* Class Tabulation Table */
-        <section className={`${marksheetStudent ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}>
+        <section
+          ref={tabulationRef}
+          className={`${marksheetStudent ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
+        >
           <div className="hidden print-only p-4 border-b border-slate-300 text-center">
             <h1 className="text-lg font-bold">{madrasaNameBn}</h1>
             <p className="text-xs">
@@ -399,13 +444,17 @@ export function ExamResultsView({
                   : `${classObj?.nameEn} Results & Merit List (${classSubjects.length} subjects)`}
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {canEditSelectedClass
+                {readOnlyGuardian
                   ? lang === 'bn'
-                    ? 'আপনি এই শ্রেণির পরীক্ষার নম্বর এন্ট্রি ও সম্পাদনা করতে পারবেন'
-                    : 'You have edit permission for this class'
-                  : lang === 'bn'
-                    ? 'এই শ্রেণি আপনার দায়িত্বে নয় (শুধুমাত্র দেখার অনুমতি)'
-                    : 'Read-only view (not in your assigned classes)'}
+                    ? 'আপনার সন্তানের পরীক্ষার ফলাফল ও প্রিন্টযোগ্য একাডেমিক মার্কশিট'
+                    : 'Your child exam results and printable academic marksheet'
+                  : canEditSelectedClass
+                    ? lang === 'bn'
+                      ? 'আপনি এই শ্রেণির পরীক্ষার নম্বর এন্ট্রি ও সম্পাদনা করতে পারবেন'
+                      : 'You have edit permission for this class'
+                    : lang === 'bn'
+                      ? 'এই শ্রেণি আপনার দায়িত্বে নয় (শুধুমাত্র দেখার অনুমতি)'
+                      : 'Read-only view (not in your assigned classes)'}
               </p>
             </div>
           </div>
@@ -522,11 +571,11 @@ export function ExamResultsView({
       {/* Marks Entry Modal */}
       {editingStudent && (
         <div
-          className="no-print fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto"
+          className="no-print fixed inset-0 z-50 bg-slate-900/50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 pt-safe overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-4xl my-8 overflow-hidden">
+          <div className="animate-modal-pop bg-white border border-slate-200 rounded-xl w-full max-w-4xl max-h-[94dvh] flex flex-col overflow-hidden my-auto">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 className="font-display text-base font-bold text-slate-900">
@@ -715,20 +764,55 @@ export function ExamResultsView({
       {/* Official Printable Marksheet Modal */}
       {marksheetStudent && marksheetResult && (
         <div
-          className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto"
+          className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 flex items-start sm:items-center justify-center p-2 sm:p-4 pt-safe overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="print-modal-sheet bg-white border border-slate-200 rounded-xl w-full max-w-3xl my-8 overflow-hidden print-clean-container">
-            <div className="no-print px-6 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <span className="text-xs font-semibold text-slate-700">
-                {lang === 'bn' ? 'অফিসিয়াল নম্বরপত্র (প্রিন্ট প্রিভিউ)' : 'Official Academic Transcript'}
-              </span>
-              <div className="flex items-center gap-2">
+          <div
+            ref={marksheetSheetRef}
+            className="print-modal-sheet animate-modal-pop bg-white border border-slate-200 rounded-xl w-full max-w-3xl max-h-[94dvh] flex flex-col overflow-hidden my-auto print-clean-container"
+          >
+            <div className="no-print sticky top-0 z-20 px-3 sm:px-6 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                  onClick={() => setMarksheetStudent(null)}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
+                </button>
+                <span className="text-xs font-semibold text-slate-700 truncate">
+                  {lang === 'bn' ? 'অফিসিয়াল নম্বরপত্র' : 'Official Academic Transcript'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportPrintableHtmlFile(
+                      marksheetSheetRef.current,
+                      `Marksheet_${marksheetStudent.nameBn}_${examYear}`,
+                      lang,
+                      onNotify
+                    )
+                  }
+                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'PDF / ফাইল' : 'PDF / File'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerSmartPrint({
+                      targetElement: marksheetSheetRef.current,
+                      title: `Marksheet_${marksheetStudent.nameBn}_${examYear}`,
+                      lang,
+                      onNotify,
+                    })
+                  }
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'প্রিন্ট করুন' : 'Print'}</span>
@@ -737,13 +821,14 @@ export function ExamResultsView({
                   type="button"
                   onClick={() => setMarksheetStudent(null)}
                   className="p-1.5 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+                  aria-label="Close"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="p-8 space-y-6">
+            <div className="p-5 sm:p-8 space-y-6 overflow-y-auto flex-1">
               <div className="text-center border-b-2 border-[#092C44] pb-4">
                 <img
                   src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}

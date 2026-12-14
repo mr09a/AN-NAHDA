@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bell,
@@ -11,7 +11,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useBackLayer } from '../lib/backNavigation';
 import { toLocalDateKey } from '../lib/calendar';
+import { triggerSmartPrint } from '../lib/printDocument';
 import {
   formatNumber,
   HOLIDAY_CATEGORY_LABELS,
@@ -19,6 +21,7 @@ import {
 } from '../lib/i18n';
 import {
   FIELD_LIMITS,
+  type ActivePortalRole,
   type HolidayCategory,
   type HolidayEntry,
   type HolidayEntryPayload,
@@ -34,6 +37,7 @@ interface HolidaysAndNoticesViewProps {
   holidays: HolidayEntry[];
   notices: NoticeEntry[];
   canEdit: boolean;
+  portalRole?: ActivePortalRole;
   lang: LangMode;
   onSaveHoliday: (
     holidayId: string | null,
@@ -47,6 +51,7 @@ interface HolidaysAndNoticesViewProps {
   ) => Promise<void>;
   onDeleteNotice: (noticeId: string) => Promise<void>;
   onPromptUnlock: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 function daysBetween(aKey: string, bKey: string): number {
@@ -61,6 +66,7 @@ export function HolidaysAndNoticesView({
   holidays,
   notices,
   canEdit,
+  portalRole = 'viewer',
   lang,
   onSaveHoliday,
   onDeleteHoliday,
@@ -68,6 +74,7 @@ export function HolidaysAndNoticesView({
   onSaveNotice,
   onDeleteNotice,
   onPromptUnlock,
+  onNotify,
 }: HolidaysAndNoticesViewProps) {
   const todayKey = toLocalDateKey(new Date());
   const [subTab, setSubTab] = useState<'holidays' | 'notices'>('holidays');
@@ -99,6 +106,10 @@ export function HolidaysAndNoticesView({
   const [nDateKey, setNDateKey] = useState(todayKey);
   const [nPinned, setNPinned] = useState(false);
   const [savingNotice, setSavingNotice] = useState(false);
+  const holidaysListRef = useRef<HTMLElement | null>(null);
+
+  useBackLayer(holidayModalOpen, 'holiday-modal', () => setHolidayModalOpen(false));
+  useBackLayer(noticeModalOpen, 'notice-modal', () => setNoticeModalOpen(false));
 
   const sortedHolidays = useMemo(() => {
     return [...holidays]
@@ -106,14 +117,21 @@ export function HolidaysAndNoticesView({
       .sort((a, b) => a.startDate.localeCompare(b.startDate));
   }, [holidays, categoryFilter]);
 
+  const isPublicOrGuardian = portalRole === 'guardian' || portalRole === 'viewer';
+
+  const visibleNotices = useMemo(() => {
+    if (!isPublicOrGuardian) return notices;
+    return notices.filter((n) => n.audience !== 'teachers');
+  }, [notices, isPublicOrGuardian]);
+
   const sortedNotices = useMemo(() => {
-    return [...notices]
+    return [...visibleNotices]
       .filter((n) => audienceFilter === 'all' || n.audience === audienceFilter)
       .sort((a, b) => {
         if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
         return b.dateKey.localeCompare(a.dateKey);
       });
-  }, [notices, audienceFilter]);
+  }, [visibleNotices, audienceFilter]);
 
   const activeHolidayToday = useMemo(
     () => holidays.find((h) => todayKey >= h.startDate && todayKey <= h.endDate),
@@ -335,8 +353,8 @@ export function HolidaysAndNoticesView({
               <Bell className="w-4 h-4" />
               <span>
                 {lang === 'bn'
-                  ? `অফিসিয়াল নোটিশ বোর্ড (${formatNumber(notices.length, 'bn')})`
-                  : `Notice Board (${notices.length})`}
+                  ? `অফিসিয়াল নোটিশ বোর্ড (${formatNumber(visibleNotices.length, 'bn')})`
+                  : `Notice Board (${visibleNotices.length})`}
               </span>
             </button>
           </div>
@@ -344,47 +362,60 @@ export function HolidaysAndNoticesView({
           <div className="no-print flex flex-wrap items-center gap-2">
             {subTab === 'holidays' ? (
               <>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={seeding}
+                    onClick={() => void handleSeedHolidays()}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                    <span>
+                      {seeding
+                        ? '...'
+                        : lang === 'bn'
+                          ? '২০২৬ সরকারি ও ইসলামী ছুটি লোড'
+                          : 'Load 2026 Govt Holidays'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  disabled={seeding}
-                  onClick={() => void handleSeedHolidays()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-700" />
-                  <span>
-                    {seeding
-                      ? '...'
-                      : lang === 'bn'
-                        ? '২০২৬ সরকারি ও ইসলামী ছুটি লোড'
-                        : 'Load 2026 Govt Holidays'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
+                  onClick={() =>
+                    triggerSmartPrint({
+                      targetElement: holidaysListRef.current,
+                      title: `${madrasaName} - Holidays_${academicYear}`,
+                      lang,
+                      onNotify,
+                    })
+                  }
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
                 </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => openHolidayModal()}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{lang === 'bn' ? 'নতুন ছুটি যোগ' : 'Add Holiday'}</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              canEdit && (
                 <button
                   type="button"
-                  onClick={() => openHolidayModal()}
+                  onClick={() => openNoticeModal()}
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>{lang === 'bn' ? 'নতুন ছুটি যোগ' : 'Add Holiday'}</span>
+                  <span>{lang === 'bn' ? 'নতুন নোটিশ প্রকাশ' : 'Publish Notice'}</span>
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => openNoticeModal()}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{lang === 'bn' ? 'নতুন নোটিশ প্রকাশ' : 'Publish Notice'}</span>
-              </button>
+              )
             )}
           </div>
         </div>
@@ -413,7 +444,7 @@ export function HolidaysAndNoticesView({
           </div>
         ) : (
           <div className="flex flex-wrap gap-1.5">
-            {(['all', 'teachers', 'guardians'] as const).map((aud) => (
+            {(isPublicOrGuardian ? (['all', 'guardians'] as const) : (['all', 'teachers', 'guardians'] as const)).map((aud) => (
               <button
                 key={aud}
                 type="button"
@@ -453,7 +484,10 @@ export function HolidaysAndNoticesView({
 
       {/* TAB 1: HOLIDAYS LIST */}
       {subTab === 'holidays' && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container">
+        <section
+          ref={holidaysListRef}
+          className="bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container"
+        >
           <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
             <h3 className="font-display text-sm font-bold text-slate-900">
               {lang === 'bn'
@@ -480,28 +514,30 @@ export function HolidaysAndNoticesView({
                     : 'Load 2026 Bangladesh Govt & Islamic holidays in one click or add manually.'}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => void handleSeedHolidays()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>
-                    {lang === 'bn'
-                      ? '২০২৬ সরকারি ও ইসলামী ছুটি লোড করুন'
-                      : 'Load 2026 Holidays'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openHolidayModal()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'নতুন ছুটি যোগ করুন' : 'Add Holiday'}</span>
-                </button>
-              </div>
+              {canEdit && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleSeedHolidays()}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      {lang === 'bn'
+                        ? '২০২৬ সরকারি ও ইসলামী ছুটি লোড করুন'
+                        : 'Load 2026 Holidays'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openHolidayModal()}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'নতুন ছুটি যোগ করুন' : 'Add Holiday'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -632,14 +668,16 @@ export function HolidaysAndNoticesView({
                     : 'Publish circulars or announcements for teachers, guardians, and office staff.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => openNoticeModal()}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'প্রথম নোটিশ প্রকাশ করুন' : 'Publish First Notice'}</span>
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => openNoticeModal()}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'প্রথম নোটিশ প্রকাশ করুন' : 'Publish First Notice'}</span>
+                </button>
+              )}
             </div>
           ) : (
             sortedNotices.map((n) => {

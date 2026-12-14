@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
+  Bell,
   BookOpen,
   CalendarDays,
   Check,
+  CheckCircle2,
   Copy,
+  Database,
   Download,
   Edit3,
   ExternalLink,
@@ -13,12 +17,15 @@ import {
   FileCheck2,
   GitBranch,
   GraduationCap,
+  HardDrive,
   KeyRound,
   Plus,
   RefreshCw,
   Shield,
   Smartphone,
+  Sparkles,
   Trash2,
+  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -31,9 +38,18 @@ import {
   getGithubPagesUrl,
   normalizeGithubRepo,
   type GithubReleaseInfo,
+  type LiveWebUpdateInfo,
 } from '../lib/appVersion';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import { formatNumber, LEVEL_LABELS, ROLE_LABELS, UI_TEXT } from '../lib/i18n';
+import type {
+  NotificationPrefs,
+  StorageHealthSnapshot,
+} from '../lib/notificationsAndStorage';
+import {
+  parseFullWorkspaceBackup,
+  type FullWorkspaceBackup,
+} from '../lib/workspaceService';
 import {
   FIELD_LIMITS,
   type AcademicClass,
@@ -63,10 +79,36 @@ interface SettingsViewProps {
   initialSection?: SettingsSection;
   sectionNonce?: number;
   releaseInfo?: GithubReleaseInfo | null;
+  liveWebUpdate?: LiveWebUpdateInfo | null;
   checkingUpdate?: boolean;
   onCheckForUpdate?: () => Promise<void>;
+  onApplyLiveWebUpdate?: () => Promise<void>;
   onOpenAndroidGuide?: () => void;
   onOpenAdminLogin?: () => void;
+  backupHealth?: {
+    lastBackupAt: string | null;
+    daysSinceBackup: number | null;
+    isEmergencyDue: boolean;
+  };
+  backupCounts?: {
+    classes: number;
+    students: number;
+    feePayments: number;
+    examSubjects: number;
+    examResults: number;
+    routines: number;
+    holidays: number;
+    notices: number;
+    dailyLogs: number;
+  };
+  onDownloadFullBackup?: () => void;
+  onRestoreFullBackup?: (backup: FullWorkspaceBackup) => Promise<number>;
+  storageHealth?: StorageHealthSnapshot | null;
+  notificationPrefs?: NotificationPrefs;
+  notificationPermission?: NotificationPermission | 'unsupported';
+  onEnableNotificationsAndStorage?: () => Promise<void>;
+  onUpdateNotificationPrefs?: (next: NotificationPrefs) => void;
+  onTestNotification?: () => Promise<void>;
   onUpdateProfile: (
     nameBn: string,
     nameEn: string,
@@ -128,10 +170,22 @@ export function SettingsView({
   initialSection,
   sectionNonce = 0,
   releaseInfo,
+  liveWebUpdate,
   checkingUpdate = false,
   onCheckForUpdate,
+  onApplyLiveWebUpdate,
   onOpenAndroidGuide,
   onOpenAdminLogin,
+  backupHealth,
+  backupCounts,
+  onDownloadFullBackup,
+  onRestoreFullBackup,
+  storageHealth,
+  notificationPrefs,
+  notificationPermission = 'default',
+  onEnableNotificationsAndStorage,
+  onUpdateNotificationPrefs,
+  onTestNotification,
   onUpdateProfile,
   onSaveMember,
   onRemoveMember,
@@ -263,6 +317,14 @@ export function SettingsView({
   const [subjPass, setSubjPass] = useState('33');
   const [savingSubj, setSavingSubj] = useState(false);
   const [seedingSubj, setSeedingSubj] = useState(false);
+
+  // Backup & Restore state
+  const [pendingRestore, setPendingRestore] = useState<{
+    fileName: string;
+    backup: FullWorkspaceBackup;
+  } | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [restoreResultMsg, setRestoreResultMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (sortedClasses.length > 0 && !sortedClasses.some((c) => c.id === subjClassId)) {
@@ -906,6 +968,31 @@ export function SettingsView({
                         </button>
                       </div>
 
+                      {liveWebUpdate?.hasNewerWebBuild && onApplyLiveWebUpdate && (
+                        <div className="bg-emerald-50 border border-[#136F46]/30 rounded-lg p-2.5 space-y-2">
+                          <p className="text-xs font-bold text-[#136F46] inline-flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {lang === 'bn'
+                                ? `নতুন ওয়েব আপডেট (v${liveWebUpdate.version}) প্রস্তুত!`
+                                : `Live Web Update (v${liveWebUpdate.version}) Ready!`}
+                            </span>
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => void onApplyLiveWebUpdate()}
+                            className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>
+                              {lang === 'bn'
+                                ? 'এখনই অটো-সিঙ্ক ও আপডেট করুন'
+                                : 'Sync & Update App Now'}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+
                       {releaseInfo?.hasNewerBuild ? (
                         <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 space-y-2">
                           <p className="text-xs font-bold text-emerald-900">
@@ -917,7 +1004,7 @@ export function SettingsView({
                             href={releaseInfo.apkDownloadUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+                            className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E]"
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>
@@ -1028,6 +1115,441 @@ export function SettingsView({
               )}
             </div>
           </section>
+
+          {/* Notifications & Persistent Offline Storage Guard */}
+          {(onEnableNotificationsAndStorage || storageHealth) && (
+            <section className="lg:col-span-12 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-emerald-50 text-[#136F46] shrink-0">
+                    <Bell className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-display text-base font-bold text-slate-900">
+                        {lang === 'bn'
+                          ? 'নোটিফিকেশন ও অফলাইন স্টোরেজ সুরক্ষা'
+                          : 'Notifications & Offline Storage Guard'}
+                      </h2>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
+                          notificationPermission === 'granted' && storageHealth?.persisted
+                            ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {notificationPermission === 'granted' && storageHealth?.persisted
+                          ? lang === 'bn'
+                            ? 'সুরক্ষিত ও চালু'
+                            : 'Active & Protected'
+                          : lang === 'bn'
+                            ? 'অনুমতি প্রয়োজন'
+                            : 'Setup Recommended'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {lang === 'bn'
+                        ? 'নোটিশ, ছুটি, জরুরি ব্যাকআপ ও অ্যাপ আপডেটের নোটিফিকেশন চালু রাখুন এবং ডিভাইসের অফলাইন ডেটা সুরক্ষিত রাখুন।'
+                        : 'Enable device alerts for notices, holidays, backups, and keep offline storage persisted.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onEnableNotificationsAndStorage && (
+                    <button
+                      type="button"
+                      onClick={() => void onEnableNotificationsAndStorage()}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+                    >
+                      <Bell className="w-3.5 h-3.5 text-[#E5A913]" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'নোটিফিকেশন ও স্টোরেজ অন করুন'
+                          : 'Enable Alerts & Storage'}
+                      </span>
+                    </button>
+                  )}
+                  {onTestNotification && notificationPermission === 'granted' && (
+                    <button
+                      type="button"
+                      onClick={() => void onTestNotification()}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'টেস্ট অ্যালার্ট' : 'Test Alert'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* Notification Toggles */}
+                <div className="lg:col-span-6 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                    <span className="font-bold text-slate-900">
+                      {lang === 'bn' ? 'সিস্টেম ও অফিস অ্যালার্ট' : 'Alert Categories'}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {notificationPermission === 'granted'
+                        ? lang === 'bn'
+                          ? 'ব্রাউজার অনুমতি: চালু'
+                          : 'Permission: Granted'
+                        : notificationPermission === 'denied'
+                          ? lang === 'bn'
+                            ? 'ব্রাউজার থেকে ব্লক করা'
+                            : 'Blocked in browser'
+                          : notificationPermission === 'unsupported'
+                            ? lang === 'bn'
+                              ? 'ইন-অ্যাপ সতর্কতা চালু'
+                              : 'In-app alerts active'
+                            : lang === 'bn'
+                              ? 'অনুমতি বাকি'
+                              : 'Not requested'}
+                    </span>
+                  </div>
+
+                  {notificationPrefs && onUpdateNotificationPrefs && (
+                    <div className="space-y-2">
+                      {(
+                        [
+                          {
+                            key: 'noticesAndHolidays',
+                            bn: 'নতুন নোটিশ ও সরকারি/মাদ্রাসার ছুটির অ্যালার্ট',
+                            en: 'Notices & Upcoming Holidays',
+                          },
+                          {
+                            key: 'storageAndBackup',
+                            bn: 'স্টোরেজ কোটা ও জরুরি ডেটা ব্যাকআপ সতর্কতা',
+                            en: 'Storage Quota & Emergency Backup Alerts',
+                          },
+                          {
+                            key: 'feesAndDocs',
+                            bn: 'বাকি ডকুমেন্ট ও ফি সংক্রান্ত অফিস অনুস্মারক',
+                            en: 'Missing Document & Office Reminders',
+                          },
+                          {
+                            key: 'appUpdates',
+                            bn: 'GitHub ওয়েব ও APK আপডেট নোটিফিকেশন',
+                            en: 'GitHub Web & APK Update Alerts',
+                          },
+                        ] as const
+                      ).map((row) => (
+                        <label
+                          key={row.key}
+                          className="flex items-center justify-between gap-3 py-1 cursor-pointer"
+                        >
+                          <span className="text-slate-700 font-medium">
+                            {lang === 'bn' ? row.bn : row.en}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={notificationPrefs[row.key]}
+                            onChange={(e) =>
+                              onUpdateNotificationPrefs({
+                                ...notificationPrefs,
+                                [row.key]: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 rounded border-slate-300 text-[#092C44]"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Offline Storage Health Card */}
+                <div className="lg:col-span-6 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                      <HardDrive className="w-4 h-4 text-[#092C44]" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'ডিভাইস স্টোরেজ ও অফলাইন ক্যাশ'
+                          : 'Device Storage & Offline Cache'}
+                      </span>
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
+                        storageHealth?.persisted
+                          ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {storageHealth?.persisted
+                        ? lang === 'bn'
+                          ? 'স্থায়ী স্টোরেজ সক্রিয়'
+                          : 'Persistent Storage On'
+                        : lang === 'bn'
+                          ? 'অস্থায়ী ক্যাশ'
+                          : 'Temporary Cache'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-600">
+                      <span>
+                        {lang === 'bn' ? 'ব্যবহৃত:' : 'Used:'}{' '}
+                        <strong className="text-slate-900">
+                          {storageHealth?.usageLabel || '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        {lang === 'bn' ? 'মোট কোটা:' : 'Quota:'}{' '}
+                        <strong className="text-slate-900">
+                          {storageHealth?.quotaLabel || '—'}
+                        </strong>{' '}
+                        ({formatNumber(storageHealth?.usagePercent ?? 0, lang)}%)
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          storageHealth?.isLowStorageWarning
+                            ? 'bg-red-600'
+                            : 'bg-[#136F46]'
+                        }`}
+                        style={{
+                          width: `${Math.max(4, Math.min(100, storageHealth?.usagePercent ?? 0))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {storageHealth?.isLowStorageWarning
+                      ? lang === 'bn'
+                        ? 'সতর্কতা: ডিভাইস স্টোরেজের ৭৫%-এর বেশি পূর্ণ হয়েছে। দয়া করে JSON ব্যাকআপ ডাউনলোড করে রাখুন।'
+                        : 'Warning: Storage usage is above 75%. Download a full JSON backup now.'
+                      : lang === 'bn'
+                        ? 'স্থায়ী স্টোরেজ সক্রিয় থাকলে ইন্টারনেট ছাড়াই আপনার অফলাইন ক্যাশ নিরাপদে সংরক্ষিত থাকে।'
+                        : 'Persistent storage protects cached offline records from automatic browser eviction.'}
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Complete Workspace Data Backup & Emergency Restore */}
+          {(onDownloadFullBackup || onRestoreFullBackup) && (
+            <section className="lg:col-span-12 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-[#092C44]/10 text-[#092C44] shrink-0">
+                    <Database className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-base font-bold text-slate-900">
+                      {lang === 'bn'
+                        ? 'সম্পূর্ণ ডেটা ব্যাকআপ ও রিস্টোর (Emergency Backup)'
+                        : 'Complete Workspace Data Backup & Restore'}
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {lang === 'bn'
+                        ? 'সকল শিক্ষার্থী, রোল, বেতন-ফি রসিদ, পরীক্ষার রেজাল্ট, রুটিন, ছুটি ও লগের ১-ক্লিক সম্পূর্ণ ব্যাকআপ ফাইল (.json) সংরক্ষণ ও পুনরুদ্ধার করুন।'
+                        : 'Download or restore a complete JSON snapshot of students, fee receipts, exam results, routine, holidays, and logs.'}
+                    </p>
+                  </div>
+                </div>
+
+                {onDownloadFullBackup && (
+                  <button
+                    type="button"
+                    onClick={onDownloadFullBackup}
+                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>
+                      {lang === 'bn'
+                        ? 'সম্পূর্ণ ব্যাকআপ ডাউনলোড (.json)'
+                        : 'Download Full Backup (.json)'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Health Banner + Snapshot Stats */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                <div className="lg:col-span-6 space-y-3">
+                  <div
+                    className={`rounded-xl border p-3.5 text-xs flex items-start gap-2.5 ${
+                      backupHealth?.isEmergencyDue
+                        ? 'bg-red-50 border-red-200 text-red-900'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                    }`}
+                  >
+                    {backupHealth?.isEmergencyDue ? (
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <Check className="w-4 h-4 text-[#136F46] shrink-0 mt-0.5" />
+                    )}
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {backupHealth?.lastBackupAt
+                          ? lang === 'bn'
+                            ? `সর্বশেষ ব্যাকআপ: ${new Date(backupHealth.lastBackupAt).toLocaleString('bn-BD')}`
+                            : `Last Backup: ${new Date(backupHealth.lastBackupAt).toLocaleString()}`
+                          : lang === 'bn'
+                            ? 'সতর্কতা: এই ডিভাইসে এখনো কোনো পূর্ণ ব্যাকআপ ডাউনলোড হয়নি!'
+                            : 'Warning: No full backup downloaded on this device yet!'}
+                      </p>
+                      <p className="text-[11px] opacity-90">
+                        {backupHealth?.isEmergencyDue
+                          ? lang === 'bn'
+                            ? 'সপ্তাহে অন্তত ১ বার ডাউনলোড করা পূর্ণ ব্যাকআপ আপনার পিসিতে বা ড্রাইভে নিরাপদ রাখুন।'
+                            : 'Download a full backup regularly and keep it safe on Google Drive or PC.'
+                          : lang === 'bn'
+                            ? 'আপনার ব্যাকআপ হালনাগাদ রয়েছে। প্রয়োজনে যেকোনো সময় নতুন কপি ডাউনলোড করতে পারেন।'
+                            : 'Your local backup checkpoint is up to date.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {backupCounts && (
+                    <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 border border-slate-200 rounded-xl p-3">
+                      <div>
+                        <p className="text-[11px] text-slate-500">
+                          {lang === 'bn' ? 'শিক্ষার্থী' : 'Students'}
+                        </p>
+                        <p className="text-sm font-bold font-mono-tabular text-[#092C44]">
+                          {formatNumber(backupCounts.students, lang)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">
+                          {lang === 'bn' ? 'বেতন রসিদ' : 'Receipts'}
+                        </p>
+                        <p className="text-sm font-bold font-mono-tabular text-[#136F46]">
+                          {formatNumber(backupCounts.feePayments, lang)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">
+                          {lang === 'bn' ? 'পরীক্ষার রেজাল্ট' : 'Results'}
+                        </p>
+                        <p className="text-sm font-bold font-mono-tabular text-[#092C44]">
+                          {formatNumber(backupCounts.examResults, lang)}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Safe JSON Restore Box */}
+                {onRestoreFullBackup && (
+                  <div className="lg:col-span-6 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-900">
+                        {lang === 'bn'
+                          ? 'পূর্বের ব্যাকআপ ফাইল থেকে পুনরুদ্ধার (Restore)'
+                          : 'Restore from Saved Backup File (.json)'}
+                      </p>
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'ফাইল নির্বাচন (.json)' : 'Select JSON File'}</span>
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            setActionError(null);
+                            setRestoreResultMsg(null);
+                            try {
+                              const text = await file.text();
+                              const parsed = parseFullWorkspaceBackup(text);
+                              setPendingRestore({ fileName: file.name, backup: parsed });
+                            } catch (err) {
+                              setPendingRestore(null);
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : lang === 'bn'
+                                    ? 'ব্যাকআপ ফাইল পড়া যায়নি'
+                                    : 'Failed to read backup file'
+                              );
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    {pendingRestore ? (
+                      <div className="bg-white border border-amber-300 rounded-lg p-3 space-y-2.5 text-xs">
+                        <p className="font-bold text-slate-900">
+                          {lang === 'bn' ? 'রিস্টোর প্রিভিউ:' : 'Backup Preview:'}{' '}
+                          <span className="font-mono text-[#092C44]">{pendingRestore.fileName}</span>
+                        </p>
+                        <p className="text-[11px] text-slate-600 font-mono-tabular">
+                          {lang === 'bn'
+                            ? `শ্রেণি: ${formatNumber(pendingRestore.backup.classes.length, 'bn')} · শিক্ষার্থী: ${formatNumber(pendingRestore.backup.students.length, 'bn')} · রসিদ: ${formatNumber(pendingRestore.backup.feePayments.length, 'bn')} · রেজাল্ট: ${formatNumber(pendingRestore.backup.examResults.length, 'bn')} · রুটিন: ${formatNumber(pendingRestore.backup.routines.length, 'bn')}`
+                            : `Classes: ${pendingRestore.backup.classes.length} · Students: ${pendingRestore.backup.students.length} · Receipts: ${pendingRestore.backup.feePayments.length} · Results: ${pendingRestore.backup.examResults.length}`}
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={restoringBackup}
+                            onClick={async () => {
+                              setRestoringBackup(true);
+                              setActionError(null);
+                              try {
+                                const total = await onRestoreFullBackup(pendingRestore.backup);
+                                setRestoreResultMsg(
+                                  lang === 'bn'
+                                    ? `মোট ${formatNumber(total, 'bn')}টি রেকর্ড ব্যাকআপ থেকে ক্লাউডে রিস্টোর সম্পন্ন হয়েছে।`
+                                    : `Restored ${total} records to workspace.`
+                                );
+                                setPendingRestore(null);
+                              } catch (err) {
+                                setActionError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : lang === 'bn'
+                                      ? 'রিস্টোর করতে সমস্যা হয়েছে'
+                                      : 'Failed to restore backup'
+                                );
+                              } finally {
+                                setRestoringBackup(false);
+                              }
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
+                          >
+                            {restoringBackup
+                              ? '...'
+                              : lang === 'bn'
+                                ? 'নিশ্চিত করে রিস্টোর করুন'
+                                : 'Confirm & Restore'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={restoringBackup}
+                            onClick={() => setPendingRestore(null)}
+                            className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                          >
+                            {t.cancel}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        {lang === 'bn'
+                          ? 'ভুলবশত কোনো ডেটা মুছে গেলে আগে ডাউনলোড করা .json ব্যাকআপ ফাইল নির্বাচন করে নিরাপদে সব তথ্য ফিরিয়ে আনুন।'
+                          : 'Select a previously exported .json backup file to restore deleted or overwritten records safely.'}
+                      </p>
+                    )}
+
+                    {restoreResultMsg && (
+                      <p className="text-xs font-semibold text-[#136F46]">{restoreResultMsg}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
         </div>
       )}
 
@@ -1068,7 +1590,17 @@ export function SettingsView({
                       <span className="font-normal text-slate-500">({m.email})</span>
                     </p>
                     <p className="text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
-                      <span>{ROLE_LABELS[m.role][lang]}</span>
+                      <span>
+                        {m.role === 'teacher'
+                          ? m.assignedClassIds.length === 0
+                            ? lang === 'bn'
+                              ? 'বিষয় শিক্ষক (সাধারণ শিক্ষক)'
+                              : 'Subject Teacher'
+                            : lang === 'bn'
+                              ? 'শ্রেণি শিক্ষক'
+                              : 'Class Teacher'
+                          : ROLE_LABELS[m.role][lang]}
+                      </span>
                       {m.accessPin && m.accessPin.trim().length > 0 && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
                           <KeyRound className="w-2.5 h-2.5" />
@@ -1081,8 +1613,8 @@ export function SettingsView({
                           <span>
                             {m.assignedClassIds.length === 0
                               ? lang === 'bn'
-                                ? 'কোনো শ্রেণি নির্ধারিত নয়'
-                                : 'No classes assigned'
+                                ? 'রুটিন ও নম্বর এন্ট্রি (সব শ্রেণি)'
+                                : 'Routine & Exam Marks'
                               : m.assignedClassIds
                                   .map((cid) => {
                                     const c = sortedClasses.find((x) => x.id === cid);
@@ -1196,10 +1728,12 @@ export function SettingsView({
                   className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg"
                 >
                   <option value="teacher">
-                    {ROLE_LABELS.teacher[lang]} ({lang === 'bn' ? 'নির্দিষ্ট শ্রেণি' : 'Assigned Classes'})
+                    {lang === 'bn'
+                      ? 'শিক্ষক / শ্রেণি শিক্ষক (রুটিন ও নম্বর এন্ট্রি)'
+                      : 'Teacher / Class Teacher'}
                   </option>
                   <option value="moderator">
-                    {ROLE_LABELS.moderator[lang]} ({lang === 'bn' ? 'সকল শ্রেণি' : 'All Classes'})
+                    {ROLE_LABELS.moderator[lang]} ({lang === 'bn' ? 'অফিস ও সকল শ্রেণি' : 'Office & All Classes'})
                   </option>
                   <option value="admin">
                     {ROLE_LABELS.admin[lang]} ({lang === 'bn' ? 'পূর্ণ নিয়ন্ত্রণ' : 'Full Control'})
@@ -1232,12 +1766,27 @@ export function SettingsView({
             </div>
 
             {memberRole === 'teacher' && (
-              <div>
-                <p className="text-xs font-semibold text-slate-700 mb-2">
-                  {lang === 'bn'
-                    ? 'এই শিক্ষক কোন কোন শ্রেণি এডিট করতে পারবেন? (টিক দিন)'
-                    : 'Select classes this teacher can edit:'}
-                </p>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-700">
+                    {memberClassIds.length === 0
+                      ? lang === 'bn'
+                        ? 'বর্তমান ধরন: বিষয় শিক্ষক (কোনো শ্রেণি টিক না দিলে শুধু নিজস্ব পাঠদান সূচি ও নম্বর এন্ট্রি প্যানেল পাবেন)'
+                        : 'Current type: Subject Teacher (sees teaching schedule & marks entry across classes)'
+                      : lang === 'bn'
+                        ? 'বর্তমান ধরন: শ্রেণি শিক্ষক (টিক দেওয়া শ্রেণির সম্পূর্ণ ড্যাশবোর্ড পাবেন)'
+                        : 'Current type: Class Teacher (gets homeroom dashboard for checked classes)'}
+                  </p>
+                  {memberClassIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setMemberClassIds([])}
+                      className="text-[11px] font-semibold text-[#092C44] hover:underline cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'সব টিক সরিয়ে বিষয় শিক্ষক করুন' : 'Clear to Subject Teacher'}
+                    </button>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-2">
                   {sortedClasses.map((c) => {
                     const checked = memberClassIds.includes(c.id);

@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
   BookOpen,
   Calendar,
   Clock,
@@ -15,7 +17,11 @@ import {
   X,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
+import { useBackLayer } from '../lib/backNavigation';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import {
+  buildRoutineConflictMap,
+  findRoutineConflictsForEntry,
   formatNumber,
   getTodayWeekdayKey,
   WEEKDAY_OPTIONS,
@@ -38,6 +44,8 @@ interface RoutineViewProps {
   members: WorkspaceMember[];
   canEdit: boolean;
   editableClassIds: string[] | null;
+  defaultClassId?: string;
+  defaultViewMode?: 'by_class' | 'by_teacher';
   lang: LangMode;
   onSaveRoutine: (
     routineId: string | null,
@@ -46,6 +54,7 @@ interface RoutineViewProps {
   onDeleteRoutine: (routineId: string) => Promise<void>;
   onSeedDefaultRoutine: (classId: string) => Promise<void>;
   onPromptUnlock: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export function RoutineView({
@@ -55,11 +64,14 @@ export function RoutineView({
   members,
   canEdit,
   editableClassIds,
+  defaultClassId,
+  defaultViewMode = 'by_class',
   lang,
   onSaveRoutine,
   onDeleteRoutine,
   onSeedDefaultRoutine,
   onPromptUnlock,
+  onNotify,
 }: RoutineViewProps) {
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
@@ -71,9 +83,9 @@ export function RoutineView({
   );
   const todayKey = getTodayWeekdayKey(new Date());
 
-  const [viewMode, setViewMode] = useState<'by_class' | 'by_teacher'>('by_class');
+  const [viewMode, setViewMode] = useState<'by_class' | 'by_teacher'>(defaultViewMode);
   const [selectedClassId, setSelectedClassId] = useState<string>(
-    sortedClasses[0]?.id || 'class-6'
+    defaultClassId || (editableClassIds && editableClassIds[0]) || sortedClasses[0]?.id || 'class-6'
   );
   const [selectedDay, setSelectedDay] = useState<WeekdayKey | 'all'>(
     todayKey === 'fri' ? 'sat' : todayKey
@@ -99,6 +111,13 @@ export function RoutineView({
   const [formRoom, setFormRoom] = useState<string>('কক্ষ-১০১');
   const [saving, setSaving] = useState(false);
   const [weeklyMatrixOpen, setWeeklyMatrixOpen] = useState(false);
+  const routineTableRef = useRef<HTMLElement | null>(null);
+  const matrixSheetRef = useRef<HTMLDivElement | null>(null);
+
+  useBackLayer(modalOpen, 'routine-slot-modal', () => setModalOpen(false));
+  useBackLayer(weeklyMatrixOpen, 'routine-matrix-modal', () =>
+    setWeeklyMatrixOpen(false)
+  );
 
   const canModifyClass = (classId: string) =>
     canEdit && (!editableClassIds || editableClassIds.includes(classId));
@@ -168,6 +187,71 @@ export function RoutineView({
     const periods = Array.from(periodSet).sort((a, b) => a - b);
     return { workDays, periods, map };
   }, [routines, selectedClassId]);
+
+  const conflictMap = useMemo(() => buildRoutineConflictMap(routines), [routines]);
+
+  const conflictHighlights = useMemo(() => {
+    const items: Array<{
+      id: string;
+      dayLabel: string;
+      periodOrder: number;
+      type: 'teacher' | 'room';
+      matchedValue: string;
+      classA: string;
+      classB: string;
+    }> = [];
+    const seenPairs = new Set<string>();
+    for (const r of routines) {
+      const list = conflictMap.get(r.id);
+      if (!list) continue;
+      for (const c of list) {
+        const pairKey = [r.id, c.otherEntryId].sort().join('_') + '_' + c.type;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+        const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === r.dayOfWeek);
+        const clsA = classMap.get(r.classId);
+        const clsB = classMap.get(c.otherClassId);
+        items.push({
+          id: pairKey,
+          dayLabel: dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : r.dayOfWeek,
+          periodOrder: r.periodOrder,
+          type: c.type,
+          matchedValue: c.matchedValue,
+          classA: clsA ? (lang === 'bn' ? clsA.nameBn : clsA.nameEn) : r.classId,
+          classB: clsB ? (lang === 'bn' ? clsB.nameBn : clsB.nameEn) : c.otherClassId,
+        });
+      }
+    }
+    return items;
+  }, [routines, conflictMap, classMap, lang]);
+
+  const draftConflicts = useMemo(() => {
+    if (!modalOpen) return [];
+    return findRoutineConflictsForEntry(
+      {
+        id: editingEntry?.id || null,
+        dayOfWeek: formDay,
+        periodOrder: Math.max(1, Math.min(20, parseInt(formPeriod, 10) || 1)),
+        startTime: formStartTime.trim() || '08:30',
+        endTime: formEndTime.trim() || '09:15',
+        classId: formClassId,
+        teacherName: formTeacherName,
+        room: formRoom,
+      },
+      routines
+    );
+  }, [
+    modalOpen,
+    editingEntry?.id,
+    formDay,
+    formPeriod,
+    formStartTime,
+    formEndTime,
+    formClassId,
+    formTeacherName,
+    formRoom,
+    routines,
+  ]);
 
   const openAddModal = (presetClassId?: string, presetDay?: WeekdayKey) => {
     if (!canEdit) {
@@ -332,20 +416,29 @@ export function RoutineView({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() =>
+                triggerSmartPrint({
+                  targetElement: routineTableRef.current,
+                  title: `${madrasaName} - Routine`,
+                  lang,
+                  onNotify,
+                })
+              }
               className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => openAddModal()}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'নতুন ক্লাস / পিরিয়ড যোগ' : 'Add Class Slot'}</span>
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => openAddModal()}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'নতুন ক্লাস / পিরিয়ড যোগ' : 'Add Class Slot'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -488,9 +581,50 @@ export function RoutineView({
         </div>
       )}
 
+      {canEdit && conflictMap.size > 0 && (
+        <div className="no-print bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2">
+          <div className="flex items-start gap-2.5 text-amber-950">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-xs font-bold">
+                {lang === 'bn'
+                  ? `সতর্কতা: ${formatNumber(conflictMap.size, 'bn')}টি পিরিয়ডে শিক্ষক বা কক্ষের সময় সংঘর্ষ (Conflict) রয়েছে`
+                  : `Schedule Alert: ${conflictMap.size} routine slot(s) have a Teacher or Room overlap`}
+              </p>
+              <div className="text-[11px] text-amber-900 space-y-0.5">
+                {conflictHighlights.slice(0, 4).map((item) => (
+                  <p key={item.id}>
+                    • {item.dayLabel} ({lang === 'bn' ? 'পিরিয়ড' : 'P'} {formatNumber(item.periodOrder, lang)}):{' '}
+                    <span className="font-semibold">{item.matchedValue}</span>{' '}
+                    {item.type === 'teacher'
+                      ? lang === 'bn'
+                        ? 'একই সময়ে দুই শ্রেণিতে নির্ধারিত'
+                        : 'double-booked'
+                      : lang === 'bn'
+                        ? 'একই কক্ষ দুই শ্রেণিতে ব্যবহৃত'
+                        : 'room double-booked'}{' '}
+                    ({item.classA} বনাম {item.classB})
+                  </p>
+                ))}
+                {conflictHighlights.length > 4 && (
+                  <p className="font-semibold">
+                    {lang === 'bn'
+                      ? `...এবং আরও ${formatNumber(conflictHighlights.length - 4, 'bn')}টি সংঘর্ষ`
+                      : `...and ${conflictHighlights.length - 4} more conflict(s)`}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* VIEW 1: CLASS TIMETABLE */}
       {viewMode === 'by_class' && (
-        <section className={`${weeklyMatrixOpen ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}>
+        <section
+          ref={routineTableRef}
+          className={`${weeklyMatrixOpen ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
+        >
           <div className="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-sm font-bold text-slate-900">
@@ -534,28 +668,30 @@ export function RoutineView({
                     : 'Load the default Alia routine in one click or add periods manually.'}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                {totalSlotsInSelectedClass === 0 && (
+              {canEdit && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {totalSlotsInSelectedClass === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSeedRoutine()}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        {lang === 'bn' ? 'আদর্শ আলিয়া রুটিন লোড করুন' : 'Load Default Routine'}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => void handleSeedRoutine()}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
+                    onClick={() => openAddModal()}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>
-                      {lang === 'bn' ? 'আদর্শ আলিয়া রুটিন লোড করুন' : 'Load Default Routine'}
-                    </span>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'নতুন পিরিয়ড যোগ করুন' : 'Add Period'}</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => openAddModal()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'নতুন পিরিয়ড যোগ করুন' : 'Add Period'}</span>
-                </button>
-              </div>
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -564,8 +700,12 @@ export function RoutineView({
                 {classRoutines.map((entry) => {
                   const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
                   const isConfirming = confirmDeleteId === entry.id;
+                  const entryConflicts = conflictMap.get(entry.id) || [];
                   return (
-                    <div key={entry.id} className="p-4 space-y-2">
+                    <div
+                      key={entry.id}
+                      className={`p-4 space-y-2 ${entryConflicts.length > 0 ? 'bg-amber-50/70' : ''}`}
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <p className="text-[11px] font-mono-tabular font-semibold text-[#092C44]">
@@ -582,6 +722,30 @@ export function RoutineView({
                             {entry.teacherName}
                             {entry.room ? ` · ${entry.room}` : ''}
                           </p>
+                          {entryConflicts.length > 0 && (
+                            <p className="text-[11px] font-semibold text-amber-800 mt-1 flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>
+                                {entryConflicts
+                                  .map((c) => {
+                                    const otherCls = classMap.get(c.otherClassId);
+                                    const otherLabel = otherCls
+                                      ? lang === 'bn'
+                                        ? otherCls.nameBn
+                                        : otherCls.nameEn
+                                      : c.otherClassId;
+                                    return c.type === 'teacher'
+                                      ? lang === 'bn'
+                                        ? `শিক্ষক সংঘর্ষ (${otherLabel})`
+                                        : `Teacher clash (${otherLabel})`
+                                      : lang === 'bn'
+                                        ? `কক্ষ সংঘর্ষ (${otherLabel})`
+                                        : `Room clash (${otherLabel})`;
+                                  })
+                                  .join(' · ')}
+                              </span>
+                            </p>
+                          )}
                         </div>
                         {canModifyClass(entry.classId) && (
                           <div className="flex items-center gap-1 shrink-0">
@@ -642,8 +806,16 @@ export function RoutineView({
                   {classRoutines.map((entry) => {
                     const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
                     const isConfirming = confirmDeleteId === entry.id;
+                    const entryConflicts = conflictMap.get(entry.id) || [];
                     return (
-                      <tr key={entry.id} className="hover:bg-slate-50/70">
+                      <tr
+                        key={entry.id}
+                        className={
+                          entryConflicts.length > 0
+                            ? 'bg-amber-50/70 hover:bg-amber-50'
+                            : 'hover:bg-slate-50/70'
+                        }
+                      >
                         {selectedDay === 'all' && (
                           <td className="py-3 pl-6 pr-3 font-semibold text-slate-700 whitespace-nowrap">
                             {dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : entry.dayOfWeek}
@@ -658,7 +830,31 @@ export function RoutineView({
                           {entry.startTime} – {entry.endTime}
                         </td>
                         <td className="py-3 px-3 font-semibold text-slate-900">
-                          {lang === 'bn' ? entry.subjectBn : entry.subjectEn || entry.subjectBn}
+                          <div>{lang === 'bn' ? entry.subjectBn : entry.subjectEn || entry.subjectBn}</div>
+                          {entryConflicts.length > 0 && (
+                            <p className="no-print text-[10px] font-semibold text-amber-800 mt-0.5 inline-flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>
+                                {entryConflicts
+                                  .map((c) => {
+                                    const otherCls = classMap.get(c.otherClassId);
+                                    const otherLabel = otherCls
+                                      ? lang === 'bn'
+                                        ? otherCls.nameBn
+                                        : otherCls.nameEn
+                                      : c.otherClassId;
+                                    return c.type === 'teacher'
+                                      ? lang === 'bn'
+                                        ? `শিক্ষক সংঘর্ষ: ${otherLabel}`
+                                        : `Teacher clash: ${otherLabel}`
+                                      : lang === 'bn'
+                                        ? `কক্ষ সংঘর্ষ: ${otherLabel}`
+                                        : `Room clash: ${otherLabel}`;
+                                  })
+                                  .join(' · ')}
+                              </span>
+                            </p>
+                          )}
                         </td>
                         <td className="py-3 px-3 font-medium text-[#092C44]">
                           {entry.teacherName}
@@ -793,13 +989,18 @@ export function RoutineView({
                   {teacherRoutines.map((entry) => {
                     const cls = classMap.get(entry.classId);
                     const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
+                    const entryConflicts = conflictMap.get(entry.id) || [];
                     return (
                       <div
                         key={entry.id}
                         onClick={() => {
                           if (canModifyClass(entry.classId)) openEditModal(entry);
                         }}
-                        className="p-4 space-y-1 cursor-pointer hover:bg-slate-50"
+                        className={`p-4 space-y-1 cursor-pointer ${
+                          entryConflicts.length > 0
+                            ? 'bg-amber-50/70 hover:bg-amber-50'
+                            : 'hover:bg-slate-50'
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#092C44] font-semibold">
                           <span>
@@ -814,6 +1015,30 @@ export function RoutineView({
                         <p className="text-xs text-[#136F46] font-medium">
                           {entry.teacherName} {entry.room ? `· ${entry.room}` : ''}
                         </p>
+                        {entryConflicts.length > 0 && (
+                          <p className="text-[11px] font-semibold text-amber-800 flex items-center gap-1 pt-0.5">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            <span>
+                              {entryConflicts
+                                .map((c) => {
+                                  const otherCls = classMap.get(c.otherClassId);
+                                  const otherLabel = otherCls
+                                    ? lang === 'bn'
+                                      ? otherCls.nameBn
+                                      : otherCls.nameEn
+                                    : c.otherClassId;
+                                  return c.type === 'teacher'
+                                    ? lang === 'bn'
+                                      ? `শিক্ষক সংঘর্ষ (${otherLabel})`
+                                      : `Teacher clash (${otherLabel})`
+                                    : lang === 'bn'
+                                      ? `কক্ষ সংঘর্ষ (${otherLabel})`
+                                      : `Room clash (${otherLabel})`;
+                                })
+                                .join(' · ')}
+                            </span>
+                          </p>
+                        )}
                       </div>
                     );
                   })}
@@ -836,16 +1061,38 @@ export function RoutineView({
                       {teacherRoutines.map((entry) => {
                         const cls = classMap.get(entry.classId);
                         const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
+                        const entryConflicts = conflictMap.get(entry.id) || [];
                         return (
                           <tr
                             key={entry.id}
                             onClick={() => {
                               if (canModifyClass(entry.classId)) openEditModal(entry);
                             }}
-                            className="hover:bg-slate-50/80 cursor-pointer"
+                            className={`cursor-pointer ${
+                              entryConflicts.length > 0
+                                ? 'bg-amber-50/70 hover:bg-amber-50'
+                                : 'hover:bg-slate-50/80'
+                            }`}
                           >
                             <td className="py-3 pl-6 pr-3 font-semibold text-[#092C44]">
-                              {entry.teacherName}
+                              <div>{entry.teacherName}</div>
+                              {entryConflicts.length > 0 && (
+                                <p className="no-print text-[10px] font-semibold text-amber-800 mt-0.5 inline-flex items-center gap-1">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {entryConflicts
+                                      .map((c) => {
+                                        const otherCls = classMap.get(c.otherClassId);
+                                        return otherCls
+                                          ? lang === 'bn'
+                                            ? otherCls.nameBn
+                                            : otherCls.nameEn
+                                          : c.otherClassId;
+                                      })
+                                      .join(', ')}
+                                  </span>
+                                </p>
+                              )}
                             </td>
                             <td className="py-3 px-3 text-slate-700 whitespace-nowrap">
                               {dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : entry.dayOfWeek}
@@ -1043,6 +1290,41 @@ export function RoutineView({
                 </div>
               </div>
 
+              {draftConflicts.length > 0 && (
+                <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-1.5">
+                  <p className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>
+                      {lang === 'bn'
+                        ? 'সতর্কতা: একই সময় বা পিরিয়ডে সংঘর্ষ পাওয়া গেছে!'
+                        : 'Warning: Schedule overlap detected!'}
+                    </span>
+                  </p>
+                  <div className="text-[11px] text-amber-900 space-y-0.5">
+                    {draftConflicts.map((c) => {
+                      const otherCls = classMap.get(c.otherClassId);
+                      const otherLabel = otherCls
+                        ? lang === 'bn'
+                          ? otherCls.nameBn
+                          : otherCls.nameEn
+                        : c.otherClassId;
+                      return (
+                        <p key={`${c.otherEntryId}-${c.type}`}>
+                          •{' '}
+                          {c.type === 'teacher'
+                            ? lang === 'bn'
+                              ? `শিক্ষক "${c.matchedValue}" এই সময়ে ${otherLabel} (${c.otherSubjectBn}) ক্লাসে নির্ধারিত আছেন।`
+                              : `Teacher "${c.matchedValue}" is already scheduled in ${otherLabel} (${c.otherSubjectEn || c.otherSubjectBn}).`
+                            : lang === 'bn'
+                              ? `কক্ষ "${c.matchedValue}" এই সময়ে ${otherLabel} (${c.otherSubjectBn})-এর জন্য বরাদ্দ রয়েছে।`
+                              : `Room "${c.matchedValue}" is already assigned to ${otherLabel}.`}
+                        </p>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
@@ -1071,25 +1353,60 @@ export function RoutineView({
       {/* Printable Weekly Timetable Matrix Modal */}
       {weeklyMatrixOpen && (
         <div
-          className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-2 sm:p-4 pt-safe overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="print-modal-sheet bg-white border border-slate-200 rounded-2xl w-full max-w-5xl overflow-hidden shadow-2xl my-6">
-            <div className="no-print px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#092C44]">
-                {lang === 'bn'
-                  ? 'সাপ্তাহিক ক্লাস রুটিন ছক (প্রিন্ট প্রিভিউ)'
-                  : 'Printable Weekly Class Timetable Matrix'}
-              </span>
-              <div className="flex items-center gap-2">
+          <div
+            ref={matrixSheetRef}
+            className="print-modal-sheet animate-modal-pop bg-white border border-slate-200 rounded-2xl w-full max-w-5xl max-h-[94dvh] flex flex-col overflow-hidden shadow-2xl my-auto"
+          >
+            <div className="no-print sticky top-0 z-20 px-3 sm:px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                  onClick={() => setWeeklyMatrixOpen(false)}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
+                </button>
+                <span className="text-xs font-bold text-[#092C44] truncate">
+                  {lang === 'bn'
+                    ? 'সাপ্তাহিক ক্লাস রুটিন ছক'
+                    : 'Weekly Timetable Matrix'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportPrintableHtmlFile(
+                      matrixSheetRef.current,
+                      `Weekly_Routine_${selectedClass?.nameBn || selectedClassId}`,
+                      lang,
+                      onNotify
+                    )
+                  }
+                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'PDF / ফাইল' : 'PDF / File'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerSmartPrint({
+                      targetElement: matrixSheetRef.current,
+                      title: `Weekly_Routine_${selectedClass?.nameBn || selectedClassId}`,
+                      lang,
+                      onNotify,
+                    })
+                  }
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'রুটিন ছক প্রিন্ট' : 'Print Grid'}</span>
+                  <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print Grid'}</span>
                 </button>
                 <button
                   type="button"
@@ -1102,7 +1419,7 @@ export function RoutineView({
               </div>
             </div>
 
-            <div className="p-6 sm:p-8 space-y-5 text-xs">
+            <div className="p-5 sm:p-8 space-y-5 text-xs overflow-y-auto flex-1">
               <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">

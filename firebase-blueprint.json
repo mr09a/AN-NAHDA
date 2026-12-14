@@ -82,6 +82,8 @@
         "guardianRelation": { "type": "string", "maxLength": 60 },
         "guardianPhone": { "type": "string", "minLength": 6, "maxLength": 25 },
         "guardianPhone2": { "type": "string", "maxLength": 25 },
+        "siblingGroupId": { "type": "string", "maxLength": 64 },
+        "siblingFeeRole": { "type": "string", "enum": ["auto", "full", "half"] },
         "address": { "type": "string", "maxLength": 300 },
         "admissionDate": { "type": "string", "minLength": 4, "maxLength": 30 },
         "hijriDateLabel": { "type": "string", "maxLength": 100 },

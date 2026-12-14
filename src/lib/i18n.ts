@@ -1,5 +1,6 @@
 import type {
   AcademicClass,
+  ActivePortalRole,
   ClassLevel,
   DocStatus,
   DocumentType,
@@ -331,111 +332,111 @@ export const EXAM_FEE_TERMS: Array<{ key: string; bn: string; en: string }> = [
 
 export const UI_TEXT = {
   bn: {
-    appTagline: 'পূর্ণাঙ্গ আলিয়া মাদ্রাসা ব্যবস্থাপনা — রুটিন, ছুটি, বেতন, ভর্তি ও রেজাল্ট',
-    navOverview: 'মাদ্রাসা ড্যাশবোর্ড',
-    navRoutine: 'রুটিন ও শিক্ষক',
-    navHolidays: 'সরকারি ছুটি ও নোটিশ',
-    navDailyLog: 'দৈনিক হিসাব (তারিখ)',
+    appTagline: 'আলিয়া মাদ্রাসা ব্যবস্থাপনা — রুটিন, বেতন, ছুটি, পরীক্ষা ও শিক্ষার্থী',
+    navOverview: 'মূল ড্যাশবোর্ড',
+    navRoutine: 'ক্লাস রুটিন',
+    navHolidays: 'ছুটি ও নোটিশ',
+    navDailyLog: 'দৈনিক রেজিস্টার',
     navClasses: 'শ্রেণি ও রোল',
-    navStudents: 'শিক্ষার্থী ও রোল',
-    navMissing: 'বাকি ডকুমেন্ট',
-    navFees: 'বেতন ও পরীক্ষা ফি',
-    navResults: 'বার্ষিক পরীক্ষা ২০২৬',
-    navSettings: 'সেটিংস ও রোল',
-    newAdmission: 'ভর্তি কার্যক্রম',
-    printReport: 'প্রিন্ট রিপোর্ট',
+    navStudents: 'শিক্ষার্থী তালিকা',
+    navMissing: 'বাকি কাগজপত্র',
+    navFees: 'বেতন ও ফি',
+    navResults: 'পরীক্ষা ও রেজাল্ট',
+    navSettings: 'অফিস সেটিংস',
+    newAdmission: 'নতুন শিক্ষার্থী',
+    printReport: 'প্রিন্ট করুন',
     exportCsv: 'CSV ডাউনলোড',
     signOut: 'লগআউট',
     signInTitle: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
-    signInSubtitle: 'মোট শিক্ষার্থী, ধারাবাহিক রোল, দৈনিক ইংরেজি-আরবি হিসাব ও ২০২৬ বার্ষিক পরীক্ষার পূর্ণাঙ্গ ডিজিটাল অফিস',
-    signInBtn: 'Google দিয়ে অফিসে প্রবেশ করুন',
-    signInHelp: 'অ্যাডমিন, মডারেটর বা শ্রেণি শিক্ষক হিসেবে যেকোনো মোবাইল বা কম্পিউটার থেকে লগইন করুন।',
+    signInSubtitle: 'সারা বছরের পাঠদান, বেতন রসিদ, রুটিন, ছুটি এবং বার্ষিক পরীক্ষার ফলাফল ব্যবস্থাপনা',
+    signInBtn: 'Google দিয়ে প্রবেশ করুন',
+    signInHelp: 'অ্যাডমিন, মডারেটর, শিক্ষক অথবা অভিভাবক হিসেবে আপনার ড্যাশবোর্ডে প্রবেশ করুন।',
     totalStudents: 'মোট শিক্ষার্থী',
-    newAdmissionVsTarget: 'নতুন ভর্তি (চলমান)',
-    docsComplete: 'ডকুমেন্ট সম্পূর্ণ',
-    docsIncomplete: 'নতুন ভর্তির ডকুমেন্ট বাকি',
-    quickAnswerTitle: 'তাৎক্ষণিক প্রশ্নোত্তর (Instant Office Briefing)',
-    quickAnswerSubtitle: 'কর্তৃপক্ষ কোনো প্রশ্ন করলে এখান থেকেই ২ সেকেন্ডে উত্তর দিন',
-    qWhichClass: 'কোন শ্রেণির হিসাব?',
-    qWhichDoc: 'কোন ডকুমেন্ট বাকি?',
+    newAdmissionVsTarget: 'চলতি সেশনে ভর্তি',
+    docsComplete: 'কাগজপত্র সম্পূর্ণ',
+    docsIncomplete: 'কাগজপত্র বাকি',
+    quickAnswerTitle: 'তাৎক্ষণিক অনুসন্ধান',
+    quickAnswerSubtitle: 'যেকোনো শ্রেণি বা শিক্ষার্থীর তথ্য এক নজরে যাচাই করুন',
+    qWhichClass: 'কোন শ্রেণি?',
+    qWhichDoc: 'কোন কাগজ বাকি?',
     allClasses: 'সকল শ্রেণি (প্লে–১০ম)',
-    anyMissingDoc: 'যেকোনো বাকি ডকুমেন্ট',
-    searchPlaceholder: 'নাম, রোল, পিতা/মাতা, জন্ম নিবন্ধন বা মোবাইল লিখুন...',
-    statusAll: 'সবাই (মোট)',
+    anyMissingDoc: 'সব কাগজপত্র',
+    searchPlaceholder: 'নাম, রোল, পিতা-মাতা বা মোবাইল লিখুন...',
+    statusAll: 'সকল',
     statusComplete: 'সম্পূর্ণ জমা',
-    statusIncomplete: 'ডকুমেন্ট বাকি',
+    statusIncomplete: 'কাগজ বাকি',
     colAdmissionNo: 'রোল / ভর্তি নং',
     colStudent: 'শিক্ষার্থীর নাম',
     colClass: 'শ্রেণি ও শাখা',
-    colGuardian: 'অভিভাবক, সম্পর্ক ও ঠিকানা',
-    colDocsProgress: 'ডকুমেন্ট অবস্থা',
-    colMissingList: 'কোন ডকুমেন্ট বাকি',
+    colGuardian: 'অভিভাবক ও ঠিকানা',
+    colDocsProgress: 'কাগজপত্রের অবস্থা',
+    colMissingList: 'অবশিষ্ট কাগজপত্র',
     colActions: 'কার্যক্রম',
     completeLabel: 'সম্পূর্ণ',
     partialLabel: 'আংশিক জমা',
-    pendingLabel: 'বাকি আছে',
-    copyReminder: 'মেসেজ কপি',
+    pendingLabel: 'জমা বাকি',
+    copyReminder: 'বার্তা কপি',
     copied: 'কপি হয়েছে',
     edit: 'সম্পাদনা',
     delete: 'মুছুন',
     save: 'সংরক্ষণ করুন',
     cancel: 'বাতিল',
     noStudentsTitle: 'কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি',
-    noStudentsDesc: 'নতুন শিক্ষার্থী ভর্তি করতে "নতুন শিক্ষার্থী ভর্তি করুন" বোতামে ক্লিক করুন অথবা পূর্ণ তথ্যসহ পূর্ববর্তী শিক্ষার্থী যুক্ত করুন।',
-    allClearTitle: 'মাশাআল্লাহ! এই ফিল্টারে কারো ডকুমেন্ট বাকি নেই',
-    allClearDesc: 'নতুন ভর্তিকৃত সকল শিক্ষার্থীর প্রয়োজনীয় কাগজপত্র অফিসে জমা হয়েছে।',
-    admissionTarget: 'ভর্তির লক্ষ্যমাত্রা',
-    previousStudents: 'পূর্ববর্তী শিক্ষার্থী',
+    noStudentsDesc: 'নতুন শিক্ষার্থী যুক্ত করতে "নতুন শিক্ষার্থী" বোতামে চাপ দিন।',
+    allClearTitle: 'আলহামদুলিল্লাহ! এই তালিকায় কোনো কাগজ বাকি নেই',
+    allClearDesc: 'সংশ্লিষ্ট সকল শিক্ষার্থীর প্রয়োজনীয় কাগজপত্র অফিসে জমা হয়েছে।',
+    admissionTarget: 'আসন সংখ্যা',
+    previousStudents: 'নিয়মিত শিক্ষার্থী',
     newAdmitted: 'নতুন ভর্তি',
     classRoll: 'শ্রেণি রোল',
-    nextRollLabel: 'পরবর্তী নতুন রোল',
-    incompleteCount: 'ডকুমেন্ট বাকি',
+    nextRollLabel: 'পরবর্তী রোল',
+    incompleteCount: 'কাগজ বাকি',
     addNewDoc: 'নতুন ডকুমেন্ট যোগ করুন',
     addNewClass: 'নতুন শ্রেণি যোগ করুন',
-    staffAccessTitle: 'অ্যাডমিন, মডারেটর ও শ্রেণি শিক্ষক ব্যবস্থাপনা',
-    staffAccessDesc: 'কাউকে অ্যাডমিন, কাউকে মডারেটর অথবা নির্দিষ্ট শ্রেণির দায়িত্ব দিয়ে শিক্ষক হিসেবে যুক্ত করুন। শিক্ষকরা কেবল নির্ধারিত শ্রেণি এডিট করতে পারবেন।',
-    setupWorkspace: 'মাদ্রাসার অফিস ওয়ার্কস্পেস প্রস্তুত হচ্ছে...',
+    staffAccessTitle: 'অ্যাডমিন, মডারেটর ও শিক্ষক রোল ব্যবস্থাপনা',
+    staffAccessDesc: 'অ্যাডমিন, মডারেটর, বিষয় শিক্ষক (রুটিন ও রেজাল্ট) অথবা নির্দিষ্ট শ্রেণির জন্য শ্রেণি শিক্ষক নির্ধারণ করুন।',
+    setupWorkspace: 'মাদ্রাসা পোর্টাল প্রস্তুত হচ্ছে...',
   },
   en: {
-    appTagline: 'Complete Alia Madrasa Management — Routine, Holidays, Fees, Admissions & Results',
-    navOverview: 'Madrasa Dashboard',
-    navRoutine: 'Routine & Teachers',
+    appTagline: 'Alia Madrasa Portal — Routine, Tuition, Holidays, Exams & Students',
+    navOverview: 'Dashboard',
+    navRoutine: 'Class Routine',
     navHolidays: 'Holidays & Notices',
-    navDailyLog: 'Daily Log (Date)',
+    navDailyLog: 'Daily Register',
     navClasses: 'Classes & Rolls',
-    navStudents: 'Students & Rolls',
+    navStudents: 'Students',
     navMissing: 'Missing Docs',
-    navFees: 'Tuition & Exam Fees',
-    navResults: 'Annual Exam 2026',
-    navSettings: 'Settings & Roles',
-    newAdmission: 'Admissions',
-    printReport: 'Print Report',
+    navFees: 'Tuition & Fees',
+    navResults: 'Exams & Results',
+    navSettings: 'Settings',
+    newAdmission: 'Add Student',
+    printReport: 'Print',
     exportCsv: 'Export CSV',
     signOut: 'Sign Out',
     signInTitle: 'An-Nahda Global Model Madrasa',
-    signInSubtitle: 'Total students, sequential roll numbering, 24h Gregorian & Hijri daily register, and 2026 BMEB exam results',
+    signInSubtitle: 'Year-round academics, monthly tuition receipts, class routine, holidays, and exam results',
     signInBtn: 'Sign in with Google',
-    signInHelp: 'Sign in as Admin, Moderator, or Class Teacher from any mobile or computer.',
+    signInHelp: 'Sign in as Admin, Moderator, Teacher, or Guardian to open your tailored dashboard.',
     totalStudents: 'Total Students',
     newAdmissionVsTarget: 'New Admissions',
     docsComplete: 'Docs Complete',
-    docsIncomplete: 'New Docs Pending',
-    quickAnswerTitle: 'Instant Office Q&A Briefing',
-    quickAnswerSubtitle: 'Answer management questions in seconds without digging through paper registers',
+    docsIncomplete: 'Docs Pending',
+    quickAnswerTitle: 'Quick Lookup',
+    quickAnswerSubtitle: 'Filter and verify student or document records in seconds',
     qWhichClass: 'Filter by Class',
-    qWhichDoc: 'Who has not submitted?',
+    qWhichDoc: 'Pending Document',
     allClasses: 'All Classes (Play–10)',
-    anyMissingDoc: 'Any Missing Document',
-    searchPlaceholder: 'Search by name, roll, parents, birth reg, or phone...',
+    anyMissingDoc: 'Any Pending Document',
+    searchPlaceholder: 'Search by name, roll, parents, or phone...',
     statusAll: 'All',
     statusComplete: 'Complete',
-    statusIncomplete: 'Incomplete',
+    statusIncomplete: 'Pending Docs',
     colAdmissionNo: 'Roll / Adm. No',
     colStudent: 'Student Name',
     colClass: 'Class & Section',
-    colGuardian: 'Guardian, Relation & Address',
-    colDocsProgress: 'Doc Progress',
-    colMissingList: 'Missing Documents',
+    colGuardian: 'Guardian & Address',
+    colDocsProgress: 'Document Status',
+    colMissingList: 'Pending Documents',
     colActions: 'Actions',
     completeLabel: 'Complete',
     partialLabel: 'Partial',
@@ -447,22 +448,237 @@ export const UI_TEXT = {
     save: 'Save Record',
     cancel: 'Cancel',
     noStudentsTitle: 'No student records found',
-    noStudentsDesc: 'Click "New Admission" above or add continuing students with complete records.',
-    allClearTitle: 'All clear! No missing documents match this filter',
-    allClearDesc: 'Every newly admitted student has submitted the required documents.',
-    admissionTarget: 'Admission Target',
-    previousStudents: 'Previous Students',
+    noStudentsDesc: 'Click "Add Student" above to register a student.',
+    allClearTitle: 'All clear! No pending documents match this filter',
+    allClearDesc: 'Every student in this filter has submitted all required documents.',
+    admissionTarget: 'Seat Capacity',
+    previousStudents: 'Continuing',
     newAdmitted: 'New Admitted',
     classRoll: 'Class Roll',
-    nextRollLabel: 'Next New Roll',
+    nextRollLabel: 'Next Roll',
     incompleteCount: 'Docs Pending',
     addNewDoc: 'Add New Document Type',
     addNewClass: 'Add Custom Class',
-    staffAccessTitle: 'Admin, Moderator & Class Teacher Access',
-    staffAccessDesc: 'Assign Admin, Moderator, or Teacher roles with specific assigned classes.',
-    setupWorkspace: 'Preparing your madrasa workspace...',
+    staffAccessTitle: 'Admin, Moderator & Teacher Roles',
+    staffAccessDesc: 'Configure Admins, Moderators, Subject Teachers, or Homeroom Class Teachers.',
+    setupWorkspace: 'Opening madrasa portal...',
   },
 } as const;
+
+export interface AcademicSeasonPhase {
+  key: 'admission' | 'regular_first' | 'mid_year' | 'annual_exam';
+  badgeBn: string;
+  badgeEn: string;
+  titleBn: string;
+  titleEn: string;
+  subtitleBn: string;
+  subtitleEn: string;
+  primaryAction: 'students' | 'fees' | 'results' | 'routine';
+}
+
+export function getAcademicSeasonPhase(date: Date = new Date()): AcademicSeasonPhase {
+  const m = date.getMonth(); // 0 = Jan ... 11 = Dec
+  if (m === 0 || m === 1) {
+    return {
+      key: 'admission',
+      badgeBn: 'ভর্তি ও শিক্ষাবর্ষ সূচনা (জানুয়ারি–ফেব্রুয়ারি)',
+      badgeEn: 'Admission & Session Start (Jan–Feb)',
+      titleBn: 'নতুন সেশন ভর্তি ও শ্রেণি বিন্যাস',
+      titleEn: 'New Session Enrollment & Class Setup',
+      subtitleBn: 'নতুন ও নিয়মিত শিক্ষার্থীদের রোল নির্ধারণ, ভর্তি ফি ও ক্লাস রুটিন হালনাগাদ রাখুন।',
+      subtitleEn: 'Manage new admissions, class rolls, session fees, and class routines.',
+      primaryAction: 'students',
+    };
+  }
+  if (m >= 2 && m <= 5) {
+    return {
+      key: 'regular_first',
+      badgeBn: 'নিয়মিত পাঠদান ও ১ম অর্ধ-বার্ষিক পর্ব',
+      badgeEn: 'Regular Classes & Monthly Tuition',
+      titleBn: 'নিয়মিত ক্লাস, মাসিক বেতন ও কাগজপত্র যাচাই',
+      titleEn: 'Daily Academics, Monthly Tuition & Document Check',
+      subtitleBn: 'প্রতিদিনের ক্লাস রুটিন, মাসিক বেতন আদায় ও বাকি কাগজপত্র সংগ্রহ তদারকি করুন।',
+      subtitleEn: 'Track daily schedules, monthly tuition collection, and document follow-ups.',
+      primaryAction: 'fees',
+    };
+  }
+  if (m >= 6 && m <= 9) {
+    return {
+      key: 'mid_year',
+      badgeBn: 'মধ্য-বার্ষিক পাঠদান ও মূল্যায়ন পর্ব',
+      badgeEn: 'Mid-Year Academic & Fee Cycle',
+      titleBn: 'পাঠদান, মাসিক বেতন ও পরীক্ষা প্রস্তুতি',
+      titleEn: 'Classroom Progress, Tuition & Exam Prep',
+      subtitleBn: 'রুটিন অনুযায়ী নিয়মিত ক্লাস, মাসিক বেতন হিসাব ও সাময়িক পরীক্ষার প্রস্তুতি দেখুন।',
+      subtitleEn: 'Monitor routine execution, monthly fees, and term assessments.',
+      primaryAction: 'fees',
+    };
+  }
+  return {
+    key: 'annual_exam',
+    badgeBn: 'বার্ষিক পরীক্ষা, ফলাফল ও প্রোমোশন পর্ব',
+    badgeEn: 'Annual Exams, Results & Promotion',
+    titleBn: 'বার্ষিক পরীক্ষা, নম্বর এন্ট্রি ও পরবর্তী শ্রেণি প্রস্তুতি',
+    titleEn: 'Annual Exams, Marks Tabulation & Class Promotion',
+    subtitleBn: 'বিষয়ভিত্তিক নম্বর এন্ট্রি, মার্কশিট, পরীক্ষা ফি সমন্বয় ও বার্ষিক প্রোমোশন সম্পন্ন করুন।',
+    subtitleEn: 'Complete subject marks entry, exam fees, marksheets, and year-end promotions.',
+    primaryAction: 'results',
+  };
+}
+
+export function getPortalRoleMeta(
+  role: ActivePortalRole,
+  lang: LangMode
+): { label: string; shortLabel: string; description: string } {
+  switch (role) {
+    case 'admin':
+      return lang === 'bn'
+        ? {
+            label: 'অ্যাডমিন প্যানেল',
+            shortLabel: 'অ্যাডমিন',
+            description: 'মাদ্রাসার সার্বিক একাডেমিক, আর্থিক ও সিস্টেম নিয়ন্ত্রণ',
+          }
+        : {
+            label: 'Admin Command',
+            shortLabel: 'Admin',
+            description: 'Full academic, financial, and staff system control',
+          };
+    case 'moderator':
+      return lang === 'bn'
+        ? {
+            label: 'মডারেটর ও অফিস ডেস্ক',
+            shortLabel: 'মডারেটর',
+            description: 'দৈনিক ফি আদায়, শিক্ষার্থী তথ্য, রুটিন ও নোটিশ পরিচালনা',
+          }
+        : {
+            label: 'Moderator & Office Desk',
+            shortLabel: 'Moderator',
+            description: 'Daily fee receipts, student desk, routines, and notices',
+          };
+    case 'class_teacher':
+      return lang === 'bn'
+        ? {
+            label: 'শ্রেণি শিক্ষক প্যানেল',
+            shortLabel: 'শ্রেণি শিক্ষক',
+            description: 'দায়িত্বপ্রাপ্ত শ্রেণির শিক্ষার্থী, কাগজপত্র, বেতন ও ফলাফল তদারকি',
+          }
+        : {
+            label: 'Class Teacher Desk',
+            shortLabel: 'Class Teacher',
+            description: 'Homeroom roster, docs, tuition overview, and exam marks',
+          };
+    case 'subject_teacher':
+      return lang === 'bn'
+        ? {
+            label: 'শিক্ষক প্যানেল',
+            shortLabel: 'শিক্ষক',
+            description: 'নিজস্ব পাঠদান রুটিন, পরীক্ষার নম্বর এন্ট্রি ও একাডেমিক নোটিশ',
+          }
+        : {
+            label: 'Teacher Portal',
+            shortLabel: 'Teacher',
+            description: 'Personal teaching periods, exam marks entry, and notices',
+          };
+    case 'guardian':
+      return lang === 'bn'
+        ? {
+            label: 'অভিভাবক পোর্টাল',
+            shortLabel: 'অভিভাবক',
+            description: 'সন্তানের পড়াশোনা, ক্লাস রুটিন, বেতন রসিদ ও পরীক্ষার ফলাফল',
+          }
+        : {
+            label: 'Guardian Portal',
+            shortLabel: 'Guardian',
+            description: 'Child profile, class routine, fee receipts, and exam results',
+          };
+    default:
+      return lang === 'bn'
+        ? {
+            label: 'সাধারণ তথ্য পোর্টাল',
+            shortLabel: 'দর্শক',
+            description: 'মাদ্রাসার ছুটির ক্যালেন্ডার, রুটিন ও সরকারি ঘোষণা দেখুন',
+          }
+        : {
+            label: 'Public Information',
+            shortLabel: 'Viewer',
+            description: 'View official holidays, notices, and madrasa routine',
+          };
+  }
+}
+
+export function normalizePhoneDigits(phone: string): string {
+  const digits = toLatinDigits(phone || '').replace(/\D/g, '');
+  if (digits.length > 10) return digits.slice(-10);
+  return digits;
+}
+
+export function verifyGuardianAccess(
+  students: StudentAdmission[],
+  classes: AcademicClass[],
+  phoneInput: string,
+  verifyInput: string
+): {
+  matchedStudents: StudentAdmission[];
+  primaryStudent: StudentAdmission | null;
+  errorReason: 'invalid_phone' | 'not_found' | 'verification_mismatch' | null;
+} {
+  const cleanPhone = normalizePhoneDigits(phoneInput);
+  if (cleanPhone.length < 10) {
+    return { matchedStudents: [], primaryStudent: null, errorReason: 'invalid_phone' };
+  }
+
+  const phoneMatches = students.filter((s) => {
+    const p1 = normalizePhoneDigits(s.guardianPhone || '');
+    const p2 = normalizePhoneDigits(s.guardianPhone2 || '');
+    return (p1 && p1 === cleanPhone) || (p2 && p2 === cleanPhone);
+  });
+
+  if (phoneMatches.length === 0) {
+    return { matchedStudents: [], primaryStudent: null, errorReason: 'not_found' };
+  }
+
+  const rawVerify = verifyInput.trim();
+  const verifyLower = rawVerify.toLowerCase();
+  const verifyDigits = toLatinDigits(rawVerify).replace(/\D/g, '');
+
+  const verifiedAnchor = phoneMatches.find((s) => {
+    const rollStr = s.classRoll ? String(s.classRoll) : '';
+    const admLower = (s.admissionNo || '').trim().toLowerCase();
+    const admDigits = toLatinDigits(s.admissionNo || '').replace(/\D/g, '');
+    const nameBnLower = (s.nameBn || '').trim().toLowerCase();
+    const nameEnLower = (s.nameEn || '').trim().toLowerCase();
+
+    if (verifyDigits && (rollStr === verifyDigits || (admDigits && admDigits.endsWith(verifyDigits)))) {
+      return true;
+    }
+    if (verifyLower && admLower === verifyLower) return true;
+    if (verifyLower.length >= 2 && (nameBnLower.includes(verifyLower) || nameEnLower.includes(verifyLower))) {
+      return true;
+    }
+    return false;
+  });
+
+  if (!verifiedAnchor) {
+    return { matchedStudents: [], primaryStudent: null, errorReason: 'verification_mismatch' };
+  }
+
+  // Expand to include any linked siblings from resolveSiblingFeePlan (shared phone / father / manual group)
+  const siblingPlan = resolveSiblingFeePlan(students, classes);
+  const sibEntry = siblingPlan.byStudentId.get(verifiedAnchor.id);
+  const siblingIds = new Set<string>(phoneMatches.map((s) => s.id));
+  if (sibEntry) {
+    for (const sib of sibEntry.siblings) {
+      siblingIds.add(sib.id);
+    }
+  }
+
+  const matchedStudents = students.filter((s) => siblingIds.has(s.id));
+  return {
+    matchedStudents,
+    primaryStudent: verifiedAnchor,
+    errorReason: null,
+  };
+}
 
 export const WEEKDAY_OPTIONS: Array<{
   key: WeekdayKey;
@@ -646,4 +862,437 @@ export const DEFAULT_ALIA_ROUTINE_TEMPLATE: Array<{
   { dayOfWeek: 'thu', periodOrder: 3, startTime: '10:00', endTime: '10:45', subjectBn: 'সীরাত ও আদব', subjectEn: 'Seerah & Adab', teacherName: 'মাওলানা মাহমুদুল হক', room: 'কক্ষ-১০১' },
   { dayOfWeek: 'thu', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'সাপ্তাহিক মূল্যায়ন / কুইজ', subjectEn: 'Weekly Assessment', teacherName: 'সকল শ্রেণি শিক্ষক', room: 'কক্ষ-১০১' },
 ];
+
+// ---------- Amount in Words (Bengali & English) for Money Receipts ----------
+
+const BN_NUMBERS_0_99: string[] = [
+  'শূন্য', 'এক', 'দুই', 'তিন', 'চার', 'পাঁচ', 'ছয়', 'সাত', 'আট', 'নয়',
+  'দশ', 'এগারো', 'বারো', 'তেরো', 'চৌদ্দ', 'পনেরো', 'ষোলো', 'সতেরো', 'আঠারো', 'উনিশ',
+  'বিশ', 'একুশ', 'বাইশ', 'তেইশ', 'চব্বিশ', 'পঁচিশ', 'ছাব্বিশ', 'সাতাশ', 'আটাশ', 'উনত্রিশ',
+  'ত্রিশ', 'একত্রিশ', 'বত্রিশ', 'তেত্রিশ', 'চৌত্রিশ', 'পঁয়ত্রিশ', 'ছত্রিশ', 'সাঁইত্রিশ', 'আটত্রিশ', 'উনচল্লিশ',
+  'চল্লিশ', 'একচল্লিশ', 'বিয়াল্লিশ', 'তেতাল্লিশ', 'চুয়াল্লিশ', 'পঁয়তাল্লিশ', 'ছেচল্লিশ', 'সাতচল্লিশ', 'আটচল্লিশ', 'উনপঞ্চাশ',
+  'পঞ্চাশ', 'একান্ন', 'বায়ান্ন', 'তিপ্পান্ন', 'চুয়ান্ন', 'পঞ্চান্ন', 'ছাপ্পান্ন', 'সাতান্ন', 'আটান্ন', 'উনষাট',
+  'ষাট', 'একষট্টি', 'বাষট্টি', 'তেষট্টি', 'চৌষট্টি', 'পঁয়ষট্টি', 'ছেষট্টি', 'সাতষট্টি', 'আটষট্টি', 'উনসত্তর',
+  'সত্তর', 'একাত্তর', 'বাহাত্তর', 'তিয়াত্তর', 'চুয়াত্তর', 'পঁচাত্তর', 'ছিয়াত্তর', 'সাতাত্তর', 'আটাত্তর', 'উনআশি',
+  'আশি', 'একাশি', 'বিরাশি', 'তিরাশি', 'চুরাশি', 'পঁচাশি', 'ছিয়াশি', 'সাতাশি', 'আটাশি', 'উননব্বই',
+  'নব্বই', 'একানব্বই', 'বিরানব্বই', 'তিরানব্বই', 'চুরানব্বই', 'পঁচানব্বই', 'ছিয়ানব্বই', 'সাতানব্বই', 'আটানব্বই', 'নিরানব্বই',
+];
+
+export function numberToBengaliWords(amount: number): string {
+  const n = Math.max(0, Math.round(Number.isFinite(amount) ? amount : 0));
+  if (n === 0) return 'শূন্য টাকা মাত্র';
+
+  const parts: string[] = [];
+  let rem = n;
+
+  const crore = Math.floor(rem / 10000000);
+  if (crore > 0) {
+    parts.push(`${crore < 100 ? BN_NUMBERS_0_99[crore] : String(crore)} কোটি`);
+    rem %= 10000000;
+  }
+
+  const lakh = Math.floor(rem / 100000);
+  if (lakh > 0) {
+    parts.push(`${BN_NUMBERS_0_99[lakh] || String(lakh)} লক্ষ`);
+    rem %= 100000;
+  }
+
+  const thousand = Math.floor(rem / 1000);
+  if (thousand > 0) {
+    parts.push(`${BN_NUMBERS_0_99[thousand] || String(thousand)} হাজার`);
+    rem %= 1000;
+  }
+
+  const hundred = Math.floor(rem / 100);
+  if (hundred > 0) {
+    parts.push(`${BN_NUMBERS_0_99[hundred]} শত`);
+    rem %= 100;
+  }
+
+  if (rem > 0) {
+    parts.push(BN_NUMBERS_0_99[rem] || String(rem));
+  }
+
+  return `${parts.join(' ')} টাকা মাত্র`;
+}
+
+const EN_ONES = [
+  '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+  'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen',
+];
+const EN_TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+function enBelow100(n: number): string {
+  if (n < 20) return EN_ONES[n];
+  const t = Math.floor(n / 10);
+  const o = n % 10;
+  return o > 0 ? `${EN_TENS[t]} ${EN_ONES[o]}` : EN_TENS[t];
+}
+
+export function numberToEnglishWords(amount: number): string {
+  const n = Math.max(0, Math.round(Number.isFinite(amount) ? amount : 0));
+  if (n === 0) return 'Zero Taka Only';
+
+  const parts: string[] = [];
+  let rem = n;
+
+  const crore = Math.floor(rem / 10000000);
+  if (crore > 0) {
+    parts.push(`${crore < 100 ? enBelow100(crore) : String(crore)} Crore`);
+    rem %= 10000000;
+  }
+
+  const lakh = Math.floor(rem / 100000);
+  if (lakh > 0) {
+    parts.push(`${enBelow100(lakh)} Lakh`);
+    rem %= 100000;
+  }
+
+  const thousand = Math.floor(rem / 1000);
+  if (thousand > 0) {
+    parts.push(`${enBelow100(thousand)} Thousand`);
+    rem %= 1000;
+  }
+
+  const hundred = Math.floor(rem / 100);
+  if (hundred > 0) {
+    parts.push(`${EN_ONES[hundred]} Hundred`);
+    rem %= 100;
+  }
+
+  if (rem > 0) {
+    parts.push(enBelow100(rem));
+  }
+
+  return `${parts.join(' ')} Taka Only`;
+}
+
+// ---------- Sibling Sub-Linking & 100% + 50% Fee Resolution ----------
+
+export type SiblingMatchReason = 'manual' | 'phone' | 'father' | 'mixed' | 'solo';
+
+export interface SiblingResolution {
+  groupId: string;
+  isLinked: boolean;
+  matchReason: SiblingMatchReason;
+  feeFactor: 1 | 0.5;
+  effectiveRole: 'full' | 'half';
+  fullPayerId: string;
+  siblings: StudentAdmission[];
+}
+
+export interface SiblingFamilyGroup {
+  groupId: string;
+  matchReason: SiblingMatchReason;
+  label: string;
+  members: StudentAdmission[];
+  fullPayerId: string;
+}
+
+export function normalizePhoneForMatch(raw?: string): string {
+  if (!raw) return '';
+  const digits = toLatinDigits(raw).replace(/\D/g, '');
+  if (digits.length < 10) return '';
+  const tail10 = digits.slice(-10);
+  if (tail10 === '1700000000' || tail10 === '0000000000') return '';
+  return tail10;
+}
+
+export function normalizeNameForSiblingMatch(raw?: string): string {
+  if (!raw) return '';
+  let clean = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[.,:;'"()\-_/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Strip common honorific prefixes so "মোঃ করিম" and "মো. করিম" match cleanly
+  clean = clean.replace(/^(মোঃ|মোঃ|মোহাম্মদ|মুহাম্মদ|মুহাম্মাদ|মো|md|muhammad|mohammad|mr|hajji|haji)\s+/i, '').trim();
+  if (clean.length < 3 || clean === 'n/a' || clean === 'na' || clean === '---') return '';
+  return clean;
+}
+
+export function resolveSiblingFeePlan(
+  students: StudentAdmission[],
+  classes: AcademicClass[]
+): {
+  byStudentId: Map<string, SiblingResolution>;
+  groups: SiblingFamilyGroup[];
+} {
+  const byStudentId = new Map<string, SiblingResolution>();
+  const groups: SiblingFamilyGroup[] = [];
+  if (students.length === 0) return { byStudentId, groups };
+
+  const classOrderMap = new Map(classes.map((c) => [c.id, c.order]));
+
+  // Union-Find parent array
+  const parent = students.map((_, idx) => idx);
+  const find = (x: number): number => {
+    let root = x;
+    while (parent[root] !== root) root = parent[root];
+    let cur = x;
+    while (cur !== root) {
+      const nxt = parent[cur];
+      parent[cur] = root;
+      cur = nxt;
+    }
+    return root;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const manualBuckets = new Map<string, number[]>();
+  const phoneBuckets = new Map<string, number[]>();
+  const fatherBuckets = new Map<string, number[]>();
+
+  const manualLinkedPairs = new Set<number>();
+  const phoneLinkedPairs = new Set<number>();
+  const fatherLinkedPairs = new Set<number>();
+
+  students.forEach((stu, idx) => {
+    const gid = (stu.siblingGroupId || '').trim();
+    const isOptOutSolo = gid.startsWith('solo-') || gid === 'none';
+
+    if (gid && !isOptOutSolo) {
+      const list = manualBuckets.get(gid) || [];
+      list.push(idx);
+      manualBuckets.set(gid, list);
+    }
+
+    if (isOptOutSolo) return;
+
+    const p1 = normalizePhoneForMatch(stu.guardianPhone);
+    const p2 = normalizePhoneForMatch(stu.guardianPhone2);
+    for (const phoneKey of new Set([p1, p2].filter(Boolean))) {
+      const list = phoneBuckets.get(phoneKey) || [];
+      list.push(idx);
+      phoneBuckets.set(phoneKey, list);
+    }
+
+    const fatherKey = normalizeNameForSiblingMatch(
+      stu.fatherName || (stu.guardianRelation === 'পিতা' || stu.guardianRelation === 'Father' ? stu.guardianName : '')
+    );
+    if (fatherKey) {
+      const list = fatherBuckets.get(fatherKey) || [];
+      list.push(idx);
+      fatherBuckets.set(fatherKey, list);
+    }
+  });
+
+  manualBuckets.forEach((indices) => {
+    if (indices.length > 1) {
+      indices.forEach((i) => manualLinkedPairs.add(i));
+      for (let i = 1; i < indices.length; i += 1) union(indices[0], indices[i]);
+    }
+  });
+  phoneBuckets.forEach((indices) => {
+    if (indices.length > 1) {
+      indices.forEach((i) => phoneLinkedPairs.add(i));
+      for (let i = 1; i < indices.length; i += 1) union(indices[0], indices[i]);
+    }
+  });
+  fatherBuckets.forEach((indices) => {
+    if (indices.length > 1) {
+      indices.forEach((i) => fatherLinkedPairs.add(i));
+      for (let i = 1; i < indices.length; i += 1) union(indices[0], indices[i]);
+    }
+  });
+
+  const componentMap = new Map<number, number[]>();
+  students.forEach((_, idx) => {
+    const root = find(idx);
+    const arr = componentMap.get(root) || [];
+    arr.push(idx);
+    componentMap.set(root, arr);
+  });
+
+  componentMap.forEach((memberIndices) => {
+    const members = memberIndices
+      .map((i) => students[i])
+      .sort((a, b) => {
+        const orderA = classOrderMap.get(a.classId) ?? 0;
+        const orderB = classOrderMap.get(b.classId) ?? 0;
+        if (orderB !== orderA) return orderB - orderA; // Higher class pays full
+        const rollA = a.classRoll ?? 9999;
+        const rollB = b.classRoll ?? 9999;
+        if (rollA !== rollB) return rollA - rollB;
+        return a.admissionNo.localeCompare(b.admissionNo);
+      });
+
+    if (members.length === 1) {
+      const stu = members[0];
+      const explicitHalf = stu.siblingFeeRole === 'half';
+      byStudentId.set(stu.id, {
+        groupId: `solo-${stu.id}`,
+        isLinked: false,
+        matchReason: 'solo',
+        feeFactor: explicitHalf ? 0.5 : 1,
+        effectiveRole: explicitHalf ? 'half' : 'full',
+        fullPayerId: stu.id,
+        siblings: [stu],
+      });
+      return;
+    }
+
+    const hasManual = memberIndices.some((i) => manualLinkedPairs.has(i));
+    const hasPhone = memberIndices.some((i) => phoneLinkedPairs.has(i));
+    const hasFather = memberIndices.some((i) => fatherLinkedPairs.has(i));
+    const reasons = [hasManual, hasPhone, hasFather].filter(Boolean).length;
+    const matchReason: SiblingMatchReason =
+      reasons > 1 ? 'mixed' : hasManual ? 'manual' : hasPhone ? 'phone' : hasFather ? 'father' : 'mixed';
+
+    // Determine the single full-fee payer (unless staff explicitly marks someone full)
+    const explicitFull = members.find((m) => m.siblingFeeRole === 'full');
+    const autoCandidate = members.find((m) => m.siblingFeeRole !== 'half') || members[0];
+    const fullPayerId = explicitFull ? explicitFull.id : autoCandidate.id;
+
+    const firstWithName = members.find((m) => m.fatherName?.trim()) || members[0];
+    const groupLabel = firstWithName.fatherName?.trim()
+      ? `${firstWithName.fatherName.trim()} (${firstWithName.guardianPhone})`
+      : `${firstWithName.guardianName} (${firstWithName.guardianPhone})`;
+    const groupId = members[0].siblingGroupId?.trim() || `sib-${members.map((m) => m.id).sort()[0]}`;
+
+    groups.push({
+      groupId,
+      matchReason,
+      label: groupLabel,
+      members,
+      fullPayerId,
+    });
+
+    members.forEach((stu) => {
+      let effectiveRole: 'full' | 'half';
+      if (stu.siblingFeeRole === 'full') {
+        effectiveRole = 'full';
+      } else if (stu.siblingFeeRole === 'half') {
+        effectiveRole = 'half';
+      } else {
+        effectiveRole = stu.id === fullPayerId ? 'full' : 'half';
+      }
+      byStudentId.set(stu.id, {
+        groupId,
+        isLinked: true,
+        matchReason,
+        feeFactor: effectiveRole === 'full' ? 1 : 0.5,
+        effectiveRole,
+        fullPayerId,
+        siblings: members,
+      });
+    });
+  });
+
+  return { byStudentId, groups };
+}
+
+// ---------- Routine Teacher & Room Conflict Detector ----------
+
+export interface RoutineConflictItem {
+  entryId: string;
+  otherEntryId: string;
+  otherClassId: string;
+  otherSubjectBn: string;
+  otherSubjectEn: string;
+  otherTimeRange: string;
+  otherPeriodOrder: number;
+  type: 'teacher' | 'room';
+  matchedValue: string;
+}
+
+function parseTimeToMinutes(hhmm: string): number {
+  const m = toLatinDigits(hhmm || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return -1;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function routinesOverlap(
+  a: Pick<import('../types/madrasa').RoutineEntry, 'dayOfWeek' | 'periodOrder' | 'startTime' | 'endTime'>,
+  b: Pick<import('../types/madrasa').RoutineEntry, 'dayOfWeek' | 'periodOrder' | 'startTime' | 'endTime'>
+): boolean {
+  if (a.dayOfWeek !== b.dayOfWeek) return false;
+  if (a.periodOrder === b.periodOrder) return true;
+  const aStart = parseTimeToMinutes(a.startTime);
+  const aEnd = parseTimeToMinutes(a.endTime);
+  const bStart = parseTimeToMinutes(b.startTime);
+  const bEnd = parseTimeToMinutes(b.endTime);
+  if (aStart >= 0 && aEnd > aStart && bStart >= 0 && bEnd > bStart) {
+    return aStart < bEnd && bStart < aEnd;
+  }
+  return false;
+}
+
+function normalizeRoutineToken(val: string): string {
+  return val.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function findRoutineConflictsForEntry(
+  candidate: {
+    id?: string | null;
+    dayOfWeek: WeekdayKey;
+    periodOrder: number;
+    startTime: string;
+    endTime: string;
+    classId: string;
+    teacherName: string;
+    room: string;
+  },
+  allRoutines: import('../types/madrasa').RoutineEntry[]
+): RoutineConflictItem[] {
+  const conflicts: RoutineConflictItem[] = [];
+  const normTeacher = normalizeRoutineToken(candidate.teacherName || '');
+  const ignoreTeacher =
+    !normTeacher || normTeacher === 'সকল শ্রেণি শিক্ষক' || normTeacher === 'all class teachers';
+  const normRoom = normalizeRoutineToken(candidate.room || '');
+  const ignoreRoom = !normRoom || normRoom === '-' || normRoom === 'n/a';
+
+  for (const other of allRoutines) {
+    if (candidate.id && other.id === candidate.id) continue;
+    if (!routinesOverlap(candidate, other)) continue;
+
+    if (!ignoreTeacher && normalizeRoutineToken(other.teacherName || '') === normTeacher) {
+      conflicts.push({
+        entryId: candidate.id || 'draft',
+        otherEntryId: other.id,
+        otherClassId: other.classId,
+        otherSubjectBn: other.subjectBn,
+        otherSubjectEn: other.subjectEn,
+        otherTimeRange: `${other.startTime}-${other.endTime}`,
+        otherPeriodOrder: other.periodOrder,
+        type: 'teacher',
+        matchedValue: candidate.teacherName.trim(),
+      });
+    }
+
+    if (!ignoreRoom && normalizeRoutineToken(other.room || '') === normRoom) {
+      conflicts.push({
+        entryId: candidate.id || 'draft',
+        otherEntryId: other.id,
+        otherClassId: other.classId,
+        otherSubjectBn: other.subjectBn,
+        otherSubjectEn: other.subjectEn,
+        otherTimeRange: `${other.startTime}-${other.endTime}`,
+        otherPeriodOrder: other.periodOrder,
+        type: 'room',
+        matchedValue: candidate.room.trim(),
+      });
+    }
+  }
+  return conflicts;
+}
+
+export function buildRoutineConflictMap(
+  routines: import('../types/madrasa').RoutineEntry[]
+): Map<string, RoutineConflictItem[]> {
+  const map = new Map<string, RoutineConflictItem[]>();
+  for (const entry of routines) {
+    const conflicts = findRoutineConflictsForEntry(entry, routines);
+    if (conflicts.length > 0) {
+      map.set(entry.id, conflicts);
+    }
+  }
+  return map;
+}
+
 

@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { generateAndroidApkProjectZip } from '../lib/androidApkProjectZip';
+import { useBackLayer } from '../lib/backNavigation';
 import { usePWAInstall } from '../lib/usePWAInstall';
 import type { LangMode } from '../types/madrasa';
 
@@ -154,6 +155,8 @@ export function AndroidAppGuideModal({
   const [liveStatus, setLiveStatus] = useState<'idle' | 'ready' | 'not_ready'>('idle');
   const [pwabuilderWarning, setPwabuilderWarning] = useState<string | null>(null);
 
+  useBackLayer(isOpen, 'android-apk-guide-modal', onClose);
+
   if (!isOpen) return null;
 
   const copyText = async (text: string, key: 'url' | 'cmd' | 'public' | 'yml') => {
@@ -249,11 +252,11 @@ export function AndroidAppGuideModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-2.5 sm:p-4 pt-safe overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl my-6 overflow-hidden shadow-2xl">
+      <div className="animate-modal-pop bg-white border border-slate-200 rounded-2xl w-full max-w-2xl max-h-[94dvh] flex flex-col my-auto overflow-hidden shadow-2xl">
         <div className="px-5 sm:px-6 py-4 bg-[#092C44] text-white flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <Smartphone className="w-6 h-6 shrink-0 text-amber-400" />

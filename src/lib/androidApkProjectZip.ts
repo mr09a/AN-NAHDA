@@ -241,9 +241,12 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
 import android.view.View;
 import android.view.Window;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -258,6 +261,21 @@ public class MainActivity extends AppCompatActivity {
     private static final String APP_URL = "${sanitizedUrl}";
     private WebView webView;
 
+    private class AndroidPrintBridge {
+        @JavascriptInterface
+        public void printPage(final String jobTitle) {
+            runOnUiThread(() -> {
+                PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                if (pm != null && webView != null) {
+                    String name = (jobTitle != null && !jobTitle.trim().isEmpty())
+                        ? jobTitle.trim()
+                        : "An-Nahda-Document";
+                    pm.print(name, webView.createPrintDocumentAdapter(name), new PrintAttributes.Builder().build());
+                }
+            });
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -268,6 +286,7 @@ public class MainActivity extends AppCompatActivity {
 
         webView = new WebView(this);
         setContentView(webView);
+        webView.addJavascriptInterface(new AndroidPrintBridge(), "AndroidPrint");
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);

@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
+import { useBackLayer } from '../lib/backNavigation';
 import { useOnlineStatus, usePWAInstall } from '../lib/usePWAInstall';
 import type { LangMode } from '../types/madrasa';
 
@@ -21,6 +22,8 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [openGuide, setOpenGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useBackLayer(openGuide, 'pwa-install-guide-modal', () => setOpenGuide(false));
 
   if (isInstalled) {
     return null;
