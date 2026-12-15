@@ -1,0 +1,23 @@
+{
+  "android": {
+    "overrideUserAgent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+  },
+  "appId": "com.annahda.madrasa.portal",
+  "appName": "An-Nahda Madrasa",
+  "server": {
+    "allowNavigation": [
+      "accounts.google.com",
+      "*.google.com",
+      "*.googleapis.com",
+      "*.gstatic.com",
+      "*.github.io",
+      "github.com",
+      "objects.githubusercontent.com",
+      "articulate-script-4g33w.firebaseapp.com",
+      "*.firebaseapp.com"
+    ],
+    "androidScheme": "https",
+    "hostname": "localhost"
+  },
+  "webDir": "dist"
+}

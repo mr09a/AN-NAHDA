@@ -21,6 +21,15 @@ import { getDualCalendarSnapshot } from './calendar';
 import { enrollmentBackfillId, normalizeAcademicYear, nextAcademicYear, sortEnrollmentHistory } from './enrollmentHistory';
 import { getBoardSubjectsForClass } from './curriculum';
 import {
+  averagePercent,
+  examResultId,
+  examTitleFor,
+  isLegacyExamResult,
+  meritRanks,
+  normalizeExamYear,
+  resultTerm,
+} from './reportCard';
+import {
   auth,
   createEmailPasswordAccount,
   db,
@@ -80,11 +89,14 @@ import {
   type DocumentType,
   type ExamResult,
   type ExamSubject,
+  type ExamTerm,
   type FeePayment,
   type FeePaymentPayload,
   type FeePaymentResult,
   type GuardianLink,
   type GuardianLinkStatus,
+  type GuardianMessagePayload,
+  type GuardianMessageType,
   type GuardianProfile,
   type GuardianStatus,
   type HolidayEntry,
@@ -1680,7 +1692,9 @@ export async function writeDailyLog(
       studentName: sanitizeText(log.studentName, 120),
       summaryBn: sanitizeText(log.summaryBn, 300),
       summaryEn: sanitizeText(log.summaryEn, 300),
-      actorEmail: sanitizeText(actorEmail.toLowerCase(), 160),
+      // Rules require actorEmail to match the auth token; callers pass a
+      // display name here in places, so prefer the signed-in email.
+      actorEmail: sanitizeText((auth.currentUser?.email || actorEmail).toLowerCase(), 160),
       ...(actorUid ? { actorUid } : {}),
       createdAt: serverTimestamp(),
     });
@@ -2658,13 +2672,32 @@ export async function saveExamResult(
   result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
   studentName: string
 ): Promise<void> {
-  const safeYearId = toLatinDigits(result.examYear).replace(/[^a-zA-Z0-9_\-]/g, '') || '2026';
-  const resultId = `${safeYearId}_${result.studentId}`.replace(/[^a-zA-Z0-9_\-]/g, '');
+  // Term-scoped id: first/second/annual results in one year no longer
+  // overwrite each other (the old id was only `${year}_${studentId}`).
+  const term = resultTerm(result);
+  const examYear = normalizeExamYear(result.examYear);
+  const resultId = examResultId(examYear, term, result.studentId);
   const path = `workspaces/${workspaceId}/examResults/${resultId}`;
+  const published = result.published === true;
   try {
     await setDoc(doc(db, 'workspaces', workspaceId, 'examResults', resultId), {
-      ...result,
-      updatedBy: actorName,
+      examYear,
+      term,
+      examTitle: sanitizeText(result.examTitle || examTitleFor(term, examYear), 120),
+      studentId: result.studentId,
+      classId: result.classId,
+      marksBySubject: result.marksBySubject,
+      totalObtained: result.totalObtained,
+      totalFullMarks: result.totalFullMarks,
+      averagePercent: averagePercent(result),
+      gpa: result.gpa,
+      letterGrade: result.letterGrade,
+      passed: result.passed,
+      published,
+      publishedAt: published ? serverTimestamp() : null,
+      meritPosition:
+        typeof result.meritPosition === 'number' ? result.meritPosition : null,
+      updatedBy: sanitizeText(actorName, 128),
       updatedAt: serverTimestamp(),
     });
 
@@ -2678,6 +2711,220 @@ export async function saveExamResult(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Publish (or unpublish) every result of one class/year/term and stamp the
+ * class merit position + average on each record, so a guardian — who may
+ * read only their own child's document — still sees the true merit rank.
+ * Returns how many records were updated.
+ */
+export async function publishExamResults(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  input: {
+    classId: string;
+    classNameBn: string;
+    examYear: string;
+    term: ExamTerm;
+    results: ExamResult[];
+    published: boolean;
+  }
+): Promise<number> {
+  const ranks = meritRanks(input.results);
+  const path = `workspaces/${workspaceId}/examResults`;
+  try {
+    for (let i = 0; i < input.results.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const result of input.results.slice(i, i + 400)) {
+        const term = resultTerm(result);
+        const examYear = normalizeExamYear(result.examYear);
+        // Always write the term-scoped id; a legacy document is copied
+        // forward (never deleted) and then shadowed by this record.
+        const ref = doc(
+          db, 'workspaces', workspaceId, 'examResults',
+          examResultId(examYear, term, result.studentId)
+        );
+        batch.set(ref, {
+          examYear,
+          term,
+          examTitle: sanitizeText(result.examTitle || examTitleFor(term, examYear), 120),
+          studentId: result.studentId,
+          classId: result.classId,
+          marksBySubject: result.marksBySubject,
+          totalObtained: result.totalObtained,
+          totalFullMarks: result.totalFullMarks,
+          averagePercent: averagePercent(result),
+          gpa: result.gpa,
+          letterGrade: result.letterGrade,
+          passed: result.passed,
+          published: input.published,
+          publishedAt: input.published ? serverTimestamp() : null,
+          meritPosition: ranks.get(result.studentId) ?? null,
+          updatedBy: sanitizeText(actorName, 128),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+      actionType: 'exam',
+      classId: input.classId,
+      studentId: '',
+      studentName: input.classNameBn,
+      summaryBn: `${input.classNameBn}-এর ${examTitleFor(input.term, input.examYear)} ফলাফল ${input.published ? 'প্রকাশিত' : 'অপ্রকাশিত'} হয়েছে (${input.results.length} জন)`,
+      summaryEn: `${input.published ? 'Published' : 'Unpublished'} ${input.term} results for ${input.classNameBn} (${input.results.length} students)`,
+    });
+    return input.results.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return 0;
+  }
+}
+
+/**
+ * Safe one-tap migration for pre-term results: copies each legacy record
+ * to its term-scoped id with published: true (legacy results were already
+ * guardian-visible) and a computed average. Legacy documents are left in
+ * place and shadowed by dedupeExamResults; running this twice is a no-op
+ * for records that already have a term-scoped copy.
+ */
+export async function backfillExamResultTerms(
+  workspaceId: string,
+  actorName: string,
+  results: ExamResult[]
+): Promise<number> {
+  const legacy = results.filter(isLegacyExamResult);
+  const path = `workspaces/${workspaceId}/examResults`;
+  let copied = 0;
+  try {
+    for (const result of legacy) {
+      const term = resultTerm(result);
+      const examYear = normalizeExamYear(result.examYear);
+      const targetId = examResultId(examYear, term, result.studentId);
+      if (targetId === result.id && typeof result.published === 'boolean') continue;
+      const ref = doc(db, 'workspaces', workspaceId, 'examResults', targetId);
+      const existing = await getDoc(ref);
+      if (existing.exists() && targetId !== result.id) continue;
+      await setDoc(ref, {
+        examYear,
+        term,
+        examTitle: sanitizeText(result.examTitle || examTitleFor(term, examYear), 120),
+        studentId: result.studentId,
+        classId: result.classId,
+        marksBySubject: result.marksBySubject,
+        totalObtained: result.totalObtained,
+        totalFullMarks: result.totalFullMarks,
+        averagePercent: averagePercent(result),
+        gpa: result.gpa,
+        letterGrade: result.letterGrade,
+        passed: result.passed,
+        published: true,
+        publishedAt: serverTimestamp(),
+        meritPosition:
+          typeof result.meritPosition === 'number' ? result.meritPosition : null,
+        updatedBy: sanitizeText(actorName, 128),
+        updatedAt: serverTimestamp(),
+      });
+      copied += 1;
+    }
+    return copied;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return copied;
+  }
+}
+
+// ---------- Guardian messages (in-app inbox; no paid push/server) ----------
+
+/**
+ * Send one message document per recipient student. Fan-out is what makes
+ * guardian isolation provable in Firestore Rules and keeps personalised
+ * dues/result figures inside only that child's copy. Batches are chunked
+ * under Firestore's 500-write limit. Returns the number sent.
+ */
+export async function sendGuardianMessages(
+  workspaceId: string,
+  actor: { uid: string; name: string; email: string; role: 'admin' | 'moderator' | 'teacher' },
+  hijriOffsetDays: number,
+  recipients: GuardianMessagePayload[]
+): Promise<number> {
+  if (recipients.length === 0) return 0;
+  const batchId = generateCleanId('gmsg-batch');
+  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
+  const path = `workspaces/${workspaceId}/guardianMessages`;
+  try {
+    for (let i = 0; i < recipients.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const recipient of recipients.slice(i, i + 400)) {
+        const ref = doc(
+          db, 'workspaces', workspaceId, 'guardianMessages', generateCleanId('gmsg')
+        );
+        batch.set(ref, {
+          studentId: recipient.studentId,
+          classId: recipient.classId,
+          type: recipient.type,
+          titleBn: sanitizeText(recipient.titleBn, 160),
+          bodyBn: sanitizeText(recipient.bodyBn, 1000),
+          batchId,
+          senderUid: actor.uid,
+          senderName: sanitizeText(actor.name, 120),
+          senderRole: actor.role,
+          dateKey: cal.dateKey,
+          createdAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+    const first = recipients[0];
+    await writeDailyLog(workspaceId, actor.email || actor.name, hijriOffsetDays, {
+      actionType: 'message',
+      classId: first.classId,
+      studentId: recipients.length === 1 ? first.studentId : '',
+      studentName: sanitizeText(first.titleBn, 120),
+      summaryBn: `অভিভাবক বার্তা পাঠানো হয়েছে (${recipients.length} জন শিক্ষার্থীর অভিভাবক) — ${sanitizeText(first.titleBn, 80)}`,
+      summaryEn: `Guardian message sent to ${recipients.length} student guardian(s)`,
+      actorUid: actor.uid,
+    });
+    return recipients.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    return 0;
+  }
+}
+
+/** Mark one message read for the signed-in guardian (own receipt only). */
+export async function markGuardianMessageRead(
+  workspaceId: string,
+  guardianUid: string,
+  message: { id: string; studentId: string }
+): Promise<void> {
+  const receiptId = `${message.id}_${guardianUid}`;
+  const path = `workspaces/${workspaceId}/guardianMessageReads/${receiptId}`;
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'guardianMessageReads', receiptId), {
+      messageId: message.id,
+      studentId: message.studentId,
+      guardianUid,
+      readAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+/** Admin-only removal of a mistakenly sent message copy. */
+export async function deleteGuardianMessage(
+  workspaceId: string,
+  messageId: string
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/guardianMessages/${messageId}`;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'guardianMessages', messageId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -3681,11 +3928,17 @@ export async function restoreFullWorkspaceBackup(
       const rec = sanitizePlainRecord(item);
       const cleanRes = sanitizeBackupResult(rec, cleanActor);
       if (!cleanRes.studentId || !cleanRes.classId) continue;
-      const id = cleanDocId(rec.id, 'res');
+      // Deterministic term-scoped id: restoring an old backup can never
+      // overwrite a different term's result for the same student/year.
+      const id = examResultId(cleanRes.examYear, cleanRes.term, cleanRes.studentId);
       ops.push({
         refPath: ['examResults', id],
         mode: 'set',
-        data: { ...cleanRes, updatedAt: serverTimestamp() },
+        data: {
+          ...cleanRes,
+          publishedAt: cleanRes.published ? serverTimestamp() : null,
+          updatedAt: serverTimestamp(),
+        },
       });
     }
 

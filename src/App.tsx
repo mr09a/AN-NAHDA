@@ -29,6 +29,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Lock,
+  Mail,
   Menu,
   Pencil,
   RefreshCw,
@@ -42,11 +43,14 @@ import {
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
 import { GlobalSearch } from './components/GlobalSearch';
 import { tabFromHash } from './lib/globalSearch';
+import { dedupeExamResults } from './lib/reportCard';
+import { unreadGuardianMessageCount } from './lib/guardianMessages';
 import type { SettingsSection } from './components/SettingsView';
 
 const DailyLogView = lazy(() => import('./components/DailyLogView').then((m) => ({ default: m.DailyLogView })));
 const ExamResultsView = lazy(() => import('./components/ExamResultsView').then((m) => ({ default: m.ExamResultsView })));
 const FeesView = lazy(() => import('./components/FeesView').then((m) => ({ default: m.FeesView })));
+const GuardianMessagesView = lazy(() => import('./components/GuardianMessagesView').then((m) => ({ default: m.GuardianMessagesView })));
 const HolidaysAndNoticesView = lazy(() => import('./components/HolidaysAndNoticesView').then((m) => ({ default: m.HolidaysAndNoticesView })));
 const OverviewAndClassesView = lazy(() => import('./components/OverviewAndClassesView').then((m) => ({ default: m.OverviewAndClassesView })));
 const RoutineView = lazy(() => import('./components/RoutineView').then((m) => ({ default: m.RoutineView })));
@@ -61,6 +65,7 @@ import {
   checkGithubLatestCommit,
   checkGithubLatestRelease,
   checkGithubPagesLiveVersion,
+  DEFAULT_GITHUB_REPO,
   getAssetUrl,
   getRememberedGithubRepo,
   inferGithubRepoFromLocation,
@@ -117,6 +122,11 @@ import { isSafeHttpsUrl } from './lib/security';
 import {
   approveGuardianLinkById,
   backfillEnrollmentHistory,
+  backfillExamResultTerms,
+  deleteGuardianMessage,
+  markGuardianMessageRead,
+  publishExamResults,
+  sendGuardianMessages,
   backfillStudentDirectory,
   bootstrapDefaultWorkspace,
   bootstrapFirstAdmin,
@@ -178,6 +188,8 @@ import type {
   ExamSubject,
   FeePayment,
   GuardianLink,
+  GuardianMessage,
+  GuardianMessageRead,
   GuardianProfile,
   HolidayEntry,
   LangMode,
@@ -238,6 +250,8 @@ export default function App() {
   const [routines, setRoutines] = useState<RoutineEntry[]>([]);
   const [holidays, setHolidays] = useState<HolidayEntry[]>([]);
   const [notices, setNotices] = useState<NoticeEntry[]>([]);
+  const [guardianMessages, setGuardianMessages] = useState<GuardianMessage[]>([]);
+  const [guardianMessageReads, setGuardianMessageReads] = useState<GuardianMessageRead[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
 
@@ -545,6 +559,7 @@ export default function App() {
     if (!authUser || kind === 'none') {
       setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setGuardians([]); setGuardianLinks([]);
       setExamSubjects([]); setExamResults([]); setFeePayments([]); setDailyLogs([]);
+      setGuardianMessages([]); setGuardianMessageReads([]);
       setDataLoading(false);
       return () => unsubs.forEach((u) => u());
     }
@@ -557,7 +572,9 @@ export default function App() {
       listen<StudentAdmission>(query(col('students'), limit(500)), 'students', setStudents);
       listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), limit(500)), 'enrollmentHistory', setEnrollmentHistory);
       listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc'), limit(200)), 'examSubjects', setExamSubjects);
-      listen<ExamResult>(query(col('examResults'), limit(500)), 'examResults', setExamResults);
+      listen<ExamResult>(query(col('examResults'), limit(500)), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)));
+      listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc'), limit(500)), 'guardianMessages', setGuardianMessages);
+      listen<GuardianMessageRead>(query(col('guardianMessageReads'), limit(500)), 'guardianMessageReads', setGuardianMessageReads);
       listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc'), limit(500)), 'feePayments', setFeePayments);
       listen<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc'), limit(300)), 'dailyLogs', setDailyLogs);
       listen<GuardianProfile>(query(col('guardians'), limit(500)), 'guardians', setGuardians);
@@ -573,6 +590,14 @@ export default function App() {
       // never from full students records or feePayments. Assigned classes
       // remain the edit scope for subjects/results in the UI and Rules.
       setFeePayments([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]);
+      setGuardianMessageReads([]);
+      if (authUser) {
+        listen<GuardianMessage>(
+          query(col('guardianMessages'), where('senderUid', '==', authUser.uid), limit(500)),
+          'guardianMessages',
+          setGuardianMessages
+        );
+      }
       setMembers(access?.member ? [access.member] : []);
       listen<StudentDirectoryEntry>(
         query(col('studentDirectory'), limit(500)),
@@ -599,7 +624,7 @@ export default function App() {
       listen<ExamResult>(
         query(col('examResults'), limit(500)),
         'examResults',
-        setExamResults
+        (rows) => setExamResults(dedupeExamResults(rows))
       );
     } else if (kind === 'guardian') {
       setMembers([]); setDailyLogs([]);
@@ -611,6 +636,7 @@ export default function App() {
         const historyRows = new Map<string, StudentEnrollmentHistory>();
         const resultRows = new Map<string, ExamResult>();
         const subjectRows = new Map<string, ExamSubject>();
+        const messageRows = new Map<string, GuardianMessage>();
         for (const studentId of approvedStudentIds.slice(0, 30)) {
           listen<StudentAdmission>(query(col('students'), where(documentId(), '==', studentId), limit(1)), 'students', (rows) => {
             rows.forEach((r) => studentRows.set(r.id, r));
@@ -624,19 +650,33 @@ export default function App() {
             rows.forEach((r) => historyRows.set(r.id, r));
             setEnrollmentHistory(Array.from(historyRows.values()));
           });
-          listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), limit(500)), 'examResults', (rows) => {
+          // Published only: Rules deny a guardian list that could return
+          // an unpublished report, so the query itself must filter it.
+          listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), where('published', '==', true), limit(500)), 'examResults', (rows) => {
             rows.forEach((r) => resultRows.set(r.id, r));
-            setExamResults(Array.from(resultRows.values()));
+            setExamResults(dedupeExamResults(Array.from(resultRows.values())));
+          });
+          listen<GuardianMessage>(query(col('guardianMessages'), where('studentId', '==', studentId), limit(500)), 'guardianMessages', (rows) => {
+            rows.forEach((r) => messageRows.set(r.id, r));
+            setGuardianMessages(Array.from(messageRows.values()));
           });
         }
         // Subjects are needed to label a guardian's own results; class scope
         // is derived only from already-approved students as they arrive.
+        if (authUser) {
+          listen<GuardianMessageRead>(
+            query(col('guardianMessageReads'), where('guardianUid', '==', authUser.uid), limit(500)),
+            'guardianMessageReads',
+            setGuardianMessageReads
+          );
+        }
         listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc'), limit(200)), 'examSubjects', (rows) => {
           rows.forEach((r) => subjectRows.set(r.id, r));
           setExamSubjects(Array.from(subjectRows.values()));
         });
       } else {
         setStudents([]); setEnrollmentHistory([]); setFeePayments([]); setExamResults([]); setExamSubjects([]);
+        setGuardianMessages([]); setGuardianMessageReads([]);
       }
     }
 
@@ -646,7 +686,10 @@ export default function App() {
   const effectiveGithubRepo = useMemo(
     () =>
       normalizeGithubRepo(
-        BUILT_GITHUB_REPO || getRememberedGithubRepo() || inferGithubRepoFromLocation() || ''
+        BUILT_GITHUB_REPO ||
+          getRememberedGithubRepo() ||
+          inferGithubRepoFromLocation() ||
+          DEFAULT_GITHUB_REPO
       ),
     []
   );
@@ -657,8 +700,12 @@ export default function App() {
     if (!effectiveGithubRepo) return;
     saveRememberedGithubRepo(effectiveGithubRepo);
     let active = true;
+    let lastCheckAt = 0;
 
     const runUpdateChecks = async () => {
+      const nowMs = Date.now();
+      if (nowMs - lastCheckAt < 15 * 60_000) return;
+      lastCheckAt = nowMs;
       const [rel, web, commit] = await Promise.all([
         checkGithubLatestRelease(effectiveGithubRepo),
         checkGithubPagesLiveVersion(effectiveGithubRepo),
@@ -820,6 +867,11 @@ export default function App() {
     () => new Set(guardianStudents.map((s) => s.id)),
     [guardianStudents]
   );
+
+  const unreadMessageCount =
+    portalRole === 'guardian' && authUser
+      ? unreadGuardianMessageCount(guardianMessages, guardianMessageReads, authUser.uid)
+      : 0;
 
   const isOfficeManager = portalRole === 'admin' || portalRole === 'moderator';
   const canManageStudents =
@@ -1229,7 +1281,11 @@ export default function App() {
       }
     }
 
-    if (notificationPrefs.appUpdates && (liveWebUpdate?.hasNewerWebBuild || releaseInfo?.hasNewerBuild)) {
+    if (
+      notificationPrefs.appUpdates &&
+      (liveWebUpdate?.hasNewerWebBuild ||
+        (isNativeAndroidApp() && releaseInfo?.hasNewerBuild))
+    ) {
       const ver = liveWebUpdate?.hasNewerWebBuild
         ? `web-${liveWebUpdate.version}`
         : `apk-${releaseInfo?.version}`;
@@ -1276,6 +1332,7 @@ export default function App() {
           'students',
           'missing_docs',
           'results',
+          'messages',
           'settings',
         ];
       case 'moderator':
@@ -1289,6 +1346,7 @@ export default function App() {
           'routine',
           'holidays',
           'results',
+          'messages',
         ];
       case 'class_teacher':
       case 'subject_teacher':
@@ -1301,11 +1359,12 @@ export default function App() {
           'students',
           'missing_docs',
           'results',
+          'messages',
           'routine',
           'holidays',
         ];
       case 'guardian':
-        return ['overview', 'fees', 'results', 'routine', 'holidays'];
+        return ['overview', 'messages', 'fees', 'results', 'routine', 'holidays'];
       default:
         return ['overview', 'routine', 'holidays'];
     }
@@ -1581,7 +1640,13 @@ export default function App() {
       count: students.length,
     },
     { id: 'missing_docs', label: t.navMissing, icon: FileWarning, count: missingDocsCount },
-    { id: 'results', label: portalRole === 'guardian' ? (lang === 'bn' ? 'ফলাফল ও মার্কশিট' : 'Results') : t.navResults, icon: Award },
+    { id: 'results', label: portalRole === 'guardian' ? (lang === 'bn' ? 'ফলাফল ও রিপোর্ট কার্ড' : 'Results & Report Card') : t.navResults, icon: Award },
+    {
+      id: 'messages',
+      label: lang === 'bn' ? 'অভিভাবক বার্তা' : 'Guardian Messages',
+      icon: Mail,
+      count: unreadMessageCount > 0 ? unreadMessageCount : undefined,
+    },
     { id: 'settings', label: t.navSettings, icon: Settings },
   ];
 
@@ -2343,6 +2408,21 @@ export default function App() {
               {lang === 'bn' ? 'অনেক তথ্য আছে। প্রথম ৫০০টি দেখানো হচ্ছে; দরকারি তথ্য খুঁজতে শ্রেণি বা নাম দিয়ে খুঁজুন। সব তথ্য দরকার হলে অ্যাডমিনকে জানান।' : 'There is a lot of data. The first 500 records are shown; search by class or name, or ask an admin if you need everything.'}
             </div>
           )}
+          {portalRole === 'guardian' && unreadMessageCount > 0 && activeTab !== 'messages' && (
+            <button
+              type="button"
+              onClick={() => navigateTo('messages')}
+              className="no-print mb-4 w-full text-left rounded-2xl border border-sky-300 bg-sky-50 px-4 py-3 text-base text-sky-950 cursor-pointer hover:bg-sky-100"
+              role="status"
+            >
+              <b>
+                {lang === 'bn'
+                  ? `মাদ্রাসা থেকে ${formatNumber(unreadMessageCount, 'bn')}টি নতুন বার্তা এসেছে।`
+                  : `${unreadMessageCount} new message(s) from the madrasa.`}
+              </b>{' '}
+              {lang === 'bn' ? 'পড়তে এখানে চাপ দিন।' : 'Tap to read.'}
+            </button>
+          )}
           {activeTab === 'overview' && !dataLoading && (
             <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mb-4 rounded-2xl border border-slate-200 bg-white p-4">
               <h2 className="text-lg font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>
@@ -2391,7 +2471,9 @@ export default function App() {
             </div>
           )}
 
-          {liveWebUpdate?.hasNewerWebBuild && dismissedWebEpoch !== liveWebUpdate.buildEpoch && (
+          {liveWebUpdate?.hasNewerWebBuild &&
+            dismissedWebEpoch !== liveWebUpdate.buildEpoch &&
+            !(isNativeAndroidApp() && releaseInfo?.hasNewerBuild) && (
             <div className="no-print mb-4 bg-emerald-50 border border-[#136F46]/30 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="text-xs text-slate-900">
                 <p className="font-bold text-[#136F46]">
@@ -2426,22 +2508,20 @@ export default function App() {
             </div>
           )}
 
-          {canAdmin &&
-            isNativeAndroidApp() &&
+          {isNativeAndroidApp() &&
             releaseInfo?.hasNewerBuild &&
-            !liveWebUpdate?.hasNewerWebBuild &&
             dismissedUpdateTag !== releaseInfo.tagName && (
-            <div className="no-print mb-4 bg-white border border-[#092C44]/20 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="no-print mb-4 bg-white border border-[#092C44]/20 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs" role="status">
               <div className="text-xs text-slate-900">
                 <p className="font-bold text-[#092C44]">
                   {lang === 'bn'
-                    ? `নতুন Android APK (v${releaseInfo.version}) GitHub-এ প্রকাশিত হয়েছে!`
-                    : `New Android APK (v${releaseInfo.version}) is ready on GitHub!`}
+                    ? `অ্যাপের নতুন আপডেট (v${releaseInfo.version}) এসেছে!`
+                    : `A new app update (v${releaseInfo.version}) is available!`}
                 </p>
                 <p className="text-[11px] text-slate-600 mt-0.5">
                   {lang === 'bn'
-                    ? 'অভিন্ন সাইনিং-কী থাকায় আগের অ্যাপ না মুছেই সরাসরি আপডেট ইনস্টল হবে।'
-                    : 'Signed with the persistent release keystore so it updates cleanly over your existing app.'}
+                    ? 'বাটনে চাপ দিয়ে নতুন APK ডাউনলোড করে ইনস্টল করুন। আগের অ্যাপ মুছতে হবে না, তথ্য ঠিক থাকবে।'
+                    : 'Tap the button to download and install the new APK over this app. Your data stays intact.'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -2452,7 +2532,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E]"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'APK আপডেট নিন' : 'Download APK'}</span>
+                  <span>{lang === 'bn' ? 'আপডেট ডাউনলোড করুন' : 'Download update'}</span>
                 </a>
                 <button
                   type="button"
@@ -2907,6 +2987,80 @@ export default function App() {
               onOpenSubjectSettings={() => {
                 navigateTo('settings', { settingsSec: 'subjects' });
               }}
+              onPublishResults={async (input) => {
+                if (!verifyUnlockOrPrompt('ফলাফল প্রকাশ')) return;
+                await publishExamResults(
+                  workspace.id,
+                  activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+                  hijriOffsetDays,
+                  input
+                );
+              }}
+              canBackfillLegacy={isOfficeManager}
+              onBackfillLegacy={async () => {
+                if (!verifyUnlockOrPrompt('পুরনো রেজাল্ট আপডেট')) return;
+                await backfillExamResultTerms(
+                  workspace.id,
+                  activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+                  examResults
+                );
+              }}
+              onNotify={showToast}
+            />
+          ) : activeTab === 'messages' ? (
+            <GuardianMessagesView
+              lang={lang}
+              classes={classes}
+              students={portalRole === 'guardian' ? guardianStudents : students}
+              feePayments={isOfficeManager ? feePayments : []}
+              examResults={examResults}
+              messages={guardianMessages}
+              reads={guardianMessageReads}
+              currentUid={authUser?.uid || ''}
+              senderRole={
+                portalRole === 'admin'
+                  ? 'admin'
+                  : portalRole === 'moderator'
+                    ? 'moderator'
+                    : portalRole === 'class_teacher' || portalRole === 'subject_teacher'
+                      ? 'teacher'
+                      : null
+              }
+              assignedClassIds={
+                portalRole === 'class_teacher' || portalRole === 'subject_teacher'
+                  ? editableClassIds
+                  : null
+              }
+              isAdmin={canAdmin}
+              isGuardian={portalRole === 'guardian'}
+              onSend={async (recipients) => {
+                if (!authUser) throw new Error('লগইন করুন');
+                const role =
+                  portalRole === 'admin'
+                    ? 'admin'
+                    : portalRole === 'moderator'
+                      ? 'moderator'
+                      : 'teacher';
+                await sendGuardianMessages(
+                  workspace.id,
+                  {
+                    uid: authUser.uid,
+                    name: activeMember?.displayName || verifiedEmail || 'মাদ্রাসা অফিস',
+                    email: verifiedEmail || '',
+                    role,
+                  },
+                  hijriOffsetDays,
+                  recipients
+                );
+              }}
+              onMarkRead={async (message) => {
+                if (!authUser) return;
+                await markGuardianMessageRead(workspace.id, authUser.uid, message);
+              }}
+              onDelete={async (message) => {
+                if (!verifyAdminOrPrompt('বার্তা মোছা')) return;
+                await deleteGuardianMessage(workspace.id, message.id);
+              }}
               onNotify={showToast}
             />
           ) : (
@@ -3085,7 +3239,18 @@ export default function App() {
                   { id: 'overview' as const, icon: LayoutDashboard, label: lang === 'bn' ? 'হোম' : 'Home' },
                   { id: 'fees' as const, icon: Banknote, label: lang === 'bn' ? 'বেতন' : 'Fees' },
                   { id: 'results' as const, icon: Award, label: lang === 'bn' ? 'ফলাফল' : 'Results' },
-                  { id: 'routine' as const, icon: Calendar, label: lang === 'bn' ? 'রুটিন' : 'Routine' },
+                  {
+                    id: 'messages' as const,
+                    icon: Mail,
+                    label:
+                      unreadMessageCount > 0
+                        ? lang === 'bn'
+                          ? `বার্তা (${formatNumber(unreadMessageCount, 'bn')})`
+                          : `Messages (${unreadMessageCount})`
+                        : lang === 'bn'
+                          ? 'বার্তা'
+                          : 'Messages',
+                  },
                 ]
               : portalRole === 'subject_teacher' || portalRole === 'class_teacher'
                 ? [

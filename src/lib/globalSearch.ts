@@ -161,6 +161,7 @@ export function tabFromHash(hash: string): ActiveTab | null {
     'missing_docs',
     'fees',
     'results',
+    'messages',
     'settings',
   ];
   return tabs.includes(value as ActiveTab) ? (value as ActiveTab) : null;

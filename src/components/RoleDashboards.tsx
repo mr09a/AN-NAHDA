@@ -23,6 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
+import { latestPublishedResult } from '../lib/guardianMessages';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
 import {
@@ -484,12 +485,8 @@ export function RoleDashboards({
     const childMonthDue = Math.max(0, childMonthlyExpected - childMonthPaid);
     const childSessionPaid = childPayments.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
     const childMissing = getMissingDocs(activeChild, sortedDocs);
-    const childResult =
-      examResults.find(
-        (r) =>
-          r.studentId === activeChild.id &&
-          r.examYear === (academicYear || String(todayDate.getFullYear()))
-      ) || examResults.find((r) => r.studentId === activeChild.id);
+    // Latest published report only; unpublished marks never reach guardians.
+    const childResult = latestPublishedResult(activeChild.id, examResults);
 
     return (
       <div className="space-y-5 animate-crest-fade-up">
@@ -532,7 +529,7 @@ export function RoleDashboards({
                 className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
                 <Award className="w-4 h-4 text-[#E5A913]" />
-                <span>{lang === 'bn' ? 'মার্কশিট দেখুন' : 'View Marksheet'}</span>
+                <span>{lang === 'bn' ? 'রিপোর্ট কার্ড দেখুন' : 'View Report Card'}</span>
               </button>
             </div>
           </div>

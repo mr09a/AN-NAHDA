@@ -72,6 +72,7 @@ const emails = {
   suspendedTeacher: 'suspended-teacher@demo.invalid',
   guardian: 'guardian@demo.invalid',
   pendingGuardian: 'pending-guardian@demo.invalid',
+  suspendedGuardian: 'suspended-guardian@demo.invalid',
   invitee: 'invitee@demo.invalid',
   wrongInvitee: 'wrong-invitee@demo.invalid',
   unverifiedInvitee: 'unverified-invitee@demo.invalid',
@@ -121,10 +122,18 @@ const subject = (classId, code) => ({
   writtenMarks: 70, mcqMarks: 20, oralPracticalMarks: 10, passMarks: 33,
   order: 1, updatedAt: now,
 });
-const result = (studentId, classId, total = 90) => ({
-  examYear: '2026', examTitle: 'Annual', studentId, classId,
-  marksBySubject: { quran: total }, totalObtained: total, totalFullMarks: 100,
-  gpa: 5, letterGrade: 'A+', passed: true, updatedBy: uids.teacher, updatedAt: now,
+const result = (studentId, classId, total = 90, overrides = {}) => ({
+  examYear: '2026', term: 'annual', examTitle: 'বার্ষিক পরীক্ষা 2026', studentId, classId,
+  marksBySubject: { quran: { written: total, mcq: 0, oral: 0, total } },
+  totalObtained: total, totalFullMarks: 100, averagePercent: total,
+  gpa: 5, letterGrade: 'A+', passed: true, published: true, publishedAt: now,
+  meritPosition: 1, updatedBy: uids.teacher, updatedAt: now, ...overrides,
+});
+const guardianMessage = (uid, role, overrides = {}) => ({
+  studentId: 'student-1', classId: 'class-5', type: 'general',
+  titleBn: 'বার্তা', bodyBn: 'আসসালামু আলাইকুম। মাদ্রাসা থেকে বার্তা।',
+  batchId: 'gmsg-batch-test', senderUid: uid, senderName: role, senderRole: role,
+  dateKey: '2026-12-15', createdAt: serverTimestamp(), ...overrides,
 });
 const payment = (studentId, classId, receiptNo) => ({
   studentId, classId, feeType: 'monthly', periodKey: '2026-12',
@@ -168,6 +177,13 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     member(uids.suspendedTeacher, emails.suspendedTeacher, 'teacher', ['class-5'], 'suspended'));
   await put(`workspaces/${ws}/guardians/${uids.guardian}`, guardian(uids.guardian, emails.guardian));
   await put(`workspaces/${ws}/guardians/${uids.pendingGuardian}`, guardian(uids.pendingGuardian, emails.pendingGuardian));
+  await put(`workspaces/${ws}/guardians/${uids.suspendedGuardian}`,
+    { ...guardian(uids.suspendedGuardian, emails.suspendedGuardian), status: 'suspended' });
+  await put(`workspaces/${ws}/guardianLinks/${uids.suspendedGuardian}_student-1`, {
+    guardianUid: uids.suspendedGuardian, studentId: 'student-1', relation: 'মাতা',
+    status: 'approved', approvedBy: uids.admin, approvedAt: now,
+    createdAt: now, updatedAt: now,
+  });
   await put(`workspaces/${ws}/guardianLinks/${uids.guardian}_student-1`, {
     guardianUid: uids.guardian, studentId: 'student-1', relation: 'পিতা',
     status: 'approved', approvedBy: uids.admin, approvedAt: now,
@@ -202,8 +218,21 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
   });
   await put(`workspaces/${ws}/examSubjects/subject-5`, subject('class-5', 'Q5'));
   await put(`workspaces/${ws}/examSubjects/subject-6`, subject('class-6', 'Q6'));
-  await put(`workspaces/${ws}/examResults/result-1`, result('student-1', 'class-5'));
-  await put(`workspaces/${ws}/examResults/result-2`, result('student-2', 'class-6'));
+  await put(`workspaces/${ws}/examResults/2026_annual_student-1`, result('student-1', 'class-5'));
+  await put(`workspaces/${ws}/examResults/2026_annual_student-2`, result('student-2', 'class-6'));
+  // Legacy pre-term result: no term/published fields, old id shape.
+  const legacyResult = result('student-1', 'class-5', 80);
+  delete legacyResult.term; delete legacyResult.published;
+  delete legacyResult.publishedAt; delete legacyResult.averagePercent;
+  delete legacyResult.meritPosition;
+  await put(`workspaces/${ws}/examResults/2026_student-1`, legacyResult);
+  await put(`workspaces/${ws}/guardianMessages/msg-1`, {
+    ...guardianMessage(uids.admin, 'admin'), createdAt: now,
+  });
+  await put(`workspaces/${ws}/guardianMessages/msg-2`, {
+    ...guardianMessage(uids.admin, 'admin', { studentId: 'student-2', classId: 'class-6' }),
+    createdAt: now,
+  });
   await put(`workspaces/${ws}/feePayments/payment-1`, payment('student-1', 'class-5', 'R-1'));
   await put(`workspaces/${ws}/feePayments/payment-2`, payment('student-2', 'class-6', 'R-2'));
   await put(`workspaces/${ws}/routines/routine-1`, {
@@ -258,6 +287,7 @@ const teacher = ctx('teacher');
 const suspendedTeacher = ctx('suspendedTeacher');
 const guardianDb = ctx('guardian');
 const pendingGuardianDb = ctx('pendingGuardian');
+const suspendedGuardianDb = ctx('suspendedGuardian');
 const path = (suffix) => `workspaces/${ws}/${suffix}`;
 const list = (db, suffix, ...constraints) =>
   getDocs(query(collection(db, path(suffix)), ...constraints, limit(20)));
@@ -273,7 +303,7 @@ try {
   await deny('viewer cannot read student', getDoc(doc(viewer, path('students/student-1'))));
   await deny('viewer cannot read student directory', getDoc(doc(viewer, path('studentDirectory/student-1'))));
   await deny('viewer cannot read payment', getDoc(doc(viewer, path('feePayments/payment-1'))));
-  await deny('viewer cannot read result', getDoc(doc(viewer, path('examResults/result-1'))));
+  await deny('viewer cannot read result', getDoc(doc(viewer, path('examResults/2026_annual_student-1'))));
   await deny('viewer cannot list members', list(viewer, 'members'));
   await deny('viewer cannot read workspace settings', getDoc(doc(viewer, `workspaces/${ws}`)));
 
@@ -284,10 +314,10 @@ try {
   await allow('teacher lists all subjects', list(teacher, 'examSubjects'));
   await allow('teacher lists all results', list(teacher, 'examResults'));
   await allow('teacher reads teacher notice', getDoc(doc(teacher, path('notices/notice-teachers'))));
-  await allow('teacher updates assigned-class result', updateDoc(doc(teacher, path('examResults/result-1')), {
+  await allow('teacher updates assigned-class result', updateDoc(doc(teacher, path('examResults/2026_annual_student-1')), {
     totalObtained: 91, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
   }));
-  await deny('teacher cannot update another class result', updateDoc(doc(teacher, path('examResults/result-2')), {
+  await deny('teacher cannot update another class result', updateDoc(doc(teacher, path('examResults/2026_annual_student-2')), {
     totalObtained: 91, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
   }));
   await deny('teacher cannot edit routine', updateDoc(doc(teacher, path('routines/routine-1')), {
@@ -304,7 +334,7 @@ try {
   // Suspended teacher: public data only.
   await allow('suspended teacher still reads public routine', getDoc(doc(suspendedTeacher, path('routines/routine-1'))));
   await deny('suspended teacher cannot read student directory', getDoc(doc(suspendedTeacher, path('studentDirectory/student-1'))));
-  await deny('suspended teacher cannot read result', getDoc(doc(suspendedTeacher, path('examResults/result-1'))));
+  await deny('suspended teacher cannot read result', getDoc(doc(suspendedTeacher, path('examResults/2026_annual_student-1'))));
   await deny('suspended teacher cannot read teacher notice', getDoc(doc(suspendedTeacher, path('notices/notice-teachers'))));
 
   // Moderator: office work, no role management.
@@ -360,12 +390,13 @@ try {
   await allow('approved guardian lists linked payments',
     list(guardianDb, 'feePayments', where('studentId', '==', 'student-1')));
   await deny('approved guardian cannot read other payment', getDoc(doc(guardianDb, path('feePayments/payment-2'))));
-  await allow('approved guardian lists linked results',
-    list(guardianDb, 'examResults', where('studentId', '==', 'student-1')));
-  await deny('approved guardian cannot read other result', getDoc(doc(guardianDb, path('examResults/result-2'))));
+  await allow('approved guardian lists linked published results',
+    list(guardianDb, 'examResults',
+      where('studentId', '==', 'student-1'), where('published', '==', true)));
+  await deny('approved guardian cannot read other result', getDoc(doc(guardianDb, path('examResults/2026_annual_student-2'))));
   await deny('pending guardian cannot read student', getDoc(doc(pendingGuardianDb, path('students/student-2'))));
   await deny('pending guardian cannot read payment', getDoc(doc(pendingGuardianDb, path('feePayments/payment-2'))));
-  await deny('pending guardian cannot read result', getDoc(doc(pendingGuardianDb, path('examResults/result-2'))));
+  await deny('pending guardian cannot read result', getDoc(doc(pendingGuardianDb, path('examResults/2026_annual_student-2'))));
   await deny('guardian cannot approve own pending link',
     updateDoc(doc(pendingGuardianDb, path(`guardianLinks/${uids.pendingGuardian}_student-2`)), {
       status: 'approved', approvedBy: uids.pendingGuardian,
@@ -433,7 +464,7 @@ try {
       displayName: 'unverified', role: 'moderator', assignedClassIds: [],
       status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     }));
-  await deny('teacher cannot delete result', deleteDoc(doc(teacher, path('examResults/result-1'))));
+  await deny('teacher cannot delete result', deleteDoc(doc(teacher, path('examResults/2026_annual_student-1'))));
 
   // Admin studentDirectory backfill: office writes only the safe roster copy,
   // teachers can then read it, and sensitive fields are rejected by Rules.
@@ -505,6 +536,133 @@ try {
   await deny('admin cannot put guardian phone in enrollment history',
     setDoc(doc(admin, path('enrollmentHistory/private-history')),
       enrollment(uids.admin, { guardianPhone: '01000000000' })));
+
+  // Guardian messages: per-student isolation and read receipts.
+  // (pendingGuardian was approved for student-2 earlier in the suite.)
+  await allow('guardian reads message for linked child',
+    getDoc(doc(guardianDb, path('guardianMessages/msg-1'))));
+  await deny('guardian cannot read message for other child',
+    getDoc(doc(guardianDb, path('guardianMessages/msg-2'))));
+  await allow('guardian lists linked child messages',
+    list(guardianDb, 'guardianMessages', where('studentId', '==', 'student-1')));
+  await deny('guardian cannot list all messages unscoped',
+    list(guardianDb, 'guardianMessages'));
+  await allow('second guardian reads own child message',
+    getDoc(doc(pendingGuardianDb, path('guardianMessages/msg-2'))));
+  await deny('second guardian cannot read first child message',
+    getDoc(doc(pendingGuardianDb, path('guardianMessages/msg-1'))));
+  await deny('suspended guardian cannot read message',
+    getDoc(doc(suspendedGuardianDb, path('guardianMessages/msg-1'))));
+  await deny('suspended guardian cannot read published result',
+    getDoc(doc(suspendedGuardianDb, path('examResults/2026_annual_student-1'))));
+  await deny('viewer cannot read guardian message',
+    getDoc(doc(viewer, path('guardianMessages/msg-1'))));
+  await allow('guardian marks own message read',
+    setDoc(doc(guardianDb, path(`guardianMessageReads/msg-1_${uids.guardian}`)), {
+      messageId: 'msg-1', studentId: 'student-1', guardianUid: uids.guardian,
+      readAt: serverTimestamp(),
+    }));
+  await deny('read receipt cannot be rewritten',
+    setDoc(doc(guardianDb, path(`guardianMessageReads/msg-1_${uids.guardian}`)), {
+      messageId: 'msg-1', studentId: 'student-1', guardianUid: uids.guardian,
+      readAt: serverTimestamp(),
+    }));
+  await deny('guardian cannot forge read receipt for other child',
+    setDoc(doc(guardianDb, path(`guardianMessageReads/msg-2_${uids.guardian}`)), {
+      messageId: 'msg-2', studentId: 'student-2', guardianUid: uids.guardian,
+      readAt: serverTimestamp(),
+    }));
+  await allow('guardian lists own read receipts',
+    list(guardianDb, 'guardianMessageReads', where('guardianUid', '==', uids.guardian)));
+  await deny('guardian cannot send a message',
+    setDoc(doc(guardianDb, path('guardianMessages/msg-guardian')),
+      guardianMessage(uids.guardian, 'teacher')));
+
+  // Guardian message sending: office any student, teacher assigned only.
+  await allow('moderator sends dues message to any student',
+    setDoc(doc(moderator, path('guardianMessages/msg-mod-dues')),
+      guardianMessage(uids.moderator, 'moderator', {
+        studentId: 'student-2', classId: 'class-6', type: 'dues',
+        titleBn: 'বকেয়া', bodyBn: 'বকেয়া আছে ৭০০ টাকা।',
+      })));
+  await allow('teacher sends message to assigned class student',
+    setDoc(doc(teacher, path('guardianMessages/msg-teacher')),
+      guardianMessage(uids.teacher, 'teacher', { type: 'result' })));
+  await deny('teacher cannot send dues message (no fee access)',
+    setDoc(doc(teacher, path('guardianMessages/msg-teacher-dues')),
+      guardianMessage(uids.teacher, 'teacher', { type: 'dues' })));
+  await deny('teacher cannot message another class student',
+    setDoc(doc(teacher, path('guardianMessages/msg-teacher-other')),
+      guardianMessage(uids.teacher, 'teacher', { studentId: 'student-2', classId: 'class-6' })));
+  await deny('teacher cannot spoof classId for assigned class',
+    setDoc(doc(teacher, path('guardianMessages/msg-teacher-spoof')),
+      guardianMessage(uids.teacher, 'teacher', { studentId: 'student-2', classId: 'class-5' })));
+  await deny('teacher cannot forge sender uid',
+    setDoc(doc(teacher, path('guardianMessages/msg-teacher-forge')),
+      guardianMessage(uids.admin, 'teacher')));
+  await deny('suspended teacher cannot send message',
+    setDoc(doc(suspendedTeacher, path('guardianMessages/msg-suspended')),
+      guardianMessage(uids.suspendedTeacher, 'teacher')));
+  await allow('teacher reads own sent message',
+    getDoc(doc(teacher, path('guardianMessages/msg-teacher'))));
+  await deny('teacher cannot read office message to a student',
+    getDoc(doc(teacher, path('guardianMessages/msg-1'))));
+  await allow('teacher lists own sent messages',
+    list(teacher, 'guardianMessages', where('senderUid', '==', uids.teacher)));
+  await deny('message cannot be edited after sending',
+    updateDoc(doc(admin, path('guardianMessages/msg-1')), { bodyBn: 'বদলানো' }));
+  await deny('moderator cannot delete a message',
+    deleteDoc(doc(moderator, path('guardianMessages/msg-mod-dues'))));
+  await allow('admin deletes a mistaken message copy',
+    deleteDoc(doc(admin, path('guardianMessages/msg-mod-dues'))));
+
+  // Report cards: term-scoped ids and guardian published-only access.
+  await allow('teacher creates first-term result without touching annual',
+    setDoc(doc(teacher, path('examResults/2026_first_student-1')), {
+      ...result('student-1', 'class-5', 85, { term: 'first', published: true }),
+      updatedAt: serverTimestamp(), publishedAt: serverTimestamp(),
+    }));
+  await allow('annual result still exists after first-term entry',
+    getDoc(doc(teacher, path('examResults/2026_annual_student-1'))));
+  await deny('result id without term cannot carry a first-term result',
+    setDoc(doc(teacher, path('examResults/2026_student-9')), {
+      ...result('student-1', 'class-5', 85, { term: 'first' }),
+      updatedAt: serverTimestamp(),
+    }));
+  await allow('moderator saves unpublished second-term result',
+    setDoc(doc(moderator, path('examResults/2026_second_student-1')), {
+      ...result('student-1', 'class-5', 88, {
+        term: 'second', published: false, publishedAt: null, meritPosition: null,
+      }),
+      updatedAt: serverTimestamp(),
+    }));
+  await deny('guardian cannot read unpublished report',
+    getDoc(doc(guardianDb, path('examResults/2026_second_student-1'))));
+  await deny('guardian cannot read legacy result before backfill',
+    getDoc(doc(guardianDb, path('examResults/2026_student-1'))));
+  await allow('staff can read legacy result for backfill',
+    getDoc(doc(moderator, path('examResults/2026_student-1'))));
+  await allow('guardian lists published reports for linked child',
+    list(guardianDb, 'examResults',
+      where('studentId', '==', 'student-1'), where('published', '==', true)));
+  await deny('guardian unscoped-by-published result list is denied',
+    list(guardianDb, 'examResults', where('studentId', '==', 'student-1')));
+  await allow('teacher publishes assigned-class report with merit',
+    updateDoc(doc(teacher, path('examResults/2026_second_student-1')), {
+      published: true, publishedAt: serverTimestamp(), meritPosition: 3,
+      updatedBy: uids.teacher, updatedAt: serverTimestamp(),
+    }));
+  await allow('guardian reads report after publish',
+    getDoc(doc(guardianDb, path('examResults/2026_second_student-1'))));
+  await deny('teacher cannot publish another class report',
+    updateDoc(doc(teacher, path('examResults/2026_annual_student-2')), {
+      published: false, publishedAt: null, updatedAt: serverTimestamp(),
+    }));
+  await deny('suspended teacher cannot create result',
+    setDoc(doc(suspendedTeacher, path('examResults/2026_first_student-2')), {
+      ...result('student-2', 'class-6', 70, { term: 'first' }),
+      updatedAt: serverTimestamp(),
+    }));
 
   // Legacy owner claim: only the verified ownerEmail holder can claim the
   // workspace and create their own active admin member record.

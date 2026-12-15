@@ -11,3 +11,10 @@ coverage/
 firebase-debug.log
 firestore-debug.log
 ui-debug.log
+
+# Android release signing — NEVER commit keystores or built APKs
+*.keystore
+*.jks
+*.apk
+*.aab
+android/

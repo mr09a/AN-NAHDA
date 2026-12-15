@@ -6,6 +6,7 @@ import type {
   ClassLevel,
   DocStatus,
   EnrollmentStatus,
+  ExamTerm,
   FeeEntryType,
   FeeType,
   PaymentMethod,
@@ -349,17 +350,44 @@ export function sanitizeBackupResult(raw: unknown, fallbackActor: string) {
   const letterGrade = grades.includes(r.letterGrade as LetterGrade)
     ? (r.letterGrade as LetterGrade)
     : 'F';
+  const totalObtained = num(r.totalObtained, 0, 5000, 0);
+  const totalFullMarks = num(r.totalFullMarks, 0, 5000, 100);
+  const title = str(r.examTitle, 120, 'বার্ষিক পরীক্ষা');
+  // Legacy backups have no term/published: they were annual and already
+  // guardian-visible, so restore them as published annual results.
+  const term: ExamTerm =
+    r.term === 'first' || r.term === 'second' || r.term === 'annual'
+      ? r.term
+      : /প্রথম|first/i.test(title)
+        ? 'first'
+        : /দ্বিতীয়|দ্বিতীয়|second/i.test(title)
+          ? 'second'
+          : 'annual';
   return {
-    examYear: str(r.examYear, 20, '2026'),
-    examTitle: str(r.examTitle, 120, 'বার্ষিক পরীক্ষা'),
+    examYear: str(r.examYear, 20, '2026').replace(/[০-৯]/g, (ch) =>
+      String('০১২৩৪৫৬৭৮৯'.indexOf(ch))
+    ),
+    term,
+    examTitle: title,
     studentId: str(r.studentId, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
     classId: str(r.classId, 64).replace(/[^a-zA-Z0-9_-]/g, ''),
     marksBySubject: cleanMarks,
-    totalObtained: num(r.totalObtained, 0, 5000, 0),
-    totalFullMarks: num(r.totalFullMarks, 0, 5000, 100),
+    totalObtained,
+    totalFullMarks,
+    averagePercent:
+      typeof r.averagePercent === 'number' && Number.isFinite(r.averagePercent)
+        ? Math.max(0, Math.min(100, r.averagePercent))
+        : totalFullMarks > 0
+          ? Math.round((totalObtained / totalFullMarks) * 1000) / 10
+          : 0,
     gpa: floatNum(r.gpa, 0, 5, 0),
     letterGrade,
     passed: Boolean(r.passed),
+    published: typeof r.published === 'boolean' ? r.published : true,
+    meritPosition:
+      typeof r.meritPosition === 'number' && r.meritPosition >= 1
+        ? Math.round(r.meritPosition)
+        : null,
     updatedBy: str(r.updatedBy, 128, fallbackActor) || fallbackActor,
   };
 }
