@@ -3,6 +3,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
@@ -12,6 +13,7 @@ import {
   setDoc,
   updateDoc,
   orderBy,
+  startAfter,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -32,11 +34,13 @@ import {
   memberInviteId,
   guardianLinkId,
   normalizeEmail,
+  buildStudentDirectoryEntry,
   resolveAccessFromRecords,
   sanitizeGuardianLinkRecord,
   sanitizeGuardianProfileRecord,
   sanitizeMemberInviteRecord,
   sanitizeMemberRecord,
+  sanitizeStudentDirectoryRecord,
   sanitizeWorkspaceRecord,
   stripCredentialFieldsDeep,
 } from './authAccess';
@@ -91,6 +95,7 @@ import {
   type RoutineEntryPayload,
   type StaffRole,
   type StudentAdmission,
+  type StudentDirectoryEntry,
   type StudentFormPayload,
   type Workspace,
   type WorkspaceMember,
@@ -100,12 +105,17 @@ export {
   emailToInviteId,
   guardianLinkId,
   isLegacyEmailMemberRecord,
+  buildStudentDirectoryEntry,
   resolveAccessFromRecords,
   sanitizeGuardianLinkRecord,
   sanitizeGuardianProfileRecord,
   sanitizeMemberInviteRecord,
   sanitizeMemberRecord,
+  sanitizeStudentDirectoryRecord,
   sanitizeWorkspaceRecord,
+  studentDirectoryToAdmission,
+  teacherCanEditClass,
+  teacherCanReadAllAcademicData,
 } from './authAccess';
 export type { AccessResolutionInput } from './authAccess';
 
@@ -1587,6 +1597,93 @@ async function syncClassExistingCount(
   }
 }
 
+
+function studentDirectoryRef(workspaceId: string, studentId: string) {
+  return doc(db, 'workspaces', workspaceId, 'studentDirectory', studentId);
+}
+
+function studentDirectoryWriteData(
+  student: Parameters<typeof buildStudentDirectoryEntry>[0]
+): Record<string, unknown> {
+  const entry = buildStudentDirectoryEntry(student);
+  return {
+    studentId: entry.studentId,
+    admissionNo: entry.admissionNo,
+    ...(entry.classRoll ? { classRoll: entry.classRoll } : {}),
+    studentType: entry.studentType || 'new',
+    nameBn: entry.nameBn,
+    nameEn: entry.nameEn,
+    classId: entry.classId,
+    section: entry.section,
+    admissionDate: entry.admissionDate,
+    submittedDocIds: entry.submittedDocIds,
+    docStatus: entry.docStatus,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+/**
+ * One-time/idempotent migration for existing students: creates the
+ * teacher-safe directory copy for every full student record. Run by an
+ * admin/moderator from Settings before teachers rely on the all-class
+ * roster. It never copies guardian phone/address/birth-registration or
+ * other sensitive fields.
+ */
+export async function backfillStudentDirectory(
+  workspaceId: string
+): Promise<number> {
+  let count = 0;
+  let cursor: unknown = null;
+  try {
+    for (;;) {
+      const constraints = [
+        orderBy(documentId()),
+        ...(cursor ? [startAfter(cursor)] : []),
+        limit(400),
+      ];
+      const snap = await getDocs(
+        query(collection(db, 'workspaces', workspaceId, 'students'), ...constraints)
+      );
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      for (const studentDoc of snap.docs) {
+        const data = studentDoc.data() as Partial<StudentAdmission>;
+        batch.set(
+          studentDirectoryRef(workspaceId, studentDoc.id),
+          studentDirectoryWriteData({
+            id: studentDoc.id,
+            admissionNo: data.admissionNo || '',
+            classRoll: data.classRoll,
+            studentType: data.studentType,
+            nameBn: data.nameBn || '',
+            nameEn: data.nameEn || '',
+            classId: data.classId || '',
+            section: data.section || '',
+            admissionDate: data.admissionDate || '',
+            submittedDocIds: data.submittedDocIds || [],
+            docStatus: data.docStatus || 'pending',
+            updatedAt: data.updatedAt || null,
+          })
+        );
+        count += 1;
+      }
+      await batch.commit();
+      cursor = snap.docs[snap.docs.length - 1];
+      if (snap.size < 400) break;
+    }
+    return count;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `workspaces/${workspaceId}/studentDirectory`
+    );
+    return count;
+  }
+}
+
+export type { StudentDirectoryEntry };
+
 export async function saveStudentAdmission(
   workspaceId: string,
   actorName: string,
@@ -1659,34 +1756,40 @@ export async function saveStudentAdmission(
     let previousClassId: string | null = null;
     const stuRef = doc(db, 'workspaces', workspaceId, 'students', id);
 
+    const batch = writeBatch(db);
     if (studentId) {
       const existingSnap = await getDoc(stuRef);
       if (existingSnap.exists()) {
         const existingData = existingSnap.data() as Partial<StudentAdmission>;
         previousClassId = existingData.classId || null;
         if (existingData.createdAt && existingData.createdBy) {
-          await updateDoc(stuRef, baseData);
+          batch.update(stuRef, baseData);
         } else {
-          await setDoc(stuRef, {
+          batch.set(stuRef, {
             ...baseData,
             createdBy: existingData.createdBy || sanitizeText(actorName, 128) || 'office',
             createdAt: existingData.createdAt || serverTimestamp(),
           });
         }
       } else {
-        await setDoc(stuRef, {
+        batch.set(stuRef, {
           ...baseData,
           createdBy: sanitizeText(actorName, 128) || 'office',
           createdAt: serverTimestamp(),
         });
       }
     } else {
-      await setDoc(stuRef, {
+      batch.set(stuRef, {
         ...baseData,
         createdBy: sanitizeText(actorName, 128) || 'office',
         createdAt: serverTimestamp(),
       });
     }
+    batch.set(
+      studentDirectoryRef(workspaceId, id),
+      studentDirectoryWriteData({ id, ...baseData, updatedAt: null })
+    );
+    await batch.commit();
 
     await syncClassExistingCount(workspaceId, payload.classId);
     if (previousClassId && previousClassId !== payload.classId) {
@@ -1813,6 +1916,10 @@ export async function saveBatchExistingStudents(
     } else {
       batch.update(stuRef, recordFields);
     }
+    batch.set(
+      studentDirectoryRef(workspaceId, stuId),
+      studentDirectoryWriteData({ id: stuId, ...recordFields, updatedAt: null })
+    );
     savedCount += 1;
   }
 
@@ -1857,11 +1964,22 @@ export async function toggleStudentDocument(
   );
 
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId, 'students', student.id), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workspaces', workspaceId, 'students', student.id), {
       submittedDocIds: nextSubmitted,
       docStatus,
       updatedAt: serverTimestamp(),
     });
+    batch.set(
+      studentDirectoryRef(workspaceId, student.id),
+      studentDirectoryWriteData({
+        ...student,
+        submittedDocIds: nextSubmitted,
+        docStatus,
+        updatedAt: null,
+      })
+    );
+    await batch.commit();
 
     const docLabel = docTypes.find((d) => d.id === docId);
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
@@ -1890,7 +2008,10 @@ export async function deleteStudentAdmission(
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/students/${studentId}`;
   try {
-    await deleteDoc(doc(db, 'workspaces', workspaceId, 'students', studentId));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'workspaces', workspaceId, 'students', studentId));
+    batch.delete(studentDirectoryRef(workspaceId, studentId));
+    await batch.commit();
     if (classId) {
       await syncClassExistingCount(workspaceId, classId);
     }
@@ -1923,7 +2044,7 @@ export async function promoteStudentsToClass(
   }>
 ): Promise<number> {
   if (items.length === 0) return 0;
-  const CHUNK_SIZE = 320;
+  const CHUNK_SIZE = 200;
   try {
     for (let i = 0; i < items.length; i += CHUNK_SIZE) {
       const slice = items.slice(i, i + CHUNK_SIZE);
@@ -1931,13 +2052,25 @@ export async function promoteStudentsToClass(
       for (const item of slice) {
         const stuRef = doc(db, 'workspaces', workspaceId, 'students', item.student.id);
         const nextType = item.markAsExisting ? ('existing' as const) : item.student.studentType || ('existing' as const);
-        batch.update(stuRef, {
+        const promoted = {
+          ...item.student,
           classId: toClass.id,
           classRoll: Math.max(1, Math.min(5000, Math.round(item.newRoll))),
           studentType: nextType,
           docStatus: item.markAsExisting ? ('complete' as const) : item.student.docStatus,
+          updatedAt: null,
+        };
+        batch.update(stuRef, {
+          classId: promoted.classId,
+          classRoll: promoted.classRoll,
+          studentType: promoted.studentType,
+          docStatus: promoted.docStatus,
           updatedAt: serverTimestamp(),
         });
+        batch.set(
+          studentDirectoryRef(workspaceId, item.student.id),
+          studentDirectoryWriteData(promoted)
+        );
       }
       await batch.commit();
     }
@@ -2931,6 +3064,33 @@ export async function restoreFullWorkspaceBackup(
           },
         });
       }
+      ops.push({
+        refPath: ['studentDirectory', id],
+        mode: 'set',
+        data: studentDirectoryWriteData({
+          id,
+          admissionNo: String(cleanStu.admissionNo || ''),
+          classRoll:
+            typeof cleanStu.classRoll === 'number' ? cleanStu.classRoll : undefined,
+          studentType:
+            cleanStu.studentType === 'existing' ? 'existing' : 'new',
+          nameBn: String(cleanStu.nameBn || ''),
+          nameEn: String(cleanStu.nameEn || ''),
+          classId: String(cleanStu.classId || ''),
+          section: String(cleanStu.section || ''),
+          admissionDate: String(cleanStu.admissionDate || ''),
+          submittedDocIds: Array.isArray(cleanStu.submittedDocIds)
+            ? cleanStu.submittedDocIds.filter(
+                (value): value is string => typeof value === 'string'
+              )
+            : [],
+          docStatus:
+            cleanStu.docStatus === 'complete' || cleanStu.docStatus === 'partial'
+              ? cleanStu.docStatus
+              : 'pending',
+          updatedAt: null,
+        }),
+      });
     }
 
     for (const item of backup.examSubjects) {

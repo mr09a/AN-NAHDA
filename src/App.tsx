@@ -104,6 +104,7 @@ import { formatNumber, getMissingDocs, getPortalRoleMeta, UI_TEXT } from './lib/
 import { isSafeHttpsUrl } from './lib/security';
 import {
   approveGuardianLinkById,
+  backfillStudentDirectory,
   bootstrapDefaultWorkspace,
   bootstrapFirstAdmin,
   cacheWorkspace,
@@ -139,7 +140,9 @@ import {
   saveNoticeEntry,
   saveRoutineEntry,
   saveStudentAdmission,
+  sanitizeStudentDirectoryRecord,
   saveWorkspaceMember,
+  studentDirectoryToAdmission,
   seedBoardSubjectsForClass,
   seedDefault2026Holidays,
   seedDefaultRoutineForClass,
@@ -167,6 +170,7 @@ import type {
   RoutineEntry,
   StaffRole,
   StudentAdmission,
+  StudentDirectoryEntry,
   StudentFormPayload,
   Workspace,
   WorkspaceMember,
@@ -518,30 +522,34 @@ export default function App() {
         setMembers(access?.member ? [access.member] : []);
       }
     } else if (kind === 'teacher') {
+      // Active teachers read academic data for ALL classes. Student data
+      // comes only from the teacher-safe studentDirectory (basic roster),
+      // never from full students records or feePayments. Assigned classes
+      // remain the edit scope for subjects/results in the UI and Rules.
       setFeePayments([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]);
       setMembers(access?.member ? [access.member] : []);
-      if (assigned.length > 0) {
-        // Rules require a provable single-class constraint per query.
-        const studentRows = new Map<string, StudentAdmission>();
-        const subjectRows = new Map<string, ExamSubject>();
-        const resultRows = new Map<string, ExamResult>();
-        for (const classId of assigned.slice(0, 20)) {
-          listen<StudentAdmission>(query(col('students'), where('classId', '==', classId), limit(500)), 'students', (rows) => {
-            rows.forEach((r) => studentRows.set(r.id, r));
-            setStudents(Array.from(studentRows.values()));
-          });
-          listen<ExamSubject>(query(col('examSubjects'), where('classId', '==', classId), limit(200)), 'examSubjects', (rows) => {
-            rows.forEach((r) => subjectRows.set(r.id, r));
-            setExamSubjects(Array.from(subjectRows.values()));
-          });
-          listen<ExamResult>(query(col('examResults'), where('classId', '==', classId), limit(500)), 'examResults', (rows) => {
-            rows.forEach((r) => resultRows.set(r.id, r));
-            setExamResults(Array.from(resultRows.values()));
-          });
-        }
-      } else {
-        setStudents([]); setExamSubjects([]); setExamResults([]);
-      }
+      listen<StudentDirectoryEntry>(
+        query(col('studentDirectory'), limit(500)),
+        'studentDirectory',
+        (rows) =>
+          setStudents(
+            rows.map((row) =>
+              studentDirectoryToAdmission(
+                sanitizeStudentDirectoryRecord(row.id, row)
+              )
+            )
+          )
+      );
+      listen<ExamSubject>(
+        query(col('examSubjects'), orderBy('order', 'asc'), limit(500)),
+        'examSubjects',
+        setExamSubjects
+      );
+      listen<ExamResult>(
+        query(col('examResults'), limit(500)),
+        'examResults',
+        setExamResults
+      );
     } else if (kind === 'guardian') {
       setMembers([]); setDailyLogs([]);
       setGuardians(access?.guardian ? [access.guardian] : []);
@@ -754,7 +762,7 @@ export default function App() {
 
   const isOfficeManager = portalRole === 'admin' || portalRole === 'moderator';
   const canManageStudents =
-    portalRole === 'admin' || portalRole === 'moderator' || portalRole === 'class_teacher';
+    portalRole === 'admin' || portalRole === 'moderator';
 
   const hijriOffsetDays = workspace?.hijriOffsetDays ?? 0;
   const dualCalendar = useMemo(
@@ -766,9 +774,6 @@ export default function App() {
     let count = 0;
     for (const s of students) {
       if (s.studentType === 'existing') continue;
-      if (portalRole === 'class_teacher' && editableClassIds && !editableClassIds.includes(s.classId)) {
-        continue;
-      }
       const { missingRequired } = getMissingDocs(s, docTypes);
       if (missingRequired.length > 0) count += 1;
     }
@@ -1087,19 +1092,19 @@ export default function App() {
           'results',
         ];
       case 'class_teacher':
+      case 'subject_teacher':
+        // Teachers can view every class/student roster/result/routine.
+        // Fee details, daily logs, settings, and student-record editing
+        // remain office/admin work.
         return [
           'overview',
           'classes',
           'students',
           'missing_docs',
-          'fees',
           'results',
           'routine',
           'holidays',
-          'daily_log',
         ];
-      case 'subject_teacher':
-        return ['overview', 'routine', 'results', 'holidays'];
       case 'guardian':
         return ['overview', 'fees', 'results', 'routine', 'holidays'];
       default:
@@ -1374,10 +1379,7 @@ export default function App() {
       id: 'students',
       label: t.navStudents,
       icon: Users,
-      count:
-        portalRole === 'class_teacher' && editableClassIds
-          ? students.filter((s) => editableClassIds.includes(s.classId)).length
-          : students.length,
+      count: students.length,
     },
     { id: 'missing_docs', label: t.navMissing, icon: FileWarning, count: missingDocsCount },
     { id: 'results', label: portalRole === 'guardian' ? (lang === 'bn' ? 'ফলাফল ও মার্কশিট' : 'Results') : t.navResults, icon: Award },
@@ -1721,6 +1723,17 @@ export default function App() {
         ? 'সম্পূর্ণ মাদ্রাসা ডেটা ব্যাকআপ (.json) ডাউনলোড সম্পন্ন হয়েছে'
         : 'Full madrasa backup (.json) downloaded'
     );
+  };
+
+  const handleBackfillStudentDirectory = async (): Promise<number> => {
+    if (!verifyAdminOrPrompt('শিক্ষকদের শিক্ষার্থী তালিকা তৈরি')) return 0;
+    const count = await backfillStudentDirectory(workspace.id);
+    showToast(
+      lang === 'bn'
+        ? `${formatNumber(count, 'bn')} জন শিক্ষার্থীর নিরাপদ তালিকা তৈরি হয়েছে`
+        : `Teacher-safe directory prepared for ${count} students`
+    );
+    return count;
   };
 
   const handleRestoreFullBackup = async (backup: FullWorkspaceBackup): Promise<number> => {
@@ -2428,7 +2441,7 @@ export default function App() {
               defaultClassId={
                 portalRole === 'guardian' ? guardianStudents[0]?.classId : undefined
               }
-              defaultViewMode={portalRole === 'subject_teacher' ? 'by_teacher' : 'by_class'}
+              defaultViewMode={portalRole === 'subject_teacher' || portalRole === 'class_teacher' ? 'by_teacher' : 'by_class'}
               lang={lang}
               onSaveRoutine={async (routineId, payload) => {
                 if (!verifyUnlockOrPrompt('রুটিন সংরক্ষণ')) return;
@@ -2547,7 +2560,14 @@ export default function App() {
               classes={classes}
               docTypes={docTypes}
               students={students}
-              editableClassIds={editableClassIds}
+              editableClassIds={
+                portalRole === 'class_teacher' || portalRole === 'subject_teacher'
+                  ? []
+                  : editableClassIds
+              }
+              readOnly={
+                portalRole === 'class_teacher' || portalRole === 'subject_teacher'
+              }
               lang={lang}
               selectedClassId={filterClassId}
               onClassFilterChange={setFilterClassId}
@@ -2716,6 +2736,7 @@ export default function App() {
               }}
               onDownloadFullBackup={handleDownloadFullBackup}
               onRestoreFullBackup={handleRestoreFullBackup}
+              onBackfillStudentDirectory={handleBackfillStudentDirectory}
               storageHealth={storageHealth}
               notificationPrefs={notificationPrefs}
               notificationPermission={notificationPermission}
@@ -2839,12 +2860,12 @@ export default function App() {
                   { id: 'results' as const, icon: Award, label: lang === 'bn' ? 'ফলাফল' : 'Results' },
                   { id: 'routine' as const, icon: Calendar, label: lang === 'bn' ? 'রুটিন' : 'Routine' },
                 ]
-              : portalRole === 'subject_teacher'
+              : portalRole === 'subject_teacher' || portalRole === 'class_teacher'
                 ? [
                     { id: 'overview' as const, icon: LayoutDashboard, label: lang === 'bn' ? 'হোম' : 'Home' },
                     { id: 'routine' as const, icon: Calendar, label: lang === 'bn' ? 'রুটিন' : 'Routine' },
+                    { id: 'students' as const, icon: Users, label: lang === 'bn' ? 'শিক্ষার্থী' : 'Students' },
                     { id: 'results' as const, icon: Award, label: lang === 'bn' ? 'ফলাফল' : 'Results' },
-                    { id: 'holidays' as const, icon: CalendarDays, label: lang === 'bn' ? 'নোটিশ' : 'Notices' },
                   ]
                 : portalRole === 'viewer'
                   ? [

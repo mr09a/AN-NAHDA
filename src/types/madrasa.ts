@@ -199,7 +199,11 @@ export interface AccessProfile {
   guardianLinks: GuardianLink[];
   /** Student ids reachable through approved guardian links. */
   studentIds: string[];
-  /** Class scope for teachers; empty for other kinds. */
+  /**
+   * Classes where a teacher may edit academic work (results/subjects).
+   * This is an edit scope only: active teachers may read academic data for
+   * every class. Empty for other kinds.
+   */
   assignedClassIds: string[];
   isAdmin: boolean;
   isStaff: boolean;
@@ -270,6 +274,33 @@ export interface StudentAdmission {
   notes: string;
   createdBy: string;
   createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+/**
+ * Teacher-safe student directory record at studentDirectory/{studentId}.
+ *
+ * Firestore Rules cannot hide individual fields inside a document, so the
+ * full students/{studentId} record (guardian phone, address, birth
+ * registration, parents, notes, sibling/fee hints) is never readable by
+ * teachers. This denormalized record contains only basic academic fields
+ * that every active teacher may read for every class. Office staff keep it
+ * in sync whenever a student is created, updated, promoted, restored, or
+ * removed; it grants no edit rights by itself.
+ */
+export interface StudentDirectoryEntry {
+  id: string;
+  studentId: string;
+  admissionNo: string;
+  classRoll?: number;
+  studentType?: StudentType;
+  nameBn: string;
+  nameEn: string;
+  classId: string;
+  section: string;
+  admissionDate: string;
+  submittedDocIds: string[];
+  docStatus: DocStatus;
   updatedAt: Timestamp | null;
 }
 

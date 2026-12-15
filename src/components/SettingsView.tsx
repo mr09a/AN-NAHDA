@@ -132,6 +132,7 @@ interface SettingsViewProps {
   };
   onDownloadFullBackup?: () => void;
   onRestoreFullBackup?: (backup: FullWorkspaceBackup) => Promise<number>;
+  onBackfillStudentDirectory?: () => Promise<number>;
   storageHealth?: StorageHealthSnapshot | null;
   notificationPrefs?: NotificationPrefs;
   notificationPermission?: NotificationPermission | 'unsupported';
@@ -229,6 +230,7 @@ export function SettingsView({
   backupCounts,
   onDownloadFullBackup,
   onRestoreFullBackup,
+  onBackfillStudentDirectory,
   storageHealth,
   notificationPrefs,
   notificationPermission = 'default',
@@ -374,6 +376,7 @@ export function SettingsView({
   const [restoringBackup, setRestoringBackup] = useState(false);
   const [restoreAcknowledged, setRestoreAcknowledged] = useState(false);
   const [restoreResultMsg, setRestoreResultMsg] = useState<string | null>(null);
+  const [backfillingDirectory, setBackfillingDirectory] = useState(false);
 
   useEffect(() => {
     if (sortedClasses.length > 0 && !sortedClasses.some((c) => c.id === subjClassId)) {
@@ -1479,6 +1482,31 @@ export function SettingsView({
                     : 'For safety, the backup file contains no passwords, credentials or PIN hashes. Restoring it does not restore sign-in access — everyone signs in again with their own Google / email-password account, and an admin re-checks roles.'}
                 </p>
               </div>
+
+
+              {onBackfillStudentDirectory && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <p className="text-sm text-emerald-950 leading-relaxed">
+                    <strong>{lang === 'bn' ? 'শিক্ষকদের নিরাপদ শিক্ষার্থী তালিকা: ' : 'Teacher-safe student directory: '}</strong>
+                    {lang === 'bn'
+                      ? 'সব শিক্ষক সব শ্রেণির মৌলিক শিক্ষার্থী তালিকা দেখতে পারবেন, কিন্তু অভিভাবকের মোবাইল, ঠিকানা বা জন্ম নিবন্ধন দেখতে পারবেন না। পুরোনো শিক্ষার্থীদের জন্য একবার এই তালিকা তৈরি/হালনাগাদ করুন।'
+                      : 'Teachers can view the basic roster for every class without guardian phone, address, or birth-registration details. Run this once for existing students.'}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={backfillingDirectory}
+                    onClick={async () => {
+                      setBackfillingDirectory(true);
+                      try { await onBackfillStudentDirectory(); } finally { setBackfillingDirectory(false); }
+                    }}
+                    className="min-h-[48px] shrink-0 px-4 py-2.5 text-sm font-bold text-white bg-[#092C44] rounded-xl disabled:opacity-60 cursor-pointer"
+                  >
+                    {backfillingDirectory
+                      ? (lang === 'bn' ? 'তৈরি হচ্ছে…' : 'Preparing…')
+                      : (lang === 'bn' ? 'তালিকা তৈরি/হালনাগাদ করুন' : 'Prepare / refresh directory')}
+                  </button>
+                </div>
+              )}
 
               {/* Health Banner + Snapshot Stats */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">

@@ -1,13 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  buildStudentDirectoryEntry,
   guardianLinkId,
   resolveAccessFromRecords,
   sanitizeMemberRecord,
+  sanitizeStudentDirectoryRecord,
   stripCredentialFieldsDeep,
+  studentDirectoryToAdmission,
+  teacherCanEditClass,
+  teacherCanReadAllAcademicData,
 } from '../src/lib/authAccess';
 import type {
   GuardianLink,
   GuardianProfile,
+  StudentAdmission,
   WorkspaceMember,
 } from '../src/types/madrasa';
 
@@ -67,7 +73,7 @@ describe('UID access resolution', () => {
     ).toBe(false);
   });
 
-  test('teacher access keeps only assigned classes', () => {
+  test('teacher reads all academic data but edits only assigned classes', () => {
     const access = resolveAccessFromRecords({
       uid: 'uid-1',
       member: member({}),
@@ -76,6 +82,20 @@ describe('UID access resolution', () => {
     });
     expect(access.portalRole).toBe('class_teacher');
     expect(access.assignedClassIds).toEqual(['class-5']);
+    expect(teacherCanReadAllAcademicData(access)).toBe(true);
+    expect(teacherCanEditClass(access, 'class-5')).toBe(true);
+    expect(teacherCanEditClass(access, 'class-6')).toBe(false);
+  });
+
+  test('suspended teacher cannot read or edit academic data', () => {
+    const access = resolveAccessFromRecords({
+      uid: 'uid-1',
+      member: member({ status: 'suspended' }),
+      guardian: null,
+      guardianLinks: [],
+    });
+    expect(teacherCanReadAllAcademicData(access)).toBe(false);
+    expect(teacherCanEditClass(access, 'class-5')).toBe(false);
   });
 
   test('suspended staff gets no private access', () => {
@@ -106,6 +126,53 @@ describe('UID access resolution', () => {
     });
     expect(approved.kind).toBe('guardian');
     expect(approved.studentIds).toEqual(['student-1']);
+  });
+});
+
+describe('teacher-safe student directory', () => {
+  const student: StudentAdmission = {
+    id: 'student-1',
+    admissionNo: 'A-1',
+    classRoll: 7,
+    studentType: 'new',
+    nameBn: 'শিক্ষার্থী',
+    nameEn: 'Student',
+    classId: 'class-5',
+    section: 'A',
+    admissionDate: '2026-01-01',
+    guardianName: 'Guardian',
+    guardianPhone: '01000000000',
+    address: 'Private address',
+    birthRegNo: '1234567890',
+    submittedDocIds: ['photo'],
+    docStatus: 'partial',
+    createdAt: null,
+    updatedAt: null,
+  };
+
+  test('directory builder excludes sensitive fields', () => {
+    const entry = buildStudentDirectoryEntry(student);
+    expect(entry.studentId).toBe('student-1');
+    expect(entry.classId).toBe('class-5');
+    const json = JSON.stringify(entry);
+    expect(json).not.toContain('01000000000');
+    expect(json).not.toContain('Private address');
+    expect(json).not.toContain('1234567890');
+    expect(json).not.toContain('Guardian');
+  });
+
+  test('directory sanitizer drops sensitive fields and adapter blanks them', () => {
+    const entry = sanitizeStudentDirectoryRecord('student-1', {
+      ...buildStudentDirectoryEntry(student),
+      guardianPhone: '01000000000',
+      address: 'Private address',
+      birthRegNo: '1234567890',
+    });
+    const roster = studentDirectoryToAdmission(entry);
+    expect(roster.guardianPhone).toBe('');
+    expect(roster.address).toBe('');
+    expect(roster.birthRegNo || '').toBe('');
+    expect(roster.nameBn).toBe('শিক্ষার্থী');
   });
 });
 

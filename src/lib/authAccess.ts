@@ -24,6 +24,8 @@ import type {
   MemberInviteStatus,
   MemberStatus,
   StaffRole,
+  StudentAdmission,
+  StudentDirectoryEntry,
   Workspace,
   WorkspaceMember,
 } from '../types/madrasa';
@@ -371,4 +373,123 @@ export function resolveAccessFromRecords(
     status: 'none',
     reason: 'no_member_or_guardian_link',
   };
+}
+
+/** Basic academic fields copied into the teacher-readable directory. */
+export function buildStudentDirectoryEntry(
+  student: Pick<
+    StudentAdmission,
+    | 'id'
+    | 'admissionNo'
+    | 'classRoll'
+    | 'studentType'
+    | 'nameBn'
+    | 'nameEn'
+    | 'classId'
+    | 'section'
+    | 'admissionDate'
+    | 'submittedDocIds'
+    | 'docStatus'
+    | 'updatedAt'
+  >
+): StudentDirectoryEntry {
+  return {
+    id: student.id,
+    studentId: student.id,
+    admissionNo: student.admissionNo || '',
+    classRoll: student.classRoll,
+    studentType: student.studentType,
+    nameBn: student.nameBn || '',
+    nameEn: student.nameEn || '',
+    classId: student.classId || '',
+    section: student.section || '',
+    admissionDate: student.admissionDate || '',
+    submittedDocIds: [...(student.submittedDocIds || [])].slice(0, 40),
+    docStatus: student.docStatus || 'pending',
+    updatedAt: student.updatedAt || null,
+  };
+}
+
+/** Sanitizes a raw studentDirectory document; sensitive fields are dropped. */
+export function sanitizeStudentDirectoryRecord(
+  id: string,
+  raw: unknown
+): StudentDirectoryEntry {
+  const r = stripCredentialFields(asRecord(raw));
+  const docStatus =
+    r.docStatus === 'complete' || r.docStatus === 'partial'
+      ? r.docStatus
+      : 'pending';
+  return {
+    id,
+    studentId: asString(r.studentId, 128) || id,
+    admissionNo: asString(r.admissionNo, 40),
+    classRoll:
+      typeof r.classRoll === 'number' && Number.isFinite(r.classRoll)
+        ? Math.max(1, Math.min(5000, Math.round(r.classRoll)))
+        : undefined,
+    studentType: r.studentType === 'existing' ? 'existing' : 'new',
+    nameBn: asString(r.nameBn, 120),
+    nameEn: asString(r.nameEn, 120),
+    classId: asString(r.classId, 128),
+    section: asString(r.section, 40),
+    admissionDate: asString(r.admissionDate, 30),
+    submittedDocIds: asStringArray(r.submittedDocIds, 40, 128),
+    docStatus,
+    updatedAt: asTimestamp(r.updatedAt),
+  };
+}
+
+/**
+ * Adapts a directory entry to the existing roster UI model. Sensitive
+ * fields are intentionally blank: a teacher client never receives them.
+ */
+export function studentDirectoryToAdmission(
+  entry: StudentDirectoryEntry
+): StudentAdmission {
+  return {
+    id: entry.studentId || entry.id,
+    admissionNo: entry.admissionNo,
+    classRoll: entry.classRoll,
+    studentType: entry.studentType,
+    nameBn: entry.nameBn,
+    nameEn: entry.nameEn,
+    fatherName: '',
+    motherName: '',
+    birthDate: '',
+    birthRegNo: '',
+    bloodGroup: '',
+    classId: entry.classId,
+    section: entry.section,
+    guardianName: '',
+    guardianRelation: '',
+    guardianPhone: '',
+    guardianPhone2: '',
+    siblingGroupId: '',
+    siblingFeeRole: 'auto',
+    address: '',
+    admissionDate: entry.admissionDate,
+    submittedDocIds: [...entry.submittedDocIds],
+    docStatus: entry.docStatus,
+    notes: '',
+    createdBy: '',
+    createdAt: null,
+    updatedAt: entry.updatedAt,
+  };
+}
+
+/** Active teachers read academic data for all classes. */
+export function teacherCanReadAllAcademicData(access: AccessProfile): boolean {
+  return access.kind === 'teacher' && access.status === 'active';
+}
+
+/** Teacher edit scope remains limited to assigned classes. */
+export function teacherCanEditClass(
+  access: AccessProfile,
+  classId: string
+): boolean {
+  return (
+    teacherCanReadAllAcademicData(access) &&
+    access.assignedClassIds.includes(classId)
+  );
 }

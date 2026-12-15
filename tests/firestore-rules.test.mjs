@@ -118,13 +118,32 @@ check('guardian data access requires approved link', () => {
   assert.ok(results.includes("guardianLinkedTo(workspaceId, existing().get('studentId', ''))"));
 });
 
-check('teacher scoping: assigned class only, no fee access', () => {
+check('teacher policy: read all academic data, edit assigned only, no fees', () => {
   const students = block('match /students/{studentId}');
-  assert.ok(students.includes("teacherAssignedTo(workspaceId, existing().get('classId', ''))"));
+  // Full student documents contain sensitive fields: no teacher read at all.
+  assert.ok(!students.includes('isTeacher') && !students.includes('teacherAssignedTo'));
+  const directory = block('match /studentDirectory/{studentId}');
+  assert.ok(/allow get, list:[^;]*isAnyMember\(workspaceId\)/.test(directory));
+  assert.ok(/allow create, update:[^;]*isStaff\(workspaceId\)/.test(directory));
+  assert.ok(/allow delete:[^]*?isAdmin\(workspaceId\)/.test(directory));
+  const subjects = block('match /examSubjects/{subjectId}');
+  assert.ok(subjects.includes('isTeacher(workspaceId)'));
+  assert.ok(subjects.includes('teacherAssignedTo(workspaceId, incoming().classId)'));
   const results = block('match /examResults/{resultId}');
+  assert.ok(results.includes('isTeacher(workspaceId)'));
   assert.ok(results.includes('teacherAssignedTo(workspaceId, incoming().classId)'));
   const fees = block('match /feePayments/{paymentId}');
   assert.ok(!fees.includes('isTeacher') && !fees.includes('teacherAssignedTo'));
+});
+
+check('student directory validator excludes sensitive fields', () => {
+  const start = code.indexOf('function isValidStudentDirectory(data)');
+  assert.ok(start >= 0);
+  const validator = code.slice(start, code.indexOf('function isValidMember', start));
+  for (const field of ['guardianPhone', 'guardianName', 'address', 'birthRegNo', 'fatherName', 'notes', 'siblingGroupId']) {
+    assert.ok(!validator.includes(`'${field}'`), `directory must not allow ${field}`);
+  }
+  assert.ok(validator.includes("'studentId'") && validator.includes("'classId'"));
 });
 
 check('fee payments: staff create, admin-only update/delete', () => {
@@ -148,10 +167,10 @@ check('daily logs: append-only, actorUid must be caller, staff read', () => {
   has('isValidId(data.actorUid)');
 });
 
-check('notices: only audience=all is public', () => {
+check('notices: only audience=all is public; teachers read all audiences', () => {
   const notices = block('match /notices/{noticeId}');
   assert.ok(notices.includes("existing().get('audience', '') == 'all'"));
-  assert.ok(notices.includes("existing().get('audience', '') == 'teachers'"));
+  assert.ok(notices.includes('isTeacher(workspaceId)'));
   assert.ok(notices.includes("existing().get('audience', '') == 'guardians'"));
 });
 
@@ -159,6 +178,7 @@ check('private collections are not publicly readable', () => {
   for (const header of [
     'match /documentTypes/{docId}',
     'match /students/{studentId}',
+    'match /studentDirectory/{studentId}',
     'match /examResults/{resultId}',
     'match /feePayments/{paymentId}',
     'match /dailyLogs/{logId}',
@@ -176,7 +196,7 @@ check('private collections are not publicly readable', () => {
 
 check('schema validators retained for existing collections', () => {
   for (const fn of [
-    'isValidWorkspace', 'isValidClass', 'isValidDocumentType', 'isValidStudent',
+    'isValidWorkspace', 'isValidClass', 'isValidDocumentType', 'isValidStudent', 'isValidStudentDirectory',
     'isValidMember', 'isValidGuardian', 'isValidGuardianLink', 'isValidExamSubject',
     'isValidExamResult', 'isValidFeePayment', 'isValidDailyLog',
     'isValidRoutineEntry', 'isValidHolidayEntry', 'isValidNoticeEntry',

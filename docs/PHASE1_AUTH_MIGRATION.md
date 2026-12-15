@@ -20,12 +20,42 @@ workspaces/{workspaceId}
     uid, email, phone, displayName, status, createdAt, updatedAt
   guardianLinks/{guardianUid}_{studentId}
     guardianUid, studentId, relation, status, approvedBy, approvedAt, createdAt, updatedAt
+  studentDirectory/{studentId}
+    studentId, admissionNo, classRoll, studentType, nameBn, nameEn,
+    classId, section, admissionDate, submittedDocIds, docStatus, updatedAt
 ```
 
 - `members` document ID অবশ্যই Firebase Auth UID হবে।
 - Email শুধু যোগাযোগের তথ্য; permission email দিয়ে নির্ধারিত হবে না।
 - Guardian link-এর deterministic ID ব্যবহার করা হয়, যাতে Rules একটি নির্দিষ্ট document পরীক্ষা করে সিদ্ধান্ত নিতে পারে।
 - Sibling/family auto-match guardian access দেবে না। অফিসকে প্রতিটি link অনুমোদন করতে হবে।
+
+## শিক্ষকের access নীতি
+
+মাদ্রাসার সক্রিয় শিক্ষক শুধু নিজের নির্ধারিত শ্রেণিতে সীমাবদ্ধ থাকবেন না।
+
+শিক্ষক **দেখতে** পারবেন:
+
+- সব শ্রেণি ও শ্রেণির মৌলিক তথ্য
+- সব শিক্ষকের routine / কে এখন কোন শ্রেণিতে আছেন
+- সব শ্রেণির শিক্ষার্থীর মৌলিক তালিকা (নাম, শ্রেণি, রোল, ভর্তি নম্বর, ডকুমেন্ট অবস্থা)
+- সব শ্রেণির exam subject ও result
+- holidays এবং সব audience-এর notices
+
+শিক্ষক **বদলাতে** পারবেন শুধু:
+
+- নিজের `assignedClassIds`-এর exam subject/result/marks
+
+শিক্ষক পারবেন না:
+
+- অন্য শিক্ষকের result, routine বা student record বদলাতে/delete করতে
+- fee collect/edit/delete করতে বা বিস্তারিত payment/dues দেখতে
+- member/role/settings/backup/restore পরিচালনা করতে
+- guardian phone, address, birth registration, parents, notes বা sibling/fee তথ্য দেখতে
+
+Firestore Rules একটি document-এর ভেতরের আলাদা field লুকাতে পারে না। তাই শিক্ষক full `students` document পড়েন না; তিনি আলাদা `studentDirectory` পড়েন। Office staff student তৈরি/হালনাগাদ/promotion/document toggle/restore করার সময় একই batch-এ directory হালনাগাদ করে। পুরোনো শিক্ষার্থীদের জন্য rollout-এর আগে admin Settings থেকে “শিক্ষকদের নিরাপদ শিক্ষার্থী তালিকা” তৈরি/হালনাগাদ চালাবেন। Suspended শিক্ষক কোনো private তথ্য পাবেন না।
+
+Dashboard-এ “আমার ক্লাস” আগে থাকবে, কিন্তু “সব ক্লাস / সব শিক্ষকের রুটিন” দেখার পথ থাকবে।
 
 ## প্রথম admin bootstrap
 
@@ -62,7 +92,10 @@ Phone OTP এই phase-এ চালু করা হয়নি, কারণ 
 - [ ] Staging Firebase project বা emulator-এ test data তৈরি
 - [ ] Admin, moderator, teacher, guardian ও viewer test account
 - [ ] দুটি পরিবার দিয়ে guardian isolation test
-- [ ] দুটি class দিয়ে teacher assignment test
+- [ ] দুটি class দিয়ে teacher test: অন্য class-এর routine/student/result দেখা যায়, কিন্তু অন্য class-এর marks বদলানো যায় না
+- [ ] Teacher full student record, guardian phone/address/birth registration বা feePayments পড়তে পারেন না—test
+- [ ] Admin studentDirectory backfill চালিয়েছেন এবং পুরোনো সব শিক্ষার্থী teacher roster-এ এসেছে—test
+- [ ] Suspended teacher private তথ্য পান না—test
 - [ ] Moderator নিজেকে admin করতে পারে না—test
 - [ ] Login ছাড়া private collection পড়া যায় না—test
 - [ ] পুরোনো browser storage দিয়ে role পাওয়া যায় না—test
