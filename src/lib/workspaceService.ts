@@ -7,6 +7,7 @@ import {
   getDocs,
   limit,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -14,18 +15,37 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { normalizeGithubRepo } from './appVersion';
 import { getDualCalendarSnapshot } from './calendar';
 import { getBoardSubjectsForClass } from './curriculum';
-import { db, handleFirestoreError, OperationType } from './firebase';
 import {
-  hashPin,
+  auth,
+  createEmailPasswordAccount,
+  db,
+  handleFirestoreError,
+  OperationType,
+  registerWithEmailPassword,
+  type AuthUser,
+  type CreatedAuthAccount,
+} from './firebase';
+import {
+  emailToInviteId,
+  memberInviteId,
+  guardianLinkId,
+  normalizeEmail,
+  resolveAccessFromRecords,
+  sanitizeGuardianLinkRecord,
+  sanitizeGuardianProfileRecord,
+  sanitizeMemberInviteRecord,
+  sanitizeMemberRecord,
+  sanitizeWorkspaceRecord,
+  stripCredentialFieldsDeep,
+} from './authAccess';
+import {
   sanitizeBackupClass,
   sanitizeBackupDailyLog,
   sanitizeBackupDocType,
   sanitizeBackupFeePayment,
   sanitizeBackupHoliday,
-  sanitizeBackupMember,
   sanitizeBackupNotice,
   sanitizeBackupResult,
   sanitizeBackupRoutine,
@@ -55,11 +75,18 @@ import {
   type ExamSubject,
   type FeePayment,
   type FeePaymentPayload,
+  type GuardianLink,
+  type GuardianLinkStatus,
+  type GuardianProfile,
+  type GuardianStatus,
   type HolidayEntry,
   type HolidayEntryPayload,
   type LangMode,
+  type MemberInvite,
+  type MemberStatus,
   type NoticeEntry,
   type NoticeEntryPayload,
+  type ResolvedAccess,
   type RoutineEntry,
   type RoutineEntryPayload,
   type StaffRole,
@@ -68,6 +95,19 @@ import {
   type Workspace,
   type WorkspaceMember,
 } from '../types/madrasa';
+
+export {
+  emailToInviteId,
+  guardianLinkId,
+  isLegacyEmailMemberRecord,
+  resolveAccessFromRecords,
+  sanitizeGuardianLinkRecord,
+  sanitizeGuardianProfileRecord,
+  sanitizeMemberInviteRecord,
+  sanitizeMemberRecord,
+  sanitizeWorkspaceRecord,
+} from './authAccess';
+export type { AccessResolutionInput } from './authAccess';
 
 export function sanitizeText(value: string, maxLength: number): string {
   return value.trim().slice(0, maxLength);
@@ -78,38 +118,31 @@ export function generateCleanId(prefix: string): string {
   return `${prefix}-${Date.now()}-${rand}`.replace(/[^a-zA-Z0-9_\-]/g, '');
 }
 
+/**
+ * @deprecated Legacy email-derived id, kept only to locate pre-Phase-1
+ * email-keyed member records during migration. New member documents are
+ * keyed by Firebase Auth UID; invites use emailToInviteId.
+ */
 export function emailToMemberId(email: string): string {
-  return email
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-zA-Z0-9_-]/g, '_')
-    .slice(0, 128);
+  return emailToInviteId(email);
 }
 
-export const WORKSPACE_CACHE_KEY = 'annahda_workspace_cache_v1';
+export const DEFAULT_WORKSPACE_ID = 'madrasa-annahda-global';
+
+// v2 cache: profile fields only. No owner email, staff list, PIN, hash, or
+// repo override is ever written to localStorage.
+export const WORKSPACE_CACHE_KEY = 'annahda_workspace_cache_v2';
 
 export function getCachedWorkspace(): Workspace | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(WORKSPACE_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<Workspace>;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed.id !== 'string' || !parsed.madrasaNameBn) {
       return null;
     }
-    return {
-      id: parsed.id,
-      madrasaNameBn: parsed.madrasaNameBn,
-      madrasaNameEn: parsed.madrasaNameEn || 'An-Nahda Global Model Madrasa',
-      academicYear: parsed.academicYear || String(new Date().getFullYear()),
-      hijriOffsetDays: typeof parsed.hijriOffsetDays === 'number' ? parsed.hijriOffsetDays : 0,
-      githubRepo: parsed.githubRepo,
-      ownerId: parsed.ownerId || 'admin-system',
-      ownerEmail: parsed.ownerEmail || 'aaalamin804@gmail.com',
-      staffEmails: Array.isArray(parsed.staffEmails) ? parsed.staffEmails : ['aaalamin804@gmail.com'],
-      createdAt: null,
-      updatedAt: null,
-    };
+    return sanitizeWorkspaceRecord(parsed.id, parsed);
   } catch {
     return null;
   }
@@ -126,10 +159,7 @@ export function cacheWorkspace(ws: Workspace): void {
         madrasaNameEn: ws.madrasaNameEn,
         academicYear: ws.academicYear,
         hijriOffsetDays: ws.hijriOffsetDays ?? 0,
-        githubRepo: ws.githubRepo,
         ownerId: ws.ownerId,
-        ownerEmail: ws.ownerEmail,
-        staffEmails: ws.staffEmails,
       })
     );
   } catch {
@@ -137,43 +167,75 @@ export function cacheWorkspace(ws: Workspace): void {
   }
 }
 
-export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
-  const workspaceId = 'madrasa-annahda-global';
-  const wsRef = doc(db, 'workspaces', workspaceId);
-  const ownerEmail = 'aaalamin804@gmail.com';
-
+export async function getWorkspaceById(
+  workspaceId: string
+): Promise<Workspace | null> {
   try {
-    const snap = await getDoc(wsRef);
-    if (snap.exists()) {
-      const ws = { id: snap.id, ...(snap.data() as Omit<Workspace, 'id'>) };
-      cacheWorkspace(ws);
-      return ws;
-    }
-  } catch {
-    // If get fails, try query or create
+    const snap = await getDoc(doc(db, 'workspaces', workspaceId));
+    if (!snap.exists()) return null;
+    const ws = sanitizeWorkspaceRecord(snap.id, snap.data());
+    cacheWorkspace(ws);
+    return ws;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `workspaces/${workspaceId}`);
   }
+}
 
+/**
+ * Read-only boot lookup. Returns null when the workspace does not exist or
+ * cannot be read yet (e.g. signed out under UID-based rules); it never
+ * creates data and never invents an owner.
+ */
+export async function getDefaultWorkspace(): Promise<Workspace | null> {
   try {
-    const snap = await getDocs(query(collection(db, 'workspaces'), limit(5)));
-    if (!snap.empty) {
-      const d = snap.docs[0];
-      const ws = { id: d.id, ...(d.data() as Omit<Workspace, 'id'>) };
-      cacheWorkspace(ws);
-      return ws;
-    }
+    return await getWorkspaceById(DEFAULT_WORKSPACE_ID);
   } catch {
-    // If list fails, create default
+    return null;
   }
+}
+
+/**
+ * First-run bootstrap, callable only by a signed-in user. The creator
+ * becomes workspace owner (ownerId = their UID) and first admin member
+ * (members/{uid}). If the workspace already exists it is returned as-is.
+ */
+export async function bootstrapDefaultWorkspace(
+  user: AuthUser,
+  profile?: {
+    madrasaNameBn?: string;
+    madrasaNameEn?: string;
+    academicYear?: string;
+  }
+): Promise<Workspace> {
+  const workspaceId = DEFAULT_WORKSPACE_ID;
+  const existing = await getWorkspaceById(workspaceId);
+  if (existing) return existing;
+
+  const ownerEmail = normalizeEmail(user.email || '');
+  if (!ownerEmail || !user.emailVerified) {
+    throw new Error(
+      'ওয়ার্কস্পেস তৈরি করতে যাচাইকৃত ইমেইলসহ লগইন প্রয়োজন। (A verified email is required to create the workspace)'
+    );
+  }
+  const madrasaNameBn =
+    sanitizeText(profile?.madrasaNameBn || '', FIELD_LIMITS.MADRASA_NAME_MAX) ||
+    'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা';
+  const madrasaNameEn =
+    sanitizeText(profile?.madrasaNameEn || '', FIELD_LIMITS.MADRASA_NAME_MAX) ||
+    'An-Nahda Global Model Madrasa';
+  const academicYear =
+    sanitizeText(profile?.academicYear || '', FIELD_LIMITS.ACADEMIC_YEAR_MAX) ||
+    String(new Date().getFullYear());
 
   try {
-    await setDoc(wsRef, {
-      madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
-      madrasaNameEn: 'An-Nahda Global Model Madrasa',
-      academicYear: String(new Date().getFullYear()),
+    await setDoc(doc(db, 'workspaces', workspaceId), {
+      madrasaNameBn,
+      madrasaNameEn,
+      academicYear,
       hijriOffsetDays: 0,
-      ownerId: 'admin-system',
+      ownerId: user.uid,
       ownerEmail,
-      staffEmails: [ownerEmail, 'admin@annahda.edu'],
+      staffEmails: ownerEmail ? [ownerEmail] : [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -181,11 +243,29 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
     handleFirestoreError(error, OperationType.CREATE, `workspaces/${workspaceId}`);
   }
 
-  const batch = writeBatch(db);
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'members', user.uid), {
+      uid: user.uid,
+      email: ownerEmail,
+      displayName:
+        sanitizeText(user.displayName || '', 120) || 'প্রধান প্রিন্সিপাল / অ্যাডমিন',
+      role: 'admin',
+      assignedClassIds: [],
+      status: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `workspaces/${workspaceId}/members/${user.uid}`
+    );
+  }
 
+  const batch = writeBatch(db);
   for (const cls of DEFAULT_ALIA_CLASSES) {
-    const classRef = doc(db, 'workspaces', workspaceId, 'classes', cls.id);
-    batch.set(classRef, {
+    batch.set(doc(db, 'workspaces', workspaceId, 'classes', cls.id), {
       nameBn: cls.nameBn,
       nameEn: cls.nameEn,
       level: cls.level,
@@ -198,10 +278,8 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
       updatedAt: serverTimestamp(),
     });
   }
-
   for (const docItem of DEFAULT_DOCUMENTS) {
-    const docRef = doc(db, 'workspaces', workspaceId, 'documentTypes', docItem.id);
-    batch.set(docRef, {
+    batch.set(doc(db, 'workspaces', workspaceId, 'documentTypes', docItem.id), {
       nameBn: docItem.nameBn,
       nameEn: docItem.nameEn,
       isRequired: docItem.isRequired,
@@ -210,16 +288,6 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
       updatedAt: serverTimestamp(),
     });
   }
-
-  const ownerMemberId = emailToMemberId(ownerEmail);
-  batch.set(doc(db, 'workspaces', workspaceId, 'members', ownerMemberId), {
-    email: ownerEmail,
-    displayName: 'প্রধান প্রিন্সিপাল / অ্যাডমিন',
-    role: 'admin',
-    assignedClassIds: [],
-    updatedAt: serverTimestamp(),
-  });
-
   try {
     await batch.commit();
   } catch (error) {
@@ -228,13 +296,13 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
 
   const createdWs: Workspace = {
     id: workspaceId,
-    madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
-    madrasaNameEn: 'An-Nahda Global Model Madrasa',
-    academicYear: String(new Date().getFullYear()),
+    madrasaNameBn,
+    madrasaNameEn,
+    academicYear,
     hijriOffsetDays: 0,
-    ownerId: 'admin-system',
+    ownerId: user.uid,
     ownerEmail,
-    staffEmails: [ownerEmail],
+    staffEmails: ownerEmail ? [ownerEmail] : [],
     createdAt: null,
     updatedAt: null,
   };
@@ -242,93 +310,288 @@ export async function findOrCreateDefaultWorkspace(): Promise<Workspace> {
   return createdWs;
 }
 
+/**
+ * Backward-compatible entry point. Returns the existing workspace; creates
+ * it only when a signed-in user is supplied (or already signed in), who
+ * then becomes owner/first admin. Signed-out callers get a clear error
+ * instead of an unauthenticated workspace with a fabricated owner — boot
+ * code should use getDefaultWorkspace() + subscribeAuthState instead.
+ */
+export async function findOrCreateDefaultWorkspace(
+  user?: AuthUser | null
+): Promise<Workspace> {
+  const existing = await getDefaultWorkspace();
+  if (existing) return existing;
+  const actor = user ?? auth.currentUser;
+  if (!actor) {
+    throw new Error(
+      'ওয়ার্কস্পেস তৈরি করতে প্রথমে অনুমোদিত অ্যাকাউন্ট দিয়ে লগইন করুন। (Sign in before creating the workspace)'
+    );
+  }
+  return bootstrapDefaultWorkspace(actor);
+}
+
 export async function updateWorkspaceProfile(
   workspaceId: string,
   madrasaNameBn: string,
   madrasaNameEn: string,
   academicYear: string,
-  hijriOffsetDays: number,
-  staffPin?: string,
-  adminPin?: string,
-  githubRepo?: string
-): Promise<{ staffPinHash?: string; adminPinHash?: string }> {
+  hijriOffsetDays: number
+): Promise<void> {
   const path = `workspaces/${workspaceId}`;
-  const safeOffset = Math.max(-2, Math.min(2, Math.round(hijriOffsetDays)));
-  const payload: Record<string, unknown> = {
-    madrasaNameBn: sanitizeText(madrasaNameBn, FIELD_LIMITS.MADRASA_NAME_MAX) || 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
-    madrasaNameEn: sanitizeText(madrasaNameEn, FIELD_LIMITS.MADRASA_NAME_MAX) || 'An-Nahda Global Model Madrasa',
-    academicYear: sanitizeText(academicYear, FIELD_LIMITS.ACADEMIC_YEAR_MAX) || String(new Date().getFullYear()),
-    hijriOffsetDays: safeOffset,
-    updatedAt: serverTimestamp(),
-  };
-  let staffPinHash: string | undefined;
-  let adminPinHash: string | undefined;
-
-  if (staffPin !== undefined && staffPin.trim().length > 0) {
-    staffPinHash = await hashPin(workspaceId, sanitizeText(staffPin, 32));
-    payload.staffPinHash = staffPinHash;
-    payload.staffPin = deleteField();
-  }
-  if (adminPin !== undefined && adminPin.trim().length > 0) {
-    adminPinHash = await hashPin(workspaceId, sanitizeText(adminPin, 32));
-    payload.adminPinHash = adminPinHash;
-    payload.adminPin = deleteField();
-  }
-  if (githubRepo !== undefined) {
-    payload.githubRepo = normalizeGithubRepo(githubRepo);
-  }
   try {
-    await updateDoc(doc(db, 'workspaces', workspaceId), payload);
+    await updateDoc(doc(db, 'workspaces', workspaceId), {
+      madrasaNameBn:
+        sanitizeText(madrasaNameBn, FIELD_LIMITS.MADRASA_NAME_MAX) ||
+        'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
+      madrasaNameEn:
+        sanitizeText(madrasaNameEn, FIELD_LIMITS.MADRASA_NAME_MAX) ||
+        'An-Nahda Global Model Madrasa',
+      academicYear:
+        sanitizeText(academicYear, FIELD_LIMITS.ACADEMIC_YEAR_MAX) ||
+        String(new Date().getFullYear()),
+      hijriOffsetDays: Math.max(-2, Math.min(2, Math.round(hijriOffsetDays))),
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
-  return { staffPinHash, adminPinHash };
 }
 
+/**
+ * Service-level admin guard mirroring the Firestore Rules: the actor must
+ * be the workspace owner (ownerId === uid) or an active admin member.
+ * Rules remain the real enforcement; this fails fast with a clear message
+ * and keeps admin-only flows (member/guardian management, access-record
+ * restore) from being triggered by non-admin UI paths.
+ */
+export async function requireWorkspaceAdmin(
+  workspaceId: string,
+  actorUid?: string
+): Promise<string> {
+  const uid = (actorUid || auth.currentUser?.uid || '').trim();
+  if (!uid) {
+    throw new Error(
+      'এই কাজের জন্য অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন প্রয়োজন। (Admin sign-in required)'
+    );
+  }
+  const [wsSnap, memberSnap] = await Promise.all([
+    getDoc(doc(db, 'workspaces', workspaceId)),
+    getDoc(doc(db, 'workspaces', workspaceId, 'members', uid)),
+  ]);
+  const ownerId = wsSnap.exists()
+    ? sanitizeWorkspaceRecord(wsSnap.id, wsSnap.data()).ownerId
+    : '';
+  if (ownerId && ownerId === uid) return uid;
+  if (memberSnap.exists()) {
+    const member = sanitizeMemberRecord(memberSnap.id, memberSnap.data());
+    if (member.role === 'admin' && member.status === 'active') return uid;
+  }
+  throw new Error(
+    'শুধু অ্যাডমিন এই কাজটি করতে পারবেন। (Only an active admin can do this)'
+  );
+}
+
+/**
+ * One-time cleanup of pre-Phase-1 credential fields on the workspace
+ * document. Admin-only; safe to run repeatedly.
+ */
+export async function stripLegacyWorkspaceSecurityFields(
+  workspaceId: string
+): Promise<void> {
+  await requireWorkspaceAdmin(workspaceId);
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId), {
+      staffPin: deleteField(),
+      adminPin: deleteField(),
+      staffPinHash: deleteField(),
+      adminPinHash: deleteField(),
+      githubRepo: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `workspaces/${workspaceId}`);
+  }
+}
+
+/** One-time cleanup of legacy PIN fields on a single member document. */
+export async function stripLegacyMemberSecurityFields(
+  workspaceId: string,
+  memberId: string
+): Promise<void> {
+  await requireWorkspaceAdmin(workspaceId);
+  const path = `workspaces/${workspaceId}/members/${memberId}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'members', memberId), {
+      accessPin: deleteField(),
+      accessPinHash: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ---------- Staff members (members/{uid}) ----------
+
+export interface SaveMemberPayload {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: StaffRole;
+  assignedClassIds: string[];
+  status?: MemberStatus;
+}
+
+export async function getWorkspaceMemberByUid(
+  workspaceId: string,
+  uid: string
+): Promise<WorkspaceMember | null> {
+  const path = `workspaces/${workspaceId}/members/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'workspaces', workspaceId, 'members', uid));
+    return snap.exists() ? sanitizeMemberRecord(snap.id, snap.data()) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/** Admin-UI member list, including legacy email-keyed records to migrate. */
+export async function listWorkspaceMembers(
+  workspaceId: string
+): Promise<WorkspaceMember[]> {
+  const path = `workspaces/${workspaceId}/members`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'workspaces', workspaceId, 'members'), limit(200))
+    );
+    return snap.docs
+      .map((d) => sanitizeMemberRecord(d.id, d.data()))
+      .sort((a, b) =>
+        (a.displayName || a.email).localeCompare(b.displayName || b.email)
+      );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function writeMemberRecord(
+  workspaceId: string,
+  payload: SaveMemberPayload
+): Promise<WorkspaceMember> {
+  const uid = payload.uid.trim();
+  const email = normalizeEmail(payload.email);
+  if (!uid) throw new Error('সদস্যের Firebase UID প্রয়োজন। (Member UID is required)');
+  if (!email.includes('@')) {
+    throw new Error('সদস্যের সঠিক ইমেইল প্রয়োজন। (Valid member email is required)');
+  }
+  const path = `workspaces/${workspaceId}/members/${uid}`;
+  const existing = await getWorkspaceMemberByUid(workspaceId, uid);
+  const member: WorkspaceMember = {
+    id: uid,
+    uid,
+    email,
+    displayName:
+      sanitizeText(payload.displayName || '', 120) || email.split('@')[0],
+    role: payload.role,
+    assignedClassIds:
+      payload.role === 'teacher' ? payload.assignedClassIds.slice(0, 20) : [],
+    status: payload.status ?? existing?.status ?? 'active',
+    createdAt: existing?.createdAt ?? null,
+    updatedAt: existing?.updatedAt ?? null,
+  };
+  try {
+    // Full-document write (no merge) so any legacy PIN fields on a
+    // same-id document are dropped rather than carried forward.
+    await setDoc(doc(db, 'workspaces', workspaceId, 'members', uid), {
+      uid: member.uid,
+      email: member.email,
+      displayName: member.displayName,
+      role: member.role,
+      assignedClassIds: member.assignedClassIds,
+      status: member.status,
+      createdAt: existing?.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+  return member;
+}
+
+/** Creates/updates the UID-keyed member record. Admin-only. */
+export async function saveWorkspaceMemberByUid(
+  workspaceId: string,
+  payload: SaveMemberPayload
+): Promise<WorkspaceMember> {
+  await requireWorkspaceAdmin(workspaceId);
+  return writeMemberRecord(workspaceId, payload);
+}
+
+/** Alias used by migration/bootstrap flows that create a UID record. */
+export async function createUidMemberRecord(
+  workspaceId: string,
+  payload: SaveMemberPayload
+): Promise<WorkspaceMember> {
+  return saveWorkspaceMemberByUid(workspaceId, payload);
+}
+
+/**
+ * Backward-compatible wrapper for the existing settings UI: same first
+ * arguments and staff-email-list return value, but the payload must now
+ * carry the member's UID and no PIN is accepted or stored. The returned
+ * list is computed locally for UI state; authorization lives in
+ * members/{uid}, so the workspace document's legacy staffEmails field is
+ * no longer written here.
+ */
 export async function saveWorkspaceMember(
   workspaceId: string,
   currentStaffEmails: string[],
-  payload: {
-    email: string;
-    displayName: string;
-    role: StaffRole;
-    assignedClassIds: string[];
-    accessPin?: string;
-  }
+  payload: SaveMemberPayload
 ): Promise<string[]> {
-  const normalizedEmail = payload.email.trim().toLowerCase().slice(0, 160);
-  const memberId = emailToMemberId(normalizedEmail);
-  const memberPath = `workspaces/${workspaceId}/members/${memberId}`;
-  const cleanPin = sanitizeText(payload.accessPin || '', 32);
+  const member = await saveWorkspaceMemberByUid(workspaceId, payload);
+  return Array.from(
+    new Set([
+      ...currentStaffEmails.map((e) => normalizeEmail(e)).filter(Boolean),
+      member.email,
+    ])
+  ).slice(0, FIELD_LIMITS.STAFF_EMAILS_MAX);
+}
 
-  try {
-    const memberData: Record<string, unknown> = {
-      email: normalizedEmail,
-      displayName: sanitizeText(payload.displayName || normalizedEmail.split('@')[0], 120),
-      role: payload.role,
-      assignedClassIds: payload.role === 'teacher' ? payload.assignedClassIds.slice(0, 20) : [],
-      accessPin: deleteField(),
-      updatedAt: serverTimestamp(),
-    };
-    if (cleanPin.length > 0) {
-      memberData.accessPinHash = await hashPin(workspaceId, cleanPin);
-    }
-
-    await setDoc(doc(db, 'workspaces', workspaceId, 'members', memberId), memberData, {
-      merge: true,
-    });
-
-    const nextStaffEmails = Array.from(
-      new Set([...currentStaffEmails.map((e) => e.trim().toLowerCase()), normalizedEmail])
-    ).slice(0, FIELD_LIMITS.STAFF_EMAILS_MAX);
-    await updateDoc(doc(db, 'workspaces', workspaceId), {
-      staffEmails: nextStaffEmails,
-      updatedAt: serverTimestamp(),
-    });
-    return nextStaffEmails;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, memberPath);
+export async function setWorkspaceMemberStatus(
+  workspaceId: string,
+  uid: string,
+  status: MemberStatus
+): Promise<void> {
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  if (uid === actorUid && status === 'suspended') {
+    throw new Error('নিজের অ্যাকাউন্ট স্থগিত করা যাবে না। (You cannot suspend yourself)');
   }
+  const path = `workspaces/${workspaceId}/members/${uid}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'members', uid), {
+      status,
+      accessPin: deleteField(),
+      accessPinHash: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function suspendWorkspaceMember(
+  workspaceId: string,
+  uid: string
+): Promise<void> {
+  return setWorkspaceMemberStatus(workspaceId, uid, 'suspended');
+}
+
+export async function reactivateWorkspaceMember(
+  workspaceId: string,
+  uid: string
+): Promise<void> {
+  return setWorkspaceMemberStatus(workspaceId, uid, 'active');
 }
 
 export async function removeWorkspaceMember(
@@ -337,19 +600,790 @@ export async function removeWorkspaceMember(
   memberId: string,
   email: string
 ): Promise<string[]> {
-  const memberPath = `workspaces/${workspaceId}/members/${memberId}`;
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  if (memberId === actorUid) {
+    throw new Error('নিজের সদস্য রেকর্ড মুছে ফেলা যাবে না। (You cannot remove yourself)');
+  }
+  const path = `workspaces/${workspaceId}/members/${memberId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', memberId));
-    const normalized = email.trim().toLowerCase();
-    const nextStaffEmails = currentStaffEmails.filter((e) => e.toLowerCase() !== normalized);
-    await updateDoc(doc(db, 'workspaces', workspaceId), {
-      staffEmails: nextStaffEmails,
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  const normalized = normalizeEmail(email);
+  return currentStaffEmails.filter((e) => normalizeEmail(e) !== normalized);
+}
+
+/**
+ * Creates the first admin member record for the workspace owner. Succeeds
+ * only when workspace.ownerId === user.uid; for a pre-Phase-1 workspace
+ * whose ownerId is a legacy placeholder, an admin must first set ownerId
+ * to the owner's real UID (Firebase Console / migration) — email matching
+ * alone never bootstraps admin access.
+ */
+export async function bootstrapFirstAdmin(
+  workspaceId: string,
+  user: AuthUser
+): Promise<WorkspaceMember> {
+  const ws = await getWorkspaceById(workspaceId);
+  if (!ws) {
+    throw new Error('ওয়ার্কস্পেস পাওয়া যায়নি। (Workspace not found)');
+  }
+  if (!ws.ownerId || ws.ownerId !== user.uid) {
+    throw new Error(
+      'শুধু ওয়ার্কস্পেস মালিক (ownerId মিললে) প্রথম অ্যাডমিন তৈরি করতে পারবেন। (Only the workspace owner can bootstrap the first admin)'
+    );
+  }
+  const existing = await getWorkspaceMemberByUid(workspaceId, user.uid);
+  return writeMemberRecord(workspaceId, {
+    uid: user.uid,
+    email: normalizeEmail(user.email || existing?.email || ws.ownerEmail),
+    displayName:
+      existing?.displayName ||
+      sanitizeText(user.displayName || '', 120) ||
+      'প্রধান প্রিন্সিপাল / অ্যাডমিন',
+    role: 'admin',
+    assignedClassIds: [],
+    status: 'active',
+  });
+}
+
+export const ensureOwnerAdminMember = bootstrapFirstAdmin;
+
+// ---------- Staff invites (memberInvites/{emailId}) ----------
+
+export interface InviteMemberPayload {
+  email: string;
+  displayName: string;
+  role: StaffRole;
+  assignedClassIds: string[];
+}
+
+/**
+ * Records a pending staff invitation. The invitee claims it after signing
+ * in with that verified email (claimWorkspaceMemberInvite), or an admin
+ * creates their account directly (createStaffAccountWithMember).
+ */
+export async function inviteWorkspaceMember(
+  workspaceId: string,
+  payload: InviteMemberPayload
+): Promise<MemberInvite> {
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  const email = normalizeEmail(payload.email);
+  if (!email.includes('@')) {
+    throw new Error('আমন্ত্রণের জন্য সঠিক ইমেইল প্রয়োজন। (Valid invite email is required)');
+  }
+  const inviteId = memberInviteId(email);
+  const path = `workspaces/${workspaceId}/memberInvites/${inviteId}`;
+  const invite: MemberInvite = {
+    id: inviteId,
+    email,
+    displayName:
+      sanitizeText(payload.displayName || '', 120) || email.split('@')[0],
+    role: payload.role,
+    assignedClassIds:
+      payload.role === 'teacher' ? payload.assignedClassIds.slice(0, 20) : [],
+    status: 'pending',
+    invitedByUid: actorUid,
+    claimedAt: null,
+    createdAt: null,
+    updatedAt: null,
+  };
+  try {
+    const existingSnap = await getDoc(
+      doc(db, 'workspaces', workspaceId, 'memberInvites', inviteId)
+    );
+    const existing = existingSnap.exists()
+      ? sanitizeMemberInviteRecord(existingSnap.id, existingSnap.data())
+      : null;
+    await setDoc(doc(db, 'workspaces', workspaceId, 'memberInvites', inviteId), {
+      email: invite.email,
+      displayName: invite.displayName,
+      role: invite.role,
+      assignedClassIds: invite.assignedClassIds,
+      status: 'pending',
+      invitedByUid: actorUid,
+      createdAt: existing?.createdAt ?? serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return nextStaffEmails;
+    invite.createdAt = existing?.createdAt ?? null;
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, memberPath);
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
+  return invite;
+}
+
+export async function listMemberInvites(
+  workspaceId: string
+): Promise<MemberInvite[]> {
+  await requireWorkspaceAdmin(workspaceId);
+  const path = `workspaces/${workspaceId}/memberInvites`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'workspaces', workspaceId, 'memberInvites'), limit(200))
+    );
+    return snap.docs
+      .map((d) => sanitizeMemberInviteRecord(d.id, d.data()))
+      .sort((a, b) => a.email.localeCompare(b.email));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function revokeMemberInvite(
+  workspaceId: string,
+  email: string
+): Promise<void> {
+  await requireWorkspaceAdmin(workspaceId);
+  const inviteId = memberInviteId(email);
+  const path = `workspaces/${workspaceId}/memberInvites/${inviteId}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'memberInvites', inviteId), {
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Claims a pending invite for the signed-in user, creating members/{uid}.
+ * Requires a verified email so nobody can register an invited address
+ * first and take the staff role; Google accounts are already verified.
+ * Returns null when there is no claimable invite for this user.
+ */
+export async function claimWorkspaceMemberInvite(
+  workspaceId: string,
+  user: AuthUser
+): Promise<WorkspaceMember | null> {
+  const email = normalizeEmail(user.email || '');
+  if (!email) return null;
+  if (!user.emailVerified) {
+    throw new Error(
+      'আমন্ত্রণ গ্রহণের আগে ইমেইল যাচাই করুন। (Verify your email before claiming the invite)'
+    );
+  }
+  const inviteId = memberInviteId(email);
+  const inviteRef = doc(db, 'workspaces', workspaceId, 'memberInvites', inviteId);
+  const memberRef = doc(db, 'workspaces', workspaceId, 'members', user.uid);
+  try {
+    return await runTransaction(db, async (tx) => {
+      const [inviteSnap, memberSnap] = await Promise.all([
+        tx.get(inviteRef),
+        tx.get(memberRef),
+      ]);
+      if (memberSnap.exists()) {
+        return sanitizeMemberRecord(memberSnap.id, memberSnap.data());
+      }
+      if (!inviteSnap.exists()) return null;
+      const invite = sanitizeMemberInviteRecord(inviteSnap.id, inviteSnap.data());
+      if (invite.status !== 'pending' || invite.email !== email) return null;
+      const member: WorkspaceMember = {
+        id: user.uid,
+        uid: user.uid,
+        email,
+        displayName:
+          invite.displayName ||
+          sanitizeText(user.displayName || '', 120) ||
+          email.split('@')[0],
+        role: invite.role,
+        assignedClassIds: invite.assignedClassIds,
+        status: 'active',
+        createdAt: null,
+        updatedAt: null,
+      };
+      tx.set(memberRef, {
+        uid: member.uid,
+        email: member.email,
+        displayName: member.displayName,
+        role: member.role,
+        assignedClassIds: member.assignedClassIds,
+        status: member.status,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(inviteRef, {
+        status: 'claimed',
+        claimedByUid: user.uid,
+        claimedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return member;
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `workspaces/${workspaceId}/memberInvites/${inviteId}`
+    );
+  }
+}
+
+/**
+ * Migrates a pre-Phase-1 email-keyed member record to a UID-keyed record
+ * (admin creates the UID record once the person's Auth UID is known, e.g.
+ * after they sign in once or an admin creates their account). The legacy
+ * document is kept unless deleteLegacy is set, so the migration can be
+ * verified before the old record is removed.
+ */
+export async function migrateLegacyEmailMemberToUid(
+  workspaceId: string,
+  input: {
+    uid: string;
+    legacyMemberId?: string;
+    email?: string;
+    displayName?: string;
+    role?: StaffRole;
+    assignedClassIds?: string[];
+    status?: MemberStatus;
+    deleteLegacy?: boolean;
+  }
+): Promise<WorkspaceMember> {
+  await requireWorkspaceAdmin(workspaceId);
+  const legacyId =
+    input.legacyMemberId ||
+    (input.email ? emailToInviteId(input.email) : '');
+  let legacy: WorkspaceMember | null = null;
+  if (legacyId) {
+    const snap = await getDoc(
+      doc(db, 'workspaces', workspaceId, 'members', legacyId)
+    );
+    if (snap.exists()) legacy = sanitizeMemberRecord(snap.id, snap.data());
+  }
+  const email = normalizeEmail(input.email || legacy?.email || '');
+  if (!email.includes('@')) {
+    throw new Error(
+      'মাইগ্রেশনের জন্য সদস্যের ইমেইল পাওয়া যায়নি। (Member email not found for migration)'
+    );
+  }
+  const member = await writeMemberRecord(workspaceId, {
+    uid: input.uid,
+    email,
+    displayName: input.displayName || legacy?.displayName || '',
+    role: input.role || legacy?.role || 'teacher',
+    assignedClassIds: input.assignedClassIds || legacy?.assignedClassIds || [],
+    status: input.status || legacy?.status || 'active',
+  });
+  if (input.deleteLegacy && legacyId && legacyId !== input.uid) {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', legacyId));
+  }
+  return member;
+}
+
+/**
+ * Admin flow: create a staff email/password account (without losing the
+ * admin session) and its UID member record in one step. The temporary
+ * password is handed to the staff member out-of-band; they should reset
+ * it via sendPasswordReset on first use.
+ */
+export async function createStaffAccountWithMember(
+  workspaceId: string,
+  input: {
+    email: string;
+    password: string;
+    displayName: string;
+    role: StaffRole;
+    assignedClassIds: string[];
+  }
+): Promise<{ account: CreatedAuthAccount; member: WorkspaceMember }> {
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  const account = await createEmailPasswordAccount(
+    input.email,
+    input.password,
+    input.displayName
+  );
+  try {
+    const member = await writeMemberRecord(workspaceId, {
+      uid: account.uid,
+      email: account.email,
+      displayName: input.displayName,
+      role: input.role,
+      assignedClassIds: input.assignedClassIds,
+      status: 'active',
+    });
+    return { account, member };
+  } catch (error) {
+    throw new Error(
+      `অ্যাকাউন্ট তৈরি হয়েছে (UID: ${account.uid}) কিন্তু সদস্য রেকর্ড সেভ হয়নি। এই UID দিয়ে আবার সদস্য রেকর্ড তৈরি করুন। (${error instanceof Error ? error.message : 'member record failed'})`
+    );
+  }
+}
+
+// ---------- Guardians (guardians/{uid}) & links (guardianLinks/{uid_studentId}) ----------
+
+export interface SaveGuardianProfilePayload {
+  uid: string;
+  email: string;
+  displayName: string;
+  phone?: string;
+  status?: GuardianStatus;
+}
+
+export async function getGuardianProfile(
+  workspaceId: string,
+  uid: string
+): Promise<GuardianProfile | null> {
+  const path = `workspaces/${workspaceId}/guardians/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'workspaces', workspaceId, 'guardians', uid));
+    return snap.exists() ? sanitizeGuardianProfileRecord(snap.id, snap.data()) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/** Admin-UI guardian list. */
+export async function listGuardianProfiles(
+  workspaceId: string
+): Promise<GuardianProfile[]> {
+  await requireWorkspaceAdmin(workspaceId);
+  const path = `workspaces/${workspaceId}/guardians`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'workspaces', workspaceId, 'guardians'), limit(500))
+    );
+    return snap.docs
+      .map((d) => sanitizeGuardianProfileRecord(d.id, d.data()))
+      .sort((a, b) =>
+        (a.displayName || a.email).localeCompare(b.displayName || b.email)
+      );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function writeGuardianProfileRecord(
+  workspaceId: string,
+  payload: SaveGuardianProfilePayload
+): Promise<GuardianProfile> {
+  const uid = payload.uid.trim();
+  if (!uid) throw new Error('অভিভাবকের Firebase UID প্রয়োজন। (Guardian UID is required)');
+  const email = normalizeEmail(payload.email);
+  const existing = await getGuardianProfile(workspaceId, uid);
+  const profile: GuardianProfile = {
+    id: uid,
+    uid,
+    email: email || existing?.email || '',
+    displayName:
+      sanitizeText(payload.displayName || '', 120) ||
+      existing?.displayName ||
+      email.split('@')[0] ||
+      '',
+    phone:
+      sanitizeText(toLatinDigits(payload.phone || ''), FIELD_LIMITS.GUARDIAN_PHONE_MAX) ||
+      existing?.phone ||
+      '',
+    status: payload.status ?? existing?.status ?? 'active',
+    createdAt: existing?.createdAt ?? null,
+    updatedAt: existing?.updatedAt ?? null,
+  };
+  if (profile.phone.replace(/\D/g, '').length < 6) {
+    throw new Error(
+      'অভিভাবকের সঠিক মোবাইল নম্বর প্রয়োজন। (A valid guardian phone number is required)'
+    );
+  }
+  const path = `workspaces/${workspaceId}/guardians/${uid}`;
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'guardians', uid), {
+      uid: profile.uid,
+      email: profile.email,
+      displayName: profile.displayName,
+      phone: profile.phone,
+      status: profile.status,
+      createdAt: existing?.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+  return profile;
+}
+
+/** Saves a guardian profile; guardians may save only their own, admins any. */
+export async function saveGuardianProfile(
+  workspaceId: string,
+  payload: SaveGuardianProfilePayload
+): Promise<GuardianProfile> {
+  if (auth.currentUser?.uid !== payload.uid) {
+    await requireWorkspaceAdmin(workspaceId);
+    return writeGuardianProfileRecord(workspaceId, payload);
+  }
+  // Self-save: status is staff-controlled, so it is never taken from the
+  // guardian's own payload.
+  const { status: _ignoredStatus, ...selfPayload } = payload;
+  void _ignoredStatus;
+  return writeGuardianProfileRecord(workspaceId, selfPayload);
+}
+
+export async function setGuardianProfileStatus(
+  workspaceId: string,
+  uid: string,
+  status: GuardianStatus
+): Promise<void> {
+  await requireWorkspaceAdmin(workspaceId);
+  const path = `workspaces/${workspaceId}/guardians/${uid}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'guardians', uid), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function getGuardianLink(
+  workspaceId: string,
+  guardianUid: string,
+  studentId: string
+): Promise<GuardianLink | null> {
+  const linkId = guardianLinkId(guardianUid, studentId);
+  const path = `workspaces/${workspaceId}/guardianLinks/${linkId}`;
+  try {
+    const snap = await getDoc(
+      doc(db, 'workspaces', workspaceId, 'guardianLinks', linkId)
+    );
+    return snap.exists() ? sanitizeGuardianLinkRecord(snap.id, snap.data()) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function listGuardianLinks(
+  workspaceId: string,
+  filter?: {
+    guardianUid?: string;
+    studentId?: string;
+    status?: GuardianLinkStatus;
+  }
+): Promise<GuardianLink[]> {
+  const path = `workspaces/${workspaceId}/guardianLinks`;
+  try {
+    const constraints = [];
+    if (filter?.guardianUid) {
+      constraints.push(where('guardianUid', '==', filter.guardianUid));
+    } else if (filter?.studentId) {
+      constraints.push(where('studentId', '==', filter.studentId));
+    }
+    const snap = await getDocs(
+      query(
+        collection(db, 'workspaces', workspaceId, 'guardianLinks'),
+        ...constraints,
+        limit(500)
+      )
+    );
+    return snap.docs
+      .map((d) => sanitizeGuardianLinkRecord(d.id, d.data()))
+      .filter((link) => !filter?.status || link.status === filter.status)
+      .sort((a, b) => a.id.localeCompare(b.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function writeGuardianLinkRecord(
+  workspaceId: string,
+  input: {
+    guardianUid: string;
+    studentId: string;
+    relation?: string;
+    status: GuardianLinkStatus;
+    approvedBy?: string;
+  }
+): Promise<GuardianLink> {
+  const guardianUid = input.guardianUid.trim();
+  const studentId = input.studentId.trim();
+  if (!guardianUid || !studentId) {
+    throw new Error(
+      'অভিভাবক UID ও শিক্ষার্থী আইডি প্রয়োজন। (Guardian UID and student id are required)'
+    );
+  }
+  const linkId = guardianLinkId(guardianUid, studentId);
+  const existing = await getGuardianLink(workspaceId, guardianUid, studentId);
+  const link: GuardianLink = {
+    id: linkId,
+    guardianUid,
+    studentId,
+    relation:
+      sanitizeText(input.relation || '', FIELD_LIMITS.GUARDIAN_RELATION_MAX) ||
+      existing?.relation ||
+      'অভিভাবক',
+    status: input.status,
+    approvedBy:
+      input.status === 'approved'
+        ? input.approvedBy ?? existing?.approvedBy ?? null
+        : null,
+    approvedAt: input.status === 'approved' ? existing?.approvedAt ?? null : null,
+    createdAt: existing?.createdAt ?? null,
+    updatedAt: existing?.updatedAt ?? null,
+  };
+  const path = `workspaces/${workspaceId}/guardianLinks/${linkId}`;
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'guardianLinks', linkId), {
+      guardianUid: link.guardianUid,
+      studentId: link.studentId,
+      relation: link.relation,
+      status: link.status,
+      approvedBy: link.approvedBy,
+      approvedAt: link.status === 'approved' ? serverTimestamp() : null,
+      createdAt: existing?.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+  return link;
+}
+
+/**
+ * Guardian self-service link request (status stays pending until an admin
+ * approves). Re-requesting a revoked link returns it to pending; an
+ * already approved/pending link is returned unchanged.
+ */
+export async function requestGuardianLink(
+  workspaceId: string,
+  input: { guardianUid: string; studentId: string; relation?: string }
+): Promise<GuardianLink> {
+  if (auth.currentUser?.uid !== input.guardianUid) {
+    await requireWorkspaceAdmin(workspaceId);
+  }
+  const existing = await getGuardianLink(
+    workspaceId,
+    input.guardianUid,
+    input.studentId
+  );
+  if (existing && existing.status !== 'revoked') return existing;
+  if (existing?.status === 'revoked') {
+    throw new Error(
+      'এই সংযোগটি বাতিল করা হয়েছে; পুনরায় চালু করতে মাদ্রাসা অফিসে যোগাযোগ করুন। (This link was revoked; contact the madrasa office to restore it)'
+    );
+  }
+  return writeGuardianLinkRecord(workspaceId, {
+    ...input,
+    status: 'pending',
+  });
+}
+
+/** Admin-created link; pass status 'approved' to grant access immediately. */
+export async function createGuardianLink(
+  workspaceId: string,
+  input: {
+    guardianUid: string;
+    studentId: string;
+    relation?: string;
+    status?: GuardianLinkStatus;
+  }
+): Promise<GuardianLink> {
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  const status = input.status ?? 'pending';
+  return writeGuardianLinkRecord(workspaceId, {
+    ...input,
+    status,
+    approvedBy: status === 'approved' ? actorUid : undefined,
+  });
+}
+
+export async function approveGuardianLink(
+  workspaceId: string,
+  guardianUid: string,
+  studentId: string
+): Promise<void> {
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  const linkId = guardianLinkId(guardianUid, studentId);
+  const path = `workspaces/${workspaceId}/guardianLinks/${linkId}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'guardianLinks', linkId), {
+      status: 'approved',
+      approvedBy: actorUid,
+      approvedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function revokeGuardianLink(
+  workspaceId: string,
+  guardianUid: string,
+  studentId: string
+): Promise<void> {
+  await requireWorkspaceAdmin(workspaceId);
+  const linkId = guardianLinkId(guardianUid, studentId);
+  const path = `workspaces/${workspaceId}/guardianLinks/${linkId}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'guardianLinks', linkId), {
+      status: 'revoked',
+      approvedBy: null,
+      approvedAt: null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+async function getGuardianLinkById(
+  workspaceId: string,
+  linkId: string
+): Promise<GuardianLink> {
+  const path = `workspaces/${workspaceId}/guardianLinks/${linkId}`;
+  try {
+    const snap = await getDoc(
+      doc(db, 'workspaces', workspaceId, 'guardianLinks', linkId)
+    );
+    if (!snap.exists()) {
+      throw new Error('অভিভাবক সংযোগটি পাওয়া যায়নি। (Guardian link not found)');
+    }
+    return sanitizeGuardianLinkRecord(snap.id, snap.data());
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('Guardian link not found')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/** Approve by deterministic link id, as admin list UIs hold it. */
+export async function approveGuardianLinkById(
+  workspaceId: string,
+  linkId: string
+): Promise<void> {
+  const link = await getGuardianLinkById(workspaceId, linkId);
+  return approveGuardianLink(workspaceId, link.guardianUid, link.studentId);
+}
+
+/** Revoke by deterministic link id, as admin list UIs hold it. */
+export async function revokeGuardianLinkById(
+  workspaceId: string,
+  linkId: string
+): Promise<void> {
+  const link = await getGuardianLinkById(workspaceId, linkId);
+  return revokeGuardianLink(workspaceId, link.guardianUid, link.studentId);
+}
+
+/**
+ * Admin flow: create a guardian email/password account (admin session is
+ * preserved), its profile, and optionally a student link — approved
+ * immediately when approveLink is set, otherwise pending.
+ */
+export async function createGuardianAccountWithProfile(
+  workspaceId: string,
+  input: {
+    email: string;
+    password: string;
+    displayName: string;
+    phone: string;
+    studentId?: string;
+    relation?: string;
+    approveLink?: boolean;
+  }
+): Promise<{
+  account: CreatedAuthAccount;
+  profile: GuardianProfile;
+  link: GuardianLink | null;
+}> {
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  const account = await createEmailPasswordAccount(
+    input.email,
+    input.password,
+    input.displayName
+  );
+  try {
+    const profile = await writeGuardianProfileRecord(workspaceId, {
+      uid: account.uid,
+      email: account.email,
+      displayName: input.displayName,
+      phone: input.phone,
+      status: 'active',
+    });
+    const link = input.studentId
+      ? await writeGuardianLinkRecord(workspaceId, {
+          guardianUid: account.uid,
+          studentId: input.studentId,
+          relation: input.relation,
+          status: input.approveLink ? 'approved' : 'pending',
+          approvedBy: input.approveLink ? actorUid : undefined,
+        })
+      : null;
+    return { account, profile, link };
+  } catch (error) {
+    throw new Error(
+      `অ্যাকাউন্ট তৈরি হয়েছে (UID: ${account.uid}) কিন্তু অভিভাবক রেকর্ড সেভ হয়নি। এই UID দিয়ে আবার রেকর্ড তৈরি করুন। (${error instanceof Error ? error.message : 'guardian record failed'})`
+    );
+  }
+}
+
+/**
+ * Guardian self-registration: creates and signs in the account, saves the
+ * profile, and files a pending link request for admin approval.
+ * No student access is granted until the link is approved.
+ */
+export async function registerGuardianAccount(
+  workspaceId: string,
+  input: {
+    email: string;
+    password: string;
+    displayName: string;
+    phone: string;
+    studentId?: string;
+    relation?: string;
+  }
+): Promise<{
+  user: AuthUser;
+  profile: GuardianProfile;
+  link: GuardianLink | null;
+}> {
+  const user = await registerWithEmailPassword(
+    input.email,
+    input.password,
+    input.displayName
+  );
+  const profile = await writeGuardianProfileRecord(workspaceId, {
+    uid: user.uid,
+    email: user.email || input.email,
+    displayName: input.displayName,
+    phone: input.phone,
+    status: 'active',
+  });
+  const link = input.studentId
+    ? await requestGuardianLink(workspaceId, {
+        guardianUid: user.uid,
+        studentId: input.studentId,
+        relation: input.relation,
+      })
+    : null;
+  return { user, profile, link };
+}
+
+/**
+ * Resolves what a signed-in UID may access: staff member record first,
+ * then approved guardian links. Rules must allow a user to get their own
+ * members/{uid} and guardians/{uid} documents and list guardianLinks
+ * where guardianUid == their UID.
+ */
+export async function resolveWorkspaceAccess(
+  workspaceId: string,
+  user: AuthUser | { uid: string; email?: string | null; displayName?: string | null } | string
+): Promise<ResolvedAccess> {
+  const uid = typeof user === 'string' ? user : user.uid;
+  const email = typeof user === 'string' ? null : user.email ?? null;
+  const displayName =
+    typeof user === 'string' ? null : user.displayName ?? null;
+  const [member, guardian, guardianLinks] = await Promise.all([
+    getWorkspaceMemberByUid(workspaceId, uid),
+    getGuardianProfile(workspaceId, uid),
+    listGuardianLinks(workspaceId, { guardianUid: uid }),
+  ]);
+  return resolveAccessFromRecords({
+    uid,
+    email,
+    displayName,
+    member,
+    guardian,
+    guardianLinks,
+  });
 }
 
 export async function updateClassTargetsAndPrevious(
@@ -500,11 +1534,14 @@ export async function writeDailyLog(
     studentName: string;
     summaryBn: string;
     summaryEn: string;
+    /** Defaults to the signed-in user's UID when not supplied. */
+    actorUid?: string;
   }
 ): Promise<void> {
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
   const logId = generateCleanId('log');
   const path = `workspaces/${workspaceId}/dailyLogs/${logId}`;
+  const actorUid = sanitizeText(log.actorUid || auth.currentUser?.uid || '', 128);
   try {
     await setDoc(doc(db, 'workspaces', workspaceId, 'dailyLogs', logId), {
       dateKey: cal.dateKey,
@@ -519,6 +1556,7 @@ export async function writeDailyLog(
       summaryBn: sanitizeText(log.summaryBn, 300),
       summaryEn: sanitizeText(log.summaryEn, 300),
       actorEmail: sanitizeText(actorEmail.toLowerCase(), 160),
+      ...(actorUid ? { actorUid } : {}),
       createdAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1493,18 +2531,28 @@ export async function deleteNoticeEntry(
 }
 
 // ---------- Full Workspace Data Backup & Emergency Restore ----------
+//
+// Backups never contain credential material: PINs, PIN hashes, passwords,
+// tokens, and mutable update-source overrides are stripped recursively on
+// export AND on parse, so even a pre-Phase-1 backup file cannot reintroduce
+// them. Access records (members/guardians/guardianLinks) are restored only
+// when the caller explicitly opts in AND the signed-in actor is a verified
+// workspace admin (service guard; Firestore Rules enforce the same).
 
 export const BACKUP_STORAGE_KEY = 'annahda_last_backup_at';
 export const BACKUP_OVERDUE_DAYS = 7;
 
 export interface FullWorkspaceBackup {
-  schemaVersion: 1;
+  /** v2 adds guardians/guardianLinks; v1 files remain readable. */
+  schemaVersion: 1 | 2;
   exportedAt: string;
   workspaceId: string;
   workspace: Record<string, unknown>;
   classes: Array<Record<string, unknown>>;
   docTypes: Array<Record<string, unknown>>;
   members: Array<Record<string, unknown>>;
+  guardians: Array<Record<string, unknown>>;
+  guardianLinks: Array<Record<string, unknown>>;
   students: Array<Record<string, unknown>>;
   examSubjects: Array<Record<string, unknown>>;
   examResults: Array<Record<string, unknown>>;
@@ -1513,6 +2561,17 @@ export interface FullWorkspaceBackup {
   holidays: Array<Record<string, unknown>>;
   notices: Array<Record<string, unknown>>;
   dailyLogs: Array<Record<string, unknown>>;
+}
+
+export interface RestoreBackupOptions {
+  /**
+   * Must be explicitly true (from an admin-only UI) to overwrite
+   * members/guardians/guardianLinks. Default false: access records in the
+   * backup file are ignored.
+   */
+  restoreAccessRecords?: boolean;
+  /** Defaults to the signed-in user's UID for the admin guard. */
+  actorUid?: string;
 }
 
 function serializeFirestoreValue(val: unknown): unknown {
@@ -1533,6 +2592,12 @@ function serializeFirestoreValue(val: unknown): unknown {
     return out;
   }
   return val;
+}
+
+function serializeBackupRecord(value: unknown): Record<string, unknown> {
+  return stripCredentialFieldsDeep(
+    serializeFirestoreValue(value)
+  ) as Record<string, unknown>;
 }
 
 export function getLastBackupTimestamp(): string | null {
@@ -1572,6 +2637,8 @@ export function exportFullWorkspaceBackup(data: {
   classes: AcademicClass[];
   docTypes: DocumentType[];
   members: WorkspaceMember[];
+  guardians?: GuardianProfile[];
+  guardianLinks?: GuardianLink[];
   students: StudentAdmission[];
   examSubjects: ExamSubject[];
   examResults: ExamResult[];
@@ -1582,30 +2649,25 @@ export function exportFullWorkspaceBackup(data: {
   dailyLogs: DailyLog[];
 }): string {
   const nowIso = new Date().toISOString();
-  const safeWsExport = { ...(serializeFirestoreValue(data.workspace) as Record<string, unknown>) };
-  delete safeWsExport.staffPin;
-  delete safeWsExport.adminPin;
 
   const backup: FullWorkspaceBackup = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: nowIso,
     workspaceId: data.workspace.id,
-    workspace: safeWsExport,
-    classes: data.classes.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    docTypes: data.docTypes.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    members: data.members.map((x) => {
-      const m = { ...(serializeFirestoreValue(x) as Record<string, unknown>) };
-      delete m.accessPin;
-      return m;
-    }),
-    students: data.students.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    examSubjects: data.examSubjects.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    examResults: data.examResults.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    feePayments: data.feePayments.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    routines: data.routines.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    holidays: data.holidays.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    notices: data.notices.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
-    dailyLogs: data.dailyLogs.map((x) => serializeFirestoreValue(x) as Record<string, unknown>),
+    workspace: serializeBackupRecord(data.workspace),
+    classes: data.classes.map(serializeBackupRecord),
+    docTypes: data.docTypes.map(serializeBackupRecord),
+    members: data.members.map(serializeBackupRecord),
+    guardians: (data.guardians ?? []).map(serializeBackupRecord),
+    guardianLinks: (data.guardianLinks ?? []).map(serializeBackupRecord),
+    students: data.students.map(serializeBackupRecord),
+    examSubjects: data.examSubjects.map(serializeBackupRecord),
+    examResults: data.examResults.map(serializeBackupRecord),
+    feePayments: data.feePayments.map(serializeBackupRecord),
+    routines: data.routines.map(serializeBackupRecord),
+    holidays: data.holidays.map(serializeBackupRecord),
+    notices: data.notices.map(serializeBackupRecord),
+    dailyLogs: data.dailyLogs.map(serializeBackupRecord),
   };
 
   const json = JSON.stringify(backup, null, 2);
@@ -1644,16 +2706,29 @@ export function parseFullWorkspaceBackup(jsonText: string): FullWorkspaceBackup 
     throw new Error('এই ফাইলে শ্রেণি বা শিক্ষার্থীর ব্যাকআপ ডেটা পাওয়া যায়নি।');
   }
   const cleanArray = (arr: unknown): Array<Record<string, unknown>> =>
-    Array.isArray(arr) ? arr.slice(0, 2000).map((item) => sanitizePlainRecord(item)) : [];
+    Array.isArray(arr)
+      ? arr
+          .slice(0, 2000)
+          .map(
+            (item) =>
+              stripCredentialFieldsDeep(
+                sanitizePlainRecord(item)
+              ) as Record<string, unknown>
+          )
+      : [];
 
   return {
-    schemaVersion: 1,
+    schemaVersion: obj.schemaVersion === 2 ? 2 : 1,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt.slice(0, 64) : new Date().toISOString(),
-    workspaceId: typeof obj.workspaceId === 'string' ? obj.workspaceId.slice(0, 128) : 'madrasa-annahda-global',
-    workspace: sanitizePlainRecord(obj.workspace),
+    workspaceId: typeof obj.workspaceId === 'string' ? obj.workspaceId.slice(0, 128) : DEFAULT_WORKSPACE_ID,
+    workspace: stripCredentialFieldsDeep(
+      sanitizePlainRecord(obj.workspace)
+    ) as Record<string, unknown>,
     classes: cleanArray(obj.classes),
     docTypes: cleanArray(obj.docTypes),
     members: cleanArray(obj.members),
+    guardians: cleanArray(obj.guardians),
+    guardianLinks: cleanArray(obj.guardianLinks),
     students: cleanArray(obj.students),
     examSubjects: cleanArray(obj.examSubjects),
     examResults: cleanArray(obj.examResults),
@@ -1674,12 +2749,21 @@ export async function restoreFullWorkspaceBackup(
     feePayments: Set<string>;
     notices: Set<string>;
     dailyLogs: Set<string>;
-  }
+  },
+  options?: RestoreBackupOptions
 ): Promise<number> {
+  const restoreAccessRecords = options?.restoreAccessRecords === true;
+  if (restoreAccessRecords) {
+    // Fail before any write when a non-admin path tries to overwrite
+    // access records; the UI must also gate this behind admin-only screens.
+    await requireWorkspaceAdmin(workspaceId, options?.actorUid);
+  }
+
   let restoredCount = 0;
 
   try {
-    // 1. Restore workspace profile settings safely (strictly allowlisted, no plaintext PIN restore)
+    // 1. Restore workspace profile settings safely (strictly allowlisted;
+    //    owner/staff/credential fields are never restored from a file)
     const ws = sanitizePlainRecord(backup.workspace);
     const wsUpdate: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
@@ -1696,16 +2780,19 @@ export async function restoreFullWorkspaceBackup(
     if (typeof ws.hijriOffsetDays === 'number' && Number.isFinite(ws.hijriOffsetDays)) {
       wsUpdate.hijriOffsetDays = Math.max(-2, Math.min(2, Math.round(ws.hijriOffsetDays)));
     }
-    if (typeof ws.githubRepo === 'string') {
-      wsUpdate.githubRepo = normalizeGithubRepo(ws.githubRepo);
-    }
     await updateDoc(doc(db, 'workspaces', workspaceId), wsUpdate);
 
     // 2. Collect schema-validated writes (structural classes/documentTypes written first)
-    type Op = { refPath: [string, string]; mode: 'set' | 'update'; data: Record<string, unknown> };
+    type Op = {
+      refPath: [string, string];
+      mode: 'set' | 'update';
+      merge?: boolean;
+      data: Record<string, unknown>;
+    };
     const priorityOps: Op[] = [];
     const ops: Op[] = [];
     const cleanActor = sanitizeText(actorName, 128) || 'office';
+    const actorUid = sanitizeText(options?.actorUid || auth.currentUser?.uid || '', 128);
 
     const cleanDocId = (rawId: unknown, prefix: string): string => {
       const s = String(rawId || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
@@ -1732,16 +2819,93 @@ export async function restoreFullWorkspaceBackup(
       });
     }
 
-    for (const item of backup.members) {
-      const rec = sanitizePlainRecord(item);
-      const cleanMem = sanitizeBackupMember(rec);
-      if (!cleanMem.email || typeof cleanMem.email !== 'string' || !cleanMem.email.includes('@')) continue;
-      const id = cleanDocId(rec.id, 'mem');
-      ops.push({
-        refPath: ['members', id],
-        mode: 'set',
-        data: { ...cleanMem, updatedAt: serverTimestamp() },
-      });
+    if (restoreAccessRecords) {
+      // Existing access docs are read first so createdAt can be preserved
+      // on update and stamped on create, matching the stored schema.
+      const existingCreatedAt = async (
+        collectionName: string,
+        id: string
+      ): Promise<unknown> => {
+        const snap = await getDoc(
+          doc(db, 'workspaces', workspaceId, collectionName, id)
+        );
+        if (!snap.exists()) return serverTimestamp();
+        const data = snap.data() as Record<string, unknown>;
+        return data.createdAt ?? serverTimestamp();
+      };
+
+      // Members: only UID-keyed records are restored. Legacy email-keyed
+      // records (no explicit uid field) are skipped — they must go through
+      // migrateLegacyEmailMemberToUid, not a backup overwrite.
+      for (const item of backup.members) {
+        const rec = sanitizePlainRecord(item);
+        const uid = typeof rec.uid === 'string' ? rec.uid.trim().slice(0, 128) : '';
+        if (!uid) continue;
+        const member = sanitizeMemberRecord(uid, rec);
+        if (!member.email.includes('@')) continue;
+        ops.push({
+          refPath: ['members', uid],
+          mode: 'set',
+          data: {
+            uid: member.uid,
+            email: member.email,
+            displayName: member.displayName,
+            role: member.role,
+            assignedClassIds: member.assignedClassIds,
+            status: member.status,
+            createdAt: await existingCreatedAt('members', uid),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const item of backup.guardians ?? []) {
+        const rec = sanitizePlainRecord(item);
+        const uid = typeof rec.uid === 'string' ? rec.uid.trim().slice(0, 128) : '';
+        if (!uid) continue;
+        const profile = sanitizeGuardianProfileRecord(uid, rec);
+        if (profile.phone.replace(/\D/g, '').length < 6) continue;
+        ops.push({
+          refPath: ['guardians', uid],
+          mode: 'set',
+          data: {
+            uid: profile.uid,
+            email: profile.email,
+            displayName: profile.displayName,
+            phone: profile.phone,
+            status: profile.status,
+            createdAt: await existingCreatedAt('guardians', uid),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      for (const item of backup.guardianLinks ?? []) {
+        const rec = sanitizePlainRecord(item);
+        const link = sanitizeGuardianLinkRecord(
+          typeof rec.id === 'string' ? rec.id : '',
+          rec
+        );
+        if (!link.guardianUid || !link.studentId) continue;
+        const linkId = guardianLinkId(link.guardianUid, link.studentId);
+        const approved = link.status === 'approved';
+        ops.push({
+          refPath: ['guardianLinks', linkId],
+          mode: 'set',
+          data: {
+            guardianUid: link.guardianUid,
+            studentId: link.studentId,
+            relation: link.relation || 'অভিভাবক',
+            status: link.status,
+            // Approval stamp must be non-null exactly when approved; the
+            // restoring admin becomes the approver of record.
+            approvedBy: approved ? link.approvedBy || actorUid || null : null,
+            approvedAt: approved ? serverTimestamp() : null,
+            createdAt: await existingCreatedAt('guardianLinks', linkId),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
     }
 
     for (const item of backup.students) {
@@ -1854,10 +3018,18 @@ export async function restoreFullWorkspaceBackup(
       const rec = sanitizePlainRecord(item);
       const id = cleanDocId(rec.id, 'log');
       if (existingIds.dailyLogs.has(id)) continue;
+      const logActorUid =
+        typeof rec.actorUid === 'string'
+          ? sanitizeText(rec.actorUid, 128)
+          : actorUid;
       ops.push({
         refPath: ['dailyLogs', id],
         mode: 'set',
-        data: { ...sanitizeBackupDailyLog(rec, cleanActor), createdAt: serverTimestamp() },
+        data: {
+          ...sanitizeBackupDailyLog(rec, cleanActor),
+          ...(logActorUid ? { actorUid: logActorUid } : {}),
+          createdAt: serverTimestamp(),
+        },
       });
     }
 
@@ -1870,6 +3042,8 @@ export async function restoreFullWorkspaceBackup(
           const ref = doc(db, 'workspaces', workspaceId, op.refPath[0], op.refPath[1]);
           if (op.mode === 'update') {
             batch.update(ref, op.data);
+          } else if (op.merge) {
+            batch.set(ref, op.data, { merge: true });
           } else {
             batch.set(ref, op.data);
           }

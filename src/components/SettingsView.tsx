@@ -12,13 +12,10 @@ import {
   Download,
   Edit3,
   ExternalLink,
-  Eye,
-  EyeOff,
   FileCheck2,
   GitBranch,
   GraduationCap,
   HardDrive,
-  KeyRound,
   Plus,
   RefreshCw,
   Shield,
@@ -36,9 +33,8 @@ import {
   getGithubLatestApkUrl,
   getGithubPagesDomain,
   getGithubPagesUrl,
-  getRememberedGithubRepo,
+  inferGithubRepoFromLocation,
   normalizeGithubRepo,
-  saveRememberedGithubRepo,
   type GithubCommitUpdateInfo,
   type GithubReleaseInfo,
   type LiveWebUpdateInfo,
@@ -68,6 +64,34 @@ import {
 import { PWAInstallButton } from './PWAInstallModal';
 
 export type SettingsSection = 'general' | 'roles' | 'documents' | 'classes' | 'subjects';
+
+/** Staff account lifecycle. Access is by the person's own Google /
+ * email-password account (Firebase Auth UID); there is no shared code. */
+export type MemberStatus = 'active' | 'suspended';
+export type MemberInviteState = 'linked' | 'pending';
+
+/** Optional guardian-account shapes. App wires these later; Settings only
+ * renders approval UI when the props are supplied. */
+export interface GuardianAccountSummary {
+  uid: string;
+  email?: string;
+  displayName?: string;
+  phone?: string;
+  status?: 'pending' | 'active' | 'suspended' | 'revoked' | string;
+}
+
+export interface GuardianLinkSummary {
+  id: string;
+  guardianUid: string;
+  studentId: string;
+  studentName?: string;
+  guardianName?: string;
+  guardianEmail?: string;
+  relation?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'revoked' | string;
+  requestedAt?: string;
+  createdAt?: { toDate?: () => Date } | string | null;
+}
 
 interface SettingsViewProps {
   workspace: Workspace;
@@ -114,22 +138,40 @@ interface SettingsViewProps {
   onEnableNotificationsAndStorage?: () => Promise<void>;
   onUpdateNotificationPrefs?: (next: NotificationPrefs) => void;
   onTestNotification?: () => Promise<void>;
+  /**
+   * Profile only. Login credentials and the official update repository are
+   * NOT editable from Settings: staff sign in with their own Google /
+   * email-password account, and the repository comes from the build config.
+   * Integration note: App must drop the old trailing credential/repo args.
+   */
   onUpdateProfile: (
     nameBn: string,
     nameEn: string,
     year: string,
-    hijriOffsetDays: number,
-    staffPin: string,
-    adminPin: string,
-    githubRepo: string
+    hijriOffsetDays: number
   ) => Promise<void>;
+  /**
+   * UID-based invite/bootstrap. `uid` is optional: without it the record is
+   * a pending invite (`inviteState: 'pending'`) matched when that person
+   * first signs in with their own account; with it, access is linked
+   * directly to that Firebase Auth UID. No credential field is sent.
+   * Integration note: App/lib must persist uid/status/inviteState and stop
+   * reading the removed credential field from this payload.
+   */
   onSaveMember: (payload: {
     email: string;
     displayName: string;
     role: StaffRole;
     assignedClassIds: string[];
-    accessPin?: string;
+    uid?: string;
+    status: MemberStatus;
+    inviteState: MemberInviteState;
   }) => Promise<void>;
+  /** Guardian approval (optional until App wires guardian accounts). */
+  guardians?: GuardianAccountSummary[];
+  guardianLinks?: GuardianLinkSummary[];
+  onApproveGuardianLink?: (linkId: string) => Promise<void> | void;
+  onRevokeGuardianLink?: (linkId: string) => Promise<void> | void;
   onRemoveMember: (memberId: string, email: string) => Promise<void>;
   onSaveDocType: (
     docId: string | null,
@@ -195,6 +237,10 @@ export function SettingsView({
   onTestNotification,
   onUpdateProfile,
   onSaveMember,
+  guardians = [],
+  guardianLinks = [],
+  onApproveGuardianLink,
+  onRevokeGuardianLink,
   onRemoveMember,
   onSaveDocType,
   onDeleteDocType,
@@ -250,13 +296,12 @@ export function SettingsView({
   const [hijriOffsetDays, setHijriOffsetDays] = useState<number>(
     workspace.hijriOffsetDays ?? 0
   );
-  const [staffPin, setStaffPin] = useState('');
-  const [adminPin, setAdminPin] = useState('');
-  const [showStaffPin, setShowStaffPin] = useState(false);
-  const [showAdminPin, setShowAdminPin] = useState(false);
-  const [githubRepo, setGithubRepo] = useState(
-    workspace.githubRepo || BUILT_GITHUB_REPO || getRememberedGithubRepo() || ''
-  );
+  // Official update repository is read-only and build-derived only. A value
+  // stored in the workspace document or on this device must never redirect
+  // APK/web update downloads.
+  const officialGithubRepo =
+    normalizeGithubRepo(BUILT_GITHUB_REPO) ||
+    normalizeGithubRepo(inferGithubRepoFromLocation());
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -265,16 +310,12 @@ export function SettingsView({
     setMadrasaNameEn(workspace.madrasaNameEn);
     setAcademicYear(workspace.academicYear);
     setHijriOffsetDays(workspace.hijriOffsetDays ?? 0);
-    setStaffPin('');
-    setAdminPin('');
-    setGithubRepo(workspace.githubRepo || BUILT_GITHUB_REPO || getRememberedGithubRepo() || '');
   }, [
     workspace.id,
     workspace.madrasaNameBn,
     workspace.madrasaNameEn,
     workspace.academicYear,
     workspace.hijriOffsetDays,
-    workspace.githubRepo,
   ]);
 
   const previewCal = useMemo(
@@ -286,10 +327,12 @@ export function SettingsView({
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
   const [memberRole, setMemberRole] = useState<StaffRole>('teacher');
-  const [memberPin, setMemberPin] = useState('');
-  const [showMemberPin, setShowMemberPin] = useState(false);
+  const [memberUid, setMemberUid] = useState('');
+  const [memberStatus, setMemberStatus] = useState<MemberStatus>('active');
   const [memberClassIds, setMemberClassIds] = useState<string[]>([]);
   const [savingMember, setSavingMember] = useState(false);
+  const [guardianActionId, setGuardianActionId] = useState<string | null>(null);
+  const [confirmRevokeLinkId, setConfirmRevokeLinkId] = useState<string | null>(null);
 
   // 3. Document Type Form (Add or Edit)
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
@@ -329,6 +372,7 @@ export function SettingsView({
     backup: FullWorkspaceBackup;
   } | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
+  const [restoreAcknowledged, setRestoreAcknowledged] = useState(false);
   const [restoreResultMsg, setRestoreResultMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -393,18 +437,50 @@ export function SettingsView({
   };
 
   const handleEditMember = (m: WorkspaceMember) => {
+    // uid/status arrive once App/lib store them; tolerate older records.
+    const auth = m as WorkspaceMember & { uid?: string; status?: MemberStatus };
     setMemberEmail(m.email);
     setMemberName(m.displayName);
     setMemberRole(m.role);
-    setMemberPin('');
+    setMemberUid(auth.uid || '');
+    setMemberStatus(auth.status === 'suspended' ? 'suspended' : 'active');
     setMemberClassIds(m.assignedClassIds || []);
+  };
+
+  const runGuardianLinkAction = async (
+    linkId: string,
+    action: ((id: string) => Promise<void> | void) | undefined,
+    fallbackMsg: string
+  ) => {
+    if (!action) return;
+    setGuardianActionId(linkId);
+    setActionError(null);
+    try {
+      await action(linkId);
+      setConfirmRevokeLinkId(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : fallbackMsg);
+    } finally {
+      setGuardianActionId(null);
+    }
   };
 
   const handleSaveMemberSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberEmail.trim().includes('@')) {
       setActionError(
-        lang === 'bn' ? 'সঠিক Gmail ঠিকানা লিখুন।' : 'Please enter a valid Gmail address.'
+        lang === 'bn'
+          ? 'সঠিক ইমেইল ঠিকানা লিখুন। এই ইমেইল দিয়েই তিনি নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্টে ঢুকবেন।'
+          : 'Please enter a valid email. They will sign in with their own Google / email-password account.'
+      );
+      return;
+    }
+    const cleanUid = memberUid.trim();
+    if (cleanUid && (/\s/.test(cleanUid) || cleanUid.length > 128)) {
+      setActionError(
+        lang === 'bn'
+          ? 'UID ঠিকমতো লিখুন (মাঝে ফাঁকা জায়গা থাকবে না), অথবা UID-এর ঘর ফাঁকা রেখে আমন্ত্রণ (invite) পাঠান।'
+          : 'Enter the UID without spaces, or leave it blank to save a pending invite.'
       );
       return;
     }
@@ -415,13 +491,16 @@ export function SettingsView({
         email: memberEmail.trim().toLowerCase(),
         displayName: memberName.trim(),
         role: memberRole,
-        assignedClassIds: memberRole === 'teacher' ? memberClassIds : [],
-        accessPin: memberPin.trim(),
+        assignedClassIds: memberClassIds,
+        ...(cleanUid ? { uid: cleanUid } : {}),
+        status: memberStatus,
+        inviteState: cleanUid ? 'linked' : 'pending',
       });
       setMemberEmail('');
       setMemberName('');
       setMemberRole('teacher');
-      setMemberPin('');
+      setMemberUid('');
+      setMemberStatus('active');
       setMemberClassIds([]);
     } catch (err) {
       setActionError(
@@ -632,15 +711,15 @@ export function SettingsView({
       <div className="bg-white border border-slate-200 rounded-xl p-8 text-center max-w-xl mx-auto space-y-4">
         <Shield className="w-8 h-8 text-slate-400 mx-auto" />
         <div>
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 className="text-lg font-bold text-slate-900">
             {lang === 'bn'
-              ? 'সেটিংস ও পিন পরিবর্তন শুধুমাত্র অ্যাডমিনের জন্য'
-              : 'Settings & PIN Changes Restricted to Admin'}
+              ? 'সেটিংস শুধুমাত্র অ্যাডমিনের জন্য'
+              : 'Settings Are Restricted to Admins'}
           </h2>
-          <p className="text-xs text-slate-500 mt-1.5">
+          <p className="text-sm sm:text-base text-slate-600 mt-2 leading-relaxed">
             {lang === 'bn'
-              ? 'পিন পরিবর্তন, নতুন অ্যাডমিন বা স্টাফ যোগ করা এবং মাদ্রাসার তথ্য পরিবর্তন করতে অ্যাডমিন পিন অথবা অনুমোদিত Google অ্যাকাউন্ট দিয়ে আনলক করুন।'
-              : 'Verify with Admin PIN or an authorized Admin Google account to change PIN, add staff, or edit madrasa settings.'}
+              ? 'নতুন অ্যাডমিন বা শিক্ষক যোগ করা এবং মাদ্রাসার তথ্য বদলাতে নিজের অনুমোদিত Google / ইমেইল-পাসওয়ার্ড অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করুন। পাসওয়ার্ড কাউকে দেবেন না।'
+              : 'Sign in with your own authorized Google / email-password admin account to add staff or edit madrasa settings. Never share your password.'}
           </p>
         </div>
         <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2.5">
@@ -648,9 +727,9 @@ export function SettingsView({
             <button
               type="button"
               onClick={onOpenAdminLogin}
-              className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+              className="min-h-[48px] px-5 py-2.5 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
             >
-              {lang === 'bn' ? 'অ্যাডমিন পিন / Google আনলক' : 'Admin PIN / Google Unlock'}
+              {lang === 'bn' ? 'অ্যাডমিন অ্যাকাউন্টে লগইন' : 'Admin Account Sign In'}
             </button>
           )}
           <PWAInstallButton lang={lang} />
@@ -677,7 +756,7 @@ export function SettingsView({
                   setConfirmDeleteKey(null);
                   setActionError(null);
                 }}
-                className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-[#092C44] text-white'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -691,19 +770,19 @@ export function SettingsView({
       </div>
 
       {!canAdmin && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <p className="text-amber-900 font-medium">
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
+          <p className="text-amber-900 font-medium leading-relaxed">
             {lang === 'bn'
-              ? 'আপনি স্টাফ/মডারেটর মোডে আছেন। পিন পরিবর্তন বা নতুন অ্যাডমিন/স্টাফ যুক্ত করতে অ্যাডমিন পিন বা Google দিয়ে ভেরিফাই করুন।'
-              : 'PIN changes and staff role management require Admin PIN or verified Google access.'}
+              ? 'আপনি মডারেটর হিসেবে আছেন। নতুন অ্যাডমিন/শিক্ষক যোগ করা বা দায়িত্ব বদলাতে অ্যাডমিনের নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট লাগবে।'
+              : 'Staff role management requires an admin signed in with their own Google / email-password account.'}
           </p>
           {onOpenAdminLogin && (
             <button
               type="button"
               onClick={onOpenAdminLogin}
-              className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
+              className="min-h-[48px] px-4 py-2 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
             >
-              {lang === 'bn' ? 'অ্যাডমিন আনলক' : 'Admin Unlock'}
+              {lang === 'bn' ? 'অ্যাডমিন লগইন' : 'Admin Sign In'}
             </button>
           )}
         </div>
@@ -744,14 +823,8 @@ export function SettingsView({
                     madrasaNameBn.trim(),
                     madrasaNameEn.trim(),
                     academicYear.trim(),
-                    hijriOffsetDays,
-                    staffPin.trim(),
-                    adminPin.trim(),
-                    githubRepo.trim()
+                    hijriOffsetDays
                   );
-                  saveRememberedGithubRepo(githubRepo.trim());
-                  setStaffPin('');
-                  setAdminPin('');
                 } catch (err) {
                   setActionError(
                     err instanceof Error
@@ -766,114 +839,15 @@ export function SettingsView({
               }}
               className="mt-4 space-y-4"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      {lang === 'bn' ? 'অফিস স্টাফ পিন (Staff PIN)' : 'Office Staff PIN'}
-                    </label>
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                        workspace.staffPinHash?.startsWith('sha256:')
-                          ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
-                          : 'bg-amber-50 text-amber-800 border-amber-200'
-                      }`}
-                    >
-                      {workspace.staffPinHash?.startsWith('sha256:')
-                        ? lang === 'bn'
-                          ? 'SHA-256 সুরক্ষিত'
-                          : 'SHA-256 Protected'
-                        : workspace.staffPin
-                          ? lang === 'bn'
-                            ? 'পিন সচল — আপডেট করুন'
-                            : 'Legacy PIN — Re-save'
-                          : lang === 'bn'
-                            ? 'ডিফল্ট পিন'
-                            : 'Default PIN'}
-                    </span>
-                  </div>
-                  <div className="relative">
-                    <input
-                      type={showStaffPin ? 'text' : 'password'}
-                      maxLength={32}
-                      value={staffPin}
-                      onChange={(e) => setStaffPin(e.target.value)}
-                      placeholder={
-                        lang === 'bn'
-                          ? 'নতুন পিন লিখুন (ফাঁকা রাখলে আগেরটি থাকবে)'
-                          : 'New PIN (blank keeps current)'
-                      }
-                      className="w-full px-3 py-2 pr-10 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowStaffPin((v) => !v)}
-                      className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700 cursor-pointer"
-                      aria-label={showStaffPin ? 'Hide PIN' : 'Show PIN'}
-                    >
-                      {showStaffPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {lang === 'bn'
-                      ? 'নিরাপত্তার জন্য পিন এনক্রিপ্ট করে রাখা হয়। পরিবর্তন করতে চাইলে নতুন পিন লিখুন।'
-                      : 'Stored securely as a salted SHA-256 hash. Enter a new PIN only to change it.'}
-                  </p>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      {lang === 'bn' ? 'অ্যাডমিন মাস্টার পিন (Admin PIN)' : 'Admin Master PIN'}
-                    </label>
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                        workspace.adminPinHash?.startsWith('sha256:')
-                          ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
-                          : 'bg-amber-50 text-amber-800 border-amber-200'
-                      }`}
-                    >
-                      {workspace.adminPinHash?.startsWith('sha256:')
-                        ? lang === 'bn'
-                          ? 'SHA-256 সুরক্ষিত'
-                          : 'SHA-256 Protected'
-                        : workspace.adminPin
-                          ? lang === 'bn'
-                            ? 'পিন সচল — আপডেট করুন'
-                            : 'Legacy PIN — Re-save'
-                          : lang === 'bn'
-                            ? 'ডিফল্ট পিন'
-                            : 'Default PIN'}
-                    </span>
-                  </div>
-                  <div className="relative">
-                    <input
-                      type={showAdminPin ? 'text' : 'password'}
-                      maxLength={32}
-                      value={adminPin}
-                      onChange={(e) => setAdminPin(e.target.value)}
-                      placeholder={
-                        lang === 'bn'
-                          ? 'নতুন অ্যাডমিন পিন (ফাঁকা রাখলে আগেরটি থাকবে)'
-                          : 'New Admin PIN (blank keeps current)'
-                      }
-                      className="w-full px-3 py-2 pr-10 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAdminPin((v) => !v)}
-                      className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700 cursor-pointer"
-                      aria-label={showAdminPin ? 'Hide PIN' : 'Show PIN'}
-                    >
-                      {showAdminPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    {lang === 'bn'
-                      ? 'মোবাইল বা অ্যাপ থেকে পূর্ণ অ্যাডমিন লগইনের এনক্রিপ্টেড মাস্টার পিন।'
-                      : 'Encrypted master PIN for Admin login across mobile APK and web.'}
-                  </p>
-                </div>
+              <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 text-sm text-emerald-950 leading-relaxed">
+                <p className="font-bold text-base">
+                  {lang === 'bn' ? 'লগইন: সবার নিজের অ্যাকাউন্ট' : 'Sign-in: everyone uses their own account'}
+                </p>
+                <p className="mt-1">
+                  {lang === 'bn'
+                    ? 'অ্যাডমিন, শিক্ষক ও অভিভাবক—সবাই নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকবেন। এখানে কারো পাসওয়ার্ড বসানো বা বদলানো যায় না; পাসওয়ার্ড ভুলে গেলে লগইন পর্দা থেকে নিজে রিসেট করুন।'
+                    : 'Admins, teachers and guardians each sign in with their own Google / email-password account. Passwords are never set here; use password reset on the sign-in screen if forgotten.'}
+                </p>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -937,23 +911,27 @@ export function SettingsView({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
                   {lang === 'bn'
-                    ? 'GitHub রিপোজিটরি (অটো-আপডেট চেকের জন্য)'
-                    : 'GitHub Repository (For Auto-Update Checker)'}
+                    ? 'অফিসিয়াল GitHub রিপোজিটরি (শুধু দেখা যাবে, বদলানো যাবে না)'
+                    : 'Official GitHub Repository (read-only)'}
                 </label>
                 <input
                   type="text"
-                  maxLength={160}
-                  value={githubRepo}
-                  onChange={(e) => setGithubRepo(e.target.value)}
-                  placeholder="username/an-nahda-madrasa"
-                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
+                  readOnly
+                  aria-readonly="true"
+                  value={
+                    officialGithubRepo ||
+                    (lang === 'bn'
+                      ? 'এই বিল্ডে অফিসিয়াল রিপো নির্ধারিত নেই'
+                      : 'No official repository set in this build')
+                  }
+                  className="w-full min-h-[48px] px-3 py-2.5 text-sm font-mono-tabular bg-slate-100 border border-slate-200 rounded-lg text-slate-700"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
                   {lang === 'bn'
-                    ? 'আপনার GitHub রিপো লিংক বা "username/repo-name" লিখে সেভ করলে সব ফোনের অ্যাপ সরাসরি নতুন APK আপডেট খুঁজে পাবে।'
-                    : 'Save your GitHub "owner/repo" so installed APKs detect new GitHub releases automatically.'}
+                    ? 'নিরাপত্তার জন্য আপডেট শুধু অ্যাপ তৈরির সময় নির্ধারিত অফিসিয়াল রিপো থেকেই আসবে। সেটিংস থেকে রিপো বদলে অন্য জায়গা থেকে APK/আপডেট নেওয়া যাবে না; রিপো বদলাতে হলে অ্যাপের বিল্ড/ডিপ্লয় সেটিংস বদলাতে হবে।'
+                    : 'For safety, updates only come from the official repository fixed at build time. It cannot be redirected from Settings; changing it requires a build/deploy change.'}
                 </p>
               </div>
 
@@ -970,7 +948,7 @@ export function SettingsView({
               <button
                 type="submit"
                 disabled={savingProfile}
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
+                className="min-h-[48px] px-6 py-2.5 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
               >
                 {savingProfile ? '...' : t.save}
               </button>
@@ -1001,9 +979,7 @@ export function SettingsView({
             </div>
 
             {(() => {
-              const activeRepo = normalizeGithubRepo(
-                workspace.githubRepo || githubRepo || BUILT_GITHUB_REPO || getRememberedGithubRepo()
-              );
+              const activeRepo = officialGithubRepo;
               const latestApkUrl = getGithubLatestApkUrl(activeRepo);
               const pagesUrl = getGithubPagesUrl(activeRepo);
               const pagesDomain = getGithubPagesDomain(activeRepo);
@@ -1035,8 +1011,8 @@ export function SettingsView({
                       {!activeRepo && (
                         <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-950 leading-relaxed">
                           {lang === 'bn'
-                            ? 'GitHub থেকে অটোমেটিক আপডেট নোটিশ পেতে বাম পাশের ফর্মে আপনার রিপোজিটরি ("username/repo-name") লিখে সংরক্ষণ করুন।'
-                            : 'Enter your GitHub "owner/repo" in the form on the left and save to receive automatic commit, web, and APK update notices.'}
+                            ? 'এই বিল্ডে অফিসিয়াল রিপো নির্ধারিত নেই, তাই অটো-আপডেট বন্ধ আছে। সেটিংস থেকে রিপো বসানো যাবে না; অ্যাপের বিল্ড সেটিংসে অফিসিয়াল রিপো দিয়ে আবার বিল্ড করতে হবে।'
+                            : 'No official repository is set in this build, so auto-update is off. It cannot be set from Settings; rebuild with the official repository in the build config.'}
                         </div>
                       )}
 
@@ -1454,8 +1430,8 @@ export function SettingsView({
             </section>
           )}
 
-          {/* Complete Workspace Data Backup & Emergency Restore */}
-          {(onDownloadFullBackup || onRestoreFullBackup) && (
+          {/* Complete Workspace Data Backup & Emergency Restore — admin only */}
+          {canAdmin && (onDownloadFullBackup || onRestoreFullBackup) && (
             <section className="lg:col-span-12 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
                 <div className="flex items-center gap-3">
@@ -1463,15 +1439,15 @@ export function SettingsView({
                     <Database className="w-5 h-5" />
                   </div>
                   <div>
-                    <h2 className="font-display text-base font-bold text-slate-900">
+                    <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
                       {lang === 'bn'
-                        ? 'সম্পূর্ণ ডেটা ব্যাকআপ ও রিস্টোর (Emergency Backup)'
-                        : 'Complete Workspace Data Backup & Restore'}
+                        ? 'সম্পূর্ণ ডেটা ব্যাকআপ ও রিস্টোর — শুধু অ্যাডমিন'
+                        : 'Complete Data Backup & Restore — Admin Only'}
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-sm text-slate-600 mt-1 leading-relaxed">
                       {lang === 'bn'
-                        ? 'সকল শিক্ষার্থী, রোল, বেতন-ফি রসিদ, পরীক্ষার রেজাল্ট, রুটিন, ছুটি ও লগের ১-ক্লিক সম্পূর্ণ ব্যাকআপ ফাইল (.json) সংরক্ষণ ও পুনরুদ্ধার করুন।'
-                        : 'Download or restore a complete JSON snapshot of students, fee receipts, exam results, routine, holidays, and logs.'}
+                        ? 'শিক্ষার্থী, বেতন-ফি রসিদ, পরীক্ষার রেজাল্ট, রুটিন, ছুটি ও লগের ব্যাকআপ ফাইল (.json) ডাউনলোড ও পুনরুদ্ধার করুন। এই ফাইলে শিক্ষার্থীদের ব্যক্তিগত তথ্য থাকে—নিরাপদ জায়গায় রাখুন, সবার কাছে পাঠাবেন না।'
+                        : 'Download or restore a JSON snapshot of students, receipts, results, routine, holidays and logs. It contains personal student data — store it safely and do not share it widely.'}
                     </p>
                   </div>
                 </div>
@@ -1480,7 +1456,7 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={onDownloadFullBackup}
-                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] shrink-0 cursor-pointer"
+                    className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] shrink-0 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     <span>
@@ -1490,6 +1466,18 @@ export function SettingsView({
                     </span>
                   </button>
                 )}
+              </div>
+
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-sm text-amber-950 leading-relaxed flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <p>
+                  <strong>
+                    {lang === 'bn' ? 'লগইন তথ্য ব্যাকআপে থাকে না। ' : 'Login credentials are not in the backup. '}
+                  </strong>
+                  {lang === 'bn'
+                    ? 'নিরাপত্তার জন্য ব্যাকআপ ফাইলে কারো পাসওয়ার্ড, credential বা PIN hash রাখা হয় না। তাই রিস্টোর করলেও লগইন ফিরে আসবে না—অ্যাডমিন, শিক্ষক ও অভিভাবককে নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়েই আবার ঢুকতে হবে, আর দায়িত্ব (role) অ্যাডমিনকে যাচাই করে দিতে হবে।'
+                    : 'For safety, the backup file contains no passwords, credentials or PIN hashes. Restoring it does not restore sign-in access — everyone signs in again with their own Google / email-password account, and an admin re-checks roles.'}
+                </p>
               </div>
 
               {/* Health Banner + Snapshot Stats */}
@@ -1563,12 +1551,12 @@ export function SettingsView({
                 {onRestoreFullBackup && (
                   <div className="lg:col-span-6 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-slate-900">
+                      <p className="text-sm sm:text-base font-bold text-slate-900">
                         {lang === 'bn'
                           ? 'পূর্বের ব্যাকআপ ফাইল থেকে পুনরুদ্ধার (Restore)'
                           : 'Restore from Saved Backup File (.json)'}
                       </p>
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0">
+                      <label className="min-h-[48px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0">
                         <Upload className="w-3.5 h-3.5" />
                         <span>{lang === 'bn' ? 'ফাইল নির্বাচন (.json)' : 'Select JSON File'}</span>
                         <input
@@ -1581,12 +1569,14 @@ export function SettingsView({
                             if (!file) return;
                             setActionError(null);
                             setRestoreResultMsg(null);
+                            setRestoreAcknowledged(false);
                             try {
                               const text = await file.text();
                               const parsed = parseFullWorkspaceBackup(text);
                               setPendingRestore({ fileName: file.name, backup: parsed });
                             } catch (err) {
                               setPendingRestore(null);
+                              setRestoreAcknowledged(false);
                               setActionError(
                                 err instanceof Error
                                   ? err.message
@@ -1601,20 +1591,75 @@ export function SettingsView({
                     </div>
 
                     {pendingRestore ? (
-                      <div className="bg-white border border-amber-300 rounded-lg p-3 space-y-2.5 text-xs">
-                        <p className="font-bold text-slate-900">
-                          {lang === 'bn' ? 'রিস্টোর প্রিভিউ:' : 'Backup Preview:'}{' '}
-                          <span className="font-mono text-[#092C44]">{pendingRestore.fileName}</span>
+                      <div className="bg-white border-2 border-amber-300 rounded-lg p-4 space-y-3 text-sm">
+                        <p className="font-bold text-base text-slate-900">
+                          {lang === 'bn' ? 'রিস্টোরের আগে ভালো করে মিলিয়ে দেখুন:' : 'Check carefully before restoring:'}{' '}
+                          <span className="font-mono text-[#092C44] break-all">{pendingRestore.fileName}</span>
                         </p>
-                        <p className="text-[11px] text-slate-600 font-mono-tabular">
+                        {(pendingRestore.backup.exportedAt || pendingRestore.backup.workspaceId) && (
+                          <p className="text-sm text-slate-600 break-all">
+                            {pendingRestore.backup.exportedAt
+                              ? lang === 'bn'
+                                ? `ব্যাকআপ তৈরির সময়: ${pendingRestore.backup.exportedAt}`
+                                : `Exported at: ${pendingRestore.backup.exportedAt}`
+                              : ''}
+                            {pendingRestore.backup.workspaceId
+                              ? ` · ${lang === 'bn' ? 'ওয়ার্কস্পেস' : 'Workspace'}: ${pendingRestore.backup.workspaceId}`
+                              : ''}
+                          </p>
+                        )}
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <thead>
+                              <tr className="text-left text-slate-500 border-b border-slate-200">
+                                <th className="py-1.5 pr-2 font-semibold">{lang === 'bn' ? 'তথ্য' : 'Data'}</th>
+                                <th className="py-1.5 pr-2 font-semibold">{lang === 'bn' ? 'এখন আছে' : 'Current'}</th>
+                                <th className="py-1.5 font-semibold">{lang === 'bn' ? 'ব্যাকআপ ফাইলে' : 'In backup'}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="font-mono-tabular">
+                              {(
+                                [
+                                  [lang === 'bn' ? 'শ্রেণি' : 'Classes', backupCounts?.classes ?? classes.length, pendingRestore.backup.classes.length],
+                                  [lang === 'bn' ? 'শিক্ষার্থী' : 'Students', backupCounts?.students ?? students.length, pendingRestore.backup.students.length],
+                                  [lang === 'bn' ? 'বেতন রসিদ' : 'Receipts', backupCounts?.feePayments, pendingRestore.backup.feePayments.length],
+                                  [lang === 'bn' ? 'পরীক্ষার রেজাল্ট' : 'Results', backupCounts?.examResults, pendingRestore.backup.examResults.length],
+                                  [lang === 'bn' ? 'রুটিন' : 'Routines', backupCounts?.routines, pendingRestore.backup.routines.length],
+                                ] as Array<[string, number | undefined, number]>
+                              ).map(([label, current, incoming]) => (
+                                <tr key={label} className="border-b border-slate-100 last:border-0">
+                                  <td className="py-1.5 pr-2 font-sans font-medium text-slate-800">{label}</td>
+                                  <td className="py-1.5 pr-2">{current === undefined ? '—' : formatNumber(current, lang)}</td>
+                                  <td className={`py-1.5 font-bold ${current !== undefined && incoming < current ? 'text-red-700' : 'text-[#092C44]'}`}>
+                                    {formatNumber(incoming, lang)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <p className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg p-3 leading-relaxed">
                           {lang === 'bn'
-                            ? `শ্রেণি: ${formatNumber(pendingRestore.backup.classes.length, 'bn')} · শিক্ষার্থী: ${formatNumber(pendingRestore.backup.students.length, 'bn')} · রসিদ: ${formatNumber(pendingRestore.backup.feePayments.length, 'bn')} · রেজাল্ট: ${formatNumber(pendingRestore.backup.examResults.length, 'bn')} · রুটিন: ${formatNumber(pendingRestore.backup.routines.length, 'bn')}`
-                            : `Classes: ${pendingRestore.backup.classes.length} · Students: ${pendingRestore.backup.students.length} · Receipts: ${pendingRestore.backup.feePayments.length} · Results: ${pendingRestore.backup.examResults.length}`}
+                            ? 'সতর্কতা: রিস্টোর করলে বর্তমান তথ্যের ওপর ব্যাকআপের তথ্য বসতে পারে এবং নতুন তথ্য হারাতে পারে। আগে এখনকার একটি ব্যাকআপ ডাউনলোড করে রাখুন। সংখ্যা কম দেখালে বা ফাইলটি চেনা না হলে বাতিল করুন।'
+                            : 'Warning: restoring can overwrite current data and newer records may be lost. Download a fresh backup first. Cancel if counts drop unexpectedly or you do not recognise this file.'}
                         </p>
-                        <div className="flex items-center gap-2">
+                        <label className="flex items-start gap-3 min-h-[48px] cursor-pointer text-sm font-medium text-slate-800 leading-relaxed">
+                          <input
+                            type="checkbox"
+                            checked={restoreAcknowledged}
+                            onChange={(e) => setRestoreAcknowledged(e.target.checked)}
+                            className="w-5 h-5 mt-0.5 shrink-0 rounded border-slate-300 text-[#092C44]"
+                          />
+                          <span>
+                            {lang === 'bn'
+                              ? 'আমি সংখ্যাগুলো মিলিয়ে দেখেছি, এখনকার ব্যাকআপ রেখেছি এবং বুঝেছি যে লগইন তথ্য এই ফাইলে নেই।'
+                              : 'I checked the counts, saved a current backup, and understand login credentials are not in this file.'}
+                          </span>
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            disabled={restoringBackup}
+                            disabled={restoringBackup || !restoreAcknowledged}
                             onClick={async () => {
                               setRestoringBackup(true);
                               setActionError(null);
@@ -1622,10 +1667,11 @@ export function SettingsView({
                                 const total = await onRestoreFullBackup(pendingRestore.backup);
                                 setRestoreResultMsg(
                                   lang === 'bn'
-                                    ? `মোট ${formatNumber(total, 'bn')}টি রেকর্ড ব্যাকআপ থেকে ক্লাউডে রিস্টোর সম্পন্ন হয়েছে।`
-                                    : `Restored ${total} records to workspace.`
+                                    ? `মোট ${formatNumber(total, 'bn')}টি রেকর্ড ব্যাকআপ থেকে রিস্টোর সম্পন্ন হয়েছে। এখন সবাই নিজের অ্যাকাউন্টে লগইন করে দায়িত্ব যাচাই করুন।`
+                                    : `Restored ${total} records. Everyone should sign in with their own account and an admin should re-check roles.`
                                 );
                                 setPendingRestore(null);
+                                setRestoreAcknowledged(false);
                               } catch (err) {
                                 setActionError(
                                   err instanceof Error
@@ -1638,34 +1684,37 @@ export function SettingsView({
                                 setRestoringBackup(false);
                               }
                             }}
-                            className="min-h-[38px] px-3.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
+                            className="min-h-[48px] px-4 py-2.5 text-sm font-bold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-50 cursor-pointer"
                           >
                             {restoringBackup
                               ? '...'
                               : lang === 'bn'
-                                ? 'নিশ্চিত করে রিস্টোর করুন'
+                                ? 'বুঝে নিশ্চিত করে রিস্টোর করুন'
                                 : 'Confirm & Restore'}
                           </button>
                           <button
                             type="button"
                             disabled={restoringBackup}
-                            onClick={() => setPendingRestore(null)}
-                            className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                            onClick={() => {
+                              setPendingRestore(null);
+                              setRestoreAcknowledged(false);
+                            }}
+                            className="min-h-[48px] px-4 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
                           >
                             {t.cancel}
                           </button>
                         </div>
                       </div>
                     ) : (
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                      <p className="text-sm text-slate-600 leading-relaxed">
                         {lang === 'bn'
-                          ? 'ভুলবশত কোনো ডেটা মুছে গেলে আগে ডাউনলোড করা .json ব্যাকআপ ফাইল নির্বাচন করে নিরাপদে সব তথ্য ফিরিয়ে আনুন।'
-                          : 'Select a previously exported .json backup file to restore deleted or overwritten records safely.'}
+                          ? 'ফাইল বাছাই করলেই রিস্টোর হবে না—আগে এখনকার তথ্যের সঙ্গে সংখ্যা মিলিয়ে দেখানো হবে। সব ঠিক থাকলে তবেই নিশ্চিত করে রিস্টোর করতে পারবেন।'
+                          : 'Selecting a file does not restore anything yet — you will first compare counts with current data and must explicitly confirm.'}
                       </p>
                     )}
 
                     {restoreResultMsg && (
-                      <p className="text-xs font-semibold text-[#136F46]">{restoreResultMsg}</p>
+                      <p className="text-sm font-semibold text-[#136F46] leading-relaxed">{restoreResultMsg}</p>
                     )}
                   </div>
                 )}
@@ -1676,99 +1725,129 @@ export function SettingsView({
         </div>
       )}
 
-      {/* SECTION 2: Admin, Moderator & Class Teacher RBAC */}
+      {/* SECTION 2: Staff invite/UID roles + guardian approval */}
       {section === 'roles' && canAdmin && (
-        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+        <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-6">
           <div className="pb-4 border-b border-slate-200">
-            <h2 className="font-display text-base font-bold text-slate-900">
-              {t.staffAccessTitle}
+            <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
+              {lang === 'bn'
+                ? 'অ্যাডমিন, মডারেটর ও শিক্ষকের দায়িত্ব'
+                : 'Admin, Moderator & Teacher Roles'}
             </h2>
-            <p className="text-xs text-slate-500 mt-1">{t.staffAccessDesc}</p>
+            <p className="text-sm sm:text-base text-slate-600 mt-1.5 leading-relaxed">
+              {lang === 'bn'
+                ? 'প্রত্যেকে নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকবেন। এখানে শুধু ইমেইল, নাম, দায়িত্ব, শ্রেণি আর অবস্থা (চালু/বন্ধ) ঠিক করে আমন্ত্রণ তৈরি করুন—কারো পাসওয়ার্ড এখানে বসাবেন না বা চাইবেন না।'
+                : 'Everyone signs in with their own Google / email-password account. Here you only set email, name, role, classes and status to create an invite — never set or ask for anyone\u2019s password here.'}
+            </p>
           </div>
 
           <div className="divide-y divide-slate-100">
-            <div className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-2 text-sm">
               <div>
-                <p className="font-semibold text-slate-900">{workspace.ownerEmail}</p>
-                <p className="text-slate-500">
+                <p className="font-semibold text-slate-900 break-all">{workspace.ownerEmail}</p>
+                <p className="text-slate-600 mt-0.5">
                   {lang === 'bn' ? 'প্রধান অ্যাডমিন (ওয়ার্কস্পেস মালিক)' : 'Primary Admin (Owner)'}
                 </p>
               </div>
-              <span className="font-semibold text-[#092C44]">
-                {ROLE_LABELS.admin[lang]}
-              </span>
+              <span className="font-semibold text-[#092C44]">{ROLE_LABELS.admin[lang]}</span>
             </div>
 
             {members.map((m) => {
               const delKey = `member:${m.id}`;
               const isConfirming = confirmDeleteKey === delKey;
+              const auth = m as WorkspaceMember & {
+                uid?: string;
+                status?: MemberStatus;
+                inviteState?: MemberInviteState;
+              };
+              const isPendingMember =
+                (auth.status as string | undefined) === 'pending' ||
+                auth.inviteState === 'pending' ||
+                !auth.uid;
+              const isLinked = !isPendingMember;
+              const isSuspended = auth.status === 'suspended';
               return (
                 <div
                   key={m.id}
-                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"
                 >
-                  <div>
-                    <p className="font-semibold text-slate-900">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900 break-all">
                       {m.displayName || m.email}{' '}
                       <span className="font-normal text-slate-500">({m.email})</span>
                     </p>
-                    <p className="text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <p className="text-slate-600 mt-1 flex flex-wrap items-center gap-1.5 leading-relaxed">
                       <span>
                         {m.role === 'teacher'
                           ? m.assignedClassIds.length === 0
                             ? lang === 'bn'
-                              ? 'বিষয় শিক্ষক (সাধারণ শিক্ষক)'
+                              ? 'বিষয় শিক্ষক'
                               : 'Subject Teacher'
                             : lang === 'bn'
                               ? 'শ্রেণি শিক্ষক'
                               : 'Class Teacher'
                           : ROLE_LABELS[m.role][lang]}
                       </span>
-                      {((m.accessPinHash && m.accessPinHash.startsWith('sha256:')) ||
-                        (m.accessPin && m.accessPin.trim().length > 0)) && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                          <KeyRound className="w-2.5 h-2.5" />
-                          {m.accessPinHash?.startsWith('sha256:')
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold ${
+                          isLinked
+                            ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                            : 'text-amber-900 bg-amber-50 border-amber-200'
+                        }`}
+                      >
+                        {isLinked
+                          ? lang === 'bn'
+                            ? 'অ্যাকাউন্ট যুক্ত (UID আছে)'
+                            : 'Account linked (UID)'
+                          : lang === 'bn'
+                            ? 'আমন্ত্রণ বাকি (invite pending)'
+                            : 'Invite pending'}
+                      </span>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold ${
+                          isSuspended
+                            ? 'text-red-800 bg-red-50 border-red-200'
+                            : 'text-slate-700 bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        {isSuspended
+                          ? lang === 'bn'
+                            ? 'বন্ধ (suspended)'
+                            : 'Suspended'
+                          : isPendingMember
                             ? lang === 'bn'
-                              ? 'এনক্রিপ্টেড পিন সচল'
-                              : 'Encrypted PIN Set'
+                              ? 'অপেক্ষমাণ (pending)'
+                              : 'Pending'
                             : lang === 'bn'
-                              ? 'ব্যক্তিগত পিন সচল'
-                              : 'PIN Set'}
+                              ? 'চালু (active)'
+                              : 'Active'}
+                      </span>
+                      {m.assignedClassIds.length > 0 && (
+                        <span>
+                          ·{' '}
+                          {m.assignedClassIds
+                            .map((cid) => {
+                              const c = sortedClasses.find((x) => x.id === cid);
+                              return c ? (lang === 'bn' ? c.nameBn : c.nameEn) : cid;
+                            })
+                            .join(', ')}
                         </span>
-                      )}
-                      {m.role === 'teacher' && (
-                        <>
-                          <span>·</span>
-                          <span>
-                            {m.assignedClassIds.length === 0
-                              ? lang === 'bn'
-                                ? 'রুটিন ও নম্বর এন্ট্রি (সব শ্রেণি)'
-                                : 'Routine & Exam Marks'
-                              : m.assignedClassIds
-                                  .map((cid) => {
-                                    const c = sortedClasses.find((x) => x.id === cid);
-                                    return c ? (lang === 'bn' ? c.nameBn : c.nameEn) : cid;
-                                  })
-                                  .join(', ')}
-                          </span>
-                        </>
                       )}
                     </p>
                   </div>
 
                   {m.email.toLowerCase() !== workspace.ownerEmail.toLowerCase() && (
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => handleEditMember(m)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-50 cursor-pointer"
+                        className="min-h-[48px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                       >
-                        <Edit3 className="w-3 h-3" />
+                        <Edit3 className="w-4 h-4" />
                         <span>{t.edit}</span>
                       </button>
                       {isConfirming ? (
-                        <div className="inline-flex items-center gap-1">
+                        <>
                           <button
                             type="button"
                             disabled={deletingKey === delKey}
@@ -1777,26 +1856,31 @@ export function SettingsView({
                                 onRemoveMember(m.id, m.email)
                               )
                             }
-                            className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                            className="min-h-[48px] px-4 py-2 text-sm font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 cursor-pointer"
                           >
-                            {deletingKey === delKey ? '...' : lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                            {deletingKey === delKey
+                              ? '...'
+                              : lang === 'bn'
+                                ? 'হ্যাঁ, সরিয়ে দিন'
+                                : 'Yes, remove'}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteKey(null)}
-                            className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                            className="min-h-[48px] px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
                           >
                             {t.cancel}
                           </button>
-                        </div>
+                        </>
                       ) : (
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteKey(delKey)}
-                          className="p-1.5 text-slate-400 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                          className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center text-slate-500 hover:text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
                           title={lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                          aria-label={lang === 'bn' ? 'অপসারণ' : 'Remove'}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-5 h-5" />
                         </button>
                       )}
                     </div>
@@ -1808,24 +1892,37 @@ export function SettingsView({
 
           <form
             onSubmit={handleSaveMemberSubmit}
-            className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-4"
+            className="bg-slate-50 border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
           >
             <div>
-              <h3 className="text-xs font-bold text-slate-900">
+              <h3 className="text-base font-bold text-slate-900">
                 {lang === 'bn'
-                  ? 'নতুন শিক্ষক / স্টাফ যোগ অথবা রোল ও পিন আপডেট করুন'
-                  : 'Add or Update Staff Member Role & PIN'}
+                  ? 'নতুন শিক্ষক / স্টাফের আমন্ত্রণ অথবা দায়িত্ব বদলান'
+                  : 'Invite Staff or Change Their Role'}
               </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {lang === 'bn'
-                  ? 'এখানে যুক্ত করা যেকোনো শিক্ষক তাঁর Gmail ও নির্ধারিত পিন দিয়ে সরাসরি মোবাইল APK বা ওয়েব অ্যাপে লগইন করতে পারবেন।'
-                  : 'Added teachers can sign in directly on Android APK or Web using their Gmail and assigned PIN.'}
-              </p>
+              <div className="text-sm text-slate-700 mt-2 space-y-1.5 leading-relaxed">
+                <p>
+                  {lang === 'bn'
+                    ? '১) ইমেইল, নাম, দায়িত্ব ও শ্রেণি দিয়ে সংরক্ষণ করুন। UID না জানলে ঘরটি ফাঁকা রাখুন—তাহলে এটি “আমন্ত্রণ বাকি” থাকবে।'
+                    : '1) Save email, name, role and classes. Leave UID blank if unknown — it stays as a pending invite.'}
+                </p>
+                <p>
+                  {lang === 'bn'
+                    ? '২) ওই ব্যক্তি নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট খুলে প্রথমবার ঢুকলে তাঁর UID মিলিয়ে অ্যাকাউন্ট যুক্ত হবে। UID আগে থেকে জানা থাকলে এখানে বসিয়ে সরাসরি যুক্ত করতে পারেন।'
+                    : '2) When they first sign in with their own Google / email-password account, their UID is matched and linked. If you already know the UID, enter it to link directly.'}
+                </p>
+                <p className="font-semibold text-amber-900">
+                  {lang === 'bn'
+                    ? 'কারো পাসওয়ার্ড চাইবেন না, এখানে বসাবেনও না। দায়িত্ব বন্ধ করতে হলে অবস্থা “বন্ধ (suspended)” করে দিন।'
+                    : 'Never ask for or enter anyone\u2019s password. To stop access, set status to Suspended.'}
+                </p>
+              </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'শিক্ষকের Gmail *' : 'Gmail Address *'}
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  {lang === 'bn' ? 'ইমেইল ঠিকানা *' : 'Email Address *'}
                 </label>
                 <input
                   type="email"
@@ -1833,132 +1930,364 @@ export function SettingsView({
                   value={memberEmail}
                   onChange={(e) => setMemberEmail(e.target.value)}
                   placeholder="teacher@gmail.com"
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+                  autoComplete="off"
+                  className="w-full min-h-[52px] px-3.5 py-2.5 text-base bg-white border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'শিক্ষকের নাম' : 'Display Name'}
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  {lang === 'bn' ? 'নাম (দেখানোর জন্য)' : 'Display Name'}
                 </label>
                 <input
                   type="text"
                   value={memberName}
                   onChange={(e) => setMemberName(e.target.value)}
                   placeholder={lang === 'bn' ? 'যেমন: মাওলানা করিম' : 'Teacher Name'}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+                  className="w-full min-h-[52px] px-3.5 py-2.5 text-base bg-white border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                   {lang === 'bn' ? 'দায়িত্ব / রোল' : 'Role'}
                 </label>
                 <select
                   value={memberRole}
                   onChange={(e) => setMemberRole(e.target.value as StaffRole)}
-                  className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg"
+                  className="w-full min-h-[52px] px-3.5 py-2.5 text-base font-semibold bg-white border border-slate-300 rounded-lg"
                 >
                   <option value="teacher">
-                    {lang === 'bn'
-                      ? 'শিক্ষক / শ্রেণি শিক্ষক (রুটিন ও নম্বর এন্ট্রি)'
-                      : 'Teacher / Class Teacher'}
+                    {lang === 'bn' ? 'শিক্ষক / শ্রেণি শিক্ষক' : 'Teacher / Class Teacher'}
                   </option>
                   <option value="moderator">
-                    {ROLE_LABELS.moderator[lang]} ({lang === 'bn' ? 'অফিস ও সকল শ্রেণি' : 'Office & All Classes'})
+                    {ROLE_LABELS.moderator[lang]} (
+                    {lang === 'bn' ? 'অফিসের কাজ' : 'Office work'})
                   </option>
                   <option value="admin">
-                    {ROLE_LABELS.admin[lang]} ({lang === 'bn' ? 'পূর্ণ নিয়ন্ত্রণ' : 'Full Control'})
+                    {ROLE_LABELS.admin[lang]} ({lang === 'bn' ? 'পূর্ণ নিয়ন্ত্রণ' : 'Full control'})
                   </option>
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'ব্যক্তিগত পিন (৪-৮ সংখ্যা)' : 'Personal Login PIN'}
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  {lang === 'bn' ? 'অবস্থা' : 'Status'}
                 </label>
-                <div className="relative">
-                  <input
-                    type={showMemberPin ? 'text' : 'password'}
-                    maxLength={32}
-                    value={memberPin}
-                    onChange={(e) => setMemberPin(e.target.value)}
-                    placeholder={
-                      lang === 'bn'
-                        ? 'নতুন পিন লিখুন (ফাঁকা রাখলে আগেরটি থাকবে)'
-                        : 'New PIN (blank keeps existing)'
-                    }
-                    className="w-full px-3 py-2 pr-9 text-xs font-mono bg-white border border-slate-200 rounded-lg"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowMemberPin((v) => !v)}
-                    className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700 cursor-pointer"
-                    aria-label={showMemberPin ? 'Hide PIN' : 'Show PIN'}
-                  >
-                    {showMemberPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
+                <select
+                  value={memberStatus}
+                  onChange={(e) => setMemberStatus(e.target.value as MemberStatus)}
+                  className="w-full min-h-[52px] px-3.5 py-2.5 text-base font-semibold bg-white border border-slate-300 rounded-lg"
+                >
+                  <option value="active">{lang === 'bn' ? 'চালু (active)' : 'Active'}</option>
+                  <option value="suspended">
+                    {lang === 'bn' ? 'বন্ধ (suspended) — ঢুকতে পারবেন না' : 'Suspended — cannot access'}
+                  </option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  {lang === 'bn'
+                    ? 'UID (জানা থাকলে; না জানলে ফাঁকা রাখুন)'
+                    : 'UID (only if known; otherwise leave blank)'}
+                </label>
+                <input
+                  type="text"
+                  value={memberUid}
+                  onChange={(e) => setMemberUid(e.target.value)}
+                  placeholder={
+                    lang === 'bn'
+                      ? 'ফাঁকা রাখলে আমন্ত্রণ বাকি থাকবে'
+                      : 'Blank = pending invite'
+                  }
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full min-h-[52px] px-3.5 py-2.5 text-base font-mono-tabular bg-white border border-slate-300 rounded-lg"
+                />
+                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed" aria-live="polite">
+                  {memberUid.trim()
+                    ? lang === 'bn'
+                      ? 'এই UID-এর অ্যাকাউন্টের সঙ্গেই দায়িত্ব যুক্ত হবে। ভুল UID দিলে ভুল ব্যক্তি সুযোগ পেতে পারেন—সংরক্ষণের আগে মিলিয়ে নিন।'
+                      : 'Access will link to the account with this UID. A wrong UID could give access to the wrong person — double-check before saving.'
+                    : lang === 'bn'
+                      ? 'UID ছাড়া সংরক্ষণ করলে এটি আমন্ত্রণ হিসেবে থাকবে; তিনি নিজের অ্যাকাউন্টে প্রথমবার ঢোকার পর UID মিলিয়ে যুক্ত করা হবে।'
+                      : 'Saving without a UID keeps a pending invite, linked by UID after their first sign-in.'}
+                </p>
               </div>
             </div>
 
-            {memberRole === 'teacher' && (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-slate-700">
-                    {memberClassIds.length === 0
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm sm:text-base font-semibold text-slate-800 leading-relaxed">
+                  {lang === 'bn' ? 'দায়িত্বপ্রাপ্ত শ্রেণি বাছাই করুন' : 'Assigned Classes'}
+                  {memberRole === 'teacher' && memberClassIds.length === 0
+                    ? lang === 'bn'
+                      ? ' — কোনো শ্রেণি না দিলে বিষয় শিক্ষক (রুটিন ও নম্বর এন্ট্রি)'
+                      : ' — none selected = Subject Teacher'
+                    : memberRole === 'teacher'
                       ? lang === 'bn'
-                        ? 'বর্তমান ধরন: বিষয় শিক্ষক (কোনো শ্রেণি টিক না দিলে শুধু নিজস্ব পাঠদান সূচি ও নম্বর এন্ট্রি প্যানেল পাবেন)'
-                        : 'Current type: Subject Teacher (sees teaching schedule & marks entry across classes)'
+                        ? ' — শ্রেণি শিক্ষক হিসেবে এই শ্রেণিগুলো দেখবেন'
+                        : ' — homeroom classes'
                       : lang === 'bn'
-                        ? 'বর্তমান ধরন: শ্রেণি শিক্ষক (টিক দেওয়া শ্রেণির সম্পূর্ণ ড্যাশবোর্ড পাবেন)'
-                        : 'Current type: Class Teacher (gets homeroom dashboard for checked classes)'}
-                  </p>
-                  {memberClassIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setMemberClassIds([])}
-                      className="text-[11px] font-semibold text-[#092C44] hover:underline cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'সব টিক সরিয়ে বিষয় শিক্ষক করুন' : 'Clear to Subject Teacher'}
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {sortedClasses.map((c) => {
-                    const checked = memberClassIds.includes(c.id);
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() =>
-                          setMemberClassIds((prev) =>
-                            checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]
-                          )
-                        }
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border rounded-md cursor-pointer ${
-                          checked
-                            ? 'bg-[#092C44] text-white border-[#092C44]'
-                            : 'bg-white text-slate-700 border-slate-200'
-                        }`}
-                      >
-                        {checked && <Check className="w-3 h-3" />}
-                        <span>{lang === 'bn' ? c.nameBn : c.nameEn}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                        ? ' — প্রয়োজন হলে নির্দিষ্ট শ্রেণি দিন'
+                        : ' — select specific classes if needed'}
+                </p>
+                {memberClassIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMemberClassIds([])}
+                    className="min-h-[48px] px-3 text-sm font-semibold text-[#092C44] hover:underline cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'সব টিক সরান' : 'Clear all'}
+                  </button>
+                )}
               </div>
+              <div className="flex flex-wrap gap-2">
+                {sortedClasses.map((c) => {
+                  const checked = memberClassIds.includes(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      aria-pressed={checked}
+                      onClick={() =>
+                        setMemberClassIds((prev) =>
+                          checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]
+                        )
+                      }
+                      className={`min-h-[48px] inline-flex items-center gap-1.5 px-4 py-2 text-sm sm:text-base font-semibold border rounded-lg cursor-pointer ${
+                        checked
+                          ? 'bg-[#092C44] text-white border-[#092C44]'
+                          : 'bg-white text-slate-800 border-slate-300'
+                      }`}
+                    >
+                      {checked && <Check className="w-4 h-4" />}
+                      <span>{lang === 'bn' ? c.nameBn : c.nameEn}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {memberStatus === 'suspended' && (
+              <p className="bg-red-50 border border-red-200 rounded-lg p-3.5 text-sm text-red-900 leading-relaxed">
+                {lang === 'bn'
+                  ? 'সতর্কতা: অবস্থা “বন্ধ” করে সংরক্ষণ করলে এই ব্যক্তি তাঁর অ্যাকাউন্টে ঢুকলেও মাদ্রাসার তথ্য দেখতে বা বদলাতে পারবেন না, যতক্ষণ না অ্যাডমিন আবার “চালু” করেন।'
+                  : 'Warning: while suspended, this person cannot view or change madrasa data even if they sign in, until an admin sets them back to Active.'}
+              </p>
             )}
 
             <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={savingMember}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-6 py-3 text-base font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
               >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>{savingMember ? '...' : lang === 'bn' ? 'রোল ও পিন সংরক্ষণ করুন' : 'Save Member'}</span>
+                <UserPlus className="w-5 h-5" />
+                <span>
+                  {savingMember
+                    ? '...'
+                    : memberUid.trim()
+                      ? lang === 'bn'
+                        ? 'UID যুক্ত করে সংরক্ষণ করুন'
+                        : 'Link UID & Save'
+                      : lang === 'bn'
+                        ? 'আমন্ত্রণ সংরক্ষণ করুন'
+                        : 'Save Invite'}
+                </span>
               </button>
             </div>
           </form>
+
+          {/* Guardian account approval */}
+          <div className="border border-emerald-200 bg-emerald-50/50 rounded-xl p-4 sm:p-5 space-y-4">
+            <div>
+              <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                {lang === 'bn'
+                  ? 'অভিভাবক অ্যাকাউন্ট অনুমোদন'
+                  : 'Guardian Account Approval'}
+              </h3>
+              <p className="text-sm sm:text-base text-slate-700 mt-1.5 leading-relaxed">
+                {lang === 'bn'
+                  ? 'অভিভাবক নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট খুলে সন্তানের সঙ্গে যুক্ত হওয়ার আবেদন করবেন। অ্যাডমিন যাচাই করে অনুমোদন দিলেই তিনি শুধু নিজের সন্তানের বেতন, রেজাল্ট ও রুটিন দেখতে পারবেন। ভুল হলে অনুমোদন বাতিল করে দিন।'
+                  : 'Guardians apply with their own Google / email-password account to link to their child. Only after admin approval can they see that child\u2019s fees, results and routine. Revoke if it was approved by mistake.'}
+              </p>
+              {!onApproveGuardianLink && !onRevokeGuardianLink && (
+                <p className="text-sm font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 mt-3 leading-relaxed">
+                  {lang === 'bn'
+                    ? 'অভিভাবক আবেদনের তালিকা এখনো এই পর্দায় যুক্ত হয়নি। যুক্ত হলে আবেদনগুলো এখানেই দেখা যাবে এবং অনুমোদন/বাতিল করা যাবে।'
+                    : 'Guardian requests are not wired into this screen yet. Once connected, requests will appear here for approval or revocation.'}
+                </p>
+              )}
+            </div>
+
+            {guardianLinks.length === 0 ? (
+              <p className="bg-white border border-slate-200 rounded-lg p-4 text-sm sm:text-base text-slate-600 leading-relaxed">
+                {lang === 'bn'
+                  ? 'এখন কোনো অভিভাবকের আবেদন বাকি নেই।'
+                  : 'There are no guardian requests right now.'}
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {[...guardianLinks]
+                  .sort((a, b) =>
+                    a.status === b.status ? 0 : a.status === 'pending' ? -1 : 1
+                  )
+                  .map((link) => {
+                    const guardian = guardians.find((g) => g.uid === link.guardianUid);
+                    const student = students.find((st) => st.id === link.studentId);
+                    const guardianLabel =
+                      link.guardianName ||
+                      guardian?.displayName ||
+                      link.guardianEmail ||
+                      guardian?.email ||
+                      link.guardianUid;
+                    const studentLabel =
+                      link.studentName || student?.nameBn || student?.nameEn || link.studentId;
+                    const isPending = link.status === 'pending';
+                    const isApproved = link.status === 'approved';
+                    const busy = guardianActionId === link.id;
+                    return (
+                      <div
+                        key={link.id}
+                        className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 text-sm sm:text-base leading-relaxed">
+                            <p className="font-bold text-slate-900 break-all">
+                              {guardianLabel}
+                              {link.relation ? ` (${link.relation})` : ''}
+                            </p>
+                            <p className="text-slate-700">
+                              {lang === 'bn' ? 'শিক্ষার্থী:' : 'Student:'}{' '}
+                              <strong className="text-slate-900">{studentLabel}</strong>
+                              {student?.classId
+                                ? ` · ${
+                                    sortedClasses.find((c) => c.id === student.classId)
+                                      ? lang === 'bn'
+                                        ? sortedClasses.find((c) => c.id === student.classId)
+                                            ?.nameBn
+                                        : sortedClasses.find((c) => c.id === student.classId)
+                                            ?.nameEn
+                                      : student.classId
+                                  }`
+                                : ''}
+                            </p>
+                            {(link.guardianEmail || guardian?.email) && (
+                              <p className="text-slate-600 break-all">
+                                {link.guardianEmail || guardian?.email}
+                              </p>
+                            )}
+                            {(link.requestedAt || link.createdAt) && (
+                              <p className="text-slate-500">
+                                {lang === 'bn' ? 'আবেদনের সময়:' : 'Requested:'}{' '}
+                                {link.requestedAt ||
+                                  (typeof link.createdAt === 'string'
+                                    ? link.createdAt
+                                    : link.createdAt?.toDate?.().toLocaleString(
+                                        lang === 'bn' ? 'bn-BD' : undefined
+                                      ) || '')}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={`px-2.5 py-1 rounded-full border text-xs font-bold shrink-0 ${
+                              isApproved
+                                ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                                : isPending
+                                  ? 'text-amber-900 bg-amber-50 border-amber-200'
+                                  : 'text-red-800 bg-red-50 border-red-200'
+                            }`}
+                          >
+                            {isApproved
+                              ? lang === 'bn'
+                                ? 'অনুমোদিত'
+                                : 'Approved'
+                              : isPending
+                                ? lang === 'bn'
+                                  ? 'অনুমোদন বাকি'
+                                  : 'Pending'
+                                : lang === 'bn'
+                                  ? 'বাতিল'
+                                  : 'Revoked'}
+                          </span>
+                        </div>
+
+                        {(isPending || isApproved) && (
+                          <div className="flex flex-wrap gap-2">
+                            {isPending && (
+                              <button
+                                type="button"
+                                disabled={busy || !onApproveGuardianLink}
+                                onClick={() =>
+                                  void runGuardianLinkAction(
+                                    link.id,
+                                    onApproveGuardianLink,
+                                    lang === 'bn'
+                                      ? 'অনুমোদন করা যায়নি'
+                                      : 'Failed to approve guardian link'
+                                  )
+                                }
+                                className="min-h-[52px] px-5 py-2.5 text-base font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] disabled:opacity-50 cursor-pointer"
+                              >
+                                {busy
+                                  ? '...'
+                                  : lang === 'bn'
+                                    ? 'যাচাই করে অনুমোদন দিন'
+                                    : 'Approve'}
+                              </button>
+                            )}
+                            {confirmRevokeLinkId === link.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy || !onRevokeGuardianLink}
+                                  onClick={() =>
+                                    void runGuardianLinkAction(
+                                      link.id,
+                                      onRevokeGuardianLink,
+                                      lang === 'bn'
+                                        ? 'বাতিল করা যায়নি'
+                                        : 'Failed to revoke guardian link'
+                                    )
+                                  }
+                                  className="min-h-[52px] px-5 py-2.5 text-base font-bold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {busy
+                                    ? '...'
+                                    : lang === 'bn'
+                                      ? 'হ্যাঁ, বাতিল করুন'
+                                      : 'Yes, revoke'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRevokeLinkId(null)}
+                                  className="min-h-[52px] px-5 py-2.5 text-base font-semibold text-slate-700 bg-slate-100 rounded-lg cursor-pointer"
+                                >
+                                  {t.cancel}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy || !onRevokeGuardianLink}
+                                onClick={() => setConfirmRevokeLinkId(link.id)}
+                                className="min-h-[52px] px-5 py-2.5 text-base font-semibold text-red-800 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                              >
+                                {isPending
+                                  ? lang === 'bn'
+                                    ? 'আবেদন বাতিল'
+                                    : 'Reject'
+                                  : lang === 'bn'
+                                    ? 'অনুমোদন বাতিল'
+                                    : 'Revoke'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
         </section>
       )}
 

@@ -1,0 +1,374 @@
+/**
+ * Pure access-model helpers shared by workspaceService and the UI.
+ *
+ * Nothing here talks to Firebase: records in, sanitized records / resolved
+ * access out. That keeps the authorization decisions unit-testable and
+ * lets the UI compute access from Firestore snapshots it already holds.
+ *
+ * Security invariants:
+ * - Identity is the Firebase Auth UID. Email is a display/migration aid.
+ * - Credential fields (PINs, PIN hashes, passwords, tokens, mutable
+ *   update-source overrides) are stripped from every record read, so they
+ *   can never reach UI state, localStorage caches, or backup exports.
+ * - Staff membership (members/{uid}) is checked before guardian links.
+ */
+
+import type { Timestamp } from 'firebase/firestore';
+import type {
+  AccessProfile,
+  GuardianLink,
+  GuardianLinkStatus,
+  GuardianProfile,
+  GuardianStatus,
+  MemberInvite,
+  MemberInviteStatus,
+  MemberStatus,
+  StaffRole,
+  Workspace,
+  WorkspaceMember,
+} from '../types/madrasa';
+
+/** Field names that must never enter the client model or a backup file. */
+export const CREDENTIAL_FIELD_NAMES = [
+  'staffPin',
+  'adminPin',
+  'staffPinHash',
+  'adminPinHash',
+  'accessPin',
+  'accessPinHash',
+  'pin',
+  'pinHash',
+  'password',
+  'passwordHash',
+  'credential',
+  'credentials',
+  'secret',
+  'token',
+  'refreshToken',
+  'accessToken',
+  'githubRepo',
+] as const;
+
+const CREDENTIAL_FIELD_SET = new Set<string>(CREDENTIAL_FIELD_NAMES);
+
+/** Returns a shallow copy without any credential/legacy-security fields. */
+export function stripCredentialFields<T extends Record<string, unknown>>(
+  record: T
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (!CREDENTIAL_FIELD_SET.has(key)) out[key] = value;
+  }
+  return out;
+}
+
+/** Recursively strips credential fields from plain backup-shaped data. */
+export function stripCredentialFieldsDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripCredentialFieldsDeep);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (!CREDENTIAL_FIELD_SET.has(key)) {
+        out[key] = stripCredentialFieldsDeep(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+export function normalizeEmail(email: string): string {
+  return (email || '').trim().toLowerCase().slice(0, 160);
+}
+
+/**
+ * Legacy email-derived document id. Used ONLY for memberInvites documents
+ * and for locating pre-Phase-1 email-keyed member records during
+ * migration — never as a members/{uid} document id.
+ */
+export function memberInviteId(email: string): string {
+  // The invite document id is the normalized email itself so Firestore
+  // Rules can locate the invite from the verified token email when a
+  // member record is claimed. Email addresses contain no '/'.
+  return normalizeEmail(email).slice(0, 160);
+}
+
+export function emailToInviteId(email: string): string {
+  return normalizeEmail(email)
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+}
+
+/** Deterministic guardian-link document id: `${guardianUid}_${studentId}`. */
+export function guardianLinkId(guardianUid: string, studentId: string): string {
+  return `${guardianUid}_${studentId}`;
+}
+
+function asRecord(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+}
+
+function asString(value: unknown, maxLength: number, fallback = ''): string {
+  return typeof value === 'string' ? value.slice(0, maxLength) : fallback;
+}
+
+function asStringArray(value: unknown, maxItems = 20, maxLength = 128): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.slice(0, maxLength))
+    .slice(0, maxItems);
+}
+
+function asTimestamp(value: unknown): Timestamp | null {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as { toDate?: unknown }).toDate === 'function'
+  ) {
+    return value as Timestamp;
+  }
+  return null;
+}
+
+function asStaffRole(value: unknown): StaffRole {
+  return value === 'admin' || value === 'moderator' ? value : 'teacher';
+}
+
+function asMemberStatus(value: unknown): MemberStatus {
+  return value === 'suspended' ? 'suspended' : 'active';
+}
+
+function asGuardianStatus(value: unknown): GuardianStatus {
+  return value === 'suspended' ? 'suspended' : 'active';
+}
+
+function asGuardianLinkStatus(value: unknown): GuardianLinkStatus {
+  return value === 'approved' || value === 'revoked' ? value : 'pending';
+}
+
+/** Sanitizes a raw workspace document into the client Workspace model. */
+export function sanitizeWorkspaceRecord(id: string, raw: unknown): Workspace {
+  const r = stripCredentialFields(asRecord(raw));
+  return {
+    id,
+    madrasaNameBn: asString(r.madrasaNameBn, 160, 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা'),
+    madrasaNameEn: asString(r.madrasaNameEn, 160, 'An-Nahda Global Model Madrasa'),
+    academicYear: asString(r.academicYear, 20, String(new Date().getFullYear())),
+    hijriOffsetDays:
+      typeof r.hijriOffsetDays === 'number' && Number.isFinite(r.hijriOffsetDays)
+        ? Math.max(-2, Math.min(2, Math.round(r.hijriOffsetDays)))
+        : 0,
+    ownerId: asString(r.ownerId, 128),
+    ownerEmail: normalizeEmail(asString(r.ownerEmail, 160)),
+    staffEmails: asStringArray(r.staffEmails, 20, 160).map(normalizeEmail),
+    createdAt: asTimestamp(r.createdAt),
+    updatedAt: asTimestamp(r.updatedAt),
+  };
+}
+
+/**
+ * Sanitizes a raw member document. `uid` falls back to the document id so
+ * legacy email-keyed records remain visible to the admin migration UI,
+ * while new records always carry uid === id.
+ */
+export function sanitizeMemberRecord(id: string, raw: unknown): WorkspaceMember {
+  const r = stripCredentialFields(asRecord(raw));
+  const role = asStaffRole(r.role);
+  return {
+    id,
+    uid: asString(r.uid, 128) || id,
+    email: normalizeEmail(asString(r.email, 160)),
+    displayName: asString(r.displayName, 120),
+    role,
+    assignedClassIds: role === 'teacher' ? asStringArray(r.assignedClassIds) : [],
+    status: asMemberStatus(r.status),
+    createdAt: asTimestamp(r.createdAt),
+    updatedAt: asTimestamp(r.updatedAt),
+  };
+}
+
+/** True when a member record is a pre-Phase-1 email-keyed document. */
+export function isLegacyEmailMemberRecord(member: WorkspaceMember): boolean {
+  return member.id !== member.uid || member.id === emailToInviteId(member.email);
+}
+
+export function sanitizeMemberInviteRecord(id: string, raw: unknown): MemberInvite {
+  const r = stripCredentialFields(asRecord(raw));
+  const role = asStaffRole(r.role);
+  const status: MemberInviteStatus =
+    r.status === 'claimed' || r.status === 'revoked' ? r.status : 'pending';
+  return {
+    id,
+    email: normalizeEmail(asString(r.email, 160)),
+    displayName: asString(r.displayName, 120),
+    role,
+    assignedClassIds: role === 'teacher' ? asStringArray(r.assignedClassIds) : [],
+    status,
+    invitedByUid: asString(r.invitedByUid, 128),
+    claimedByUid: asString(r.claimedByUid, 128) || undefined,
+    claimedAt: asTimestamp(r.claimedAt),
+    createdAt: asTimestamp(r.createdAt),
+    updatedAt: asTimestamp(r.updatedAt),
+  };
+}
+
+export function sanitizeGuardianProfileRecord(
+  id: string,
+  raw: unknown
+): GuardianProfile {
+  const r = stripCredentialFields(asRecord(raw));
+  return {
+    id,
+    uid: asString(r.uid, 128) || id,
+    email: normalizeEmail(asString(r.email, 160)),
+    displayName: asString(r.displayName, 120),
+    phone: asString(r.phone, 25),
+    status: asGuardianStatus(r.status),
+    createdAt: asTimestamp(r.createdAt),
+    updatedAt: asTimestamp(r.updatedAt),
+  };
+}
+
+export function sanitizeGuardianLinkRecord(
+  id: string,
+  raw: unknown
+): GuardianLink {
+  const r = stripCredentialFields(asRecord(raw));
+  return {
+    id,
+    guardianUid: asString(r.guardianUid, 128),
+    studentId: asString(r.studentId, 128),
+    relation: asString(r.relation, 60),
+    status: asGuardianLinkStatus(r.status),
+    // Stored field is approvedBy; approvedByUid is read for older backups.
+    approvedBy: asString(r.approvedBy, 128) || asString(r.approvedByUid, 128) || null,
+    approvedAt: asTimestamp(r.approvedAt),
+    createdAt: asTimestamp(r.createdAt),
+    updatedAt: asTimestamp(r.updatedAt),
+  };
+}
+
+export interface AccessResolutionInput {
+  uid: string;
+  email?: string | null;
+  displayName?: string | null;
+  member: WorkspaceMember | null;
+  guardian: GuardianProfile | null;
+  guardianLinks: GuardianLink[];
+}
+
+/**
+ * Resolves access from already-loaded records. Staff first: an active
+ * member record decides the role; a pending/suspended member record
+ * blocks fall-through to guardian access for the same UID. Without a
+ * member record, approved guardian links (and a non-suspended guardian
+ * profile, when one exists) grant guardian access to linked students.
+ */
+export function resolveAccessFromRecords(
+  input: AccessResolutionInput
+): AccessProfile {
+  const uid = input.uid;
+  const email = normalizeEmail(input.email || input.member?.email || input.guardian?.email || '');
+  const displayName =
+    (input.displayName || '').trim() ||
+    input.member?.displayName ||
+    input.guardian?.displayName ||
+    '';
+  const links = input.guardianLinks.filter((link) => link.guardianUid === uid);
+  const approvedLinks = links.filter((link) => link.status === 'approved');
+
+  const base = {
+    uid,
+    email,
+    displayName,
+    member: input.member,
+    guardian: input.guardian,
+    guardianLinks: links,
+    studentIds: [] as string[],
+    assignedClassIds: [] as string[],
+    isAdmin: false,
+    isStaff: false,
+    isGuardian: false,
+  };
+
+  if (input.member) {
+    if (input.member.status === 'suspended') {
+      return {
+        ...base,
+        kind: 'none',
+        portalRole: 'viewer',
+        status: 'suspended',
+        reason: 'member_suspended',
+      };
+    }
+    const { role, assignedClassIds } = input.member;
+    return {
+      ...base,
+      kind: role,
+      portalRole:
+        role === 'admin'
+          ? 'admin'
+          : role === 'moderator'
+            ? 'moderator'
+            : assignedClassIds.length > 0
+              ? 'class_teacher'
+              : 'subject_teacher',
+      status: 'active',
+      assignedClassIds: role === 'teacher' ? [...assignedClassIds] : [],
+      isAdmin: role === 'admin',
+      isStaff: true,
+    };
+  }
+
+  if (input.guardian?.status === 'suspended') {
+    return {
+      ...base,
+      kind: 'none',
+      portalRole: 'viewer',
+      status: 'suspended',
+      reason: 'guardian_suspended',
+    };
+  }
+
+  if (approvedLinks.length > 0) {
+    return {
+      ...base,
+      kind: 'guardian',
+      portalRole: 'guardian',
+      status: 'active',
+      studentIds: Array.from(new Set(approvedLinks.map((link) => link.studentId))),
+      isGuardian: true,
+    };
+  }
+
+  if (links.some((link) => link.status === 'pending')) {
+    return {
+      ...base,
+      kind: 'none',
+      portalRole: 'viewer',
+      status: 'pending',
+      reason: 'guardian_link_pending',
+    };
+  }
+  if (links.some((link) => link.status === 'revoked')) {
+    return {
+      ...base,
+      kind: 'none',
+      portalRole: 'viewer',
+      status: 'none',
+      reason: 'guardian_link_revoked',
+    };
+  }
+
+  return {
+    ...base,
+    kind: 'none',
+    portalRole: 'viewer',
+    status: 'none',
+    reason: 'no_member_or_guardian_link',
+  };
+}

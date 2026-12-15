@@ -1,0 +1,76 @@
+# Phase 1: Auth ও Firestore Rules migration
+
+এই নথি `feature/auth-rules-security` branch-এর জন্য। এটি production-এ deploy করার নির্দেশ নয়। Production Rules, ডেটা migration বা APK release-এর আগে staging-এ পরীক্ষা এবং আলাদা অনুমোদন লাগবে।
+
+## নতুন পরিচয় মডেল
+
+- Firebase Auth-এর বর্তমান user-ই পরিচয়ের একমাত্র উৎস।
+- Browser storage-এ role, verified email, guardian phone বা verification value রাখা হবে না।
+- Staff: Google অথবা email/password। প্রত্যেকের আলাদা account।
+- Guardian: email/password account; অফিস অনুমোদন দিলে তবেই সন্তানের তথ্য দেখা যাবে।
+- Viewer: login ছাড়া শুধু class fee structure, routine, holiday এবং `audience = all` notice।
+
+## Firestore কাঠামো
+
+```text
+workspaces/{workspaceId}
+  members/{authUid}
+    uid, email, displayName, role, assignedClassIds, status, createdAt, updatedAt
+  guardians/{authUid}
+    uid, email, phone, displayName, status, createdAt, updatedAt
+  guardianLinks/{guardianUid}_{studentId}
+    guardianUid, studentId, relation, status, approvedBy, approvedAt, createdAt, updatedAt
+```
+
+- `members` document ID অবশ্যই Firebase Auth UID হবে।
+- Email শুধু যোগাযোগের তথ্য; permission email দিয়ে নির্ধারিত হবে না।
+- Guardian link-এর deterministic ID ব্যবহার করা হয়, যাতে Rules একটি নির্দিষ্ট document পরীক্ষা করে সিদ্ধান্ত নিতে পারে।
+- Sibling/family auto-match guardian access দেবে না। অফিসকে প্রতিটি link অনুমোদন করতে হবে।
+
+## প্রথম admin bootstrap
+
+নতুন staging workspace-এর ক্ষেত্রে:
+
+1. Firebase Auth-এ প্রথম admin account তৈরি করুন এবং email verify করুন।
+2. Workspace document-এর `ownerId` ওই admin-এর Auth UID দিয়ে তৈরি করুন।
+3. একই UID দিয়ে `members/{uid}` document-এ `role: admin`, `status: active` তৈরি করুন।
+4. অন্য staff account তৈরি হলে admin Settings থেকে তাদের UID, role ও assigned class যোগ করবেন।
+
+বিদ্যমান production workspace-এর ক্ষেত্রে সরাসরি এই ধাপ চালাবেন না। আগে backup, staging copy এবং owner UID যাচাই করতে হবে। পুরোনো email-based member record থাকলে admin প্রতিটি staff-এর আসল Auth UID দিয়ে নতুন member record তৈরি করবেন; পুরোনো record migration শেষ না হওয়া পর্যন্ত মুছবেন না।
+
+## Staff invite পদ্ধতি
+
+1. Staff নিজে Google বা email/password account তৈরি করবেন।
+2. Admin তার UID, email, নাম, role ও assigned class Settings-এ যোগ করবেন।
+3. `status: active` না হলে private ডেটা পাওয়া যাবে না।
+4. Staff চলে গেলে record মুছে না ফেলে `status: suspended` করুন।
+
+Admin অন্যের password তৈরি বা জানবেন না। Password reset Firebase Auth-এর reset email দিয়ে হবে।
+
+## Guardian invite ও অনুমোদন
+
+1. Guardian নিজে email/password account তৈরি করবেন।
+2. Guardian profile-এ নাম ও মোবাইল সংরক্ষিত হবে।
+3. অফিস শিক্ষার্থী যাচাই করে guardian UID ও student ID দিয়ে link তৈরি/অনুমোদন করবে।
+4. `status: approved` link ছাড়া guardian কোনো student, fee বা result পড়তে পারবেন না।
+5. ভুল link হলে `status: revoked` করুন।
+
+Phone OTP এই phase-এ চালু করা হয়নি, কারণ Firebase plan, খরচ, quota ও abuse protection আগে যাচাই করতে হবে।
+
+## Production rollout-এর আগে checklist
+
+- [ ] Staging Firebase project বা emulator-এ test data তৈরি
+- [ ] Admin, moderator, teacher, guardian ও viewer test account
+- [ ] দুটি পরিবার দিয়ে guardian isolation test
+- [ ] দুটি class দিয়ে teacher assignment test
+- [ ] Moderator নিজেকে admin করতে পারে না—test
+- [ ] Login ছাড়া private collection পড়া যায় না—test
+- [ ] পুরোনো browser storage দিয়ে role পাওয়া যায় না—test
+- [ ] Production backup ও rollback Rules সংরক্ষণ
+- [ ] Owner/admin Auth UID যাচাই
+- [ ] Maintenance window ও staff নির্দেশনা
+- [ ] আলাদা production অনুমোদন
+
+## Rollback
+
+সমস্যা হলে নতুন code deploy বন্ধ করে আগের code ও সংরক্ষিত Rules-এ ফিরতে হবে। Migration-এর সময় পুরোনো member/student/fee record মুছবেন না, যাতে তুলনা ও rollback সম্ভব থাকে। PIN-ভিত্তিক পুরোনো login নিরাপত্তার কারণে স্থায়ী rollback পথ হিসেবে রাখা যাবে না; জরুরি অবস্থায় admin Firebase Console থেকে access ঠিক করবেন।

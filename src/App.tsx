@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
+  documentId,
   limit,
   onSnapshot,
   orderBy,
   query,
+  where,
 } from 'firebase/firestore';
 import {
   AlertTriangle,
@@ -86,22 +88,33 @@ import {
 import {
   consumePendingGoogleRedirect,
   db,
+  formatAuthError,
   formatGoogleAuthError,
   handleFirestoreError,
   OperationType,
+  registerWithEmailPassword,
+  sendPasswordReset,
+  signInWithEmailPassword,
   signInWithGoogle,
+  signOutUser,
+  subscribeAuthState,
+  type AuthUser,
 } from './lib/firebase';
-import { formatNumber, getMissingDocs, getPortalRoleMeta, UI_TEXT, verifyGuardianAccess } from './lib/i18n';
-import { isSafeHttpsUrl, verifyPinMatch } from './lib/security';
+import { formatNumber, getMissingDocs, getPortalRoleMeta, UI_TEXT } from './lib/i18n';
+import { isSafeHttpsUrl } from './lib/security';
 import {
+  approveGuardianLinkById,
+  bootstrapDefaultWorkspace,
+  bootstrapFirstAdmin,
   cacheWorkspace,
+  claimWorkspaceMemberInvite,
   deleteFeePayment,
   deleteHolidayEntry,
   deleteNoticeEntry,
   deleteRoutineEntry,
   deleteStudentAdmission,
   exportFullWorkspaceBackup,
-  findOrCreateDefaultWorkspace,
+  getDefaultWorkspace,
   getBackupHealthStatus,
   getCachedWorkspace,
   promoteStudentsToClass,
@@ -109,7 +122,13 @@ import {
   removeDocumentType,
   removeExamSubject,
   removeWorkspaceMember,
+  inviteWorkspaceMember,
+  listGuardianLinks,
+  listGuardianProfiles,
+  resolveWorkspaceAccess,
   restoreFullWorkspaceBackup,
+  revokeGuardianLinkById,
+  saveGuardianProfile,
   saveAcademicClass,
   saveBatchExistingStudents,
   saveDocumentType,
@@ -132,6 +151,7 @@ import {
 } from './lib/workspaceService';
 import type {
   AcademicClass,
+  AccessProfile,
   ActivePortalRole,
   ActiveTab,
   DailyLog,
@@ -139,6 +159,8 @@ import type {
   ExamResult,
   ExamSubject,
   FeePayment,
+  GuardianLink,
+  GuardianProfile,
   HolidayEntry,
   LangMode,
   NoticeEntry,
@@ -166,75 +188,29 @@ export default function App() {
   const [bootSplashDone, setBootSplashDone] = useState<boolean>(false);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
-  // Unlock Mode: 'viewer' | 'guardian' | 'staff_pin' | 'admin_pin' | 'google'
-  // Persisted in localStorage + sessionStorage so installed Android APKs keep sessions across restarts.
-  const [unlockMode, setUnlockMode] = useState<
-    'viewer' | 'guardian' | 'staff_pin' | 'admin_pin' | 'google'
-  >(() => {
-    try {
-      const saved =
-        localStorage.getItem('annahda_unlock_mode') ||
-        sessionStorage.getItem('annahda_unlock_mode');
-      if (
-        saved === 'staff_pin' ||
-        saved === 'admin_pin' ||
-        saved === 'google' ||
-        saved === 'guardian'
-      ) {
-        return saved;
-      }
-      return sessionStorage.getItem('annahda_unlocked') === 'true' ? 'staff_pin' : 'viewer';
-    } catch {
-      return 'viewer';
-    }
-  });
-  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(() => {
-    try {
-      return (
-        localStorage.getItem('annahda_verified_email') ||
-        sessionStorage.getItem('annahda_verified_email')
-      );
-    } catch {
-      return null;
-    }
-  });
-  const [guardianPhoneKey, setGuardianPhoneKey] = useState<string>(() => {
-    try {
-      return (
-        localStorage.getItem('annahda_guardian_phone') ||
-        sessionStorage.getItem('annahda_guardian_phone') ||
-        ''
-      );
-    } catch {
-      return '';
-    }
-  });
-  const [guardianVerifyKey, setGuardianVerifyKey] = useState<string>(() => {
-    try {
-      return (
-        localStorage.getItem('annahda_guardian_verify') ||
-        sessionStorage.getItem('annahda_guardian_verify') ||
-        ''
-      );
-    } catch {
-      return '';
-    }
-  });
+  // Firebase Auth is the only identity source. Role/access is resolved from
+  // members/{uid} or approved guardianLinks; browser storage never grants a role.
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [access, setAccess] = useState<AccessProfile | null>(null);
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [accessError, setAccessError] = useState<string | null>(null);
   const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [unlockModalTab, setUnlockModalTab] = useState<
-    'guardian' | 'staff_pin' | 'admin_pin' | 'google'
-  >('guardian');
-  const [staffPinInput, setStaffPinInput] = useState('');
-  const [adminEmailInput, setAdminEmailInput] = useState('');
-  const [adminPinInput, setAdminPinInput] = useState('');
+  const [unlockModalTab, setUnlockModalTab] = useState<'guardian' | 'staff'>('guardian');
+  const [loginMode, setLoginMode] = useState<'sign_in' | 'register'>('sign_in');
+  const [loginName, setLoginName] = useState('');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [guardianPhoneInput, setGuardianPhoneInput] = useState('');
-  const [guardianVerifyInput, setGuardianVerifyInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
 
   const [classes, setClasses] = useState<AcademicClass[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
   const [students, setStudents] = useState<StudentAdmission[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [guardians, setGuardians] = useState<GuardianProfile[]>([]);
+  const [guardianLinks, setGuardianLinks] = useState<GuardianLink[]>([]);
   const [examSubjects, setExamSubjects] = useState<ExamSubject[]>([]);
   const [examResults, setExamResults] = useState<ExamResult[]>([]);
   const [feePayments, setFeePayments] = useState<FeePayment[]>([]);
@@ -342,13 +318,37 @@ export default function App() {
 
     (async () => {
       try {
-        const ws = await findOrCreateDefaultWorkspace();
+        const ws = await getDefaultWorkspace();
         if (!cancelled) {
-          setWorkspace(ws);
+          setWorkspace(
+            ws || {
+              id: 'madrasa-annahda-global',
+              madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
+              madrasaNameEn: 'An-Nahda Global Model Madrasa',
+              academicYear: String(new Date().getFullYear()),
+              hijriOffsetDays: 0,
+              ownerId: '',
+              ownerEmail: '',
+              staffEmails: [],
+              createdAt: null,
+              updatedAt: null,
+            }
+          );
         }
-      } catch (err) {
+      } catch {
         if (!cancelled && !hasCached) {
-          setFatalError(err instanceof Error ? err : new Error(String(err)));
+          setWorkspace({
+            id: 'madrasa-annahda-global',
+            madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
+            madrasaNameEn: 'An-Nahda Global Model Madrasa',
+            academicYear: String(new Date().getFullYear()),
+            hijriOffsetDays: 0,
+            ownerId: '',
+            ownerEmail: '',
+            staffEmails: [],
+            createdAt: null,
+            updatedAt: null,
+          });
         }
       } finally {
         if (!cancelled) setWorkspaceLoading(false);
@@ -374,214 +374,219 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 2. Live Firestore listeners for madrasa-annahda-global
+  // Firebase Auth session + UID-based access resolution.
   useEffect(() => {
-    if (!workspace) return;
-    const activeWorkspaceId = workspace.id;
-
-    setDataLoading(true);
-    const loadedKeys = new Set<'classes' | 'docTypes' | 'students'>();
-    const markLoaded = (key: 'classes' | 'docTypes' | 'students') => {
-      loadedKeys.add(key);
-      if (loadedKeys.size >= 3) setDataLoading(false);
-    };
-
-    const handleSubError = (err: unknown, path: string) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, path);
-      } catch (wrapped) {
-        setFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    };
-
-    const classesPath = `workspaces/${activeWorkspaceId}/classes`;
-    const unsubClasses = onSnapshot(
-      query(collection(db, classesPath), orderBy('order', 'asc'), limit(50)),
-      (snap) => {
-        setClasses(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AcademicClass, 'id'>) }))
-        );
-        markLoaded('classes');
-      },
-      (err) => handleSubError(err, classesPath)
-    );
-
-    const docsPath = `workspaces/${activeWorkspaceId}/documentTypes`;
-    const unsubDocs = onSnapshot(
-      query(collection(db, docsPath), orderBy('order', 'asc'), limit(100)),
-      (snap) => {
-        setDocTypes(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DocumentType, 'id'>) }))
-        );
-        markLoaded('docTypes');
-      },
-      (err) => handleSubError(err, docsPath)
-    );
-
-    const studentsPath = `workspaces/${activeWorkspaceId}/students`;
-    const unsubStudents = onSnapshot(
-      query(collection(db, studentsPath), limit(500)),
-      (snap) => {
-        const list = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<StudentAdmission, 'id'>),
-        }));
-        setStudents(list);
-        markLoaded('students');
-      },
-      (err) => handleSubError(err, studentsPath)
-    );
-
-    const membersPath = `workspaces/${activeWorkspaceId}/members`;
-    const unsubMembers = onSnapshot(
-      query(collection(db, membersPath), limit(50)),
-      (snap) => {
-        setMembers(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceMember, 'id'>) }))
-        );
-      },
-      (err) => handleSubError(err, membersPath)
-    );
-
-    const subjectsPath = `workspaces/${activeWorkspaceId}/examSubjects`;
-    const unsubSubjects = onSnapshot(
-      query(collection(db, subjectsPath), orderBy('order', 'asc'), limit(200)),
-      (snap) => {
-        setExamSubjects(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSubject, 'id'>) }))
-        );
-      },
-      (err) => handleSubError(err, subjectsPath)
-    );
-
-    const resultsPath = `workspaces/${activeWorkspaceId}/examResults`;
-    const unsubResults = onSnapshot(
-      query(collection(db, resultsPath), limit(500)),
-      (snap) => {
-        setExamResults(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamResult, 'id'>) }))
-        );
-      },
-      (err) => handleSubError(err, resultsPath)
-    );
-
-    const logsPath = `workspaces/${activeWorkspaceId}/dailyLogs`;
-    const unsubLogs = onSnapshot(
-      query(collection(db, logsPath), orderBy('createdAt', 'desc'), limit(300)),
-      (snap) => {
-        setDailyLogs(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyLog, 'id'>) }))
-        );
-      },
-      (err) => handleSubError(err, logsPath)
-    );
-
-    const feesPath = `workspaces/${activeWorkspaceId}/feePayments`;
-    const unsubFees = onSnapshot(
-      query(collection(db, feesPath), orderBy('createdAt', 'desc'), limit(500)),
-      (snap) => {
-        setFeePayments(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FeePayment, 'id'>) }))
-        );
-      },
-      (err) => handleSubError(err, feesPath)
-    );
-
-    const routinesPath = `workspaces/${activeWorkspaceId}/routines`;
-    const unsubRoutines = onSnapshot(
-      query(collection(db, routinesPath), limit(500)),
-      (snap) => {
-        setRoutines(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RoutineEntry, 'id'>) }))
-        );
-      },
-      (err) => handleSubError(err, routinesPath)
-    );
-
-    const holidaysPath = `workspaces/${activeWorkspaceId}/holidays`;
-    const unsubHolidays = onSnapshot(
-      query(collection(db, holidaysPath), orderBy('startDate', 'asc'), limit(200)),
-      (snap) => {
-        setHolidays(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<HolidayEntry, 'id'>) }))
-        );
-      },
-      (err) => handleSubError(err, holidaysPath)
-    );
-
-    const noticesPath = `workspaces/${activeWorkspaceId}/notices`;
-    const unsubNotices = onSnapshot(
-      query(collection(db, noticesPath), orderBy('createdAt', 'desc'), limit(200)),
-      (snap) => {
-        setNotices(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NoticeEntry, 'id'>) }))
-        );
-      },
-      (err) => handleSubError(err, noticesPath)
-    );
-
-    return () => {
-      unsubClasses();
-      unsubDocs();
-      unsubStudents();
-      unsubMembers();
-      unsubSubjects();
-      unsubResults();
-      unsubLogs();
-      unsubFees();
-      unsubRoutines();
-      unsubHolidays();
-      unsubNotices();
-    };
-  }, [workspace]);
-
-  // Complete Google Sign-In redirect if returning inside Android APK WebView
-  useEffect(() => {
-    if (!workspace) return;
     let active = true;
+    void consumePendingGoogleRedirect().catch(() => null);
+    const unsub = subscribeAuthState((user) => {
+      if (!active) return;
+      setAuthUser(user);
+      setAuthLoading(false);
+      if (!user) {
+        setAccess(null);
+        setAccessError(null);
+        setPreviewRole(null);
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!workspace || !authUser) return;
+    let active = true;
+    setAccessLoading(true);
+    setAccessError(null);
     void (async () => {
       try {
-        const rawEmail = await consumePendingGoogleRedirect();
-        if (!active || !rawEmail) return;
-        const email = rawEmail.trim().toLowerCase();
-        const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
-        const isPrimaryAdmin =
-          email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
-        const member = members.find((m) => m.email.toLowerCase() === email);
-        if (!isPrimaryAdmin && !member) return;
-
-        setUnlockMode('google');
-        setVerifiedEmail(email);
-        try {
-          localStorage.setItem('annahda_unlock_mode', 'google');
-          localStorage.setItem('annahda_verified_email', email);
-          sessionStorage.setItem('annahda_unlock_mode', 'google');
-          sessionStorage.setItem('annahda_verified_email', email);
-          sessionStorage.removeItem('annahda_unlocked');
-        } catch {
-          // ignore
+        let ws = workspace;
+        if (!ws.ownerId) {
+          try {
+            ws = await bootstrapDefaultWorkspace(authUser);
+            if (active) setWorkspace(ws);
+          } catch {
+            // Existing workspace may simply not be readable yet; access
+            // resolution below will surface a clear pending state.
+          }
         }
-        setPinModalOpen(false);
-      } catch {
-        // ignore redirect errors
+        await claimWorkspaceMemberInvite(ws.id, authUser).catch(() => null);
+        if (ws.ownerId && ws.ownerId === authUser.uid) {
+          await bootstrapFirstAdmin(ws.id, authUser).catch(() => null);
+        }
+        const resolved = await resolveWorkspaceAccess(ws.id, authUser);
+        if (active) setAccess(resolved);
+      } catch (err) {
+        if (active) {
+          setAccess(null);
+          setAccessError(
+            err instanceof Error
+              ? err.message
+              : lang === 'bn'
+                ? 'আপনার অনুমতি যাচাই করা যায়নি। অফিসে যোগাযোগ করুন।'
+                : 'Your access could not be verified. Please contact the office.'
+          );
+        }
+      } finally {
+        if (active) setAccessLoading(false);
       }
     })();
     return () => {
       active = false;
     };
-  }, [workspace, members]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace?.id, workspace?.ownerId, authUser?.uid]);
+
+  // 2. Role-scoped Firestore listeners. Public data loads for everyone;
+  // private collections load only for the resolved UID access profile.
+  useEffect(() => {
+    if (!workspace) return;
+    const activeWorkspaceId = workspace.id;
+    const unsubs: Array<() => void> = [];
+    setDataLoading(true);
+
+    const onErr = (path: string) => (err: unknown) => {
+      // Permission-scoped listeners must never crash the public app. Rules
+      // are the enforcement layer; an empty scoped view is the safe result.
+      console.warn('Scoped listener unavailable', path, err);
+      setDataLoading(false);
+    };
+    const listen = <T,>(
+      q: ReturnType<typeof query>,
+      path: string,
+      setter: (rows: T[]) => void
+    ) => {
+      unsubs.push(
+        onSnapshot(
+          q,
+          (snap) => {
+            setter(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T)
+            );
+            setDataLoading(false);
+          },
+          onErr(path)
+        )
+      );
+    };
+    const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
+    const kind = access?.kind || 'none';
+    const isStaff = kind === 'admin' || kind === 'moderator' || kind === 'teacher';
+    const isOffice = kind === 'admin' || kind === 'moderator';
+    const assigned = access?.assignedClassIds || [];
+    const approvedStudentIds = access?.studentIds || [];
+
+    // Public: class/fee structure, routine, holidays, public notices.
+    listen<AcademicClass>(query(col('classes'), orderBy('order', 'asc'), limit(50)), 'classes', setClasses);
+    listen<RoutineEntry>(query(col('routines'), limit(500)), 'routines', setRoutines);
+    listen<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc'), limit(200)), 'holidays', setHolidays);
+    const noticeAudiences =
+      kind === 'guardian'
+        ? ['all', 'guardians']
+        : isStaff
+          ? ['all', 'teachers', 'guardians']
+          : ['all'];
+    listen<NoticeEntry>(
+      query(col('notices'), where('audience', 'in', noticeAudiences), limit(200)),
+      'notices',
+      setNotices
+    );
+
+    if (!authUser || kind === 'none') {
+      setDocTypes([]); setStudents([]); setMembers([]); setGuardians([]); setGuardianLinks([]);
+      setExamSubjects([]); setExamResults([]); setFeePayments([]); setDailyLogs([]);
+      setDataLoading(false);
+      return () => unsubs.forEach((u) => u());
+    }
+
+    if (isStaff || kind === 'guardian') {
+      listen<DocumentType>(query(col('documentTypes'), orderBy('order', 'asc'), limit(100)), 'documentTypes', setDocTypes);
+    }
+
+    if (isOffice) {
+      listen<StudentAdmission>(query(col('students'), limit(500)), 'students', setStudents);
+      listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc'), limit(200)), 'examSubjects', setExamSubjects);
+      listen<ExamResult>(query(col('examResults'), limit(500)), 'examResults', setExamResults);
+      listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc'), limit(500)), 'feePayments', setFeePayments);
+      listen<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc'), limit(300)), 'dailyLogs', setDailyLogs);
+      listen<GuardianProfile>(query(col('guardians'), limit(500)), 'guardians', setGuardians);
+      listen<GuardianLink>(query(col('guardianLinks'), limit(500)), 'guardianLinks', setGuardianLinks);
+      if (kind === 'admin') {
+        listen<WorkspaceMember>(query(col('members'), limit(200)), 'members', setMembers);
+      } else {
+        setMembers(access?.member ? [access.member] : []);
+      }
+    } else if (kind === 'teacher') {
+      setFeePayments([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]);
+      setMembers(access?.member ? [access.member] : []);
+      if (assigned.length > 0) {
+        // Rules require a provable single-class constraint per query.
+        const studentRows = new Map<string, StudentAdmission>();
+        const subjectRows = new Map<string, ExamSubject>();
+        const resultRows = new Map<string, ExamResult>();
+        for (const classId of assigned.slice(0, 20)) {
+          listen<StudentAdmission>(query(col('students'), where('classId', '==', classId), limit(500)), 'students', (rows) => {
+            rows.forEach((r) => studentRows.set(r.id, r));
+            setStudents(Array.from(studentRows.values()));
+          });
+          listen<ExamSubject>(query(col('examSubjects'), where('classId', '==', classId), limit(200)), 'examSubjects', (rows) => {
+            rows.forEach((r) => subjectRows.set(r.id, r));
+            setExamSubjects(Array.from(subjectRows.values()));
+          });
+          listen<ExamResult>(query(col('examResults'), where('classId', '==', classId), limit(500)), 'examResults', (rows) => {
+            rows.forEach((r) => resultRows.set(r.id, r));
+            setExamResults(Array.from(resultRows.values()));
+          });
+        }
+      } else {
+        setStudents([]); setExamSubjects([]); setExamResults([]);
+      }
+    } else if (kind === 'guardian') {
+      setMembers([]); setDailyLogs([]);
+      setGuardians(access?.guardian ? [access.guardian] : []);
+      setGuardianLinks(access?.guardianLinks || []);
+      if (approvedStudentIds.length > 0) {
+        const studentRows = new Map<string, StudentAdmission>();
+        const feeRows = new Map<string, FeePayment>();
+        const resultRows = new Map<string, ExamResult>();
+        const subjectRows = new Map<string, ExamSubject>();
+        for (const studentId of approvedStudentIds.slice(0, 30)) {
+          listen<StudentAdmission>(query(col('students'), where(documentId(), '==', studentId), limit(1)), 'students', (rows) => {
+            rows.forEach((r) => studentRows.set(r.id, r));
+            setStudents(Array.from(studentRows.values()));
+          });
+          listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId), limit(500)), 'feePayments', (rows) => {
+            rows.forEach((r) => feeRows.set(r.id, r));
+            setFeePayments(Array.from(feeRows.values()));
+          });
+          listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), limit(500)), 'examResults', (rows) => {
+            rows.forEach((r) => resultRows.set(r.id, r));
+            setExamResults(Array.from(resultRows.values()));
+          });
+        }
+        // Subjects are needed to label a guardian's own results; class scope
+        // is derived only from already-approved students as they arrive.
+        listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc'), limit(200)), 'examSubjects', (rows) => {
+          rows.forEach((r) => subjectRows.set(r.id, r));
+          setExamSubjects(Array.from(subjectRows.values()));
+        });
+      } else {
+        setStudents([]); setFeePayments([]); setExamResults([]); setExamSubjects([]);
+      }
+    }
+
+    return () => unsubs.forEach((u) => u());
+  }, [workspace?.id, authUser?.uid, access?.kind, access?.studentIds.join(','), access?.assignedClassIds.join(',')]);
 
   const effectiveGithubRepo = useMemo(
     () =>
       normalizeGithubRepo(
-        workspace?.githubRepo ||
-          BUILT_GITHUB_REPO ||
-          getRememberedGithubRepo() ||
-          inferGithubRepoFromLocation() ||
-          ''
+        BUILT_GITHUB_REPO || getRememberedGithubRepo() || inferGithubRepoFromLocation() || ''
       ),
-    [workspace?.githubRepo]
+    []
   );
+  const verifiedEmail = authUser?.email?.trim().toLowerCase() || null;
 
   // Check GitHub Releases (.APK), GitHub Pages live build (version.json), and latest commits on boot & resume
   useEffect(() => {
@@ -698,13 +703,7 @@ export default function App() {
     };
   }, []);
 
-  // Strict RBAC + Role-Based Dashboard Resolution:
-  // - Viewer: public read-only
-  // - Guardian: verified by Guardian Mobile + Student Roll/Admission/Name (family-scoped)
-  // - Moderator (Staff PIN / moderator email): daily office operations without admin system lock
-  // - Class Teacher (teacher with assignedClassIds): homeroom class-scoped access
-  // - Subject Teacher (teacher with empty assignedClassIds): teaching schedule & exam marks entry
-  // - Admin (primary owner / admin member): full madrasa control
+  // Role comes only from the resolved Firebase Auth UID access profile.
   const {
     portalRole,
     activeMember,
@@ -715,115 +714,38 @@ export default function App() {
     canAdmin,
     canManageSubjects,
   } = useMemo(() => {
-    if (unlockMode === 'guardian') {
-      const check =
-        guardianPhoneKey && guardianVerifyKey
-          ? verifyGuardianAccess(students, classes, guardianPhoneKey, guardianVerifyKey)
-          : { matchedStudents: [], primaryStudent: null, errorReason: 'not_found' as const };
-      return {
-        portalRole: 'guardian' as ActivePortalRole,
-        activeMember: null as WorkspaceMember | null,
-        guardianStudents: check.matchedStudents,
-        isEditorUnlocked: false,
-        currentUserRole: 'teacher' as StaffRole,
-        editableClassIds: [] as string[],
-        canAdmin: false,
-        canManageSubjects: false,
-      };
-    }
-
-    if (unlockMode === 'viewer') {
-      return {
-        portalRole: 'viewer' as ActivePortalRole,
-        activeMember: null as WorkspaceMember | null,
-        guardianStudents: [] as StudentAdmission[],
-        isEditorUnlocked: false,
-        currentUserRole: 'teacher' as StaffRole,
-        editableClassIds: [] as string[],
-        canAdmin: false,
-        canManageSubjects: false,
-      };
-    }
-
-    if (unlockMode === 'staff_pin') {
-      return {
-        portalRole: 'moderator' as ActivePortalRole,
-        activeMember: null as WorkspaceMember | null,
-        guardianStudents: [] as StudentAdmission[],
-        isEditorUnlocked: true,
-        currentUserRole: 'moderator' as StaffRole,
-        editableClassIds: null,
-        canAdmin: false,
-        canManageSubjects: true,
-      };
-    }
-
-    const email = (verifiedEmail || '').trim().toLowerCase();
-    const ownerEmail = (workspace?.ownerEmail || '').trim().toLowerCase();
-    const isPrimaryAdmin =
-      email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
-    const member = members.find((m) => m.email.toLowerCase() === email) || null;
-
-    if (isPrimaryAdmin || member?.role === 'admin') {
-      return {
-        portalRole: 'admin' as ActivePortalRole,
-        activeMember: member,
-        guardianStudents: [] as StudentAdmission[],
-        isEditorUnlocked: true,
-        currentUserRole: 'admin' as StaffRole,
-        editableClassIds: null,
-        canAdmin: true,
-        canManageSubjects: true,
-      };
-    }
-
-    if (member?.role === 'moderator') {
-      return {
-        portalRole: 'moderator' as ActivePortalRole,
-        activeMember: member,
-        guardianStudents: [] as StudentAdmission[],
-        isEditorUnlocked: true,
-        currentUserRole: 'moderator' as StaffRole,
-        editableClassIds: null,
-        canAdmin: false,
-        canManageSubjects: true,
-      };
-    }
-
-    if (member?.role === 'teacher') {
-      const hasClasses = member.assignedClassIds.length > 0;
-      return {
-        portalRole: (hasClasses ? 'class_teacher' : 'subject_teacher') as ActivePortalRole,
-        activeMember: member,
-        guardianStudents: [] as StudentAdmission[],
-        isEditorUnlocked: true,
-        currentUserRole: 'teacher' as StaffRole,
-        editableClassIds: member.assignedClassIds,
-        canAdmin: false,
-        canManageSubjects: false,
-      };
-    }
-
-    return {
-      portalRole: 'viewer' as ActivePortalRole,
-      activeMember: null as WorkspaceMember | null,
-      guardianStudents: [] as StudentAdmission[],
-      isEditorUnlocked: false,
-      currentUserRole: 'teacher' as StaffRole,
-      editableClassIds: [] as string[],
-      canAdmin: false,
-      canManageSubjects: false,
+    const kind = access?.kind || 'none';
+    const member = access?.member || null;
+    const approvedIds = new Set(access?.studentIds || []);
+    const base = {
+      activeMember: member,
+      guardianStudents:
+        kind === 'guardian' ? students.filter((s) => approvedIds.has(s.id)) : [],
+      editableClassIds: null as string[] | null,
     };
-  }, [
-    unlockMode,
-    verifiedEmail,
-    workspace?.ownerEmail,
-    members,
-    guardianPhoneKey,
-    guardianVerifyKey,
-    students,
-    classes,
-  ]);
+    if (kind === 'admin') {
+      return { ...base, portalRole: 'admin' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'admin' as StaffRole, canAdmin: true, canManageSubjects: true };
+    }
+    if (kind === 'moderator') {
+      return { ...base, portalRole: 'moderator' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'moderator' as StaffRole, canAdmin: false, canManageSubjects: true };
+    }
+    if (kind === 'teacher') {
+      const assigned = access?.assignedClassIds || [];
+      return {
+        ...base,
+        portalRole: (assigned.length > 0 ? 'class_teacher' : 'subject_teacher') as ActivePortalRole,
+        isEditorUnlocked: true,
+        currentUserRole: 'teacher' as StaffRole,
+        editableClassIds: assigned,
+        canAdmin: false,
+        canManageSubjects: false,
+      };
+    }
+    if (kind === 'guardian') {
+      return { ...base, portalRole: 'guardian' as ActivePortalRole, isEditorUnlocked: false, currentUserRole: 'teacher' as StaffRole, editableClassIds: [], canAdmin: false, canManageSubjects: false };
+    }
+    return { ...base, portalRole: 'viewer' as ActivePortalRole, isEditorUnlocked: false, currentUserRole: 'teacher' as StaffRole, editableClassIds: [], canAdmin: false, canManageSubjects: false };
+  }, [access, students]);
 
   const guardianStudentIdSet = useMemo(
     () => new Set(guardianStudents.map((s) => s.id)),
@@ -1230,170 +1152,62 @@ export default function App() {
     lang === 'bn' ? workspace.madrasaNameBn : workspace.madrasaNameEn;
   const canAdminOrMod = canAdmin || canManageSubjects;
 
-  const handleUnlockSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const legacyFallback =
-      !workspace?.staffPinHash && !workspace?.staffPin ? '1234' : workspace?.staffPin;
-    const isValid = await verifyPinMatch(
-      workspace.id,
-      staffPinInput,
-      workspace?.staffPinHash,
-      legacyFallback
-    );
-    if (isValid) {
-      setUnlockMode('staff_pin');
-      setVerifiedEmail(null);
-      setPreviewRole(null);
-      try {
-        localStorage.setItem('annahda_unlock_mode', 'staff_pin');
-        localStorage.removeItem('annahda_verified_email');
-        sessionStorage.setItem('annahda_unlock_mode', 'staff_pin');
-        sessionStorage.removeItem('annahda_verified_email');
-        sessionStorage.removeItem('annahda_unlocked');
-      } catch {
-        // ignore
-      }
-      setPinModalOpen(false);
-      setStaffPinInput('');
-      setPinError(null);
-      showToast(lang === 'bn' ? 'স্টাফ এডিটিং মোড আনলক হয়েছে' : 'Staff edit mode unlocked');
-    } else {
-      setPinError(
-        lang === 'bn'
-          ? 'ভুল পিন! সঠিক স্টাফ পিন দিন।'
-          : 'Incorrect Staff PIN!'
-      );
-    }
+  const finishLogin = (messageBn: string, messageEn: string) => {
+    setPinModalOpen(false);
+    setLoginPassword('');
+    setPinError(null);
+    setPreviewRole(null);
+    setActiveTab('overview');
+    setNavHistory([]);
+    showToast(lang === 'bn' ? messageBn : messageEn);
   };
 
-  const handleAdminPinSubmit = async (e: React.FormEvent) => {
+  const handleEmailLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const email = adminEmailInput.trim().toLowerCase();
-    const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
-    const isPrimaryAdmin =
-      email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
-    const member = members.find((m) => m.email.toLowerCase() === email);
-
-    if (!isPrimaryAdmin && !member) {
-      setPinError(
-        lang === 'bn'
-          ? `এই জিমেইলটি (${adminEmailInput.trim()}) স্টাফ বা অ্যাডমিন তালিকায় যুক্ত নেই। অ্যাডমিনকে সেটিংস → স্টাফ রোলে যুক্ত করতে বলুন।`
-          : `Email (${adminEmailInput.trim()}) is not in the authorized staff list.`
-      );
-      return;
-    }
-
-    const enteredPin = adminPinInput.trim();
-    const isAdminAccount = isPrimaryAdmin || member?.role === 'admin';
-    const hasPersonalPin = Boolean(
-      (member?.accessPinHash && member.accessPinHash.startsWith('sha256:')) ||
-        (member?.accessPin && member.accessPin.trim().length > 0)
-    );
-
-    const memberPersonalValid = member
-      ? await verifyPinMatch(workspace.id, enteredPin, member.accessPinHash, member.accessPin)
-      : false;
-    const adminFallback =
-      !workspace?.adminPinHash && !workspace?.adminPin ? '7860' : workspace?.adminPin;
-    const staffFallback =
-      !workspace?.staffPinHash && !workspace?.staffPin ? '1234' : workspace?.staffPin;
-
-    const adminValid = isAdminAccount
-      ? await verifyPinMatch(workspace.id, enteredPin, workspace?.adminPinHash, adminFallback)
-      : false;
-    const staffValid =
-      !isAdminAccount && !hasPersonalPin
-        ? await verifyPinMatch(workspace.id, enteredPin, workspace?.staffPinHash, staffFallback)
-        : false;
-
-    const pinValid = memberPersonalValid || adminValid || staffValid;
-
-    if (!pinValid) {
-      setPinError(
-        lang === 'bn'
-          ? 'ভুল পিন! সঠিক গোপন পিন দিন।'
-          : 'Incorrect PIN! Please enter the valid PIN.'
-      );
-      return;
-    }
-
-    setUnlockMode('admin_pin');
-    setVerifiedEmail(email);
-    setPreviewRole(null);
-    try {
-      localStorage.setItem('annahda_unlock_mode', 'admin_pin');
-      localStorage.setItem('annahda_verified_email', email);
-      sessionStorage.setItem('annahda_unlock_mode', 'admin_pin');
-      sessionStorage.setItem('annahda_verified_email', email);
-      sessionStorage.removeItem('annahda_unlocked');
-    } catch {
-      // ignore
-    }
-    setPinModalOpen(false);
-    setAdminPinInput('');
+    setLoginBusy(true);
     setPinError(null);
-
-    const roleLabelBn = isAdminAccount
-      ? 'অ্যাডমিন'
-      : member?.role === 'moderator'
-        ? 'মডারেটর'
-        : member && member.assignedClassIds.length > 0
-          ? 'শ্রেণি শিক্ষক'
-          : 'বিষয় শিক্ষক';
-    const roleLabelEn = isAdminAccount
-      ? 'Admin'
-      : member?.role === 'moderator'
-        ? 'Moderator'
-        : member && member.assignedClassIds.length > 0
-          ? 'Class Teacher'
-          : 'Subject Teacher';
-
-    showToast(
-      lang === 'bn'
-        ? `${roleLabelBn} হিসেবে লগইন হয়েছে (${email})`
-        : `Signed in as ${roleLabelEn} (${email})`
-    );
+    try {
+      if (loginMode === 'register') {
+        const user = await registerWithEmailPassword(
+          loginEmail.trim(),
+          loginPassword,
+          loginName.trim()
+        );
+        if (unlockModalTab === 'guardian') {
+          await saveGuardianProfile(workspace.id, {
+            uid: user.uid,
+            email: user.email || loginEmail.trim(),
+            displayName: loginName.trim(),
+            phone: guardianPhoneInput.trim(),
+          });
+          finishLogin(
+            'অভিভাবক অ্যাকাউন্ট তৈরি হয়েছে। অফিস অনুমোদন দিলে সন্তানের তথ্য দেখতে পারবেন।',
+            'Guardian account created. Child data will appear after office approval.'
+          );
+        } else {
+          finishLogin(
+            'স্টাফ অ্যাকাউন্ট তৈরি হয়েছে। অ্যাডমিন অনুমতি দিলে আপনার পর্দা খুলবে।',
+            'Staff account created. Your dashboard will open after admin approval.'
+          );
+        }
+      } else {
+        await signInWithEmailPassword(loginEmail.trim(), loginPassword);
+        finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
+      }
+    } catch (err) {
+      setPinError(formatAuthError(err, lang));
+    } finally {
+      setLoginBusy(false);
+    }
   };
 
   const handleGoogleVerifyUnlock = async () => {
     setGoogleUnlocking(true);
     setPinError(null);
     try {
-      const rawEmail = await signInWithGoogle();
-      if (!rawEmail) return;
-      const email = rawEmail.trim().toLowerCase();
-      const ownerEmail = (workspace.ownerEmail || '').trim().toLowerCase();
-      const isPrimaryAdmin = email === 'aaalamin804@gmail.com' || (ownerEmail && email === ownerEmail);
-      const member = members.find((m) => m.email.toLowerCase() === email);
-
-      if (!isPrimaryAdmin && !member) {
-        setPinError(
-          lang === 'bn'
-            ? `এই জিমেইলটি (${rawEmail}) অ্যাডমিন বা অনুমোদিত স্টাফ তালিকায় নেই।`
-            : `This Google account (${rawEmail}) is not in the authorized staff list.`
-        );
-        return;
-      }
-
-      setUnlockMode('google');
-      setVerifiedEmail(email);
-      setPreviewRole(null);
-      try {
-        localStorage.setItem('annahda_unlock_mode', 'google');
-        localStorage.setItem('annahda_verified_email', email);
-        sessionStorage.setItem('annahda_unlock_mode', 'google');
-        sessionStorage.setItem('annahda_verified_email', email);
-        sessionStorage.removeItem('annahda_unlocked');
-      } catch {
-        // ignore
-      }
-      setPinModalOpen(false);
-      const isAdm = isPrimaryAdmin || member?.role === 'admin';
-      showToast(
-        lang === 'bn'
-          ? `${isAdm ? 'অ্যাডমিন' : 'স্টাফ'} হিসেবে (${rawEmail}) আনলক হয়েছে`
-          : `Unlocked as ${isAdm ? 'Admin' : 'Staff'} (${rawEmail})`
-      );
+      const user = await signInWithGoogle();
+      if (!user) return; // redirect flow; auth listener will resolve access
+      finishLogin('Google দিয়ে সফলভাবে লগইন হয়েছে।', 'Signed in with Google.');
     } catch (err) {
       setPinError(formatGoogleAuthError(err, lang));
     } finally {
@@ -1401,88 +1215,35 @@ export default function App() {
     }
   };
 
-  const handleGuardianLoginSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = verifyGuardianAccess(students, classes, guardianPhoneInput, guardianVerifyInput);
-    if (res.errorReason === 'invalid_phone') {
-      setPinError(
-        lang === 'bn'
-          ? 'সঠিক ১১ সংখ্যার অভিভাবক মোবাইল নম্বর লিখুন।'
-          : 'Please enter a valid 11-digit guardian phone number.'
-      );
+  const handlePasswordReset = async () => {
+    if (!loginEmail.trim()) {
+      setPinError(lang === 'bn' ? 'আগে আপনার ইমেইল লিখুন।' : 'Enter your email first.');
       return;
     }
-    if (res.errorReason === 'not_found') {
-      setPinError(
-        lang === 'bn'
-          ? 'এই মোবাইল নম্বর দিয়ে কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি। অফিসে যোগাযোগ করে নম্বর যাচাই করুন।'
-          : 'No student record found matching this phone number.'
-      );
-      return;
-    }
-    if (res.errorReason === 'verification_mismatch') {
-      setPinError(
-        lang === 'bn'
-          ? 'মোবাইল নম্বর মিলেছে, তবে শিক্ষার্থীর রোল, ভর্তি নম্বর বা নাম মেলেনি। আবার যাচাই করুন।'
-          : 'Phone matched, but student roll, admission no, or name did not match.'
-      );
-      return;
-    }
-
-    const cleanPhone = guardianPhoneInput.trim();
-    const cleanVerify = guardianVerifyInput.trim();
-    setUnlockMode('guardian');
-    setVerifiedEmail(null);
-    setPreviewRole(null);
-    setGuardianPhoneKey(cleanPhone);
-    setGuardianVerifyKey(cleanVerify);
     try {
-      localStorage.setItem('annahda_unlock_mode', 'guardian');
-      localStorage.setItem('annahda_guardian_phone', cleanPhone);
-      localStorage.setItem('annahda_guardian_verify', cleanVerify);
-      localStorage.removeItem('annahda_verified_email');
-      sessionStorage.setItem('annahda_unlock_mode', 'guardian');
-      sessionStorage.setItem('annahda_guardian_phone', cleanPhone);
-      sessionStorage.setItem('annahda_guardian_verify', cleanVerify);
-      sessionStorage.removeItem('annahda_verified_email');
-      sessionStorage.removeItem('annahda_unlocked');
-    } catch {
-      // ignore
+      await sendPasswordReset(loginEmail.trim());
+      setPinError(null);
+      showToast(
+        lang === 'bn'
+          ? 'পাসওয়ার্ড বদলানোর ইমেইল পাঠানো হয়েছে।'
+          : 'Password reset email sent.'
+      );
+    } catch (err) {
+      setPinError(formatAuthError(err, lang));
     }
-    setActiveTab('overview');
-    setNavHistory([]);
-    setPinModalOpen(false);
-    setPinError(null);
-    const firstChild = res.matchedStudents[0];
-    showToast(
-      lang === 'bn'
-        ? `স্বাগতম — ${firstChild?.nameBn || 'সন্তান'}-এর অভিভাবক পোর্টাল চালু হয়েছে`
-        : `Welcome to Guardian Portal (${firstChild?.nameEn || firstChild?.nameBn || 'Student'})`
-    );
   };
 
-  const handleLockSession = () => {
-    setUnlockMode('viewer');
-    setVerifiedEmail(null);
-    setPreviewRole(null);
-    setGuardianPhoneKey('');
-    setGuardianVerifyKey('');
+  const handleLockSession = async () => {
     try {
-      localStorage.removeItem('annahda_unlock_mode');
-      localStorage.removeItem('annahda_verified_email');
-      localStorage.removeItem('annahda_guardian_phone');
-      localStorage.removeItem('annahda_guardian_verify');
-      sessionStorage.removeItem('annahda_unlock_mode');
-      sessionStorage.removeItem('annahda_verified_email');
-      sessionStorage.removeItem('annahda_guardian_phone');
-      sessionStorage.removeItem('annahda_guardian_verify');
-      sessionStorage.removeItem('annahda_unlocked');
+      await signOutUser();
     } catch {
-      // ignore
+      // Auth listener still clears local access state below.
     }
+    setAccess(null);
+    setPreviewRole(null);
     setActiveTab('overview');
     setNavHistory([]);
-    showToast(lang === 'bn' ? 'সেশন লগআউট সম্পন্ন হয়েছে' : 'Signed out cleanly');
+    showToast(lang === 'bn' ? 'সফলভাবে লগআউট হয়েছে।' : 'Signed out successfully.');
   };
 
   const handleMarkCommitSeen = (sha: string) => {
@@ -1565,31 +1326,32 @@ export default function App() {
   };
 
   const openUnlockModal = (
-    tab: 'guardian' | 'staff_pin' | 'admin_pin' | 'google' = 'guardian'
+    tab: 'guardian' | 'staff' | 'staff_pin' | 'admin_pin' | 'google' = 'guardian'
   ) => {
-    setUnlockModalTab(tab);
+    setUnlockModalTab(tab === 'guardian' ? 'guardian' : 'staff');
+    setLoginMode('sign_in');
     setPinError(null);
     setPinModalOpen(true);
   };
 
   const verifyUnlockOrPrompt = (actionTitleBn: string) => {
     if (isEditorUnlocked) return true;
-    openUnlockModal('admin_pin');
+    openUnlockModal('staff');
     showToast(
       lang === 'bn'
-        ? `${actionTitleBn} করার জন্য আপনার ইমেইল ও পিন বা অফিস পিন দিয়ে লগইন করুন`
-        : 'Please unlock with Email & PIN or Staff PIN to proceed'
+        ? `${actionTitleBn} করার জন্য আপনার স্টাফ অ্যাকাউন্ট দিয়ে লগইন করুন`
+        : 'Please sign in with your staff account to proceed'
     );
     return false;
   };
 
   const verifyAdminOrPrompt = (actionTitleBn: string) => {
     if (canAdmin) return true;
-    openUnlockModal('admin_pin');
+    openUnlockModal('staff');
     showToast(
       lang === 'bn'
-        ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন ইমেইল-পিন বা Google দিয়ে করা যাবে`
-        : 'Admin Email & PIN or Google verification required'
+        ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট দিয়ে করা যাবে`
+        : 'Admin account sign-in required'
     );
     return false;
   };
@@ -2113,7 +1875,7 @@ export default function App() {
                 : activeMember?.displayName ||
                   verifiedEmail ||
                   (portalRole === 'guardian'
-                    ? guardianStudents[0]?.guardianName || guardianPhoneKey
+                    ? guardianStudents[0]?.guardianName || access?.guardian?.displayName || access?.guardian?.phone || ''
                     : roleMeta.description)}
             </p>
           </div>
@@ -2127,7 +1889,7 @@ export default function App() {
               {portalRole !== 'admin' && portalRole !== 'guardian' && (
                 <button
                   type="button"
-                  onClick={() => openUnlockModal('admin_pin')}
+                  onClick={() => openUnlockModal('staff')}
                   className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors cursor-pointer"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
@@ -2136,7 +1898,7 @@ export default function App() {
               )}
               <button
                 type="button"
-                onClick={handleLockSession}
+                onClick={() => void handleLockSession()}
                 className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -2207,7 +1969,7 @@ export default function App() {
               {portalRole !== 'viewer' ? (
                 <button
                   type="button"
-                  onClick={handleLockSession}
+                  onClick={() => void handleLockSession()}
                   className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
                     isPreviewingOtherRole
                       ? 'text-amber-900 bg-amber-50 border-amber-300 hover:bg-amber-100'
@@ -2322,6 +2084,17 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+          {authUser && !accessLoading && (!access || access.kind === 'none') && (
+            <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950">
+              <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
+              <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'অফিস বা অ্যাডমিন অনুমোদন দিলে আপনার পর্দা খুলবে। ততক্ষণ শুধু সাধারণ তথ্য দেখতে পারবেন।' : 'Your dashboard will open after office/admin approval. Until then only public information is visible.')}</p>
+              <p className="mt-2 text-xs break-all">{lang === 'bn' ? 'অফিসকে এই আইডি জানান:' : 'Share this ID with the office:'} <b>{authUser.uid}</b>{authUser.email ? ` · ${authUser.email}` : ''}</p>
+              <button type="button" onClick={() => void handleLockSession()} className="mt-3 min-h-[44px] px-4 py-2 font-bold text-white bg-[#092C44] rounded-xl cursor-pointer">{lang === 'bn' ? 'লগআউট করুন' : 'Sign out'}</button>
+            </div>
+          )}
+          {(authLoading || accessLoading) && authUser && (
+            <div className="no-print mb-4 bg-white border border-slate-200 rounded-2xl px-4 py-3 text-sm font-semibold text-slate-700">{lang === 'bn' ? 'আপনার অনুমতি যাচাই হচ্ছে…' : 'Checking your access…'}</div>
+          )}
           {postUpdatedVersion && (
             <div className="no-print mb-4 bg-emerald-50 border border-[#136F46]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3 animate-crest-fade-up">
               <div className="flex items-center gap-2.5 text-xs text-emerald-950">
@@ -2378,7 +2151,7 @@ export default function App() {
             </div>
           )}
 
-          {releaseInfo?.hasNewerBuild && dismissedUpdateTag !== releaseInfo.tagName && (
+          {canAdmin && releaseInfo?.hasNewerBuild && dismissedUpdateTag !== releaseInfo.tagName && (
             <div className="no-print mb-4 bg-white border border-[#092C44]/20 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
               <div className="text-xs text-slate-900">
                 <p className="font-bold text-[#092C44]">
@@ -2414,7 +2187,7 @@ export default function App() {
             </div>
           )}
 
-          {commitInfo?.hasNewerCommit &&
+          {canAdmin && commitInfo?.hasNewerCommit &&
             dismissedCommitSha !== commitInfo.sha &&
             !liveWebUpdate?.hasNewerWebBuild && (
             <div className="no-print mb-4 bg-white border border-[#136F46]/30 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
@@ -2465,7 +2238,7 @@ export default function App() {
           {backupHealth.isEmergencyDue &&
             !emergencyBackupDismissed &&
             !dataLoading &&
-            isOfficeManager && (
+            canAdmin && (
             <div className="no-print mb-4 bg-red-50 border border-red-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-xs text-red-950">
                 <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
@@ -2650,7 +2423,7 @@ export default function App() {
               classes={classes}
               routines={routines}
               members={members}
-              canEdit={canManageStudents}
+              canEdit={canAdminOrMod}
               editableClassIds={editableClassIds}
               defaultClassId={
                 portalRole === 'guardian' ? guardianStudents[0]?.classId : undefined
@@ -2690,7 +2463,7 @@ export default function App() {
                     : `Loaded ${count} sample routine slots`
                 );
               }}
-              onPromptUnlock={() => openUnlockModal('staff_pin')}
+              onPromptUnlock={() => openUnlockModal('staff')}
               onNotify={showToast}
             />
           ) : activeTab === 'holidays' ? (
@@ -2754,7 +2527,7 @@ export default function App() {
                   lang === 'bn' ? 'নোটিশ মুছে ফেলা হয়েছে' : 'Notice deleted'
                 );
               }}
-              onPromptUnlock={() => openUnlockModal('staff_pin')}
+              onPromptUnlock={() => openUnlockModal('staff')}
               onNotify={showToast}
             />
           ) : activeTab === 'daily_log' ? (
@@ -2803,7 +2576,7 @@ export default function App() {
                   ? feePayments.filter((p) => guardianStudentIdSet.has(p.studentId))
                   : feePayments
               }
-              canCollectFees={canManageStudents}
+              canCollectFees={isOfficeManager}
               canAdmin={canAdmin}
               editableClassIds={editableClassIds}
               readOnlyGuardian={portalRole === 'guardian'}
@@ -2839,8 +2612,8 @@ export default function App() {
                     : 'Class fee structure updated'
                 );
               }}
-              onOpenAdminLogin={() => openUnlockModal('admin_pin')}
-              onPromptUnlock={() => openUnlockModal('staff_pin')}
+              onOpenAdminLogin={() => openUnlockModal('staff')}
+              onPromptUnlock={() => openUnlockModal('staff')}
               onNotify={showToast}
             />
           ) : activeTab === 'results' ? (
@@ -2857,7 +2630,7 @@ export default function App() {
                   ? examResults.filter((r) => guardianStudentIdSet.has(r.studentId))
                   : examResults
               }
-              editableClassIds={portalRole === 'subject_teacher' ? null : editableClassIds}
+              editableClassIds={editableClassIds}
               canManageSubjects={canAdminOrMod}
               readOnlyGuardian={portalRole === 'guardian'}
               lang={lang}
@@ -2896,6 +2669,23 @@ export default function App() {
               classes={classes}
               docTypes={docTypes}
               members={members}
+              guardians={guardians}
+              guardianLinks={guardianLinks.map((link) => ({
+                ...link,
+                studentName: students.find((s) => s.id === link.studentId)?.nameBn,
+                guardianName: guardians.find((g) => g.uid === link.guardianUid)?.displayName,
+                guardianEmail: guardians.find((g) => g.uid === link.guardianUid)?.email,
+              }))}
+              onApproveGuardianLink={async (linkId) => {
+                if (!verifyAdminOrPrompt('অভিভাবক সংযোগ অনুমোদন')) return;
+                await approveGuardianLinkById(workspace.id, linkId);
+                showToast(lang === 'bn' ? 'অভিভাবক সংযোগ অনুমোদিত হয়েছে।' : 'Guardian link approved.');
+              }}
+              onRevokeGuardianLink={async (linkId) => {
+                if (!verifyAdminOrPrompt('অভিভাবক সংযোগ বাতিল')) return;
+                await revokeGuardianLinkById(workspace.id, linkId);
+                showToast(lang === 'bn' ? 'অভিভাবক সংযোগ বাতিল করা হয়েছে।' : 'Guardian link revoked.');
+              }}
               examSubjects={examSubjects}
               students={students}
               currentUserRole={currentUserRole}
@@ -2911,7 +2701,7 @@ export default function App() {
               onApplyLiveWebUpdate={handleApplyLiveWebUpdate}
               onMarkCommitSeen={handleMarkCommitSeen}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
-              onOpenAdminLogin={() => openUnlockModal('admin_pin')}
+              onOpenAdminLogin={() => openUnlockModal('staff')}
               backupHealth={backupHealth}
               backupCounts={{
                 classes: classes.length,
@@ -2932,54 +2722,56 @@ export default function App() {
               onEnableNotificationsAndStorage={handleEnableNotificationsAndStorage}
               onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
               onTestNotification={handleTestNotification}
-              onUpdateProfile={async (nameBn, nameEn, year, offset, nextStaffPin, nextAdminPin, nextGithubRepo) => {
-                if (!verifyAdminOrPrompt('পিন ও সাধারণ সেটিংস পরিবর্তন')) return;
-                const updatedHashes = await updateWorkspaceProfile(
-                  workspace.id,
-                  nameBn,
-                  nameEn,
-                  year,
-                  offset,
-                  nextStaffPin,
-                  nextAdminPin,
-                  nextGithubRepo
+              onUpdateProfile={async (nameBn, nameEn, year, offset) => {
+                if (!verifyAdminOrPrompt('সাধারণ সেটিংস পরিবর্তন')) return;
+                await updateWorkspaceProfile(workspace.id, nameBn, nameEn, year, offset);
+                setWorkspace((w) =>
+                  w
+                    ? {
+                        ...w,
+                        madrasaNameBn: nameBn,
+                        madrasaNameEn: nameEn,
+                        academicYear: year,
+                        hijriOffsetDays: offset,
+                      }
+                    : null
                 );
-                const nextRepo = normalizeGithubRepo(nextGithubRepo);
-                saveRememberedGithubRepo(nextRepo);
-                setWorkspace((w) => {
-                  if (!w) return null;
-                  const nextWs: Workspace = {
-                    ...w,
-                    madrasaNameBn: nameBn,
-                    madrasaNameEn: nameEn,
-                    academicYear: year,
-                    hijriOffsetDays: offset,
-                    staffPinHash: updatedHashes.staffPinHash ?? w.staffPinHash,
-                    adminPinHash: updatedHashes.adminPinHash ?? w.adminPinHash,
-                    githubRepo: nextRepo,
-                  };
-                  delete nextWs.staffPin;
-                  delete nextWs.adminPin;
-                  cacheWorkspace(nextWs);
-                  return nextWs;
-                });
                 showToast(
                   lang === 'bn'
-                    ? 'সাধারণ তথ্য, এনক্রিপ্টেড পিন ও GitHub রিপো আপডেট হয়েছে'
-                    : 'Profile, encrypted PINs & GitHub repo updated'
+                    ? 'মাদ্রাসার তথ্য সংরক্ষিত হয়েছে।'
+                    : 'Madrasa profile saved.'
                 );
               }}
               onSaveMember={async (payload) => {
-                if (!verifyAdminOrPrompt('স্টাফ রোল সেভ')) return;
-                const nextStaff = await saveWorkspaceMember(
-                  workspace.id,
-                  workspace.staffEmails,
-                  payload
-                );
-                setWorkspace((w) => (w ? { ...w, staffEmails: nextStaff } : null));
-                showToast(
-                  lang === 'bn' ? 'স্টাফ রোল সংরক্ষণ হয়েছে' : 'Staff role saved'
-                );
+                if (!verifyAdminOrPrompt('স্টাফ অনুমতি সংরক্ষণ')) return;
+                if (payload.uid) {
+                  const nextStaff = await saveWorkspaceMember(
+                    workspace.id,
+                    workspace.staffEmails,
+                    {
+                      uid: payload.uid,
+                      email: payload.email,
+                      displayName: payload.displayName,
+                      role: payload.role,
+                      assignedClassIds: payload.assignedClassIds,
+                      status: payload.status,
+                    }
+                  );
+                  setWorkspace((w) => (w ? { ...w, staffEmails: nextStaff } : null));
+                  showToast(lang === 'bn' ? 'স্টাফ অনুমতি সংরক্ষিত হয়েছে।' : 'Staff access saved.');
+                } else {
+                  await inviteWorkspaceMember(workspace.id, {
+                    email: payload.email,
+                    displayName: payload.displayName,
+                    role: payload.role,
+                    assignedClassIds: payload.assignedClassIds,
+                  });
+                  showToast(
+                    lang === 'bn'
+                      ? 'স্টাফ আমন্ত্রণ তৈরি হয়েছে। তিনি নিজের অ্যাকাউন্টে লগইন করলে অনুমতি চালু হবে।'
+                      : 'Staff invitation created. Access activates when they sign in.'
+                  );
+                }
               }}
               onRemoveMember={async (memberId, email) => {
                 if (!verifyAdminOrPrompt('স্টাফ অপসারণ')) return;
@@ -3099,319 +2891,92 @@ export default function App() {
         })()}
       </div>
 
-      {/* 4-Role Portal Login Modal: Guardian | Email & PIN | Office PIN | Google */}
+      {/* Secure account login: staff or guardian, each with their own account */}
       {pinModalOpen && (
         <div className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-xl border border-slate-200 animate-modal-pop">
+          <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-xl border border-slate-200 animate-modal-pop" role="dialog" aria-modal="true" aria-label={lang === 'bn' ? 'লগইন' : 'Sign in'}>
             <div className="px-5 py-4 bg-[#092C44] text-white flex items-center justify-between border-b-2 border-[#E5A913]/60">
               <div className="flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-[#E5A913]" />
-                <h3 className="font-display font-bold text-sm">
-                  {lang === 'bn' ? 'পোর্টাল লগইন ও প্রবেশ' : 'Portal Sign In'}
+                <KeyRound className="w-5 h-5 text-[#E5A913]" />
+                <h3 className="font-display font-bold text-base">
+                  {lang === 'bn' ? 'নিরাপদ লগইন' : 'Secure Sign In'}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setPinModalOpen(false)}
-                className="text-slate-300 hover:text-white p-1 cursor-pointer"
-                aria-label="Close"
-              >
+              <button type="button" onClick={() => setPinModalOpen(false)} className="text-slate-300 hover:text-white p-2 cursor-pointer" aria-label="Close">
                 <X className="w-5 h-5" />
               </button>
             </div>
-
             <div className="p-5 space-y-4">
-              {/* Clean 4-Role Tab Selector */}
-              <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnlockModalTab('guardian');
-                    setPinError(null);
-                  }}
-                  className={`min-h-[38px] px-1 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
-                    unlockModalTab === 'guardian'
-                      ? 'bg-[#136F46] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-2xl">
+                <button type="button" onClick={() => { setUnlockModalTab('guardian'); setPinError(null); }} className={`min-h-[48px] px-2 py-2 text-sm font-bold rounded-xl cursor-pointer ${unlockModalTab === 'guardian' ? 'bg-[#136F46] text-white shadow-xs' : 'text-slate-700'}`}>
                   {lang === 'bn' ? 'অভিভাবক' : 'Guardian'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnlockModalTab('admin_pin');
-                    setPinError(null);
-                  }}
-                  className={`min-h-[38px] px-1 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
-                    unlockModalTab === 'admin_pin'
-                      ? 'bg-white text-[#092C44] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {lang === 'bn' ? 'শিক্ষক/অ্যাডমিন' : 'Email & PIN'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnlockModalTab('staff_pin');
-                    setPinError(null);
-                  }}
-                  className={`min-h-[38px] px-1 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
-                    unlockModalTab === 'staff_pin'
-                      ? 'bg-white text-[#092C44] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {lang === 'bn' ? 'অফিস পিন' : 'Office PIN'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnlockModalTab('google');
-                    setPinError(null);
-                  }}
-                  className={`min-h-[38px] px-1 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
-                    unlockModalTab === 'google'
-                      ? 'bg-white text-[#092C44] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {lang === 'bn' ? 'Google' : 'Google'}
+                <button type="button" onClick={() => { setUnlockModalTab('staff'); setPinError(null); }} className={`min-h-[48px] px-2 py-2 text-sm font-bold rounded-xl cursor-pointer ${unlockModalTab === 'staff' ? 'bg-white text-[#092C44] shadow-xs' : 'text-slate-700'}`}>
+                  {lang === 'bn' ? 'অফিস / শিক্ষক' : 'Office / Teacher'}
                 </button>
               </div>
 
-              {unlockModalTab === 'guardian' ? (
-                <form onSubmit={handleGuardianLoginSubmit} className="space-y-3.5">
-                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-950 leading-relaxed">
-                    {lang === 'bn'
-                      ? 'আপনার সন্তানের মোবাইল নম্বর ও রোল/ভর্তি নম্বর দিয়ে লগইন করুন। একই পরিবারের সকল সন্তানের বেতন রসিদ ও ফলাফল একসাথে দেখতে পারবেন।'
-                      : 'Sign in using your registered mobile number and student roll/admission number to view fees, receipts, and results.'}
-                  </div>
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-sm text-emerald-950 leading-relaxed">
+                {unlockModalTab === 'guardian'
+                  ? lang === 'bn'
+                    ? 'নিজের ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন। অফিস অনুমোদন দিলে শুধু নিজের সন্তানের ফি, রসিদ ও ফলাফল দেখতে পারবেন।'
+                    : 'Sign in with your own email and password. After office approval you will see only your child’s fees, receipts and results.'
+                  : lang === 'bn'
+                    ? 'নিজের Google অথবা ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন। শেয়ার করা অফিস PIN আর ব্যবহার হবে না।'
+                    : 'Sign in with your own Google or email/password account. Shared office PINs are no longer used.'}
+              </div>
 
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      {lang === 'bn' ? 'অভিভাবকের মোবাইল নম্বর *' : 'Registered Guardian Phone *'}
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={guardianPhoneInput}
-                      onChange={(e) => setGuardianPhoneInput(e.target.value)}
-                      placeholder="01XXXXXXXXX"
-                      autoFocus
-                      className="w-full min-h-[42px] px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      {lang === 'bn'
-                        ? 'সন্তানের রোল / ভর্তি নম্বর / নাম *'
-                        : 'Student Roll / Admission No / Name *'}
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={guardianVerifyInput}
-                      onChange={(e) => setGuardianVerifyInput(e.target.value)}
-                      placeholder={lang === 'bn' ? 'যেমন: ১ অথবা সন্তানের নাম' : 'e.g. 1 or student name'}
-                      className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none"
-                    />
-                  </div>
-
-                  {pinError && <p className="text-xs text-red-600 font-medium">{pinError}</p>}
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setPinModalOpen(false)}
-                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 transition-colors cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'বাতিল' : 'Cancel'}
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] transition-colors cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'সন্তানের পোর্টাল খুলুন' : 'Open Child Portal'}
-                    </button>
-                  </div>
-                </form>
-              ) : unlockModalTab === 'staff_pin' ? (
-                <form onSubmit={(e) => void handleUnlockSubmit(e)} className="space-y-3.5">
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {lang === 'bn'
-                      ? 'রুটিন, ছুটি, বেতন, ভর্তি ও পরীক্ষার নম্বর এন্ট্রির জন্য অফিসের নির্ধারিত গোপন স্টাফ পিন দিন।'
-                      : 'Enter the office Staff PIN to manage routine, holidays, fees, admissions, and results.'}
-                  </p>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
-                      {lang === 'bn' ? 'অফিস স্টাফ পিন' : 'Office Staff PIN'}
-                    </label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={32}
-                      value={staffPinInput}
-                      onChange={(e) => setStaffPinInput(e.target.value)}
-                      placeholder="••••"
-                      autoFocus
-                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tracking-widest text-center bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none"
-                    />
-                  </div>
-
-                  {pinError && <p className="text-xs text-red-600 font-medium">{pinError}</p>}
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setPinModalOpen(false)}
-                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 transition-colors cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'বাতিল' : 'Cancel'}
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'আনলক করুন' : 'Unlock'}
-                    </button>
-                  </div>
-                </form>
-              ) : unlockModalTab === 'admin_pin' ? (
-                <form onSubmit={(e) => void handleAdminPinSubmit(e)} className="space-y-3.5">
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {lang === 'bn'
-                      ? 'অ্যাডমিন, মডারেটর বা সেটিংসে যুক্ত করা যেকোনো শিক্ষক আপনার অনুমোদিত Gmail ও গোপন পিন দিয়ে সরাসরি লগইন করুন।'
-                      : 'Sign in with your authorized Admin, Moderator, or Class Teacher Gmail and secret PIN.'}
-                  </p>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      {lang === 'bn' ? 'অনুমোদিত ইমেইল (Gmail)' : 'Authorized Email'}
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={adminEmailInput}
-                      onChange={(e) => setAdminEmailInput(e.target.value)}
-                      placeholder="name@gmail.com"
-                      autoFocus
-                      className="w-full min-h-[42px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      {lang === 'bn' ? 'গোপন পিন (PIN)' : 'Secret PIN'}
-                    </label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={32}
-                      required
-                      value={adminPinInput}
-                      onChange={(e) => setAdminPinInput(e.target.value)}
-                      placeholder="••••"
-                      className="w-full min-h-[44px] px-3.5 py-2 text-base font-mono tracking-widest text-center bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none"
-                    />
-                  </div>
-
-                  {pinError && <p className="text-xs text-red-600 font-medium">{pinError}</p>}
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setPinModalOpen(false)}
-                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 transition-colors cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'বাতিল' : 'Cancel'}
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'প্রবেশ করুন' : 'Sign In'}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div className="space-y-3.5">
-                  {isNativeAndroidApp() ? (
-                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2.5">
-                      <p className="text-xs font-bold text-amber-950">
-                        {lang === 'bn'
-                          ? 'Android APK-তে Google পপআপ কাজ করে না কেন?'
-                          : 'Why Google Sign-In does not work inside Android APK:'}
-                      </p>
-                      <p className="text-[11px] text-amber-900 leading-relaxed">
-                        {lang === 'bn'
-                          ? 'Google-এর নিরাপত্তানীতির কারণে মোবাইল APK-এর ভেতরের WebView থেকে Google লগইন ব্লক থাকে। তাই এই অ্যাপে অ্যাডমিন বা শিক্ষক হিসেবে ঢুকতে "ইমেইল ও পিন" ব্যবহার করুন — একবার লগইন করলে আর বের করে দেবে না।'
-                          : 'Google blocks OAuth inside embedded Android APK WebViews. Use Email & PIN for full Admin or Teacher access right on your phone.'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUnlockModalTab('admin_pin');
-                          setPinError(null);
-                        }}
-                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-                      >
-                        <span>
-                          {lang === 'bn'
-                            ? 'ইমেইল ও পিন দিয়ে প্রবেশ করুন →'
-                            : 'Continue with Email & PIN →'}
-                        </span>
-                      </button>
+              <form onSubmit={(e) => void handleEmailLoginSubmit(e)} className="space-y-3">
+                {loginMode === 'register' && (
+                  <>
+                    <div>
+                      <label className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'আপনার নাম' : 'Your name'}</label>
+                      <input type="text" required value={loginName} onChange={(e) => setLoginName(e.target.value)} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
                     </div>
-                  ) : (
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      {lang === 'bn'
-                        ? 'অনুমোদিত Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন। মোবাইলে বা GitHub Pages-এ সমস্যা হলে "ইমেইল ও পিন" ট্যাব ব্যবহার করুন।'
-                        : 'Sign in with an authorized Google account. If popups fail on mobile or GitHub Pages, use the Email & PIN tab.'}
-                    </p>
-                  )}
-
-                  {pinError && (
-                    <div className="bg-red-50 border border-red-200 rounded-lg p-2.5 space-y-2">
-                      <p className="text-xs text-red-700 font-medium">{pinError}</p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUnlockModalTab('admin_pin');
-                          setPinError(null);
-                        }}
-                        className="text-xs font-bold text-[#092C44] underline cursor-pointer"
-                      >
-                        {lang === 'bn' ? 'ইমেইল ও পিন দিয়ে প্রবেশ করুন →' : 'Switch to Email & PIN →'}
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={googleUnlocking}
-                    onClick={() => void handleGoogleVerifyUnlock()}
-                    className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold rounded-xl disabled:opacity-60 transition-colors cursor-pointer ${
-                      isNativeAndroidApp()
-                        ? 'text-slate-700 bg-slate-100 border border-slate-200 hover:bg-slate-200'
-                        : 'text-white bg-[#092C44] hover:bg-[#0E3D5E]'
-                    }`}
-                  >
-                    <span>
-                      {googleUnlocking
-                        ? lang === 'bn'
-                          ? 'ভেরিফাই হচ্ছে...'
-                          : 'Verifying...'
-                        : lang === 'bn'
-                          ? 'Google অ্যাকাউন্ট দিয়ে ভেরিফাই করুন'
-                          : 'Verify with Google Account'}
-                    </span>
-                  </button>
+                    {unlockModalTab === 'guardian' && (
+                      <div>
+                        <label className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'মোবাইল নম্বর' : 'Mobile number'}</label>
+                        <input type="tel" required value={guardianPhoneInput} onChange={(e) => setGuardianPhoneInput(e.target.value)} placeholder="01XXXXXXXXX" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                      </div>
+                    )}
+                  </>
+                )}
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'ইমেইল' : 'Email'}</label>
+                  <input type="email" required autoComplete="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="name@example.com" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none" />
                 </div>
-              )}
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'পাসওয়ার্ড' : 'Password'}</label>
+                  <input type="password" required minLength={6} autoComplete={loginMode === 'register' ? 'new-password' : 'current-password'} value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="••••••••" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none" />
+                </div>
+                {pinError && <p className="text-sm text-red-700 font-medium" role="alert">{pinError}</p>}
+                <button type="submit" disabled={loginBusy} className="w-full min-h-[50px] py-2 text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer">
+                  {loginBusy
+                    ? lang === 'bn' ? 'অপেক্ষা করুন…' : 'Please wait…'
+                    : loginMode === 'register'
+                      ? lang === 'bn' ? 'নতুন অ্যাকাউন্ট তৈরি করুন' : 'Create account'
+                      : lang === 'bn' ? 'প্রবেশ করুন' : 'Sign in'}
+                </button>
+              </form>
+
+              <button type="button" disabled={googleUnlocking} onClick={() => void handleGoogleVerifyUnlock()} className="w-full min-h-[50px] px-4 py-2 text-base font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer">
+                {googleUnlocking
+                  ? lang === 'bn' ? 'Google যাচাই হচ্ছে…' : 'Verifying with Google…'
+                  : lang === 'bn' ? 'Google দিয়ে প্রবেশ করুন' : 'Continue with Google'}
+              </button>
+
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <button type="button" onClick={() => { setLoginMode(loginMode === 'register' ? 'sign_in' : 'register'); setPinError(null); }} className="font-bold text-[#092C44] underline cursor-pointer">
+                  {loginMode === 'register'
+                    ? lang === 'bn' ? 'আগের অ্যাকাউন্টে প্রবেশ করুন' : 'Sign in instead'
+                    : lang === 'bn' ? 'নতুন অ্যাকাউন্ট তৈরি করুন' : 'Create a new account'}
+                </button>
+                {loginMode === 'sign_in' && (
+                  <button type="button" onClick={() => void handlePasswordReset()} className="font-semibold text-slate-600 underline cursor-pointer">
+                    {lang === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন?' : 'Forgot password?'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -3566,7 +3131,7 @@ export default function App() {
         onClose={() => setModalOpen(false)}
         onSave={handleSaveStudent}
         onDelete={handleDeleteStudent}
-        canDelete={isEditorUnlocked}
+        canDelete={isOfficeManager}
         studentToEdit={editingStudent}
         classes={classes}
         editableClassIds={editableClassIds}

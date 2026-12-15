@@ -1,0 +1,212 @@
+// Static guard-rail tests for firestore.rules.
+//
+// IMPORTANT: this is NOT an emulator test. It does not evaluate rules against
+// requests; it only asserts that critical security patterns are present (and
+// dangerous ones absent) in the rules text, plus that firebase.json /
+// firestore.indexes.json are wired correctly. Real allow/deny behaviour must
+// still be verified with @firebase/rules-unit-testing against the Firestore
+// emulator before production deploy (see Phase 1 report).
+//
+// Run: bun run test:rules   (or: node tests/firestore-rules.test.mjs)
+// No dependencies; uses only node:fs / node:assert.
+
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const rules = readFileSync(join(root, 'firestore.rules'), 'utf8');
+// Strip // comments so assertions target code, not documentation.
+const code = rules
+  .split('\n')
+  .map((line) => line.replace(/\/\/.*$/, ''))
+  .join('\n');
+
+let passed = 0;
+function check(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`ok - ${name}`);
+}
+const has = (pattern) =>
+  assert.ok(
+    typeof pattern === 'string' ? code.includes(pattern) : pattern.test(code),
+    `expected rules to contain: ${pattern}`,
+  );
+const lacks = (pattern) =>
+  assert.ok(
+    !(typeof pattern === 'string' ? code.includes(pattern) : pattern.test(code)),
+    `expected rules NOT to contain: ${pattern}`,
+  );
+
+// Extract one match block (from its header to the next sibling match).
+function block(header) {
+  const start = code.indexOf(header);
+  assert.ok(start >= 0, `match block not found: ${header}`);
+  const rest = code.slice(start + header.length);
+  const next = rest.search(/\n {6}match \//);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+check('deny-by-default catch-all present', () => {
+  has('match /{document=**}');
+  has('allow read, write: if false;');
+});
+
+check('no hardcoded admin email or PIN fields in code', () => {
+  lacks(/@gmail\.com/);
+  lacks('staffPin');
+  lacks('adminPin');
+  lacks('accessPin');
+  lacks('isVerifiedAdmin');
+});
+
+check('braces are balanced', () => {
+  const open = (code.match(/{/g) || []).length;
+  const close = (code.match(/}/g) || []).length;
+  assert.equal(open, close);
+});
+
+check('role helpers are uid/member-doc based with status check', () => {
+  has("memberData(workspaceId).get('status', 'suspended') == 'active'");
+  has("memberRole(workspaceId) == 'admin'");
+  has("memberRole(workspaceId) == 'moderator'");
+  has("memberRole(workspaceId) == 'teacher'");
+  has('assignedClassIds');
+});
+
+check('bootstrap: only owner / verified ownerEmail claimant creates own admin member', () => {
+  const members = block('match /members/{memberId}');
+  assert.ok(members.includes('isWorkspaceOwner(workspaceId) || isOwnerEmailClaimant(workspaceId)'));
+  assert.ok(members.includes("incoming().role == 'admin'"));
+  assert.ok(members.includes('memberId == authUid()'));
+  // members list is admin-only; self get allowed
+  assert.ok(/allow list:[^;]*isAdmin\(workspaceId\)/.test(members));
+  assert.ok(members.includes('memberId == authUid()'));
+  // no self-promotion: self update limited to displayName
+  assert.ok(members.includes("hasOnly(['displayName', 'updatedAt'])"));
+  // owner member cannot be demoted/deleted
+  assert.ok(members.includes("memberId != workspaceData(workspaceId).get('ownerId', '')"));
+});
+
+check('workspace create/update restricted to owner/admin, delete denied', () => {
+  has('incoming().ownerId == authUid()');
+  has('incoming().ownerEmail == authEmail()');
+  const ws = code.slice(code.indexOf('match /workspaces/{workspaceId}'));
+  assert.ok(/allow delete: if false;/.test(ws));
+});
+
+check('guardian link: deterministic id, pending-only self request, staff approval', () => {
+  has("authUid() + '_' + studentId");
+  const links = block('match /guardianLinks/{linkId}');
+  assert.ok(links.includes("linkId == incoming().guardianUid + '_' + incoming().studentId"));
+  assert.ok(links.includes("incoming().status == 'pending'"));
+  assert.ok(/allow update:[^]*?isStaff\(workspaceId\)/.test(links));
+  assert.ok(links.includes('incoming().approvedBy == authUid()'));
+  // guardian read scoped to own links
+  assert.ok(links.includes("existing().get('guardianUid', '') == authUid()"));
+});
+
+check('guardian data access requires approved link', () => {
+  has("get('status', '') == 'approved'");
+  const students = block('match /students/{studentId}');
+  assert.ok(students.includes('guardianLinkedTo(workspaceId, studentId)'));
+  const fees = block('match /feePayments/{paymentId}');
+  assert.ok(fees.includes("guardianLinkedTo(workspaceId, existing().get('studentId', ''))"));
+  const results = block('match /examResults/{resultId}');
+  assert.ok(results.includes("guardianLinkedTo(workspaceId, existing().get('studentId', ''))"));
+});
+
+check('teacher scoping: assigned class only, no fee access', () => {
+  const students = block('match /students/{studentId}');
+  assert.ok(students.includes("teacherAssignedTo(workspaceId, existing().get('classId', ''))"));
+  const results = block('match /examResults/{resultId}');
+  assert.ok(results.includes('teacherAssignedTo(workspaceId, incoming().classId)'));
+  const fees = block('match /feePayments/{paymentId}');
+  assert.ok(!fees.includes('isTeacher') && !fees.includes('teacherAssignedTo'));
+});
+
+check('fee payments: staff create, admin-only update/delete', () => {
+  const fees = block('match /feePayments/{paymentId}');
+  assert.ok(/allow create:[^]*?isStaff\(workspaceId\)/.test(fees));
+  assert.ok(/allow update:[^]*?isAdmin\(workspaceId\)/.test(fees));
+  assert.ok(/allow delete:[^]*?isAdmin\(workspaceId\)/.test(fees));
+});
+
+check('students: staff create/update, admin-only delete', () => {
+  const students = block('match /students/{studentId}');
+  assert.ok(/allow create:[^]*?isStaff\(workspaceId\)/.test(students));
+  assert.ok(/allow delete:[^]*?isAdmin\(workspaceId\)/.test(students));
+});
+
+check('daily logs: append-only, actorUid must be caller, staff read', () => {
+  const logs = block('match /dailyLogs/{logId}');
+  assert.ok(logs.includes('incoming().actorUid == authUid()'));
+  assert.ok(/allow update: if false;/.test(logs));
+  assert.ok(/allow get:[^;]*isStaff\(workspaceId\)/.test(logs));
+  has('isValidId(data.actorUid)');
+});
+
+check('notices: only audience=all is public', () => {
+  const notices = block('match /notices/{noticeId}');
+  assert.ok(notices.includes("existing().get('audience', '') == 'all'"));
+  assert.ok(notices.includes("existing().get('audience', '') == 'teachers'"));
+  assert.ok(notices.includes("existing().get('audience', '') == 'guardians'"));
+});
+
+check('private collections are not publicly readable', () => {
+  for (const header of [
+    'match /documentTypes/{docId}',
+    'match /students/{studentId}',
+    'match /examResults/{resultId}',
+    'match /feePayments/{paymentId}',
+    'match /dailyLogs/{logId}',
+    'match /members/{memberId}',
+    'match /guardians/{guardianId}',
+    'match /guardianLinks/{linkId}',
+  ]) {
+    const b = block(header);
+    assert.ok(
+      !/allow (get|list|read)[^;]*if isValidId\(workspaceId\) && isValidId\(\w+\);/.test(b),
+      `${header} must not have an unconditional public read`,
+    );
+  }
+});
+
+check('schema validators retained for existing collections', () => {
+  for (const fn of [
+    'isValidWorkspace', 'isValidClass', 'isValidDocumentType', 'isValidStudent',
+    'isValidMember', 'isValidGuardian', 'isValidGuardianLink', 'isValidExamSubject',
+    'isValidExamResult', 'isValidFeePayment', 'isValidDailyLog',
+    'isValidRoutineEntry', 'isValidHolidayEntry', 'isValidNoticeEntry',
+  ]) {
+    has(`function ${fn}(data)`);
+  }
+});
+
+check('firebase.json wires firestore rules + indexes; indexes parse', () => {
+  const cfg = JSON.parse(readFileSync(join(root, 'firebase.json'), 'utf8'));
+  assert.equal(cfg.firestore?.rules, 'firestore.rules');
+  assert.equal(cfg.firestore?.indexes, 'firestore.indexes.json');
+  const idx = JSON.parse(readFileSync(join(root, 'firestore.indexes.json'), 'utf8'));
+  assert.ok(Array.isArray(idx.indexes) && idx.indexes.length > 0);
+  for (const ix of idx.indexes) {
+    assert.ok(ix.collectionGroup && Array.isArray(ix.fields) && ix.fields.length >= 2);
+  }
+});
+
+check('member invites: admin-created, verified invitee claim only', () => {
+  const invites = block('match /memberInvites/{inviteId}');
+  assert.ok(invites.includes('isValidMemberInvite(incoming())'));
+  assert.ok(invites.includes("existing().email == authEmail()"));
+  assert.ok(invites.includes("incoming().claimedByUid == authUid()"));
+  has('claimableInviteFor(workspaceId, incoming())');
+});
+
+check('workspace document is not public', () => {
+  assert.ok(!code.includes('allow get: if isValidId(workspaceId);'));
+  has('isOwnerEmailClaimant(workspaceId));');
+});
+
+console.log(`\n${passed} static rules checks passed (NOT an emulator test).`);

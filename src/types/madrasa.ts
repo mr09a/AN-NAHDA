@@ -74,34 +74,146 @@ export const FIELD_LIMITS = {
   NOTICE_BODY_MAX: 1000,
 } as const;
 
+/**
+ * Client-side workspace profile.
+ *
+ * Credential material deliberately does not belong in this model: there is
+ * no staff/admin PIN, PIN hash, password, token, or update-source override
+ * (such as a mutable GitHub repo) here. Firebase Auth proves identity and
+ * Firestore Rules authorize by UID; legacy Firestore fields with those names
+ * are stripped by the service layer when a record is read.
+ */
 export interface Workspace {
   id: string;
   madrasaNameBn: string;
   madrasaNameEn: string;
   academicYear: string;
   hijriOffsetDays?: number;
-  staffPin?: string;
-  adminPin?: string;
-  staffPinHash?: string;
-  adminPinHash?: string;
-  githubRepo?: string;
+  /** Firebase Auth UID of the workspace owner; the bootstrap-admin key. */
   ownerId: string;
+  /** Display/migration aid only — never an authorization check by itself. */
   ownerEmail: string;
+  /**
+   * Legacy/display list kept for migration and older UI. Authorization must
+   * come from members/{uid}, not from membership of this email list.
+   */
   staffEmails: string[];
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
 
+export type MemberStatus = 'active' | 'suspended';
+
+export type GuardianStatus = 'active' | 'suspended';
+
+export type GuardianLinkStatus = 'pending' | 'approved' | 'revoked';
+
+export type MemberInviteStatus = 'pending' | 'claimed' | 'revoked';
+
+/**
+ * Staff authorization record. The Firestore document id is the member's
+ * Firebase Auth UID (`workspaces/{workspaceId}/members/{uid}`), so `id`
+ * and `uid` are the same value for every record written by the new service.
+ * Legacy email-keyed documents are surfaced only so an admin can migrate
+ * them; they grant nothing under UID-based rules.
+ */
 export interface WorkspaceMember {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  role: StaffRole;
+  assignedClassIds: string[];
+  status: MemberStatus;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+/**
+ * Pending staff invitation, stored at memberInvites/{emailId} until the
+ * invitee signs in with a verified email and claims it, at which point a
+ * members/{uid} record is created. An invite alone grants no access.
+ */
+export interface MemberInvite {
   id: string;
   email: string;
   displayName: string;
   role: StaffRole;
   assignedClassIds: string[];
-  accessPin?: string;
-  accessPinHash?: string;
+  status: MemberInviteStatus;
+  invitedByUid: string;
+  claimedByUid?: string;
+  claimedAt: Timestamp | null;
+  createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
+
+/** Guardian identity record at guardians/{uid} (document id === uid). */
+export interface GuardianProfile {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  phone: string;
+  status: GuardianStatus;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+/**
+ * Guardian-to-student link at guardianLinks/{guardianUid}_{studentId}.
+ * Only `status: 'approved'` links grant access to that student.
+ */
+export interface GuardianLink {
+  id: string;
+  guardianUid: string;
+  studentId: string;
+  relation: string;
+  status: GuardianLinkStatus;
+  /** Approving admin/staff UID; null unless status is 'approved'. */
+  approvedBy: string | null;
+  approvedAt: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type AccessKind = 'admin' | 'moderator' | 'teacher' | 'guardian' | 'none';
+
+export type AccessStatus = 'active' | 'pending' | 'suspended' | 'none';
+
+/**
+ * Result of resolving a signed-in UID against member/guardian records.
+ * Staff membership is checked first; an approved guardian link is only
+ * considered when there is no staff member record for the UID.
+ */
+export interface AccessProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  kind: AccessKind;
+  portalRole: ActivePortalRole;
+  status: AccessStatus;
+  member: WorkspaceMember | null;
+  guardian: GuardianProfile | null;
+  /** All links for the UID, including pending/revoked, for UI messaging. */
+  guardianLinks: GuardianLink[];
+  /** Student ids reachable through approved guardian links. */
+  studentIds: string[];
+  /** Class scope for teachers; empty for other kinds. */
+  assignedClassIds: string[];
+  isAdmin: boolean;
+  isStaff: boolean;
+  isGuardian: boolean;
+  /** Machine-readable explanation when kind is 'none'. */
+  reason?:
+    | 'no_member_or_guardian_link'
+    | 'member_suspended'
+    | 'guardian_suspended'
+    | 'guardian_link_pending'
+    | 'guardian_link_revoked';
+}
+
+export type ResolvedAccess = AccessProfile;
 
 export interface AcademicClass {
   id: string;
@@ -245,7 +357,10 @@ export interface DailyLog {
   studentName: string;
   summaryBn: string;
   summaryEn: string;
+  /** Display label kept for older records/UI; not an identity proof. */
   actorEmail: string;
+  /** Firebase Auth UID of the actor, when the write was authenticated. */
+  actorUid?: string;
   createdAt: Timestamp | null;
 }
 
