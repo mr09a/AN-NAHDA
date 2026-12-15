@@ -132,6 +132,16 @@ const payment = (studentId, classId, receiptNo) => ({
   paidAmount: 1200, receiptNo, dateKey: '2026-12-15', collectedBy: emails.moderator,
   notes: '', createdAt: now, updatedAt: now,
 });
+const ledgerEntry = (uid, email, overrides = {}) => ({
+  entryType: 'payment', studentId: 'student-1', classId: 'class-5', feeType: 'monthly',
+  periodKey: '2026-12', periodLabelBn: 'ডিসেম্বর', periodLabelEn: 'December',
+  expectedAmount: 1200, baseAmount: 1200, discountAmount: 0, waiverAmount: 0,
+  paidAmount: 500, receiptNo: 'AN-2026-000001', receiptNumber: 1,
+  paymentMethod: 'bkash', receivedByUid: uid, idempotencyKey: 'idem-test-1',
+  originalPaymentId: '', reason: '', dateKey: '2026-12-15', hijriDateLabel: 'Demo',
+  collectedBy: email, notes: '', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  ...overrides,
+});
 
 await testEnv.clearFirestore();
 await testEnv.withSecurityRulesDisabled(async (context) => {
@@ -288,10 +298,36 @@ try {
     ...student('student-3', 'class-5', 3), createdBy: uids.moderator,
     createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   }));
-  await allow('moderator creates fee payment', setDoc(doc(moderator, path('feePayments/payment-3')), {
-    ...payment('student-1', 'class-5', 'R-3'), collectedBy: emails.moderator,
-    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-  }));
+  await allow('moderator creates partial ledger payment with method and snapshot',
+    setDoc(doc(moderator, path('feePayments/pay_idem-test-1')),
+      ledgerEntry(uids.moderator, emails.moderator)));
+  await deny('duplicate idempotency key cannot create a second receipt',
+    setDoc(doc(moderator, path('feePayments/pay_idem-test-1')),
+      ledgerEntry(uids.moderator, emails.moderator, { receiptNo: 'AN-2026-000099', receiptNumber: 99 })));
+  await deny('moderator cannot forge another receiver UID',
+    setDoc(doc(moderator, path('feePayments/pay_idem-test-2')),
+      ledgerEntry(uids.admin, emails.moderator, { idempotencyKey: 'idem-test-2', receiptNumber: 2, receiptNo: 'AN-2026-000002' })));
+  await deny('moderator cannot void a receipt',
+    setDoc(doc(moderator, path('feePayments/pay_void-test-1')),
+      ledgerEntry(uids.moderator, emails.moderator, {
+        entryType: 'void', paidAmount: -500, idempotencyKey: 'void-test-1',
+        originalPaymentId: 'pay_idem-test-1', reason: 'ভুল এন্ট্রি', receiptNumber: 3, receiptNo: 'AN-2026-000003',
+      })));
+  await deny('teacher cannot create fee entry',
+    setDoc(doc(teacher, path('feePayments/pay_teacher-test-1')),
+      ledgerEntry(uids.teacher, emails.teacher, { idempotencyKey: 'teacher-test-1', receiptNumber: 4, receiptNo: 'AN-2026-000004' })));
+  await allow('moderator creates receipt counter',
+    setDoc(doc(moderator, path('counters/feeReceipt')), {
+      nextReceiptNumber: 1, updatedByUid: uids.moderator, updatedAt: serverTimestamp(),
+    }));
+  await allow('moderator increments receipt counter by one',
+    updateDoc(doc(moderator, path('counters/feeReceipt')), {
+      nextReceiptNumber: 2, updatedByUid: uids.moderator, updatedAt: serverTimestamp(),
+    }));
+  await deny('receipt counter cannot jump or reuse numbers',
+    updateDoc(doc(moderator, path('counters/feeReceipt')), {
+      nextReceiptNumber: 2, updatedByUid: uids.moderator, updatedAt: serverTimestamp(),
+    }));
   await deny('moderator cannot promote self to admin', updateDoc(doc(moderator, path(`members/${uids.moderator}`)), {
     role: 'admin', updatedAt: serverTimestamp(),
   }));
@@ -334,6 +370,26 @@ try {
     assignedClassIds: ['class-5'], status: 'pending', invitedByUid: uids.admin,
     createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   }));
+  await allow('admin creates void entry with reason',
+    setDoc(doc(admin, path('feePayments/pay_void-admin-1')),
+      ledgerEntry(uids.admin, emails.admin, {
+        entryType: 'void', paidAmount: -500, idempotencyKey: 'void-admin-1',
+        originalPaymentId: 'pay_idem-test-1', reason: 'ভুল এন্ট্রি', receiptNumber: 5, receiptNo: 'AN-2026-000005',
+      })));
+  await allow('admin creates waiver entry',
+    setDoc(doc(admin, path('feePayments/pay_waiver-admin-1')),
+      ledgerEntry(uids.admin, emails.admin, {
+        entryType: 'waiver', paidAmount: 0, waiverAmount: 300, idempotencyKey: 'waiver-admin-1',
+        reason: 'এতিম ফান্ড ছাড়', receiptNumber: 6, receiptNo: 'AN-2026-000006',
+      })));
+  await deny('admin cannot edit an immutable receipt',
+    updateDoc(doc(admin, path('feePayments/pay_idem-test-1')), {
+      paidAmount: 1, updatedAt: serverTimestamp(),
+    }));
+  await deny('admin cannot delete an immutable receipt',
+    deleteDoc(doc(admin, path('feePayments/pay_idem-test-1'))));
+  await deny('admin cannot delete append-only audit log',
+    deleteDoc(doc(admin, path('dailyLogs/log-1'))));
   await allow('admin suspends moderator', updateDoc(doc(admin, path(`members/${uids.moderator}`)), {
     status: 'suspended', updatedAt: serverTimestamp(),
   }));

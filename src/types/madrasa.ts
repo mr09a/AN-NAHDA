@@ -395,17 +395,33 @@ export interface DailyLog {
   createdAt: Timestamp | null;
 }
 
+export type FeeEntryType = 'payment' | 'void' | 'refund' | 'waiver' | 'adjustment';
+export type PaymentMethod = 'cash' | 'bkash' | 'nagad' | 'bank' | 'other';
+
 export interface FeePayment {
   id: string;
+  /** Ledger entry kind. Missing on legacy records means a normal payment. */
+  entryType?: FeeEntryType;
   studentId: string;
   classId: string;
   feeType: FeeType;
   periodKey: string;
   periodLabelBn: string;
   periodLabelEn: string;
+  /** Fee snapshot at entry time; later rate changes do not rewrite history. */
   expectedAmount: number;
+  baseAmount?: number;
+  discountAmount?: number;
+  waiverAmount?: number;
+  /** Signed: void/refund entries are negative, payments positive. */
   paidAmount: number;
   receiptNo: string;
+  receiptNumber?: number;
+  paymentMethod?: PaymentMethod;
+  receivedByUid?: string;
+  idempotencyKey?: string;
+  originalPaymentId?: string;
+  reason?: string;
   dateKey: string;
   hijriDateLabel: string;
   collectedBy: string;
@@ -415,6 +431,7 @@ export interface FeePayment {
 }
 
 export interface FeePaymentPayload {
+  entryType?: FeeEntryType;
   studentId: string;
   classId: string;
   feeType: FeeType;
@@ -422,10 +439,24 @@ export interface FeePaymentPayload {
   periodLabelBn: string;
   periodLabelEn: string;
   expectedAmount: number;
+  baseAmount?: number;
+  discountAmount?: number;
+  waiverAmount?: number;
   paidAmount: number;
-  receiptNo: string;
+  /** Ignored for new entries: the server transaction assigns a unique receipt. */
+  receiptNo?: string;
+  paymentMethod?: PaymentMethod;
+  idempotencyKey?: string;
+  originalPaymentId?: string;
+  reason?: string;
   dateKey: string;
   notes: string;
+}
+
+export interface FeePaymentResult {
+  id: string;
+  receiptNo: string;
+  duplicate: boolean;
 }
 
 export interface RoutineEntry {

@@ -5,7 +5,9 @@ import type {
   AcademicClass,
   ClassLevel,
   DocStatus,
+  FeeEntryType,
   FeeType,
+  PaymentMethod,
   HolidayCategory,
   LetterGrade,
   NoticeAudience,
@@ -360,7 +362,16 @@ export function sanitizeBackupFeePayment(raw: unknown, fallbackActor: string) {
     r.feeType === 'monthly' || r.feeType === 'exam' || r.feeType === 'admission'
       ? r.feeType
       : 'monthly';
+  const entryType: FeeEntryType =
+    r.entryType === 'void' || r.entryType === 'refund' || r.entryType === 'waiver' || r.entryType === 'adjustment'
+      ? r.entryType
+      : 'payment';
+  const paymentMethod: PaymentMethod =
+    r.paymentMethod === 'bkash' || r.paymentMethod === 'nagad' || r.paymentMethod === 'bank' || r.paymentMethod === 'other'
+      ? r.paymentMethod
+      : 'cash';
   return {
+    entryType,
     studentId: str(r.studentId, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
     classId: str(r.classId, 64).replace(/[^a-zA-Z0-9_-]/g, ''),
     feeType,
@@ -368,8 +379,17 @@ export function sanitizeBackupFeePayment(raw: unknown, fallbackActor: string) {
     periodLabelBn: str(r.periodLabelBn, 120, 'বেতন'),
     periodLabelEn: str(r.periodLabelEn, 120, 'Tuition'),
     expectedAmount: num(r.expectedAmount, 0, 200000, 0),
-    paidAmount: num(r.paidAmount, 0, 200000, 0),
+    baseAmount: num(r.baseAmount, 0, 200000, num(r.expectedAmount, 0, 200000, 0)),
+    discountAmount: num(r.discountAmount, 0, 200000, 0),
+    waiverAmount: num(r.waiverAmount, 0, 200000, 0),
+    paidAmount: num(r.paidAmount, -200000, 200000, 0),
     receiptNo: str(r.receiptNo, 40),
+    receiptNumber: num(r.receiptNumber, 0, 999999999, 0),
+    paymentMethod,
+    receivedByUid: str(r.receivedByUid, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
+    idempotencyKey: str(r.idempotencyKey, 80).replace(/[^a-zA-Z0-9_-]/g, ''),
+    originalPaymentId: str(r.originalPaymentId, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
+    reason: str(r.reason, 300),
     dateKey: str(r.dateKey, 20, new Date().toISOString().slice(0, 10)),
     hijriDateLabel: str(r.hijriDateLabel, 100),
     collectedBy: str(r.collectedBy, 160, fallbackActor) || fallbackActor,

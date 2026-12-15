@@ -371,8 +371,10 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'studentId', 'classId', 'feeType', 'periodKey', 'periodLabelBn', 'periodLabelEn',
-          'expectedAmount', 'paidAmount', 'receiptNo', 'dateKey', 'hijriDateLabel',
+          'entryType', 'studentId', 'classId', 'feeType', 'periodKey', 'periodLabelBn', 'periodLabelEn',
+          'expectedAmount', 'baseAmount', 'discountAmount', 'waiverAmount', 'paidAmount',
+          'receiptNo', 'receiptNumber', 'paymentMethod', 'receivedByUid', 'idempotencyKey',
+          'originalPaymentId', 'reason', 'dateKey', 'hijriDateLabel',
           'collectedBy', 'notes', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.studentId)
@@ -382,10 +384,12 @@ service cloud.firestore {
         && data.periodLabelBn is string && data.periodLabelBn.size() >= 1 && data.periodLabelBn.size() <= 120
         && data.periodLabelEn is string && data.periodLabelEn.size() >= 1 && data.periodLabelEn.size() <= 120
         && data.expectedAmount is number && data.expectedAmount >= 0 && data.expectedAmount <= 200000
-        && data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 200000
-        && data.receiptNo is string && data.receiptNo.size() <= 40
+        && data.paidAmount is number && data.paidAmount >= -200000 && data.paidAmount <= 200000
+        && data.receiptNo is string && data.receiptNo.size() >= 1 && data.receiptNo.size() <= 40
         && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
-        && (!('hijriDateLabel' in data) || (data.hijriDateLabel is string && data.hijriDateLabel.size() <= 100))
+        && (!('entryType' in data) || data.entryType in ['payment', 'void', 'refund', 'waiver', 'adjustment'])
+        && (!('paymentMethod' in data) || data.paymentMethod in ['cash', 'bkash', 'nagad', 'bank', 'other'])
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 300))
         && data.collectedBy is string && data.collectedBy.size() >= 1 && data.collectedBy.size() <= 160
         && data.notes is string && data.notes.size() <= 300;
     }
@@ -906,7 +910,9 @@ service cloud.firestore {
           && isAdmin(workspaceId);
       }
 
-      // ---- fee payments (private; teacher has no access) ----------------------
+      // ---- fee ledger (immutable; teacher has no access) -------------------
+      // Corrections are new void/refund/waiver/adjustment entries with a
+      // reason. Original receipts can never be edited or deleted.
       match /feePayments/{paymentId} {
         allow get: if isValidId(workspaceId) && isValidId(paymentId)
           && (
@@ -919,21 +925,56 @@ service cloud.firestore {
             || guardianLinkedTo(workspaceId, resource.data.get('studentId', ''))
           );
         allow create: if isValidId(workspaceId) && isValidId(paymentId)
-          && isStaff(workspaceId)
           && isValidFeePayment(incoming())
           && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            // Legacy backup restore: admin only, no new-ledger fields required.
+            (isAdmin(workspaceId) && incoming().get('receivedByUid', '') == authUid() && incoming().get('idempotencyKey', '') == 'restore')
+            || (
+              isStaff(workspaceId)
+              && incoming().get('receivedByUid', '') == authUid()
+              && incoming().get('idempotencyKey', '') is string
+              && incoming().idempotencyKey.size() >= 8
+              && paymentId == 'pay_' + incoming().idempotencyKey
+              && incoming().receiptNumber is number
+              && incoming().receiptNumber >= 1
+              && (
+                (incoming().entryType == 'payment'
+                  && (incoming().paidAmount > 0 || incoming().get('waiverAmount', 0) > 0))
+                || (isAdmin(workspaceId)
+                  && incoming().entryType in ['void', 'refund', 'waiver', 'adjustment']
+                  && incoming().get('reason', '').size() >= 3
+                  && (
+                    (incoming().entryType in ['void', 'refund'] && incoming().paidAmount < 0)
+                    || (incoming().entryType == 'waiver' && incoming().get('waiverAmount', 0) > 0)
+                    || incoming().entryType == 'adjustment'
+                  ))
+              )
+            )
+          );
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // ---- receipt counter (unique receipt numbers) -------------------------
+      match /counters/{counterId} {
+        allow get: if isValidId(workspaceId) && counterId == 'feeReceipt'
+          && isStaff(workspaceId);
+        allow list: if false;
+        allow create: if isValidId(workspaceId) && counterId == 'feeReceipt'
+          && isStaff(workspaceId)
+          && incoming().keys().hasOnly(['nextReceiptNumber', 'updatedByUid', 'updatedAt'])
+          && incoming().nextReceiptNumber == 1
+          && incoming().updatedByUid == authUid()
           && incoming().updatedAt == request.time;
-        // Corrections are admin-only until void/reversal lands (Phase 2);
-        // student/class identity cannot be rewritten.
-        allow update: if isValidId(workspaceId) && isValidId(paymentId)
-          && isAdmin(workspaceId)
-          && isValidFeePayment(incoming())
-          && incoming().studentId == existing().studentId
-          && incoming().classId == existing().classId
-          && incoming().createdAt == existing().createdAt
+        allow update: if isValidId(workspaceId) && counterId == 'feeReceipt'
+          && isStaff(workspaceId)
+          && incoming().keys().hasOnly(['nextReceiptNumber', 'updatedByUid', 'updatedAt'])
+          && incoming().nextReceiptNumber == existing().nextReceiptNumber + 1
+          && incoming().updatedByUid == authUid()
           && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(paymentId)
-          && isAdmin(workspaceId);
+        allow delete: if false;
       }
 
       // ---- daily logs (append-only audit) -------------------------------------
@@ -949,8 +990,7 @@ service cloud.firestore {
           && (authEmail() == '' || incoming().actorEmail == authEmail())
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isValidId(workspaceId) && isValidId(logId)
-          && isAdmin(workspaceId);
+        allow delete: if false;
       }
 
       // ---- routines (public) ---------------------------------------------------
