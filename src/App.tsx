@@ -118,7 +118,7 @@ import {
   cacheWorkspace,
   claimLegacyWorkspaceOwnership,
   claimWorkspaceMemberInvite,
-  deleteFeePayment,
+  reverseFeePayment,
   deleteHolidayEntry,
   deleteNoticeEntry,
   deleteRoutineEntry,
@@ -2770,8 +2770,8 @@ export default function App() {
               readOnlyGuardian={portalRole === 'guardian'}
               lang={lang}
               onSaveFeePayment={async (payload, studentName) => {
-                if (!verifyUnlockOrPrompt('বেতন / ফি আদায়')) return;
-                await saveFeePayment(
+                if (!verifyUnlockOrPrompt('বেতন / ফি আদায়')) throw new Error('ফি আদায়ের অনুমতি নেই।');
+                const saved = await saveFeePayment(
                   workspace.id,
                   canAdmin && verifiedEmail ? verifiedEmail : 'স্টাফ (অফিস)',
                   hijriOffsetDays,
@@ -2779,16 +2779,23 @@ export default function App() {
                   studentName
                 );
                 showToast(
-                  lang === 'bn'
-                    ? `${studentName}-এর ফি রসিদ সংরক্ষণ হয়েছে`
-                    : `Fee payment saved for ${studentName}`
+                  saved.duplicate
+                    ? `এই জমা আগেই সংরক্ষিত ছিল; রসিদ ${saved.receiptNo}`
+                    : `${studentName}-এর ফি রসিদ সংরক্ষণ হয়েছে: ${saved.receiptNo}`
                 );
+                return saved;
               }}
-              onDeleteFeePayment={async (paymentId) => {
-                if (!verifyAdminOrPrompt('রসিদ মুছে ফেলা')) return;
-                await deleteFeePayment(workspace.id, paymentId);
-                showToast(
-                  lang === 'bn' ? 'ফি রসিদ মুছে ফেলা হয়েছে' : 'Fee receipt deleted'
+              onReverseFeePayment={async (payment, entryType, amount, reason, studentName) => {
+                if (!verifyAdminOrPrompt('ফি বাতিল/ফেরত/ছাড়')) return;
+                await reverseFeePayment(
+                  workspace.id,
+                  canAdmin && verifiedEmail ? verifiedEmail : 'অ্যাডমিন',
+                  hijriOffsetDays,
+                  payment,
+                  entryType,
+                  amount,
+                  reason,
+                  studentName
                 );
               }}
               onUpdateClassFees={async (classId, fees) => {

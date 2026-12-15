@@ -144,11 +144,16 @@ check('student directory validator excludes sensitive fields', () => {
   assert.ok(validator.includes("'studentId'") && validator.includes("'classId'"));
 });
 
-check('fee payments: staff create, admin-only update/delete', () => {
+check('fee ledger: immutable entries, idempotency, admin reversals, counter', () => {
   const fees = block('match /feePayments/{paymentId}');
   assert.ok(/allow create:[^]*?isStaff\(workspaceId\)/.test(fees));
-  assert.ok(/allow update:[^]*?isAdmin\(workspaceId\)/.test(fees));
-  assert.ok(/allow delete:[^]*?isAdmin\(workspaceId\)/.test(fees));
+  assert.ok(fees.includes("paymentId == 'pay_' + incoming().idempotencyKey"));
+  assert.ok(fees.includes("incoming().entryType in ['void', 'refund', 'waiver', 'adjustment']"));
+  assert.ok(/allow update: if false;/.test(fees));
+  assert.ok(/allow delete: if false;/.test(fees));
+  const counters = block('match /counters/{counterId}');
+  assert.ok(counters.includes('incoming().nextReceiptNumber == existing().nextReceiptNumber + 1'));
+  assert.ok(/allow delete: if false;/.test(counters));
 });
 
 check('students: staff create/update, admin-only delete', () => {
@@ -161,6 +166,7 @@ check('daily logs: append-only, actorUid must be caller, staff read', () => {
   const logs = block('match /dailyLogs/{logId}');
   assert.ok(logs.includes('incoming().actorUid == authUid()'));
   assert.ok(/allow update: if false;/.test(logs));
+  assert.ok(/allow delete: if false;/.test(logs));
   assert.ok(/allow get:[^;]*isStaff\(workspaceId\)/.test(logs));
   has('isValidId(data.actorUid)');
 });

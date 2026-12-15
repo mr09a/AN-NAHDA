@@ -79,6 +79,7 @@ import {
   type ExamSubject,
   type FeePayment,
   type FeePaymentPayload,
+  type FeePaymentResult,
   type GuardianLink,
   type GuardianLinkStatus,
   type GuardianProfile,
@@ -2364,74 +2365,155 @@ export async function saveFeePayment(
   hijriOffsetDays: number,
   payload: FeePaymentPayload,
   studentName: string
-): Promise<void> {
-  const id = generateCleanId('pay');
-  const path = `workspaces/${workspaceId}/feePayments/${id}`;
+): Promise<FeePaymentResult> {
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
   const clampFee = (val: number) =>
     Math.max(0, Math.min(FIELD_LIMITS.FEE_MAX, Math.round(Number.isFinite(val) ? val : 0)));
+  const clampSigned = (val: number) =>
+    Math.max(-FIELD_LIMITS.FEE_MAX, Math.min(FIELD_LIMITS.FEE_MAX, Math.round(Number.isFinite(val) ? val : 0)));
 
+  const entryType = payload.entryType || 'payment';
   const expectedAmount = clampFee(payload.expectedAmount);
-  const paidAmount = clampFee(payload.paidAmount);
-  const receiptNo =
-    sanitizeText(payload.receiptNo, FIELD_LIMITS.RECEIPT_NO_MAX) ||
-    `REC-${cal.dateKey.replace(/-/g, '').slice(2)}-${Math.floor(100 + Math.random() * 900)}`;
+  const baseAmount = clampFee(payload.baseAmount ?? payload.expectedAmount);
+  const discountAmount = clampFee(
+    payload.discountAmount ?? Math.max(0, baseAmount - expectedAmount)
+  );
+  const waiverAmount = clampFee(payload.waiverAmount || 0);
+  const paidAmount = clampSigned(payload.paidAmount);
+  const receivedByUid = sanitizeText(auth.currentUser?.uid || '', 128);
+  if (!receivedByUid) throw new Error('ফি সংরক্ষণের জন্য সাইন-ইন প্রয়োজন।');
+  if (entryType === 'payment' && paidAmount <= 0 && waiverAmount <= 0) {
+    throw new Error('সঠিক টাকার পরিমাণ লিখুন।');
+  }
+  if ((entryType === 'void' || entryType === 'refund') && paidAmount >= 0) {
+    throw new Error('বাতিল/ফেরতের পরিমাণ সঠিক নয়।');
+  }
+  const reason = sanitizeText(payload.reason || '', 300);
+  if (entryType !== 'payment' && !reason) {
+    throw new Error('বাতিল, ফেরত, ছাড় বা সংশোধনের কারণ লিখুন।');
+  }
+
+  const rawKey = sanitizeText(payload.idempotencyKey || '', 80).replace(/[^a-zA-Z0-9_-]/g, '');
+  const idempotencyKey = rawKey || generateCleanId('idem').replace(/[^a-zA-Z0-9_-]/g, '');
+  const id = `pay_${idempotencyKey}`;
+  const path = `workspaces/${workspaceId}/feePayments/${id}`;
+  const paymentRef = doc(db, 'workspaces', workspaceId, 'feePayments', id);
+  const counterRef = doc(db, 'workspaces', workspaceId, 'counters', 'feeReceipt');
+  const logRef = doc(db, 'workspaces', workspaceId, 'dailyLogs', `fee_${id}`);
+  const dateKey = sanitizeText(payload.dateKey, 20) || cal.dateKey;
+  const paymentMethod = payload.paymentMethod || 'cash';
 
   try {
-    await setDoc(doc(db, 'workspaces', workspaceId, 'feePayments', id), {
-      studentId: payload.studentId,
-      classId: payload.classId,
-      feeType: payload.feeType,
-      periodKey: sanitizeText(payload.periodKey, 64),
-      periodLabelBn: sanitizeText(payload.periodLabelBn, 120),
-      periodLabelEn: sanitizeText(payload.periodLabelEn, 120),
-      expectedAmount,
-      paidAmount,
-      receiptNo,
-      dateKey: sanitizeText(payload.dateKey, 20) || cal.dateKey,
-      hijriDateLabel: cal.hijri.fullBn,
-      collectedBy: sanitizeText(actorName, 160),
-      notes: sanitizeText(payload.notes, FIELD_LIMITS.FEE_NOTES_MAX),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    return await runTransaction(db, async (tx) => {
+      const existing = await tx.get(paymentRef);
+      if (existing.exists()) {
+        const data = existing.data() as Partial<FeePayment>;
+        return { id, receiptNo: String(data.receiptNo || ''), duplicate: true };
+      }
+      const counterSnap = await tx.get(counterRef);
+      const previous = counterSnap.exists()
+        ? Math.max(0, Math.round(Number(counterSnap.data().nextReceiptNumber) || 0))
+        : 0;
+      const receiptNumber = previous + 1;
+      const receiptNo = `AN-${dateKey.slice(0, 4)}-${String(receiptNumber).padStart(6, '0')}`;
 
-    const feeTypeBn =
-      payload.feeType === 'monthly'
-        ? 'মাসিক বেতন'
-        : payload.feeType === 'exam'
-          ? 'পরীক্ষা ফি'
-          : 'ভর্তি/সেশন ফি';
-    const feeTypeEn =
-      payload.feeType === 'monthly'
-        ? 'Monthly Tuition'
-        : payload.feeType === 'exam'
-          ? 'Exam Fee'
-          : 'Admission Fee';
+      tx.set(counterRef, {
+        nextReceiptNumber: receiptNumber,
+        updatedByUid: receivedByUid,
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(paymentRef, {
+        entryType,
+        studentId: payload.studentId,
+        classId: payload.classId,
+        feeType: payload.feeType,
+        periodKey: sanitizeText(payload.periodKey, 64),
+        periodLabelBn: sanitizeText(payload.periodLabelBn, 120),
+        periodLabelEn: sanitizeText(payload.periodLabelEn, 120),
+        expectedAmount,
+        baseAmount,
+        discountAmount,
+        waiverAmount,
+        paidAmount,
+        receiptNo,
+        receiptNumber,
+        paymentMethod,
+        receivedByUid,
+        idempotencyKey,
+        originalPaymentId: sanitizeText(payload.originalPaymentId || '', 128),
+        reason,
+        dateKey,
+        hijriDateLabel: cal.hijri.fullBn,
+        collectedBy: sanitizeText(actorName, 160),
+        notes: sanitizeText(payload.notes, FIELD_LIMITS.FEE_NOTES_MAX),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
 
-    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
-      actionType: 'fee',
-      classId: payload.classId,
-      studentId: payload.studentId,
-      studentName,
-      summaryBn: `${studentName} — ${feeTypeBn} (${payload.periodLabelBn}) ৳${paidAmount} আদায় (রসিদ: ${receiptNo})`,
-      summaryEn: `${studentName} — ${feeTypeEn} (${payload.periodLabelEn}) BDT ${paidAmount} collected (Receipt: ${receiptNo})`,
+      const labelBn =
+        entryType === 'void' ? 'ফি বাতিল' :
+        entryType === 'refund' ? 'ফি ফেরত' :
+        entryType === 'waiver' ? 'ফি ছাড়' :
+        entryType === 'adjustment' ? 'ফি সংশোধন' : 'ফি আদায়';
+      tx.set(logRef, {
+        dateKey: cal.dateKey,
+        time24: cal.time24,
+        hijriDateLabel: cal.hijri.fullBn,
+        weekdayBn: cal.gregorian.weekdayBn,
+        weekdayAr: cal.hijri.weekdayArBn,
+        actionType: 'fee',
+        classId: sanitizeText(payload.classId, 64),
+        studentId: sanitizeText(payload.studentId, 128),
+        studentName: sanitizeText(studentName, 120),
+        summaryBn: `${studentName} — ${labelBn} (${payload.periodLabelBn}) ৳${paidAmount} (রসিদ: ${receiptNo})${reason ? ` কারণ: ${reason}` : ''}`,
+        summaryEn: `${studentName} — fee ${entryType} (${payload.periodLabelEn}) BDT ${paidAmount} (Receipt: ${receiptNo})`,
+        actorEmail: sanitizeText((auth.currentUser?.email || actorName).toLowerCase(), 160),
+        actorUid: receivedByUid,
+        createdAt: serverTimestamp(),
+      });
+      return { id, receiptNo, duplicate: false };
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
   }
 }
 
-export async function deleteFeePayment(
+/**
+ * Ledger entries are immutable. Corrections are new void/refund/waiver/
+ * adjustment entries, never edits or deletes of the original receipt.
+ */
+export async function reverseFeePayment(
   workspaceId: string,
-  paymentId: string
-): Promise<void> {
-  const path = `workspaces/${workspaceId}/feePayments/${paymentId}`;
-  try {
-    await deleteDoc(doc(db, 'workspaces', workspaceId, 'feePayments', paymentId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  actorName: string,
+  hijriOffsetDays: number,
+  original: FeePayment,
+  entryType: 'void' | 'refund' | 'waiver' | 'adjustment',
+  amount: number,
+  reason: string,
+  studentName: string
+): Promise<FeePaymentResult> {
+  const cleanAmount = Math.max(0, Math.round(Math.abs(amount) || 0));
+  return saveFeePayment(workspaceId, actorName, hijriOffsetDays, {
+    entryType,
+    studentId: original.studentId,
+    classId: original.classId,
+    feeType: original.feeType,
+    periodKey: original.periodKey,
+    periodLabelBn: original.periodLabelBn,
+    periodLabelEn: original.periodLabelEn,
+    expectedAmount: original.expectedAmount,
+    baseAmount: original.baseAmount ?? original.expectedAmount,
+    discountAmount: original.discountAmount || 0,
+    waiverAmount: entryType === 'waiver' ? cleanAmount : 0,
+    paidAmount: entryType === 'waiver' ? 0 : entryType === 'adjustment' ? cleanAmount : -cleanAmount,
+    paymentMethod: original.paymentMethod || 'cash',
+    idempotencyKey: generateCleanId('rev').replace(/[^a-zA-Z0-9_-]/g, ''),
+    originalPaymentId: original.id,
+    reason,
+    dateKey: getDualCalendarSnapshot(new Date(), hijriOffsetDays).dateKey,
+    notes: `মূল রসিদ: ${original.receiptNo}`,
+  }, studentName);
 }
 
 export function exportFeePaymentsCsv(
@@ -2444,8 +2526,8 @@ export function exportFeePaymentsCsv(
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const headers =
     lang === 'bn'
-      ? ['তারিখ', 'রসিদ নং', 'রোল', 'শিক্ষার্থীর নাম', 'শ্রেণি', 'ফি ধরন', 'মাস / পরীক্ষা', 'নির্ধারিত (৳)', 'জমা (৳)', 'আদায়কারী', 'মন্তব্য']
-      : ['Date', 'Receipt No', 'Roll', 'Student Name', 'Class', 'Fee Type', 'Period', 'Expected (BDT)', 'Paid (BDT)', 'Collected By', 'Notes'];
+      ? ['তারিখ', 'রসিদ নং', 'রোল', 'শিক্ষার্থীর নাম', 'শ্রেণি', 'ফি ধরন', 'মাস / পরীক্ষা', 'নির্ধারিত (৳)', 'জমা/ফেরত (৳)', 'ছাড় (৳)', 'ধরন', 'মাধ্যম', 'আদায়কারী', 'মন্তব্য']
+      : ['Date', 'Receipt No', 'Roll', 'Student Name', 'Class', 'Fee Type', 'Period', 'Expected (BDT)', 'Paid/Refund (BDT)', 'Waiver (BDT)', 'Entry Type', 'Method', 'Collected By', 'Notes'];
 
   const rows = payments.map((p) => {
     const stu = studentMap.get(p.studentId);
@@ -2473,6 +2555,9 @@ export function exportFeePaymentsCsv(
       lang === 'bn' ? p.periodLabelBn : p.periodLabelEn,
       p.expectedAmount,
       p.paidAmount,
+      p.waiverAmount || 0,
+      p.entryType || 'payment',
+      p.paymentMethod || 'cash',
       p.collectedBy,
       p.notes || '',
     ];
@@ -3223,16 +3308,13 @@ export async function restoreFullWorkspaceBackup(
       if (!cleanPay.studentId || !cleanPay.classId) continue;
       const id = cleanDocId(rec.id, 'pay');
       if (existingIds.feePayments.has(id)) {
-        ops.push({
-          refPath: ['feePayments', id],
-          mode: 'update',
-          data: { ...cleanPay, updatedAt: serverTimestamp() },
-        });
+        // Immutable ledger: an existing receipt is never overwritten by restore.
+        continue;
       } else {
         ops.push({
           refPath: ['feePayments', id],
           mode: 'set',
-          data: { ...cleanPay, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+          data: { ...cleanPay, receivedByUid: auth.currentUser?.uid || '', idempotencyKey: 'restore', createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
         });
       }
     }
