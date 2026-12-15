@@ -169,15 +169,15 @@ android.nonTransitiveRClass=true
 }
 
 android {
-    namespace = "com.annahda.madrasa.office"
+    namespace = "com.annahda.madrasa.portal"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.annahda.madrasa.office"
+        applicationId = "com.annahda.madrasa.portal"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = (System.getenv("APK_VERSION_CODE")?.toIntOrNull() ?: ${Math.floor(Date.now() / 10000)})
+        versionName = "1.0.\${System.getenv("GITHUB_RUN_NUMBER") ?: "1"}"
     }
 
     buildTypes {
@@ -236,8 +236,8 @@ dependencies {
 `,
     },
     {
-      path: 'app/src/main/java/com/annahda/madrasa/office/MainActivity.java',
-      content: `package com.annahda.madrasa.office;
+      path: 'app/src/main/java/com/annahda/madrasa/portal/MainActivity.java',
+      content: `package com.annahda.madrasa.portal;
 
 import android.annotation.SuppressLint;
 import android.app.DownloadManager;
@@ -384,13 +384,69 @@ on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+  schedule:
+    - cron: '0 3 */4 * *'
 
 jobs:
+  keepalive-keystore:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore Keystore Cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: annahda-debug-keystore-v3-keepalive-\${{ github.run_id }}
+          restore-keys: |
+            annahda-debug-keystore-v3-
+
+      - name: Check Keystore
+        run: |
+          if [ -f ~/.android/debug.keystore ]; then echo "FOUND_KEYSTORE=true" >> \$GITHUB_ENV; fi
+
+      - name: Save Keystore Cache
+        if: env.FOUND_KEYSTORE == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: annahda-debug-keystore-v3-\${{ github.run_id }}
+
   build-apk:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+
+      - name: Compute Monotonic Android VersionCode
+        run: echo "APK_VERSION_CODE=\$((\$(date +%s) / 10))" >> \$GITHUB_ENV
+
+      - name: Restore & Persist Android Debug Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: annahda-debug-keystore-v3-\${{ github.run_id }}
+          restore-keys: |
+            annahda-debug-keystore-v3-
+
+      - name: Ensure Consistent Signing Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "\$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "\$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          elif [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v \\
+              -keystore ~/.android/debug.keystore \\
+              -storepass android \\
+              -alias androiddebugkey \\
+              -keypass android \\
+              -keyalg RSA \\
+              -keysize 2048 \\
+              -validity 10950 \\
+              -dname "CN=An-Nahda Madrasa,O=An-Nahda,C=BD"
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -415,6 +471,11 @@ jobs:
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
+
+      - name: Verify APK Update Compatibility
+        run: |
+          SDK_DIR="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          "\$SDK_DIR/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Downloadable APK
         uses: actions/upload-artifact@v4

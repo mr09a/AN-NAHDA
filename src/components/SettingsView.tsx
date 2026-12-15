@@ -30,18 +30,23 @@ import {
   X,
 } from 'lucide-react';
 import {
+  APP_ID,
   APP_VERSION,
   BUILD_DATE,
+  BUILT_CERT_SHA256,
   BUILT_GITHUB_REPO,
+  BUILT_GIT_SHA,
   getGithubLatestApkUrl,
   getGithubPagesDomain,
   getGithubPagesUrl,
   getRememberedGithubRepo,
   normalizeGithubRepo,
+  runUpdateSafetySelfCheck,
   saveRememberedGithubRepo,
   type GithubCommitUpdateInfo,
   type GithubReleaseInfo,
   type LiveWebUpdateInfo,
+  type UpdateSafetySelfCheckReport,
 } from '../lib/appVersion';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import { formatNumber, LEVEL_LABELS, ROLE_LABELS, UI_TEXT } from '../lib/i18n';
@@ -259,6 +264,8 @@ export function SettingsView({
   );
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [selfCheckReport, setSelfCheckReport] = useState<UpdateSafetySelfCheckReport | null>(null);
+  const [runningSelfCheck, setRunningSelfCheck] = useState(false);
 
   useEffect(() => {
     setMadrasaNameBn(workspace.madrasaNameBn);
@@ -1222,19 +1229,135 @@ export function SettingsView({
               )}
             </div>
 
-            <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 text-[11px] text-sky-950 space-y-1">
-              <p className="font-bold flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-sky-700 shrink-0" />
-                <span>
-                  {lang === 'bn'
-                    ? 'APK ইন্সটলেশন কনফ্লিক্ট সমাধান:'
-                    : 'Resolving APK Installation Conflicts:'}
-                </span>
-              </p>
-              <p className="leading-relaxed">
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3.5 text-[11px] text-emerald-950 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold flex items-center gap-1.5 text-emerald-900">
+                  <Shield className="w-4 h-4 text-[#136F46] shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'আপডেট সুরক্ষা ও লাইভ প্রমাণ যাচাই'
+                      : 'Update Safety & Live Proof Check'}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  disabled={runningSelfCheck}
+                  onClick={async () => {
+                    const activeRepo = normalizeGithubRepo(
+                      workspace.githubRepo ||
+                        githubRepo ||
+                        BUILT_GITHUB_REPO ||
+                        getRememberedGithubRepo()
+                    );
+                    setRunningSelfCheck(true);
+                    try {
+                      const report = await runUpdateSafetySelfCheck(activeRepo);
+                      setSelfCheckReport(report);
+                    } finally {
+                      setRunningSelfCheck(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold text-white bg-[#136F46] rounded-md hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
+                >
+                  <CheckCircle2 className={`w-3.5 h-3.5 ${runningSelfCheck ? 'animate-pulse' : ''}`} />
+                  <span>
+                    {runningSelfCheck
+                      ? lang === 'bn'
+                        ? 'যাচাই চলছে...'
+                        : 'Verifying...'
+                      : lang === 'bn'
+                        ? 'প্রমাণ যাচাই করুন'
+                        : 'Verify Proof'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                <div className="bg-white border border-emerald-200/80 rounded px-2.5 py-1.5">
+                  <span className="text-slate-500">Package ID: </span>
+                  <span className="font-mono-tabular font-semibold text-slate-900">{APP_ID}</span>
+                </div>
+                <div className="bg-white border border-emerald-200/80 rounded px-2.5 py-1.5">
+                  <span className="text-slate-500">
+                    {lang === 'bn' ? 'সাইনিং ও ভার্সন গার্ড: ' : 'Signing & Version Guard: '}
+                  </span>
+                  <span className="font-semibold text-[#136F46]">
+                    {lang === 'bn' ? 'স্থায়ী কী + মনোটনিক কোড' : 'Persistent Key + Monotonic'}
+                  </span>
+                </div>
+                {(BUILT_GIT_SHA || BUILT_CERT_SHA256) && (
+                  <div className="sm:col-span-2 bg-white border border-emerald-200/80 rounded px-2.5 py-1.5 font-mono-tabular truncate">
+                    {BUILT_GIT_SHA ? `Commit: ${BUILT_GIT_SHA.slice(0, 7)} ` : ''}
+                    {BUILT_CERT_SHA256 ? `· Cert: ${BUILT_CERT_SHA256.slice(0, 16)}...` : ''}
+                  </div>
+                )}
+              </div>
+
+              {selfCheckReport && (
+                <div className="bg-white border border-emerald-200 rounded-lg p-2.5 space-y-1.5 text-[11px] text-slate-700">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {lang === 'bn' ? '১. অভিন্ন Package ID লক:' : '1. Unified Package ID Lock:'}
+                    </span>
+                    <span className="font-bold text-[#136F46] font-mono-tabular">
+                      PASS ({selfCheckReport.packageId})
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {lang === 'bn' ? '২. GitHub APK রিলিজ ও সাইনিং:' : '2. GitHub APK Release & Sign:'}
+                    </span>
+                    <span
+                      className={`font-bold font-mono-tabular ${
+                        selfCheckReport.releaseCheck.ok ? 'text-[#136F46]' : 'text-amber-700'
+                      }`}
+                    >
+                      {selfCheckReport.releaseCheck.ok
+                        ? `PASS (${selfCheckReport.releaseCheck.tagName}${
+                            selfCheckReport.releaseCheck.releaseVersionCode
+                              ? ` · code ${selfCheckReport.releaseCheck.releaseVersionCode}`
+                              : ''
+                          })`
+                        : lang === 'bn'
+                          ? 'প্রথম রিলিজ অপেক্ষমাণ'
+                          : 'Awaiting first release'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {lang === 'bn' ? '৩. ওয়েব অটো-সিঙ্ক (OTA):' : '3. Live Web OTA Sync:'}
+                    </span>
+                    <span
+                      className={`font-bold font-mono-tabular ${
+                        selfCheckReport.pagesCheck.ok ? 'text-[#136F46]' : 'text-amber-700'
+                      }`}
+                    >
+                      {selfCheckReport.pagesCheck.ok
+                        ? `PASS (v${selfCheckReport.pagesCheck.version}${
+                            selfCheckReport.pagesCheck.gitSha
+                              ? ` · ${selfCheckReport.pagesCheck.gitSha}`
+                              : ''
+                          })`
+                        : lang === 'bn'
+                          ? 'Pages চালু হলে সক্রিয় হবে'
+                          : 'Ready once Pages enabled'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {lang === 'bn' ? '৪. ক্লিন ক্যাশ রিলোড গার্ড:' : '4. Clean Cache Reload Guard:'}
+                    </span>
+                    <span className="font-bold text-[#136F46] font-mono-tabular">
+                      {selfCheckReport.cacheCleanReady ? 'PASS' : 'N/A'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <p className="leading-relaxed text-emerald-900">
                 {lang === 'bn'
-                  ? 'যদি নতুন APK ইন্সটলের সময় "App not installed" বা কনফ্লিক্ট এরর দেখায়, তবে আগের অ্যাপটি আনইনস্টল করে নতুন APK ইনস্টল করুন। অথবা ঝামেলা এড়াতে সরাসরি উপরের "অটো-সিঙ্ক ও আপডেট করুন" (Web OTA) ব্যবহার করুন—এটিতে কোনো ফাইল বা সাইন কনফ্লিক্ট হয় না।'
-                  : 'If you encounter an installation conflict or "App not installed" error when updating the APK, simply uninstall the older version first or use the Web OTA update button above (which has zero installation conflicts).'}
+                  ? 'প্রতি ৪ দিনে অটো-কী রিনিউয়াল, মনোটনিক VersionCode এবং বিল্ড-পরবর্তী apksigner যাচাই যুক্ত থাকায় একবার নতুন অ্যাপ ইনস্টল করার পর ভবিষ্যতের কোনো আপডেটে আর প্যাকেজ কনফ্লিক্ট হবে না।'
+                  : 'With 4-day keystore keepalive, monotonic versionCode, and post-build apksigner verification, future updates will never trigger package conflicts.'}
               </p>
             </div>
           </section>

@@ -408,21 +408,11 @@ export function OverviewAndClassesView({
 
     for (let i = 0; i < batchRows.length; i += 1) {
       const r = batchRows[i];
-      const cleanPhone = toLatinDigits(r.guardianPhone).replace(/\D/g, '');
-      if (
-        !r.nameBn.trim() ||
-        !r.fatherName.trim() ||
-        !r.motherName.trim() ||
-        !r.guardianName.trim() ||
-        !r.guardianRelation.trim() ||
-        cleanPhone.length < 10 ||
-        cleanPhone === '01700000000' ||
-        !r.address.trim()
-      ) {
+      if (!r.nameBn.trim()) {
         setBatchError(
           lang === 'bn'
-            ? `সারি #${formatNumber(i + 1, 'bn')} (রোল ${formatNumber(r.classRoll, 'bn')}): শিক্ষার্থীর নাম, পিতা-মাতার নাম, অভিভাবক, সঠিক মোবাইল ও ঠিকানা বাধ্যতামূলক।`
-            : `Row #${i + 1} (Roll ${r.classRoll}): Student name, parents, guardian, valid phone, and address are mandatory.`
+            ? `সারি #${formatNumber(i + 1, 'bn')} (রোল ${formatNumber(r.classRoll, 'bn')}): পূর্ববর্তী শিক্ষার্থীর নাম দেওয়া বাধ্যতামূলক।`
+            : `Row #${i + 1} (Roll ${r.classRoll}): Student name is required.`
         );
         return;
       }
@@ -530,8 +520,8 @@ export function OverviewAndClassesView({
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 {lang === 'bn'
-                  ? 'প্রতিটি শিক্ষার্থীর পূর্ণ নাম, পিতা-মাতার নাম, জন্ম তারিখ ও অভিভাবকের মোবাইল ছাড়া সংখ্যা পরিবর্তন করা যাবে না।'
-                  : 'Previous & new counts strictly reflect verified student records with complete guardian details.'}
+                  ? 'পূর্ববর্তী শিক্ষার্থীর ক্ষেত্রে শুধু নাম দিলেই যুক্ত করা যাবে; অসম্পূর্ণ তথ্য পরে নোটিফিকেশন থেকে পূরণ করা যাবে।'
+                  : 'Continuing students only require their name; missing details can be completed anytime from Notifications.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -778,13 +768,13 @@ export function OverviewAndClassesView({
                 <div>
                   <h3 className="font-display font-bold text-sm">
                     {lang === 'bn'
-                      ? 'দ্রুত পূর্ণ তথ্যসহ পূর্ববর্তী শিক্ষার্থী এন্ট্রি'
-                      : 'Fast Verified Continuing Student Batch Entry'}
+                      ? 'দ্রুত পূর্ববর্তী শিক্ষার্থী এন্ট্রি (শুধু নাম আবশ্যক)'
+                      : 'Fast Continuing Student Batch Entry (Name Only Required)'}
                   </h3>
                   <p className="text-[11px] text-slate-300">
                     {lang === 'bn'
-                      ? 'নাম, পিতা-মাতা, অভিভাবক, সঠিক মোবাইল ও ঠিকানা বাধ্যতামূলক · জন্ম তারিখ ঐচ্ছিক · পিতার নাম লিখলে অভিভাবক স্বয়ংক্রিয়ভাবে পূরণ হয়।'
-                      : 'Name, parents, guardian, valid mobile, and address are mandatory · DOB optional.'}
+                      ? 'শুধু শিক্ষার্থীর নাম ও রোল দিলেই সেভ হবে · পিতা-মাতা, মোবাইল ও ঠিকানা চাইলে ফাঁকা রাখুন (পরে নোটিফিকেশন থেকে পূরণ করতে পারবেন)।'
+                      : 'Only name & roll required · Leave parents/phone/address blank if needed and complete later from Notifications.'}
                   </p>
                 </div>
               </div>
@@ -951,12 +941,11 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                          {lang === 'bn' ? 'পিতার নাম *' : 'Father Name *'}
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          {lang === 'bn' ? 'পিতার নাম (ঐচ্ছিক)' : 'Father Name (Optional)'}
                         </label>
                         <input
                           type="text"
-                          required
                           value={row.fatherName}
                           onChange={(e) => {
                             const nextFather = e.target.value;
@@ -975,12 +964,11 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                          {lang === 'bn' ? 'মাতার নাম *' : 'Mother Name *'}
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          {lang === 'bn' ? 'মাতার নাম (ঐচ্ছিক)' : 'Mother Name (Optional)'}
                         </label>
                         <input
                           type="text"
-                          required
                           value={row.motherName}
                           onChange={(e) => updateBatchRow(idx, { motherName: e.target.value })}
                           placeholder={lang === 'bn' ? 'মাতার নাম' : 'Mother Name'}
@@ -1001,12 +989,11 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                          {lang === 'bn' ? 'অভিভাবকের নাম *' : 'Guardian Name *'}
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          {lang === 'bn' ? 'অভিভাবকের নাম (ঐচ্ছিক)' : 'Guardian Name (Optional)'}
                         </label>
                         <input
                           type="text"
-                          required
                           value={row.guardianName}
                           onChange={(e) => updateBatchRow(idx, { guardianName: e.target.value })}
                           placeholder={lang === 'bn' ? 'অভিভাবকের নাম' : 'Guardian'}
@@ -1015,11 +1002,10 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                          {lang === 'bn' ? 'সম্পর্ক *' : 'Relation *'}
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          {lang === 'bn' ? 'সম্পর্ক (ঐচ্ছিক)' : 'Relation (Optional)'}
                         </label>
                         <select
-                          required
                           value={row.guardianRelation}
                           onChange={(e) =>
                             updateBatchRow(idx, { guardianRelation: e.target.value })
@@ -1035,12 +1021,11 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                          {lang === 'bn' ? 'মোবাইল নম্বর *' : 'Mobile Phone *'}
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          {lang === 'bn' ? 'মোবাইল নম্বর (ঐচ্ছিক)' : 'Mobile Phone (Optional)'}
                         </label>
                         <input
                           type="tel"
-                          required
                           value={row.guardianPhone}
                           onChange={(e) => updateBatchRow(idx, { guardianPhone: e.target.value })}
                           placeholder="01XXXXXXXXX"
@@ -1049,12 +1034,11 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                          {lang === 'bn' ? 'পূর্ণ ঠিকানা *' : 'Address *'}
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          {lang === 'bn' ? 'পূর্ণ ঠিকানা (ঐচ্ছিক)' : 'Address (Optional)'}
                         </label>
                         <input
                           type="text"
-                          required
                           value={row.address}
                           onChange={(e) => updateBatchRow(idx, { address: e.target.value })}
                           placeholder={lang === 'bn' ? 'গ্রাম, ডাকঘর, উপজেলা' : 'Village, Post, Upazila'}

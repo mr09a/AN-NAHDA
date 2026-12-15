@@ -1,11 +1,14 @@
-export const APP_VERSION = (import.meta.env.VITE_APP_VERSION as string | undefined) || '1.0.0';
-export const BUILD_NUMBER =
-  Number((import.meta.env.VITE_BUILD_NUMBER as string | undefined) || '0') || 0;
-export const BUILD_EPOCH =
-  Number((import.meta.env.VITE_BUILD_EPOCH as string | undefined) || '0') || 0;
-export const BUILD_DATE = (import.meta.env.VITE_BUILD_DATE as string | undefined) || '';
-export const BUILT_GITHUB_REPO =
-  (import.meta.env.VITE_GITHUB_REPO as string | undefined) || '';
+const env: Record<string, string | undefined> =
+  ((import.meta as unknown as { env?: Record<string, string | undefined> }).env) || {};
+
+export const APP_ID = env.VITE_APP_ID || 'com.annahda.madrasa.portal';
+export const APP_VERSION = env.VITE_APP_VERSION || '1.0.0';
+export const BUILD_NUMBER = Number(env.VITE_BUILD_NUMBER || '0') || 0;
+export const BUILD_EPOCH = Number(env.VITE_BUILD_EPOCH || '0') || 0;
+export const BUILD_DATE = env.VITE_BUILD_DATE || '';
+export const BUILT_GITHUB_REPO = env.VITE_GITHUB_REPO || '';
+export const BUILT_GIT_SHA = env.VITE_GIT_SHA || '';
+export const BUILT_CERT_SHA256 = env.VITE_APK_CERT_SHA256 || '';
 
 export function isNativeAndroidApp(): boolean {
   if (typeof window === 'undefined') return false;
@@ -113,6 +116,8 @@ export interface GithubReleaseInfo {
   apkDownloadUrl: string;
   releasePageUrl: string;
   publishedAt: string;
+  releaseBody: string;
+  hasApkAsset: boolean;
   hasNewerBuild: boolean;
 }
 
@@ -120,6 +125,7 @@ export interface LiveWebUpdateInfo {
   version: string;
   buildNumber: number;
   buildEpoch: number;
+  gitSha: string;
   pagesUrl: string;
   hasNewerWebBuild: boolean;
 }
@@ -131,6 +137,97 @@ export interface GithubCommitUpdateInfo {
   committedAt: string;
   commitUrl: string;
   hasNewerCommit: boolean;
+}
+
+export interface VersionComparisonInput {
+  localVersion: string;
+  localBuildNumber: number;
+  localBuildEpoch: number;
+  localGitSha: string;
+  isBundledApk: boolean;
+  isGithubPagesHost: boolean;
+}
+
+export function evaluateLiveWebUpdate(
+  remote: {
+    version?: string;
+    buildNumber?: number;
+    buildEpoch?: number;
+    gitSha?: string;
+  },
+  local: VersionComparisonInput
+): boolean {
+  const remoteEpoch = Number(remote.buildEpoch || 0);
+  const remoteBuild = Number(remote.buildNumber || 0);
+  const remoteSha = (remote.gitSha || '').trim();
+  const localSha = local.localGitSha.trim();
+
+  // Exact commit match: Pages & APK built from the same commit never trigger false updates
+  if (localSha && remoteSha && localSha === remoteSha) {
+    return false;
+  }
+
+  // Only detect OTA web updates when running on GitHub Pages or inside the bundled APK
+  if (!local.isBundledApk && !local.isGithubPagesHost) {
+    return false;
+  }
+
+  // When unversioned inside APK (rare manual build), offer live Pages OTA if Pages exists
+  if (local.localBuildEpoch === 0 && local.localBuildNumber === 0) {
+    return local.isBundledApk && (remoteBuild > 0 || remoteEpoch > 0);
+  }
+
+  // Inside bundled APK, buildNumber belongs to build-apk workflow while remoteBuild belongs to deploy-pages workflow.
+  // Compare gitSha + buildEpoch (> 5 min margin) so parallel runs on the same push never false-trigger.
+  if (local.isBundledApk) {
+    if (localSha && remoteSha && localSha !== remoteSha && remoteEpoch >= local.localBuildEpoch) {
+      return true;
+    }
+    return local.localBuildEpoch > 0 && remoteEpoch > local.localBuildEpoch + 300_000;
+  }
+
+  // On GitHub Pages itself, buildNumber & gitSha come from the exact same workflow
+  if (localSha && remoteSha && localSha !== remoteSha) {
+    return remoteEpoch >= local.localBuildEpoch;
+  }
+  return (
+    (local.localBuildNumber > 0 && remoteBuild > local.localBuildNumber) ||
+    (local.localBuildEpoch > 0 && remoteEpoch > local.localBuildEpoch + 120_000)
+  );
+}
+
+export function evaluateGithubReleaseNewer(
+  remote: {
+    version: string;
+    remoteBuild: number;
+    publishedEpoch: number;
+  },
+  local: {
+    localVersion: string;
+    localBuildNumber: number;
+    localBuildEpoch: number;
+  }
+): boolean {
+  // Primary authoritative check: sequential GitHub Actions run_number
+  if (local.localBuildNumber > 0 && remote.remoteBuild > 0) {
+    if (remote.remoteBuild > local.localBuildNumber) return true;
+    // Allow 15+ min margin only if workflow run numbers were ever reset across a fork/new repo
+    return (
+      local.localBuildEpoch > 0 &&
+      remote.publishedEpoch > 0 &&
+      remote.publishedEpoch > local.localBuildEpoch + 900_000
+    );
+  }
+
+  if (remote.remoteBuild > 0 && remote.version !== local.localVersion) {
+    return true;
+  }
+
+  return (
+    local.localBuildEpoch > 0 &&
+    remote.publishedEpoch > 0 &&
+    remote.publishedEpoch > local.localBuildEpoch + 900_000
+  );
 }
 
 export async function checkGithubPagesLiveVersion(
@@ -152,19 +249,33 @@ export async function checkGithubPagesLiveVersion(
       version?: string;
       buildNumber?: number;
       buildEpoch?: number;
+      gitSha?: string;
     };
     const remoteEpoch = Number(data.buildEpoch || 0);
     const remoteBuild = Number(data.buildNumber || 0);
     const version = (data.version || '1.0.0').trim();
-    const hasNewerWebBuild =
-      (BUILD_EPOCH > 0 && remoteEpoch > BUILD_EPOCH + 30_000) ||
-      (BUILD_NUMBER > 0 && remoteBuild > BUILD_NUMBER) ||
-      (BUILD_EPOCH === 0 && BUILD_NUMBER === 0 && (remoteBuild > 0 || remoteEpoch > 0));
+    const gitSha = (data.gitSha || '').trim();
+    const isGithubPagesHost =
+      typeof window !== 'undefined' &&
+      window.location.hostname.toLowerCase().endsWith('.github.io');
+
+    const hasNewerWebBuild = evaluateLiveWebUpdate(
+      { version, buildNumber: remoteBuild, buildEpoch: remoteEpoch, gitSha },
+      {
+        localVersion: APP_VERSION,
+        localBuildNumber: BUILD_NUMBER,
+        localBuildEpoch: BUILD_EPOCH,
+        localGitSha: BUILT_GIT_SHA,
+        isBundledApk: isRunningInsideBundledApk(),
+        isGithubPagesHost,
+      }
+    );
 
     return {
       version,
       buildNumber: remoteBuild,
       buildEpoch: remoteEpoch,
+      gitSha,
       pagesUrl,
       hasNewerWebBuild,
     };
@@ -194,6 +305,7 @@ export async function checkGithubLatestRelease(
       tag_name?: string;
       html_url?: string;
       published_at?: string;
+      body?: string;
       assets?: Array<{ name?: string; browser_download_url?: string }>;
     };
     const tagName = (data.tag_name || '').trim();
@@ -207,13 +319,14 @@ export async function checkGithubLatestRelease(
     const version = tagName.replace(/^v/i, '');
     const publishedEpoch = data.published_at ? Date.parse(data.published_at) : 0;
 
-    // Detect newer APK reliably using buildEpoch or buildNumber (or unversioned local preview builds)
-    const newerByEpoch =
-      BUILD_EPOCH > 0 && publishedEpoch > 0 && publishedEpoch > BUILD_EPOCH + 120_000;
-    const newerByNumber =
-      remoteBuild > 0 &&
-      (BUILD_NUMBER > 0 ? remoteBuild > BUILD_NUMBER : version !== APP_VERSION);
-    const hasNewerBuild = newerByEpoch || newerByNumber;
+    const hasNewerBuild = evaluateGithubReleaseNewer(
+      { version, remoteBuild, publishedEpoch },
+      {
+        localVersion: APP_VERSION,
+        localBuildNumber: BUILD_NUMBER,
+        localBuildEpoch: BUILD_EPOCH,
+      }
+    );
 
     return {
       tagName,
@@ -222,6 +335,8 @@ export async function checkGithubLatestRelease(
       apkDownloadUrl,
       releasePageUrl: data.html_url || `https://github.com/${clean}/releases/latest`,
       publishedAt: data.published_at || '',
+      releaseBody: data.body || '',
+      hasApkAsset: Boolean(apkAsset),
       hasNewerBuild,
     };
   } catch {
@@ -275,8 +390,19 @@ export async function checkGithubLatestCommit(
       // ignore storage errors
     }
 
+    if (BUILT_GIT_SHA && BUILT_GIT_SHA === sha) {
+      return {
+        sha,
+        shortSha: sha.slice(0, 7),
+        message: rawMsg.slice(0, 120) || 'Repository updated',
+        committedAt,
+        commitUrl: latest?.html_url || `https://github.com/${clean}`,
+        hasNewerCommit: false,
+      };
+    }
+
     const newerByEpoch =
-      BUILD_EPOCH > 0 && commitEpoch > 0 && commitEpoch > BUILD_EPOCH + 120_000;
+      BUILD_EPOCH > 0 && commitEpoch > 0 && commitEpoch > BUILD_EPOCH + 180_000;
     const newerBySha = Boolean(seenSha && seenSha !== sha);
 
     return {
@@ -340,16 +466,9 @@ export function checkAndRecordPostUpdate(): { updatedToVersion: string } | null 
 export async function applyCleanWebUpdateAndReload(pagesUrl?: string): Promise<void> {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem('annahda_auto_sync_web', 'true');
     localStorage.setItem(PENDING_UPDATE_FLAG_KEY, String(Date.now()));
   } catch {
     // ignore
-  }
-
-  if (isRunningInsideBundledApk() && pagesUrl) {
-    const sep = pagesUrl.includes('?') ? '&' : '?';
-    window.location.replace(`${pagesUrl}${sep}_v=${Date.now()}`);
-    return;
   }
 
   try {
@@ -366,10 +485,10 @@ export async function applyCleanWebUpdateAndReload(pagesUrl?: string): Promise<v
       const regs = await navigator.serviceWorker.getRegistrations();
       await Promise.all(
         regs.map(async (r) => {
-          await r.update().catch(() => undefined);
           if (r.waiting) {
             r.waiting.postMessage({ type: 'SKIP_WAITING' });
           }
+          await r.unregister().catch(() => undefined);
         })
       );
     }
@@ -377,7 +496,84 @@ export async function applyCleanWebUpdateAndReload(pagesUrl?: string): Promise<v
     // ignore SW errors
   }
 
+  if (isRunningInsideBundledApk() && pagesUrl) {
+    const sep = pagesUrl.includes('?') ? '&' : '?';
+    window.location.replace(`${pagesUrl}${sep}_v=${Date.now()}`);
+    return;
+  }
+
   const targetUrl = new URL(window.location.href);
   targetUrl.searchParams.set('_upd', String(Date.now()));
   window.location.replace(targetUrl.toString());
+}
+
+export interface UpdateSafetySelfCheckReport {
+  checkedAt: string;
+  packageId: string;
+  localVersion: string;
+  localBuildNumber: number;
+  localGitSha: string;
+  localCertSha256: string;
+  runtimeEnvironment: 'bundled_apk' | 'github_pages' | 'web_portal';
+  releaseCheck: {
+    ok: boolean;
+    tagName?: string;
+    hasApkAsset?: boolean;
+    releaseVersionCode?: string;
+    releaseCertSha256?: string;
+  };
+  pagesCheck: {
+    ok: boolean;
+    version?: string;
+    gitSha?: string;
+    pagesUrl?: string;
+  };
+  cacheCleanReady: boolean;
+}
+
+export async function runUpdateSafetySelfCheck(
+  repoSlug: string
+): Promise<UpdateSafetySelfCheckReport> {
+  const clean = normalizeGithubRepo(repoSlug);
+  const [rel, web] = clean
+    ? await Promise.all([
+        checkGithubLatestRelease(clean),
+        checkGithubPagesLiveVersion(clean),
+      ])
+    : [null, null];
+
+  const versionCodeMatch = rel?.releaseBody.match(/Version Code:\s*`?(\d+)`?/i);
+  const certMatch = rel?.releaseBody.match(/Signing SHA-256:\s*`?([A-F0-9:]+)`?/i);
+
+  const runtimeEnvironment = isRunningInsideBundledApk()
+    ? 'bundled_apk'
+    : typeof window !== 'undefined' && window.location.hostname.toLowerCase().endsWith('.github.io')
+      ? 'github_pages'
+      : 'web_portal';
+
+  return {
+    checkedAt: new Date().toISOString(),
+    packageId: APP_ID,
+    localVersion: APP_VERSION,
+    localBuildNumber: BUILD_NUMBER,
+    localGitSha: BUILT_GIT_SHA ? BUILT_GIT_SHA.slice(0, 7) : '',
+    localCertSha256: BUILT_CERT_SHA256,
+    runtimeEnvironment,
+    releaseCheck: {
+      ok: Boolean(rel && rel.hasApkAsset),
+      tagName: rel?.tagName,
+      hasApkAsset: rel?.hasApkAsset,
+      releaseVersionCode: versionCodeMatch?.[1],
+      releaseCertSha256: certMatch?.[1],
+    },
+    pagesCheck: {
+      ok: Boolean(web),
+      version: web?.version,
+      gitSha: web?.gitSha ? web.gitSha.slice(0, 7) : '',
+      pagesUrl: web?.pagesUrl || getGithubPagesUrl(clean),
+    },
+    cacheCleanReady:
+      typeof window !== 'undefined' &&
+      ('caches' in window || 'serviceWorker' in navigator),
+  };
 }

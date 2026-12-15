@@ -289,28 +289,6 @@ export function StudentModal({
       .slice(0, 5);
   }, [siblingSearch, allStudents, studentToEdit, draftSiblingResolution]);
 
-  if (!isOpen) return null;
-
-  const handleClassChange = (nextClassId: string) => {
-    setClassId(nextClassId);
-    if (!studentToEdit) {
-      const nextRoll = computeSuggestedRoll(nextClassId, studentType);
-      const clsObj = classes.find((c) => c.id === nextClassId);
-      setClassRoll(String(nextRoll));
-      setAdmissionNo(
-        `${academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(nextRoll).padStart(3, '0')}`
-      );
-    }
-  };
-
-  const handleTypeChange = (nextType: StudentType) => {
-    setStudentType(nextType);
-    if (!studentToEdit) {
-      const nextRoll = computeSuggestedRoll(classId, nextType);
-      setClassRoll(String(nextRoll));
-    }
-  };
-
   const applicableDocs = getApplicableDocs(docTypes, classId);
   const status = computeDocStatus(submittedDocIds, applicableDocs, studentType);
   const selectedClassObj = classes.find((c) => c.id === classId);
@@ -339,12 +317,35 @@ export function StudentModal({
     return candidate;
   }, [allStudents, classId, classes, studentType]);
 
+  if (!isOpen) return null;
+
+  const handleClassChange = (nextClassId: string) => {
+    setClassId(nextClassId);
+    if (!studentToEdit) {
+      const nextRoll = computeSuggestedRoll(nextClassId, studentType);
+      const clsObj = classes.find((c) => c.id === nextClassId);
+      setClassRoll(String(nextRoll));
+      setAdmissionNo(
+        `${academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(nextRoll).padStart(3, '0')}`
+      );
+    }
+  };
+
+  const handleTypeChange = (nextType: StudentType) => {
+    setStudentType(nextType);
+    if (!studentToEdit) {
+      const nextRoll = computeSuggestedRoll(classId, nextType);
+      setClassRoll(String(nextRoll));
+    }
+  };
+
   const toggleDoc = (docId: string) => {
     setSubmittedDocIds((prev) =>
       prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
     );
   };
 
+  const isExistingType = studentType === 'existing';
   const digitsOnlyPhone = toLatinDigits(guardianPhone).replace(/\D/g, '');
   const phoneIsValid = digitsOnlyPhone.length >= 10 && digitsOnlyPhone !== '01700000000';
 
@@ -364,7 +365,6 @@ export function StudentModal({
     setMissingAttempted(true);
 
     const parsedRoll = Math.max(1, parseInt(classRoll, 10) || 1);
-    const isExisting = studentType === 'existing';
     if (!admissionNo.trim() || !nameBn.trim() || !classId) {
       setError(
         lang === 'bn'
@@ -373,7 +373,7 @@ export function StudentModal({
       );
       return;
     }
-    if (!isExisting) {
+    if (!isExistingType) {
       if (
         !fatherName.trim() ||
         !motherName.trim() ||
@@ -505,14 +505,22 @@ export function StudentModal({
                 ? lang === 'bn'
                   ? 'শিক্ষার্থীর তথ্য, অভিভাবক ও ডকুমেন্ট সম্পাদনা'
                   : 'Edit Student, Guardian & Documents'
-                : lang === 'bn'
-                  ? 'দ্রুত শিক্ষার্থী ভর্তি ফরম (পূর্ণ তথ্য আবশ্যক)'
-                  : 'Fast Full-Info Admission Form'}
+                : isExistingType
+                  ? lang === 'bn'
+                    ? 'পূর্ববর্তী শিক্ষার্থী এন্ট্রি (শুধু নাম আবশ্যক)'
+                    : 'Continuing Student Entry (Name Only Required)'
+                  : lang === 'bn'
+                    ? 'দ্রুত শিক্ষার্থী ভর্তি ফরম (পূর্ণ তথ্য আবশ্যক)'
+                    : 'Fast Full-Info Admission Form'}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
-              {lang === 'bn'
-                ? 'নাম, পিতা-মাতা, মোবাইল ও ঠিকানা বাধ্যতামূলক — ১-ট্যাপ শর্টকাটে দ্রুত পূরণ করুন'
-                : 'Name, parents, phone, and address are required — use 1-tap helpers for speed'}
+              {isExistingType
+                ? lang === 'bn'
+                  ? 'শুধু নাম দিলেই সংরক্ষণ হবে — পিতা-মাতা, মোবাইল বা ঠিকানা ফাঁকা থাকলে পরে নোটিফিকেশন থেকে পূরণ করতে পারবেন'
+                  : 'Only student name is required — blank parent/phone/address fields will appear in Notifications to finish later'
+                : lang === 'bn'
+                  ? 'নাম, পিতা-মাতা, মোবাইল ও ঠিকানা বাধ্যতামূলক — ১-ট্যাপ শর্টকাটে দ্রুত পূরণ করুন'
+                  : 'Name, parents, phone, and address are required — use 1-tap helpers for speed'}
             </p>
           </div>
           <button
@@ -529,18 +537,20 @@ export function StudentModal({
         <div className="px-5 sm:px-6 py-2.5 bg-[#F6F8FA] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
             {[
-              { ok: requiredStatus.name, label: lang === 'bn' ? 'নাম' : 'Name' },
-              { ok: requiredStatus.parents, label: lang === 'bn' ? 'পিতা-মাতা' : 'Parents' },
-              { ok: requiredStatus.guardian, label: lang === 'bn' ? 'অভিভাবক' : 'Guardian' },
-              { ok: requiredStatus.phone, label: lang === 'bn' ? 'মোবাইল' : 'Phone' },
-              { ok: requiredStatus.address, label: lang === 'bn' ? 'ঠিকানা' : 'Address' },
+              { ok: requiredStatus.name, req: true, label: lang === 'bn' ? 'নাম' : 'Name' },
+              { ok: requiredStatus.parents, req: !isExistingType, label: lang === 'bn' ? 'পিতা-মাতা' : 'Parents' },
+              { ok: requiredStatus.guardian, req: !isExistingType, label: lang === 'bn' ? 'অভিভাবক' : 'Guardian' },
+              { ok: requiredStatus.phone, req: !isExistingType, label: lang === 'bn' ? 'মোবাইল' : 'Phone' },
+              { ok: requiredStatus.address, req: !isExistingType, label: lang === 'bn' ? 'ঠিকানা' : 'Address' },
             ].map((item) => (
               <span
                 key={item.label}
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold border transition-colors ${
                   item.ok
                     ? 'bg-emerald-50 border-[#136F46]/30 text-[#136F46]'
-                    : 'bg-white border-slate-200 text-slate-500'
+                    : item.req
+                      ? 'bg-white border-slate-200 text-slate-600'
+                      : 'bg-amber-50/60 border-amber-200/80 text-amber-800'
                 }`}
               >
                 {item.ok && <Check className="w-3 h-3 shrink-0" />}
@@ -550,12 +560,20 @@ export function StudentModal({
           </div>
           <span
             className={`font-mono-tabular font-bold ${
-              completedCount === totalRequiredGroups ? 'text-[#136F46]' : 'text-[#092C44]'
+              completedCount === totalRequiredGroups
+                ? 'text-[#136F46]'
+                : isExistingType && requiredStatus.name
+                  ? 'text-[#136F46]'
+                  : 'text-[#092C44]'
             }`}
           >
-            {lang === 'bn'
-              ? `পূর্ণতা: ${formatNumber(completedCount, 'bn')}/${formatNumber(totalRequiredGroups, 'bn')}`
-              : `${completedCount}/${totalRequiredGroups} Complete`}
+            {isExistingType
+              ? lang === 'bn'
+                ? `প্রোফাইল: ${formatNumber(completedCount, 'bn')}/${formatNumber(totalRequiredGroups, 'bn')} (নাম দিলেই সেভ)`
+                : `Profile: ${completedCount}/${totalRequiredGroups} (Name only needed)`
+              : lang === 'bn'
+                ? `পূর্ণতা: ${formatNumber(completedCount, 'bn')}/${formatNumber(totalRequiredGroups, 'bn')}`
+                : `${completedCount}/${totalRequiredGroups} Complete`}
           </span>
         </div>
 
@@ -786,11 +804,17 @@ export function StudentModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <div className="lg:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'পিতার নাম *' : "Father's Name *"}
+                  {lang === 'bn'
+                    ? isExistingType
+                      ? 'পিতার নাম (ঐচ্ছিক)'
+                      : 'পিতার নাম *'
+                    : isExistingType
+                      ? "Father's Name (Optional)"
+                      : "Father's Name *"}
                 </label>
                 <input
                   type="text"
-                  required
+                  required={!isExistingType}
                   maxLength={FIELD_LIMITS.FATHER_NAME_MAX}
                   value={fatherName}
                   onChange={(e) => {
@@ -803,7 +827,7 @@ export function StudentModal({
                   }}
                   placeholder={lang === 'bn' ? 'যেমন: মাওলানা আব্দুর রহমান' : "Father's full name"}
                   className={`w-full min-h-[42px] px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
-                    missingAttempted && !fatherName.trim()
+                    missingAttempted && !isExistingType && !fatherName.trim()
                       ? 'border-red-400 bg-red-50/30 focus:border-red-600'
                       : 'border-slate-200 focus:border-[#092C44]'
                   }`}
@@ -812,11 +836,17 @@ export function StudentModal({
 
               <div className="lg:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'মাতার নাম *' : "Mother's Name *"}
+                  {lang === 'bn'
+                    ? isExistingType
+                      ? 'মাতার নাম (ঐচ্ছিক)'
+                      : 'মাতার নাম *'
+                    : isExistingType
+                      ? "Mother's Name (Optional)"
+                      : "Mother's Name *"}
                 </label>
                 <input
                   type="text"
-                  required
+                  required={!isExistingType}
                   maxLength={FIELD_LIMITS.MOTHER_NAME_MAX}
                   value={motherName}
                   onChange={(e) => {
@@ -829,7 +859,7 @@ export function StudentModal({
                   }}
                   placeholder={lang === 'bn' ? 'যেমন: মোছাঃ ফাতেমা খাতুন' : "Mother's full name"}
                   className={`w-full min-h-[42px] px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
-                    missingAttempted && !motherName.trim()
+                    missingAttempted && !isExistingType && !motherName.trim()
                       ? 'border-red-400 bg-red-50/30 focus:border-red-600'
                       : 'border-slate-200 focus:border-[#092C44]'
                   }`}
@@ -936,11 +966,17 @@ export function StudentModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'অভিভাবকের নাম *' : 'Guardian Name *'}
+                  {lang === 'bn'
+                    ? isExistingType
+                      ? 'অভিভাবকের নাম (ঐচ্ছিক)'
+                      : 'অভিভাবকের নাম *'
+                    : isExistingType
+                      ? 'Guardian Name (Optional)'
+                      : 'Guardian Name *'}
                 </label>
                 <input
                   type="text"
-                  required
+                  required={!isExistingType}
                   maxLength={FIELD_LIMITS.GUARDIAN_NAME_MAX}
                   value={guardianName}
                   onChange={(e) => {
@@ -949,7 +985,7 @@ export function StudentModal({
                   }}
                   placeholder={lang === 'bn' ? 'যেমন: মাওলানা আব্দুর রহমান' : 'Guardian name'}
                   className={`w-full min-h-[42px] px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
-                    missingAttempted && !guardianName.trim()
+                    missingAttempted && !isExistingType && !guardianName.trim()
                       ? 'border-red-400 bg-red-50/30 focus:border-red-600'
                       : 'border-slate-200 focus:border-[#092C44]'
                   }`}
@@ -958,7 +994,13 @@ export function StudentModal({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'শিক্ষার্থীর সাথে সম্পর্ক *' : 'Relationship *'}
+                  {lang === 'bn'
+                    ? isExistingType
+                      ? 'শিক্ষার্থীর সাথে সম্পর্ক'
+                      : 'শিক্ষার্থীর সাথে সম্পর্ক *'
+                    : isExistingType
+                      ? 'Relationship'
+                      : 'Relationship *'}
                 </label>
                 <select
                   value={
@@ -986,17 +1028,23 @@ export function StudentModal({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'অভিভাবকের মোবাইল নম্বর *' : 'Guardian Mobile *'}
+                  {lang === 'bn'
+                    ? isExistingType
+                      ? 'অভিভাবকের মোবাইল (ঐচ্ছিক)'
+                      : 'অভিভাবকের মোবাইল নম্বর *'
+                    : isExistingType
+                      ? 'Guardian Mobile (Optional)'
+                      : 'Guardian Mobile *'}
                 </label>
                 <input
                   type="tel"
-                  required
+                  required={!isExistingType}
                   maxLength={FIELD_LIMITS.GUARDIAN_PHONE_MAX}
                   value={guardianPhone}
                   onChange={(e) => setGuardianPhone(e.target.value)}
                   placeholder="017XXXXXXXX"
                   className={`w-full min-h-[42px] px-3 py-2 text-sm font-mono-tabular bg-white border rounded-lg focus:outline-none ${
-                    missingAttempted && !phoneIsValid
+                    missingAttempted && !isExistingType && !phoneIsValid
                       ? 'border-red-400 bg-red-50/30 focus:border-red-600'
                       : 'border-slate-200 focus:border-[#092C44]'
                   }`}
@@ -1023,13 +1071,17 @@ export function StudentModal({
                 <MapPin className="w-3.5 h-3.5 text-slate-500" />
                 <span>
                   {lang === 'bn'
-                    ? 'পূর্ণ ঠিকানা (গ্রাম/বাসা, ডাকঘর, থানা ও জেলা) *'
-                    : 'Full Address (Village/House, Post, Thana, District) *'}
+                    ? isExistingType
+                      ? 'পূর্ণ ঠিকানা (ঐচ্ছিক - গ্রাম/বাসা, ডাকঘর, থানা ও জেলা)'
+                      : 'পূর্ণ ঠিকানা (গ্রাম/বাসা, ডাকঘর, থানা ও জেলা) *'
+                    : isExistingType
+                      ? 'Full Address (Optional)'
+                      : 'Full Address (Village/House, Post, Thana, District) *'}
                 </span>
               </label>
               <textarea
                 rows={2}
-                required
+                required={!isExistingType}
                 maxLength={FIELD_LIMITS.ADDRESS_MAX}
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -1039,7 +1091,7 @@ export function StudentModal({
                     : 'e.g. House 12, Road 4, Mirpur-10, Dhaka'
                 }
                 className={`w-full px-3 py-2 text-sm bg-white border rounded-lg focus:outline-none ${
-                  missingAttempted && !address.trim()
+                  missingAttempted && !isExistingType && !address.trim()
                     ? 'border-red-400 bg-red-50/30 focus:border-red-600'
                     : 'border-slate-200 focus:border-[#092C44]'
                 }`}

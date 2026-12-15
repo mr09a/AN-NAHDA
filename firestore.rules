@@ -112,7 +112,7 @@ service cloud.firestore {
         && data.nameEn is string && data.nameEn.size() <= 120
         && isValidId(data.classId)
         && data.section is string && data.section.size() <= 40
-        && data.guardianName is string && data.guardianName.size() >= 1 && data.guardianName.size() <= 120
+        && data.guardianName is string && (data.guardianName.size() >= 1 || data.studentType == 'existing') && data.guardianName.size() <= 120
         && data.guardianPhone is string && data.guardianPhone.size() <= 25
         && (!('siblingGroupId' in data) || (data.siblingGroupId is string && data.siblingGroupId.size() <= 64))
         && (!('siblingFeeRole' in data) || data.siblingFeeRole in ['auto', 'full', 'half'])

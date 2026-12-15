@@ -7,6 +7,23 @@ import {
 } from './lib/appVersion.ts';
 import './index.css';
 
+// Recover smoothly once if a newly deployed bundle invalidates a lazy chunk mid-session
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', () => {
+    try {
+      const key = 'annahda_preload_reload_ts';
+      const prev = Number(sessionStorage.getItem(key) || '0');
+      const now = Date.now();
+      if (now - prev > 30_000) {
+        sessionStorage.setItem(key, String(now));
+        window.location.reload();
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  });
+}
+
 if (isRunningInsideBundledApk()) {
   // Inside bundled Capacitor APK (localhost), unregister any Service Worker so local dist/ stays clean
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {

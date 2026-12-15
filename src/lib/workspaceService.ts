@@ -557,21 +557,23 @@ export async function saveStudentAdmission(
   docTypes: DocumentType[],
   hijriOffsetDays: number
 ): Promise<void> {
+  const isExisting = payload.studentType === 'existing';
   const cleanPhone = toLatinDigits(payload.guardianPhone).replace(/\D/g, '');
+  if (!payload.admissionNo.trim() || !payload.nameBn.trim() || !payload.classId) {
+    throw new Error('শিক্ষার্থীর নাম, ভর্তি নং এবং শ্রেণি দেওয়া বাধ্যতামূলক।');
+  }
   if (
-    !payload.admissionNo.trim() ||
-    !payload.nameBn.trim() ||
-    !payload.fatherName.trim() ||
-    !payload.motherName.trim() ||
-    !payload.classId ||
-    !payload.guardianName.trim() ||
-    !payload.guardianRelation.trim() ||
-    cleanPhone.length < 10 ||
-    cleanPhone === '01700000000' ||
-    !payload.address.trim()
+    !isExisting &&
+    (!payload.fatherName.trim() ||
+      !payload.motherName.trim() ||
+      !payload.guardianName.trim() ||
+      !payload.guardianRelation.trim() ||
+      cleanPhone.length < 10 ||
+      cleanPhone === '01700000000' ||
+      !payload.address.trim())
   ) {
     throw new Error(
-      'শিক্ষার্থীর নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
+      'নতুন ভর্তির ক্ষেত্রে নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
     );
   }
 
@@ -696,19 +698,9 @@ export async function saveBatchExistingStudents(
 
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
-    const cleanPhone = toLatinDigits(r.guardianPhone).replace(/\D/g, '');
-    if (
-      !r.nameBn.trim() ||
-      !r.fatherName.trim() ||
-      !r.motherName.trim() ||
-      !r.guardianName.trim() ||
-      !r.guardianRelation.trim() ||
-      cleanPhone.length < 10 ||
-      cleanPhone === '01700000000' ||
-      !r.address.trim()
-    ) {
+    if (!r.nameBn.trim()) {
       throw new Error(
-        `সারি #${i + 1} (রোল ${r.classRoll}): শিক্ষার্থীর নাম, পিতা-মাতার নাম, অভিভাবকের নাম, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা দেওয়া বাধ্যতামূলক।`
+        `সারি #${i + 1} (রোল ${r.classRoll}): পূর্ববর্তী শিক্ষার্থীর নাম দেওয়া বাধ্যতামূলক।`
       );
     }
   }
