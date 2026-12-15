@@ -37,6 +37,8 @@ jobs:
           export VITE_BUILD_EPOCH="$(date +%s000)"
           export VITE_GITHUB_REPO="${{ github.repository }}"
           export VITE_BUILD_DATE="$(date -u +'%Y-%m-%d %H:%M UTC')"
+          export VITE_GIT_SHA="${{ github.sha }}"
+          export VITE_APP_ID="com.annahda.madrasa.portal"
           npm run build
           cp dist/index.html dist/404.html
 

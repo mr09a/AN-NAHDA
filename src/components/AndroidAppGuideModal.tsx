@@ -37,12 +37,43 @@ on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+  schedule:
+    - cron: '0 3 */4 * *'
 
 permissions:
   contents: write
 
 jobs:
+  keepalive-keystore:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore Keystore Cache
+        uses: actions/cache/restore@v4
+        id: restore-ks
+        with:
+          path: ~/.android/debug.keystore
+          key: annahda-debug-keystore-v3-keepalive-\${{ github.run_id }}
+          restore-keys: |
+            annahda-debug-keystore-v3-
+
+      - name: Check Restored Keystore
+        run: |
+          if [ -f ~/.android/debug.keystore ]; then
+            echo "FOUND_KEYSTORE=true" >> \$GITHUB_ENV
+          else
+            echo "FOUND_KEYSTORE=false" >> \$GITHUB_ENV
+          fi
+
+      - name: Save Refreshed Keystore Cache
+        if: env.FOUND_KEYSTORE == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: annahda-debug-keystore-v3-\${{ github.run_id }}
+
   build-apk:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -56,6 +87,40 @@ jobs:
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Compute Monotonic Android VersionCode
+        run: |
+          APK_VERSION_CODE=\$((\$(date +%s) / 10))
+          echo "APK_VERSION_CODE=\$APK_VERSION_CODE" >> \$GITHUB_ENV
+
+      - name: Restore & Persist Android Debug Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: annahda-debug-keystore-v3-\${{ github.run_id }}
+          restore-keys: |
+            annahda-debug-keystore-v3-
+
+      - name: Ensure Consistent Signing Keystore & Fingerprint
+        env:
+          ANDROID_KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "\$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "\$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          elif [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v \\
+              -keystore ~/.android/debug.keystore \\
+              -storepass android \\
+              -alias androiddebugkey \\
+              -keypass android \\
+              -keyalg RSA \\
+              -keysize 2048 \\
+              -validity 10950 \\
+              -dname "CN=An-Nahda Madrasa,O=An-Nahda,C=BD"
+          fi
+          CERT_SHA256=\$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA256:" | sed 's/.*SHA256:\\s*//' | tr -d '[:space:]')
+          echo "EXPECTED_CERT_SHA256=\$CERT_SHA256" >> \$GITHUB_ENV
+
       - name: Build web app with version metadata
         run: |
           export VITE_APP_VERSION="1.0.\${{ github.run_number }}"
@@ -63,17 +128,20 @@ jobs:
           export VITE_BUILD_EPOCH="\$(date +%s000)"
           export VITE_GITHUB_REPO="\${{ github.repository }}"
           export VITE_BUILD_DATE="\$(date -u +'%Y-%m-%d %H:%M UTC')"
+          export VITE_GIT_SHA="\${{ github.sha }}"
+          export VITE_APP_ID="com.annahda.madrasa.portal"
+          export VITE_APK_CERT_SHA256="\$EXPECTED_CERT_SHA256"
           npm run build
 
       - name: Setup Capacitor 6 for Android
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6
-          node -e "require('fs').writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.annahda.madrasa.office', appName: 'An-Nahda Madrasa', webDir: 'dist', server: { androidScheme: 'https', hostname: 'localhost', allowNavigation: ['accounts.google.com', '*.google.com', '*.googleapis.com', '*.gstatic.com', '*.github.io', 'github.com', 'objects.githubusercontent.com', 'articulate-script-4g33w.firebaseapp.com', '*.firebaseapp.com'] }, android: { overrideUserAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36' } }, null, 2))"
+          node -e "require('fs').writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.annahda.madrasa.portal', appName: 'An-Nahda Madrasa', webDir: 'dist', server: { androidScheme: 'https', hostname: 'localhost', allowNavigation: ['accounts.google.com', '*.google.com', '*.googleapis.com', '*.gstatic.com', '*.github.io', 'github.com', 'objects.githubusercontent.com', 'articulate-script-4g33w.firebaseapp.com', '*.firebaseapp.com'] }, android: { overrideUserAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36' } }, null, 2))"
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
-          node -e "const fs=require('fs'); const p='android/app/build.gradle'; let g=fs.readFileSync(p,'utf8'); g=g.replace(/versionCode\\s+\\d+/, 'versionCode \${{ github.run_number }}').replace(/versionName\\s+\\"[^\\"]*\\"/, 'versionName \\"1.0.\${{ github.run_number }}\\"'); fs.writeFileSync(p,g);"
+          node -e "const fs=require('fs'); const p='android/app/build.gradle'; let g=fs.readFileSync(p,'utf8'); if(!/versionCode\\s+\\d+/.test(g)) throw new Error('versionCode missing'); g=g.replace(/versionCode\\s+\\d+/, 'versionCode ' + process.env.APK_VERSION_CODE).replace(/versionName\\s+\\"[^\\"]*\\"/, 'versionName \\"1.0.\${{ github.run_number }}\\"'); fs.writeFileSync(p,g);"
 
       - name: Apply Madrasa App Icon
         run: |
@@ -100,22 +168,26 @@ jobs:
           (yes || true) | "\$SDKMGR" --licenses >/dev/null 2>&1 || true
           "\$SDKMGR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Cache Android Signing Keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android
-          key: annahda-android-keystore-v1
-          restore-keys: |
-            annahda-android-keystore-
-
       - name: Build Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Prepare Direct APK File
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk An-Nahda-Madrasa.apk
+      - name: Prepare & Verify APK Update Compatibility
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk An-Nahda-Madrasa.apk
+          SDK_DIR="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2="\$SDK_DIR/build-tools/34.0.0/aapt2"
+          APKSIGNER="\$SDK_DIR/build-tools/34.0.0/apksigner"
+          BADGING="\$("\$AAPT2" dump badging An-Nahda-Madrasa.apk)"
+          echo "\$BADGING" | grep -q "name='com.annahda.madrasa.portal'" || exit 1
+          echo "\$BADGING" | grep -q "versionCode='\$APK_VERSION_CODE'" || exit 1
+          CERT_INFO="\$("\$APKSIGNER" verify --print-certs An-Nahda-Madrasa.apk)"
+          ACTUAL_SHA256=\$(echo "\$CERT_INFO" | grep -m1 "SHA-256 digest:" | sed 's/.*SHA-256 digest:\\s*//' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+          EXPECTED_CLEAN=\$(echo "\$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          if [ -n "\$EXPECTED_CLEAN" ] && [ "\$ACTUAL_SHA256" != "\$EXPECTED_CLEAN" ]; then exit 1; fi
+          echo "APK_VERIFIED_SHA256=\$ACTUAL_SHA256" >> \$GITHUB_ENV
 
       - name: Upload Downloadable APK Artifact
         uses: actions/upload-artifact@v4
@@ -129,6 +201,10 @@ jobs:
         with:
           tag_name: v1.0.\${{ github.run_number }}
           name: An-Nahda Madrasa v1.0.\${{ github.run_number }}
+          body: |
+            Package ID: \`com.annahda.madrasa.portal\`
+            Version Code: \`\${{ env.APK_VERSION_CODE }}\`
+            Signing SHA-256: \`\${{ env.APK_VERIFIED_SHA256 }}\`
           files: An-Nahda-Madrasa.apk
           make_latest: true`;
 

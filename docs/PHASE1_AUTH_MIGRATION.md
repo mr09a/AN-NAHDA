@@ -66,7 +66,7 @@ Dashboard-এ “আমার ক্লাস” আগে থাকবে, ক�
 3. একই UID দিয়ে `members/{uid}` document-এ `role: admin`, `status: active` তৈরি করুন।
 4. অন্য staff account তৈরি হলে admin Settings থেকে তাদের UID, role ও assigned class যোগ করবেন।
 
-বিদ্যমান production workspace-এর ক্ষেত্রে সরাসরি এই ধাপ চালাবেন না। আগে backup, staging copy এবং owner UID যাচাই করতে হবে। পুরোনো email-based member record থাকলে admin প্রতিটি staff-এর আসল Auth UID দিয়ে নতুন member record তৈরি করবেন; পুরোনো record migration শেষ না হওয়া পর্যন্ত মুছবেন না।
+বিদ্যমান production workspace-এ প্রথম admin তাঁর verified `ownerEmail` অ্যাকাউন্ট দিয়ে login করবেন। App স্বয়ংক্রিয়ভাবে `ownerId` তাঁর Auth UID-তে claim করে নিজের active admin member record তৈরি/ঠিক করবে; অন্য কেউ বা unverified email এই claim করতে পারবে না। এরপর admin Settings থেকে শিক্ষকদের নিরাপদ শিক্ষার্থী তালিকা (studentDirectory) backfill চালাবেন এবং প্রতিটি staff-কে invite/UID member record দেবেন। পুরোনো record migration শেষ না হওয়া পর্যন্ত মুছবেন না।
 
 ## Staff invite পদ্ধতি
 
@@ -94,13 +94,14 @@ Phone OTP এই phase-এ চালু করা হয়নি, কারণ 
 - [x] দুটি পরিবার দিয়ে guardian isolation emulator test
 - [x] দুটি class দিয়ে teacher emulator test: অন্য class-এর routine/student/result দেখা যায়, কিন্তু অন্য class-এর marks বদলানো যায় না
 - [x] Teacher full student record, guardian phone/address/birth registration বা feePayments পড়তে পারেন না—emulator test
-- [ ] Admin studentDirectory backfill চালিয়েছেন এবং পুরোনো সব শিক্ষার্থী teacher roster-এ এসেছে—test
+- [x] Admin studentDirectory backfill-এর Rules পথ emulator test-এ যাচাই (production-এ admin-কে একবার চালাতে হবে)
 - [x] Suspended teacher private তথ্য পান না—emulator test
 - [x] Moderator নিজেকে admin করতে পারে না—emulator test
 - [x] Login ছাড়া private collection পড়া যায় না—emulator test
 - [ ] পুরোনো browser storage দিয়ে role পাওয়া যায় না—test
 - [ ] Production backup ও rollback Rules সংরক্ষণ
-- [ ] Owner/admin Auth UID যাচাই
+- [x] Verified ownerEmail দিয়ে legacy owner claim ও admin member তৈরির emulator test
+- [ ] Production owner/admin-এর আসল verified email `ownerEmail`-এর সঙ্গে মিলছে কিনা যাচাই
 - [ ] Maintenance window ও staff নির্দেশনা
 - [ ] আলাদা production অনুমোদন
 

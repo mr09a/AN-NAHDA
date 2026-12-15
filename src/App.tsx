@@ -18,6 +18,7 @@ import {
   Calendar,
   CalendarDays,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Database,
   Download,
@@ -29,6 +30,7 @@ import {
   LayoutDashboard,
   Lock,
   Menu,
+  Pencil,
   RefreshCw,
   Settings,
   ShieldCheck,
@@ -100,7 +102,13 @@ import {
   subscribeAuthState,
   type AuthUser,
 } from './lib/firebase';
-import { formatNumber, getMissingDocs, getPortalRoleMeta, UI_TEXT } from './lib/i18n';
+import {
+  formatNumber,
+  getMissingDocs,
+  getPortalRoleMeta,
+  toLatinDigits,
+  UI_TEXT,
+} from './lib/i18n';
 import { isSafeHttpsUrl } from './lib/security';
 import {
   approveGuardianLinkById,
@@ -108,6 +116,7 @@ import {
   bootstrapDefaultWorkspace,
   bootstrapFirstAdmin,
   cacheWorkspace,
+  claimLegacyWorkspaceOwnership,
   claimWorkspaceMemberInvite,
   deleteFeePayment,
   deleteHolidayEntry,
@@ -189,7 +198,7 @@ export default function App() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [workspace, setWorkspace] = useState<Workspace | null>(() => getCachedWorkspace());
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(() => !getCachedWorkspace());
-  const [bootSplashDone, setBootSplashDone] = useState<boolean>(false);
+  const [bootSplashDone, setBootSplashDone] = useState<boolean>(() => Boolean(getCachedWorkspace()));
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   // Firebase Auth is the only identity source. Role/access is resolved from
@@ -249,10 +258,9 @@ export default function App() {
   const [postUpdatedVersion, setPostUpdatedVersion] = useState<string | null>(null);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('annahda_auto_sync_web');
-      return saved === null ? true : saved === 'true';
+      return localStorage.getItem('annahda_auto_sync_web') === 'true';
     } catch {
-      return true;
+      return false;
     }
   });
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -288,9 +296,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const splashTimer = setTimeout(() => setBootSplashDone(true), 750);
+    if (bootSplashDone) return;
+    const splashTimer = setTimeout(() => setBootSplashDone(true), 550);
     return () => clearTimeout(splashTimer);
-  }, []);
+  }, [bootSplashDone]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -406,6 +415,16 @@ export default function App() {
     void (async () => {
       try {
         let ws = workspace;
+        try {
+          const claimed = await claimLegacyWorkspaceOwnership(ws.id, authUser);
+          if (claimed) {
+            ws = claimed;
+            if (active) setWorkspace(ws);
+          }
+        } catch {
+          // Not the verified legacy owner, or the claim is unavailable;
+          // normal invite/member access resolution continues below.
+        }
         if (!ws.ownerId) {
           try {
             ws = await bootstrapDefaultWorkspace(authUser);
@@ -613,8 +632,13 @@ export default function App() {
       if (commit) setCommitInfo(commit);
       if (web) {
         setLiveWebUpdate(web);
-        if (web.hasNewerWebBuild && isRunningInsideBundledApk() && autoSyncEnabled) {
-          // Inside bundled APK with Auto-Sync on: switch seamlessly to offline-cached GitHub Pages live portal
+        if (
+          web.hasNewerWebBuild &&
+          isRunningInsideBundledApk() &&
+          autoSyncEnabled &&
+          !document.querySelector('[role="dialog"]')
+        ) {
+          // Inside bundled APK when user opted in to Auto-Sync: switch cleanly to GitHub Pages live portal
           void applyCleanWebUpdateAndReload(web.pagesUrl);
         }
       }
@@ -794,6 +818,134 @@ export default function App() {
     setMobileMenuOpen(false)
   );
 
+  // Detailed blank-field audit for students (especially continuing students added with name only) & blank setup items
+  const { incompleteStudentProfiles, pendingSetupItems } = useMemo(() => {
+    const clsNameMap = new Map(classes.map((c) => [c.id, lang === 'bn' ? c.nameBn : c.nameEn]));
+    const studentProfileItems: Array<{
+      student: StudentAdmission;
+      classLabel: string;
+      coreMissing: string[];
+      extraMissing: string[];
+    }> = [];
+
+    if (canManageStudents) {
+      for (const s of students) {
+        const coreMissing: string[] = [];
+        const extraMissing: string[] = [];
+
+        if (!s.fatherName?.trim()) coreMissing.push(lang === 'bn' ? 'পিতার নাম' : "Father's Name");
+        if (!s.motherName?.trim()) coreMissing.push(lang === 'bn' ? 'মাতার নাম' : "Mother's Name");
+        if (!s.guardianName?.trim()) coreMissing.push(lang === 'bn' ? 'অভিভাবক' : 'Guardian');
+        const phoneDigits = toLatinDigits(s.guardianPhone || '').replace(/\D/g, '');
+        if (!phoneDigits || phoneDigits.length < 10 || phoneDigits === '01700000000') {
+          coreMissing.push(lang === 'bn' ? 'মোবাইল নম্বর' : 'Mobile');
+        }
+        if (!s.address?.trim()) coreMissing.push(lang === 'bn' ? 'ঠিকানা' : 'Address');
+        if (!s.birthDate?.trim()) extraMissing.push(lang === 'bn' ? 'জন্ম তারিখ' : 'Birth Date');
+        if (!s.birthRegNo?.trim()) extraMissing.push(lang === 'bn' ? 'জন্ম নিবন্ধন' : 'Birth Reg');
+
+        if (coreMissing.length > 0 || extraMissing.length > 0) {
+          studentProfileItems.push({
+            student: s,
+            classLabel: clsNameMap.get(s.classId) || s.classId,
+            coreMissing,
+            extraMissing,
+          });
+        }
+      }
+      studentProfileItems.sort((a, b) => {
+        if (b.coreMissing.length !== a.coreMissing.length) {
+          return b.coreMissing.length - a.coreMissing.length;
+        }
+        if (b.extraMissing.length !== a.extraMissing.length) {
+          return b.extraMissing.length - a.extraMissing.length;
+        }
+        return (a.student.classRoll ?? 9999) - (b.student.classRoll ?? 9999);
+      });
+    }
+
+    const setupItems: Array<{
+      id: string;
+      title: string;
+      desc: string;
+      targetTab: ActiveTab;
+      settingsSec?: SettingsSection;
+    }> = [];
+
+    if (isOfficeManager || canManageSubjects) {
+      const classesMissingFees = classes.filter(
+        (c) => (c.monthlyFee ?? 0) === 0 && (c.admissionFee ?? 0) === 0
+      );
+      if (classesMissingFees.length > 0) {
+        setupItems.push({
+          id: 'blank-class-fees',
+          title:
+            lang === 'bn'
+              ? `${formatNumber(classesMissingFees.length, 'bn')}টি শ্রেণির বেতন / ভর্তি ফি সেট করা বাকি`
+              : `${classesMissingFees.length} classes missing fee structure`,
+          desc: classesMissingFees
+            .slice(0, 4)
+            .map((c) => (lang === 'bn' ? c.nameBn : c.nameEn))
+            .join(', ') + (classesMissingFees.length > 4 ? ' ...' : ''),
+          targetTab: 'fees',
+        });
+      }
+
+      const subjectCountByClass = new Map<string, number>();
+      for (const sub of examSubjects) {
+        subjectCountByClass.set(sub.classId, (subjectCountByClass.get(sub.classId) || 0) + 1);
+      }
+      const activeClassIds = new Set(students.map((s) => s.classId));
+      const classesMissingSubjects = classes.filter(
+        (c) => activeClassIds.has(c.id) && (subjectCountByClass.get(c.id) || 0) === 0
+      );
+      if (classesMissingSubjects.length > 0) {
+        setupItems.push({
+          id: 'blank-exam-subjects',
+          title:
+            lang === 'bn'
+              ? `${formatNumber(classesMissingSubjects.length, 'bn')}টি শ্রেণির পরীক্ষার বিষয় যুক্ত করা বাকি`
+              : `${classesMissingSubjects.length} active classes have no exam subjects`,
+          desc: classesMissingSubjects
+            .slice(0, 4)
+            .map((c) => (lang === 'bn' ? c.nameBn : c.nameEn))
+            .join(', ') + (classesMissingSubjects.length > 4 ? ' ...' : ''),
+          targetTab: canAdmin ? 'settings' : 'results',
+          settingsSec: canAdmin ? 'subjects' : undefined,
+        });
+      }
+
+      if (routines.length === 0) {
+        setupItems.push({
+          id: 'blank-routine',
+          title: lang === 'bn' ? 'ক্লাস রুটিন এখনো তৈরি করা হয়নি' : 'Class routine is empty',
+          desc:
+            lang === 'bn'
+              ? 'ক্লাস রুটিন পেজ থেকে ১ ক্লিকে বোর্ড রুটিন বা পিরিয়ড যুক্ত করুন।'
+              : 'Add periods or load default routine from Routine tab.',
+          targetTab: 'routine',
+        });
+      }
+    }
+
+    return {
+      incompleteStudentProfiles: studentProfileItems,
+      pendingSetupItems: setupItems,
+    };
+  }, [
+    classes,
+    students,
+    examSubjects,
+    routines.length,
+    canManageStudents,
+    isOfficeManager,
+    canManageSubjects,
+    canAdmin,
+    portalRole,
+    editableClassIds,
+    lang,
+  ]);
+
   // Unified Notifications & Storage Alerts feed (strictly scoped by portalRole)
   const notificationAlerts = useMemo(() => {
     const items: Array<{
@@ -849,6 +1001,35 @@ export default function App() {
       });
     }
 
+    if (canManageStudents && incompleteStudentProfiles.length > 0) {
+      const coreCount = incompleteStudentProfiles.filter((x) => x.coreMissing.length > 0).length;
+      items.push({
+        id: 'incomplete-students',
+        severity: coreCount > 0 ? 'warning' : 'info',
+        title:
+          lang === 'bn'
+            ? `${formatNumber(incompleteStudentProfiles.length, 'bn')} জন শিক্ষার্থীর তথ্য ফাঁকা / অসম্পূর্ণ`
+            : `${incompleteStudentProfiles.length} students have blank profile fields`,
+        desc:
+          lang === 'bn'
+            ? coreCount > 0
+              ? `${formatNumber(coreCount, 'bn')} জনের পিতা-মাতা/মোবাইল/ঠিকানা ফাঁকা আছে — নিচের তালিকা থেকে ১ ক্লিকেই পূরণ করুন।`
+              : 'জন্ম তারিখ বা জন্ম নিবন্ধন নম্বর ফাঁকা আছে — নিচের তালিকা থেকে পূরণ করতে পারেন।'
+            : 'Tap any student below to fill in their blank details.',
+      });
+    }
+
+    for (const setup of pendingSetupItems) {
+      items.push({
+        id: setup.id,
+        severity: 'info',
+        title: setup.title,
+        desc: setup.desc,
+        targetTab: setup.targetTab,
+        settingsSec: setup.settingsSec,
+      });
+    }
+
     const todayStr = now.toISOString().slice(0, 10);
     const tomorrowStr = new Date(now.getTime() + 86400_000).toISOString().slice(0, 10);
     for (const h of holidays) {
@@ -899,30 +1080,9 @@ export default function App() {
       });
     }
 
-    if (canManageStudents) {
-      const incompleteStudents = students.filter(
-        (s) => !s.guardianPhone || !s.fatherName || s.guardianPhone.trim().length < 10
-      );
-      if (incompleteStudents.length > 0) {
-        items.push({
-          id: 'incomplete-students',
-          severity: 'info',
-          title:
-            lang === 'bn'
-              ? `${formatNumber(incompleteStudents.length, 'bn')} জন শিক্ষার্থীর পূর্ণাঙ্গ তথ্য (অভিভাবক/মোবাইল) অসম্পূর্ণ`
-              : `${incompleteStudents.length} students have incomplete profile info`,
-          desc:
-            lang === 'bn'
-              ? 'শিক্ষার্থী তালিকায় গিয়ে তাদের পূর্ণাঙ্গ তথ্য (পিতা-মাতা, ফোন ও ঠিকানা) আপডেট করুন।'
-              : 'Update student profiles with guardian contact details in students list.',
-          targetTab: 'students',
-        });
-      }
-    }
-
     if (
       liveWebUpdate?.hasNewerWebBuild ||
-      releaseInfo?.hasNewerBuild ||
+      (isNativeAndroidApp() && releaseInfo?.hasNewerBuild) ||
       (commitInfo?.hasNewerCommit && dismissedCommitSha !== commitInfo.sha)
     ) {
       items.push({
@@ -952,6 +1112,8 @@ export default function App() {
     backupHealth,
     dataLoading,
     students.length,
+    incompleteStudentProfiles,
+    pendingSetupItems,
     now,
     holidays,
     notices,
@@ -1607,6 +1769,13 @@ export default function App() {
     setModalOpen(true);
   };
 
+  const handleOpenEditStudentModal = (stu: StudentAdmission) => {
+    if (!verifyUnlockOrPrompt('শিক্ষার্থীর তথ্য এডিট')) return;
+    setEditingStudent(stu);
+    setModalDefaultClassId(undefined);
+    setModalOpen(true);
+  };
+
   const handleSaveStudent = async (
     payload: StudentFormPayload,
     existingId: string | null
@@ -2164,7 +2333,11 @@ export default function App() {
             </div>
           )}
 
-          {canAdmin && releaseInfo?.hasNewerBuild && dismissedUpdateTag !== releaseInfo.tagName && (
+          {canAdmin &&
+            isNativeAndroidApp() &&
+            releaseInfo?.hasNewerBuild &&
+            !liveWebUpdate?.hasNewerWebBuild &&
+            dismissedUpdateTag !== releaseInfo.tagName && (
             <div className="no-print mb-4 bg-white border border-[#092C44]/20 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
               <div className="text-xs text-slate-900">
                 <p className="font-bold text-[#092C44]">
@@ -2575,12 +2748,7 @@ export default function App() {
               onMissingDocFilterChange={setFilterMissingDocId}
               filterResetNonce={filterResetNonce}
               onAddStudent={(classId) => handleOpenAddModal(classId)}
-              onEditStudent={(stu) => {
-                if (!verifyUnlockOrPrompt('শিক্ষার্থীর তথ্য এডিট')) return;
-                setEditingStudent(stu);
-                setModalDefaultClassId(undefined);
-                setModalOpen(true);
-              }}
+              onEditStudent={handleOpenEditStudentModal}
               onToggleDoc={handleToggleDoc}
               onRemoveStudent={handleRemoveStudent}
               onNotify={showToast}
@@ -3003,7 +3171,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Notification & Storage Health Center Modal */}
+      {/* Notification & Missing Data Center Modal */}
       {notificationsOpen && (
         <div
           className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 pt-safe"
@@ -3011,14 +3179,14 @@ export default function App() {
             if (e.target === e.currentTarget) setNotificationsOpen(false);
           }}
         >
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-xl border border-slate-200 animate-modal-pop">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-xl border border-slate-200 animate-modal-pop">
             <div className="px-4 py-3 bg-[#092C44] text-white flex items-center justify-between gap-2 border-b-2 border-[#E5A913]/60 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <BellRing className="w-4 h-4 text-[#E5A913] shrink-0" />
                 <h3 className="font-display font-bold text-sm truncate">
                   {lang === 'bn'
-                    ? 'নোটিফিকেশন ও স্টোরেজ কেন্দ্র'
-                    : 'Notifications & Storage Center'}
+                    ? 'নোটিফিকেশন, ফাঁকা তথ্য ও স্টোরেজ কেন্দ্র'
+                    : 'Notifications, Missing Data & Storage'}
                 </h3>
               </div>
               <button
@@ -3031,7 +3199,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="p-4 space-y-3 overflow-y-auto flex-1">
+            <div className="p-4 space-y-4 overflow-y-auto flex-1">
               {/* Storage & Notification Permission Status */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -3098,19 +3266,96 @@ export default function App() {
                 )}
               </div>
 
-              {/* Active Alerts List */}
+              {/* Actionable Blank Student Profiles List */}
+              {canManageStudents && incompleteStudentProfiles.length > 0 && (
+                <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                      <ClipboardList className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>
+                        {lang === 'bn'
+                          ? `শিক্ষার্থীদের ফাঁকা তথ্য (${formatNumber(incompleteStudentProfiles.length, 'bn')} জন)`
+                          : `Students Missing Details (${incompleteStudentProfiles.length})`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotificationsOpen(false);
+                        navigateTo('students');
+                      }}
+                      className="text-[11px] font-bold text-[#092C44] hover:underline cursor-pointer shrink-0"
+                    >
+                      {lang === 'bn' ? 'সব তালিকা →' : 'View All →'}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
+                    {incompleteStudentProfiles.slice(0, 30).map((entry) => (
+                      <div
+                        key={entry.student.id}
+                        className="bg-white border border-amber-200/80 rounded-lg p-2.5 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold text-slate-900 truncate">
+                              {entry.student.nameBn}
+                            </span>
+                            <span className="text-[10px] font-mono-tabular font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                              {entry.classLabel} · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
+                              {formatNumber(entry.student.classRoll ?? '-', lang)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {entry.coreMissing.map((fieldLabel) => (
+                              <span
+                                key={fieldLabel}
+                                className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200"
+                              >
+                                {fieldLabel}
+                              </span>
+                            ))}
+                            {entry.extraMissing.map((fieldLabel) => (
+                              <span
+                                key={fieldLabel}
+                                className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
+                              >
+                                {fieldLabel}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotificationsOpen(false);
+                            handleOpenEditStudentModal(entry.student);
+                          }}
+                          className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>{lang === 'bn' ? 'তথ্য দিন' : 'Complete'}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Active Alerts List (including pending blank setup items, missing docs, holidays, notices) */}
               <div className="space-y-2">
                 <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
                   {lang === 'bn'
-                    ? `সক্রিয় সতর্কতা (${formatNumber(notificationAlerts.length, 'bn')})`
-                    : `Active Alerts (${notificationAlerts.length})`}
+                    ? `সক্রিয় নোটিফিকেশন ও বাকি কাজ (${formatNumber(notificationAlerts.length, 'bn')})`
+                    : `Active Alerts & Pending Items (${notificationAlerts.length})`}
                 </p>
 
                 {notificationAlerts.length === 0 ? (
                   <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-center text-xs text-[#136F46] font-semibold">
                     {lang === 'bn'
-                      ? 'সবকিছু স্বাভাবিক আছে — কোনো জরুরি সতর্কতা নেই।'
-                      : 'All clear — no pending alerts.'}
+                      ? 'সবকিছু পূর্ণাঙ্গ আছে — কোনো ফাঁকা তথ্য বা জরুরি সতর্কতা নেই।'
+                      : 'All complete — no blank items or pending alerts.'}
                   </div>
                 ) : (
                   notificationAlerts.map((alert) => (
@@ -3118,6 +3363,11 @@ export default function App() {
                       key={alert.id}
                       type="button"
                       onClick={() => {
+                        if (alert.id === 'incomplete-students' && incompleteStudentProfiles[0]) {
+                          setNotificationsOpen(false);
+                          handleOpenEditStudentModal(incompleteStudentProfiles[0].student);
+                          return;
+                        }
                         setNotificationsOpen(false);
                         if (alert.targetTab) {
                           navigateTo(alert.targetTab, {

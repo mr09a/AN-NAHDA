@@ -16,6 +16,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -74,6 +75,8 @@ const emails = {
   invitee: 'invitee@demo.invalid',
   wrongInvitee: 'wrong-invitee@demo.invalid',
   unverifiedInvitee: 'unverified-invitee@demo.invalid',
+  legacyOwner: 'legacy-owner@demo.invalid',
+  impostor: 'impostor@demo.invalid',
 };
 
 const uids = {};
@@ -202,6 +205,13 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     weekdayBn: 'মঙ্গলবার', weekdayAr: 'الثلاثاء', actionType: 'settings',
     classId: '', studentId: '', studentName: '', summaryBn: 'ডেমো',
     summaryEn: 'Demo', actorEmail: emails.admin, actorUid: uids.admin, createdAt: now,
+  });
+  await put('workspaces/workspace-legacy', {
+    madrasaNameBn: 'আন-নাহদা লিগ্যাসি', madrasaNameEn: 'An-Nahda Legacy',
+    academicYear: '2026', hijriOffsetDays: 0,
+    ownerId: 'legacy-placeholder', ownerEmail: emails.legacyOwner,
+    staffEmails: [emails.legacyOwner], staffPin: 'legacy', githubRepo: 'mr09a/AN-NAHDA',
+    createdAt: now, updatedAt: now,
   });
   for (const [email, role, classes] of [
     [emails.invitee, 'teacher', ['class-6']],
@@ -354,6 +364,56 @@ try {
       status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     }));
   await deny('teacher cannot delete result', deleteDoc(doc(teacher, path('examResults/result-1'))));
+
+  // Admin studentDirectory backfill: office writes only the safe roster copy,
+  // teachers can then read it, and sensitive fields are rejected by Rules.
+  await allow('admin backfills student directory entry',
+    setDoc(doc(admin, path('studentDirectory/student-3')), {
+      ...directory('student-3', 'class-5', 3), updatedAt: serverTimestamp(),
+    }));
+  await allow('teacher reads backfilled student directory entry',
+    getDoc(doc(teacher, path('studentDirectory/student-3'))));
+  await deny('admin cannot put guardian phone in student directory',
+    setDoc(doc(admin, path('studentDirectory/student-4')), {
+      ...directory('student-4', 'class-5', 4), guardianPhone: '01000000000',
+      updatedAt: serverTimestamp(),
+    }));
+
+  // Legacy owner claim: only the verified ownerEmail holder can claim the
+  // workspace and create their own active admin member record.
+  const legacyOwner = ctx('legacyOwner');
+  const unverifiedLegacyOwner = ctx('legacyOwner', false);
+  const impostor = ctx('impostor');
+  const legacyPath = 'workspaces/workspace-legacy';
+  await deny('unverified ownerEmail holder cannot read legacy workspace',
+    getDoc(doc(unverifiedLegacyOwner, legacyPath)));
+  await deny('different verified user cannot read legacy workspace',
+    getDoc(doc(impostor, legacyPath)));
+  await deny('different verified user cannot claim legacy ownership',
+    updateDoc(doc(impostor, legacyPath), {
+      ownerId: uids.impostor, updatedAt: serverTimestamp(),
+    }));
+  await deny('unverified ownerEmail holder cannot create admin member',
+    setDoc(doc(unverifiedLegacyOwner, `${legacyPath}/members/${uids.legacyOwner}`), {
+      uid: uids.legacyOwner, email: emails.legacyOwner, displayName: 'Legacy Owner',
+      role: 'admin', assignedClassIds: [], status: 'active',
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('verified ownerEmail holder reads legacy workspace',
+    getDoc(doc(legacyOwner, legacyPath)));
+  await allow('verified ownerEmail holder claims ownership and drops legacy fields',
+    updateDoc(doc(legacyOwner, legacyPath), {
+      ownerId: uids.legacyOwner, staffPin: deleteField(), githubRepo: deleteField(),
+      updatedAt: serverTimestamp(),
+    }));
+  await allow('claimed owner creates own active admin member',
+    setDoc(doc(legacyOwner, `${legacyPath}/members/${uids.legacyOwner}`), {
+      uid: uids.legacyOwner, email: emails.legacyOwner, displayName: 'Legacy Owner',
+      role: 'admin', assignedClassIds: [], status: 'active',
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('claimed owner lists members as admin',
+    getDocs(query(collection(legacyOwner, `${legacyPath}/members`), limit(20))));
 } finally {
   await testEnv.cleanup();
 }

@@ -14,7 +14,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'apple-touch-icon.png',
           'pwa-192x192.png',
@@ -109,7 +109,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
@@ -134,6 +134,9 @@ export default defineConfig(() => {
               buildEpoch: Number(process.env.VITE_BUILD_EPOCH || Date.now()) || Date.now(),
               buildDate: process.env.VITE_BUILD_DATE || new Date().toISOString(),
               githubRepo: process.env.VITE_GITHUB_REPO || '',
+              gitSha: process.env.VITE_GIT_SHA || '',
+              appId: process.env.VITE_APP_ID || 'com.annahda.madrasa.portal',
+              certSha256: process.env.VITE_APK_CERT_SHA256 || '',
             };
             fs.writeFileSync(
               path.resolve(distDir, 'version.json'),

@@ -626,10 +626,9 @@ export async function removeWorkspaceMember(
 
 /**
  * Creates the first admin member record for the workspace owner. Succeeds
- * only when workspace.ownerId === user.uid; for a pre-Phase-1 workspace
- * whose ownerId is a legacy placeholder, an admin must first set ownerId
- * to the owner's real UID (Firebase Console / migration) — email matching
- * alone never bootstraps admin access.
+ * only when workspace.ownerId === user.uid. Legacy workspaces first go
+ * through claimLegacyWorkspaceOwnership(), where Firestore Rules require a
+ * verified token email exactly matching workspace.ownerEmail.
  */
 export async function bootstrapFirstAdmin(
   workspaceId: string,
@@ -659,6 +658,117 @@ export async function bootstrapFirstAdmin(
 }
 
 export const ensureOwnerAdminMember = bootstrapFirstAdmin;
+
+/**
+ * One-time legacy migration claim. A signed-in user whose VERIFIED email
+ * exactly matches workspace.ownerEmail may set ownerId to their own UID and
+ * create/reactivate only their own admin member record. Firestore Rules
+ * enforce the same checks server-side; email matching is never a permanent
+ * authorization grant and no PIN is involved. Returns null for anyone who
+ * is not the verified ownerEmail holder (including when Rules deny the
+ * initial workspace read).
+ */
+export async function claimLegacyWorkspaceOwnership(
+  workspaceId: string,
+  user: AuthUser
+): Promise<Workspace | null> {
+  const email = normalizeEmail(user.email || '');
+  if (!email || !user.emailVerified) return null;
+
+  const workspaceRef = doc(db, 'workspaces', workspaceId);
+  let workspaceSnap;
+  try {
+    workspaceSnap = await getDoc(workspaceRef);
+  } catch {
+    return null;
+  }
+  if (!workspaceSnap.exists()) return null;
+
+  const raw = workspaceSnap.data() as Record<string, unknown>;
+  const ownerEmail = normalizeEmail(
+    typeof raw.ownerEmail === 'string' ? raw.ownerEmail : ''
+  );
+  if (ownerEmail !== email) return null;
+  if (raw.ownerId === user.uid) {
+    await bootstrapFirstAdmin(workspaceId, user);
+    return getWorkspaceById(workspaceId);
+  }
+
+  const memberRef = doc(db, 'workspaces', workspaceId, 'members', user.uid);
+  try {
+    await runTransaction(db, async (tx) => {
+      const [freshWorkspaceSnap, memberSnap] = await Promise.all([
+        tx.get(workspaceRef),
+        tx.get(memberRef),
+      ]);
+      if (!freshWorkspaceSnap.exists()) {
+        throw new Error('Workspace not found');
+      }
+      const fresh = freshWorkspaceSnap.data() as Record<string, unknown>;
+      if (
+        normalizeEmail(
+          typeof fresh.ownerEmail === 'string' ? fresh.ownerEmail : ''
+        ) !== email
+      ) {
+        throw new Error('Verified owner email does not match');
+      }
+
+      tx.update(workspaceRef, {
+        madrasaNameBn:
+          typeof fresh.madrasaNameBn === 'string' && fresh.madrasaNameBn
+            ? fresh.madrasaNameBn
+            : 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
+        madrasaNameEn:
+          typeof fresh.madrasaNameEn === 'string' && fresh.madrasaNameEn
+            ? fresh.madrasaNameEn
+            : 'An-Nahda Global Model Madrasa',
+        academicYear:
+          typeof fresh.academicYear === 'string' && fresh.academicYear
+            ? fresh.academicYear
+            : String(new Date().getFullYear()),
+        staffEmails: Array.isArray(fresh.staffEmails)
+          ? fresh.staffEmails
+          : [email],
+        ownerId: user.uid,
+        ownerEmail: email,
+        staffPin: deleteField(),
+        adminPin: deleteField(),
+        accessPin: deleteField(),
+        staffPinHash: deleteField(),
+        adminPinHash: deleteField(),
+        accessPinHash: deleteField(),
+        githubRepo: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (!memberSnap.exists()) {
+        tx.set(memberRef, {
+          uid: user.uid,
+          email,
+          displayName:
+            sanitizeText(user.displayName || '', 120) ||
+            'প্রধান প্রিন্সিপাল / অ্যাডমিন',
+          role: 'admin',
+          assignedClassIds: [],
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `workspaces/${workspaceId}/owner-claim`
+    );
+  }
+
+  // If a same-UID member record already existed with a lesser role or a
+  // suspended status, the now-claimed owner repairs it to active admin.
+  await bootstrapFirstAdmin(workspaceId, user);
+  return getWorkspaceById(workspaceId);
+}
 
 // ---------- Staff invites (memberInvites/{emailId}) ----------
 
@@ -1692,21 +1802,23 @@ export async function saveStudentAdmission(
   docTypes: DocumentType[],
   hijriOffsetDays: number
 ): Promise<void> {
+  const isExisting = payload.studentType === 'existing';
   const cleanPhone = toLatinDigits(payload.guardianPhone).replace(/\D/g, '');
+  if (!payload.admissionNo.trim() || !payload.nameBn.trim() || !payload.classId) {
+    throw new Error('শিক্ষার্থীর নাম, ভর্তি নং এবং শ্রেণি দেওয়া বাধ্যতামূলক।');
+  }
   if (
-    !payload.admissionNo.trim() ||
-    !payload.nameBn.trim() ||
-    !payload.fatherName.trim() ||
-    !payload.motherName.trim() ||
-    !payload.classId ||
-    !payload.guardianName.trim() ||
-    !payload.guardianRelation.trim() ||
-    cleanPhone.length < 10 ||
-    cleanPhone === '01700000000' ||
-    !payload.address.trim()
+    !isExisting &&
+    (!payload.fatherName.trim() ||
+      !payload.motherName.trim() ||
+      !payload.guardianName.trim() ||
+      !payload.guardianRelation.trim() ||
+      cleanPhone.length < 10 ||
+      cleanPhone === '01700000000' ||
+      !payload.address.trim())
   ) {
     throw new Error(
-      'শিক্ষার্থীর নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
+      'নতুন ভর্তির ক্ষেত্রে নাম, রোল, ভর্তি নং, পিতা-মাতার নাম, অভিভাবকের নাম-সম্পর্ক, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা বাধ্যতামূলক।'
     );
   }
 
@@ -1837,19 +1949,9 @@ export async function saveBatchExistingStudents(
 
   for (let i = 0; i < rows.length; i += 1) {
     const r = rows[i];
-    const cleanPhone = toLatinDigits(r.guardianPhone).replace(/\D/g, '');
-    if (
-      !r.nameBn.trim() ||
-      !r.fatherName.trim() ||
-      !r.motherName.trim() ||
-      !r.guardianName.trim() ||
-      !r.guardianRelation.trim() ||
-      cleanPhone.length < 10 ||
-      cleanPhone === '01700000000' ||
-      !r.address.trim()
-    ) {
+    if (!r.nameBn.trim()) {
       throw new Error(
-        `সারি #${i + 1} (রোল ${r.classRoll}): শিক্ষার্থীর নাম, পিতা-মাতার নাম, অভিভাবকের নাম, সঠিক মোবাইল নম্বর ও পূর্ণ ঠিকানা দেওয়া বাধ্যতামূলক।`
+        `সারি #${i + 1} (রোল ${r.classRoll}): পূর্ববর্তী শিক্ষার্থীর নাম দেওয়া বাধ্যতামূলক।`
       );
     }
   }
