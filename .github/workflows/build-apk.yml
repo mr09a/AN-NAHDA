@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main ]
   schedule:
     # Refresh the signing keystore cache every 4 days so GitHub's 7-day cache TTL never expires
     - cron: '0 3 */4 * *'
@@ -65,8 +67,9 @@ jobs:
           echo "APK_VERSION_CODE=$APK_VERSION_CODE" >> $GITHUB_ENV
           echo "Computed monotonic versionCode: $APK_VERSION_CODE"
 
-      - name: Restore & Persist Android Debug Keystore
-        uses: actions/cache@v4
+      - name: Restore Android Debug Keystore
+        id: restore-keystore
+        uses: actions/cache/restore@v4
         with:
           path: ~/.android/debug.keystore
           key: annahda-debug-keystore-v3-${{ github.run_id }}
@@ -99,6 +102,13 @@ jobs:
           echo "EXPECTED_CERT_SHA256=$CERT_SHA256" >> $GITHUB_ENV
           echo "Keystore SHA-256: $CERT_SHA256"
 
+      - name: Persist Android Debug Keystore
+        if: steps.restore-keystore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: annahda-debug-keystore-v3-${{ github.run_id }}
+
       - name: Build web app with version metadata
         run: |
           export VITE_APP_VERSION="1.0.${{ github.run_number }}"
@@ -126,6 +136,10 @@ jobs:
             if (!/versionCode\s+\d+/.test(g)) throw new Error('versionCode not found in build.gradle');
             g = g.replace(/versionCode\s+\d+/, 'versionCode ' + process.env.APK_VERSION_CODE);
             g = g.replace(/versionName\s+\"[^\"]*\"/, 'versionName \"1.0.${{ github.run_number }}\"');
+            if (!/applicationId\s+\"com\.annahda\.madrasa\.portal\"/.test(g)) throw new Error('Unexpected applicationId in build.gradle');
+            if (!g.includes('signingConfigs')) {
+              g = g.replace('    buildTypes {', "    signingConfigs {\\n        debug {\\n            storeFile file(System.getProperty('user.home') + '/.android/debug.keystore')\\n            storePassword 'android'\\n            keyAlias 'androiddebugkey'\\n            keyPassword 'android'\\n        }\\n    }\\n    buildTypes {\\n        debug {\\n            signingConfig signingConfigs.debug\\n        }");
+            }
             fs.writeFileSync(p, g);
           "
 
@@ -168,24 +182,25 @@ jobs:
           APKSIGNER="$SDK_DIR/build-tools/34.0.0/apksigner"
 
           BADGING="$("$AAPT2" dump badging An-Nahda-Madrasa.apk)"
-          echo "$BADGING" | head -n 3
-          echo "$BADGING" | grep -q "name='com.annahda.madrasa.portal'" || { echo "ERROR: Unexpected package ID"; exit 1; }
-          echo "$BADGING" | grep -q "versionCode='$APK_VERSION_CODE'" || { echo "ERROR: versionCode mismatch"; exit 1; }
-          if echo "$BADGING" | grep -q "testOnly"; then
-            echo "ERROR: APK marked testOnly"; exit 1;
-          fi
-
+          PACKAGE_LINE="$(printf '%s\n' "$BADGING" | sed -n '1p')"
+          echo "$PACKAGE_LINE"
+          ACTUAL_PACKAGE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*name='\\([^']*\\)'.*/\\1/p")"
+          ACTUAL_VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p")"
+          echo "Expected package=com.annahda.madrasa.portal versionCode=$APK_VERSION_CODE"
+          echo "Actual package=$ACTUAL_PACKAGE versionCode=$ACTUAL_VERSION_CODE"
+          if [ "$ACTUAL_PACKAGE" != "com.annahda.madrasa.portal" ]; then echo "ERROR: Unexpected package ID: $ACTUAL_PACKAGE"; exit 1; fi
+          if [ "$ACTUAL_VERSION_CODE" != "$APK_VERSION_CODE" ]; then echo "ERROR: versionCode mismatch: expected $APK_VERSION_CODE, got $ACTUAL_VERSION_CODE"; exit 1; fi
+          case "$BADGING" in *testOnly*) echo "ERROR: APK marked testOnly"; exit 1 ;; esac
           CERT_INFO="$("$APKSIGNER" verify --print-certs An-Nahda-Madrasa.apk)"
           echo "$CERT_INFO"
-          ACTUAL_SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA-256 digest:" | sed 's/.*SHA-256 digest:\s*//' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
-          EXPECTED_CLEAN=$(echo "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')
-          if [ -n "$EXPECTED_CLEAN" ] && [ "$ACTUAL_SHA256" != "$EXPECTED_CLEAN" ]; then
-            echo "ERROR: Signing certificate mismatch! Expected $EXPECTED_CLEAN got $ACTUAL_SHA256"
-            exit 1
-          fi
+          ACTUAL_SHA256="$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA-256 digest:[[:space:]]*//p' | sed -n '1p' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+          EXPECTED_CLEAN="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          echo "Expected signing SHA-256: $EXPECTED_CLEAN"
+          echo "Actual signing SHA-256: $ACTUAL_SHA256"
+          if [ -z "$ACTUAL_SHA256" ]; then echo "ERROR: Could not read APK signing certificate"; exit 1; fi
+          if [ -n "$EXPECTED_CLEAN" ] && [ "$ACTUAL_SHA256" != "$EXPECTED_CLEAN" ]; then echo "ERROR: Signing certificate mismatch! Expected $EXPECTED_CLEAN got $ACTUAL_SHA256"; exit 1; fi
           echo "APK_VERIFIED_SHA256=$ACTUAL_SHA256" >> $GITHUB_ENV
           echo "Verified APK update compatibility: package=com.annahda.madrasa.portal versionCode=$APK_VERSION_CODE sha256=$ACTUAL_SHA256"
-
       - name: Upload Downloadable APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -193,8 +208,8 @@ jobs:
           path: An-Nahda-Madrasa.apk
 
       - name: Publish Direct APK Release (In-App Auto-Update)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
-        continue-on-error: true
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: An-Nahda Madrasa v1.0.${{ github.run_number }}

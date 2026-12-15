@@ -17,6 +17,9 @@ concurrency:
 jobs:
   deploy-web:
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,20 +44,17 @@ jobs:
           export VITE_APP_ID="com.annahda.madrasa.portal"
           npm run build
           cp dist/index.html dist/404.html
+          test -s dist/index.html
+          grep -q "/${{ github.event.repository.name }}/assets/" dist/index.html
 
       - name: Configure GitHub Pages
-        id: pages
         uses: actions/configure-pages@v5
-        continue-on-error: true
-        with:
-          enablement: true
 
       - name: Upload Pages artifact
-        if: steps.pages.outcome == 'success'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
       - name: Deploy to GitHub Pages
-        if: steps.pages.outcome == 'success'
+        id: deployment
         uses: actions/deploy-pages@v4
