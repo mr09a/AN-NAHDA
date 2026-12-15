@@ -328,7 +328,7 @@ export function OverviewAndClassesView({
   const levelGroups: ClassLevel[] = ['pre_primary', 'ebtedayee', 'dakhil'];
 
   const canModifyClass = (classId: string) =>
-    !editableClassIds || editableClassIds.includes(classId);
+    canEditClasses && (!editableClassIds || editableClassIds.includes(classId));
 
   const buildRowsForClass = (clsId: string, desiredCount: number) => {
     const cls = classMap.get(clsId);
@@ -549,6 +549,7 @@ export function OverviewAndClassesView({
                   </span>
                 </button>
               )}
+{canEditClasses && (
               <button
                 type="button"
                 onClick={() => onQuickAddStudent()}
@@ -557,6 +558,7 @@ export function OverviewAndClassesView({
                 <Plus className="w-3.5 h-3.5" />
                 <span>{lang === 'bn' ? 'নতুন ভর্তি' : 'New Admission'}</span>
               </button>
+              )}
             </div>
           </div>
 

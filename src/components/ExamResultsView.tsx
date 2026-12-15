@@ -91,14 +91,8 @@ export function ExamResultsView({
 
   useEffect(() => {
     if (visibleClasses.length === 0) return;
-    if (
-      editableClassIds &&
-      editableClassIds.length > 0 &&
-      !editableClassIds.includes(selectedClassId)
-    ) {
-      setSelectedClassId(editableClassIds[0]);
-      return;
-    }
+    // Teachers may VIEW every class. editableClassIds only limits which
+    // class's marks they may change; it must not force the selection back.
     if (!visibleClasses.some((c) => c.id === selectedClassId)) {
       setSelectedClassId(visibleClasses[0].id);
     }

@@ -90,7 +90,8 @@ export interface RoleDashboardProps {
   onQuickAddStudent: (classId?: string) => void;
   onOpenBatchPrevModal: () => void;
   onOpenAndroidGuide: () => void;
-  onOpenLoginModal: (tab?: 'admin_pin' | 'staff_pin' | 'google' | 'guardian') => void;
+  /** 'google' = own Google / email-password staff account; 'guardian' = own guardian account. */
+  onOpenLoginModal: (tab?: 'google' | 'guardian') => void;
 }
 
 const MONTH_NAMES_BN = [
@@ -266,9 +267,7 @@ export function RoleDashboards({
         if (portalRole === 'guardian') {
           return n.audience === 'all' || n.audience === 'guardians';
         }
-        if (portalRole === 'subject_teacher' || portalRole === 'class_teacher') {
-          return n.audience === 'all' || n.audience === 'teachers';
-        }
+        // Active teachers may read notices for every audience.
         return true;
       })
       .sort((a, b) => {
@@ -387,7 +386,7 @@ export function RoleDashboards({
 
   const roleDayRoutines = useMemo(() => {
     let source = routines;
-    if (portalRole === 'class_teacher' && effectiveEditableClassIds) {
+    if (portalRole === 'class_teacher' && effectiveEditableClassIds && !teacherAllSchedule) {
       const set = new Set(effectiveEditableClassIds);
       source = routines.filter((r) => set.has(r.classId));
     } else if (portalRole === 'subject_teacher' && !teacherAllSchedule && teacherMatchedRoutines.length > 0) {
@@ -447,17 +446,22 @@ export function RoleDashboards({
     if (!activeChild) {
       return (
         <div className="bg-white border border-emerald-200 rounded-2xl p-8 text-center space-y-4">
-          <p className="text-sm font-bold text-[#092C44]">
+          <p className="text-base sm:text-lg font-bold text-[#092C44] leading-relaxed">
             {lang === 'bn'
-              ? 'এই অভিভাবক সেশনের সাথে এখনো কোনো শিক্ষার্থীর তথ্য যুক্ত হয়নি'
-              : 'No student records linked to this guardian session'}
+              ? 'আপনার অভিভাবক অ্যাকাউন্টের সঙ্গে এখনো কোনো সন্তানের তথ্য যুক্ত হয়নি'
+              : 'No student is linked to your guardian account yet'}
+          </p>
+          <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl mx-auto">
+            {lang === 'bn'
+              ? 'নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকে সন্তানের সঙ্গে যুক্ত হওয়ার আবেদন করুন। মাদ্রাসা অফিস যাচাই করে অনুমোদন দিলে বেতন, রেজাল্ট ও রুটিন দেখতে পারবেন। অনুমোদন বাকি থাকলে অফিসে যোগাযোগ করুন।'
+              : 'Sign in with your own Google / email-password guardian account and request a link to your child. After the office approves it, you can see fees, results and routine.'}
           </p>
           <button
             type="button"
             onClick={() => onOpenLoginModal('guardian')}
-            className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl cursor-pointer"
+            className="min-h-[52px] px-6 py-3 text-base font-bold text-white bg-[#136F46] rounded-xl cursor-pointer"
           >
-            {lang === 'bn' ? 'মোবাইল ও রোল দিয়ে যাচাই করুন' : 'Verify with Mobile & Roll'}
+            {lang === 'bn' ? 'অভিভাবক অ্যাকাউন্টে লগইন' : 'Guardian Account Sign In'}
           </button>
         </div>
       );
@@ -500,7 +504,7 @@ export function RoleDashboards({
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
                   {activeChild.nameBn}
                 </h1>
-                <p className="text-xs text-emerald-100 mt-1 tabular-nums">
+                <p className="text-sm text-emerald-100 mt-1 tabular-nums">
                   {childClass ? (lang === 'bn' ? childClass.nameBn : childClass.nameEn) : activeChild.classId}{' '}
                   · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
                   {formatNumber(activeChild.classRoll ?? activeChild.admissionNo, lang)} ·{' '}
@@ -513,7 +517,7 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={onOpenFeesTab}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
               >
                 <Receipt className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'বেতন ও রসিদ দেখুন' : 'Fee Receipts'}</span>
@@ -521,7 +525,7 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={onOpenResultsTab}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
                 <Award className="w-4 h-4 text-[#E5A913]" />
                 <span>{lang === 'bn' ? 'মার্কশিট দেখুন' : 'View Marksheet'}</span>
@@ -868,9 +872,9 @@ export function RoleDashboards({
                     ? `আসসালামু আলাইকুম, ${teacherNameDisplay}`
                     : `Assalamu Alaikum, ${teacherNameDisplay}`}
                 </h1>
-                <p className="text-xs text-indigo-100 mt-1">
+                <p className="text-sm sm:text-base text-indigo-100 mt-1 leading-relaxed">
                   {lang === 'bn'
-                    ? 'আপনার দৈনিক পাঠদান সূচি, পরীক্ষার নম্বর এন্ট্রি ও একাডেমিক ঘোষণা দেখুন।'
+                    ? 'আপনার ক্লাস আগে দেখুন; সব শ্রেণি, সব শিক্ষকের রুটিন, শিক্ষার্থী তালিকা ও ফলাফলও দেখতে পারবেন। বেতন/ফি-এর বিস্তারিত তথ্য অফিসে থাকবে।'
                     : roleMeta.description}
                 </p>
               </div>
@@ -880,7 +884,7 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={onOpenResultsTab}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
               >
                 <Award className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'পরীক্ষার নম্বর এন্ট্রি' : 'Enter Exam Marks'}</span>
@@ -888,10 +892,10 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={onOpenRoutineTab}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
                 <Calendar className="w-4 h-4 text-[#E5A913]" />
-                <span>{lang === 'bn' ? 'সাপ্তাহিক রুটিন' : 'Weekly Routine'}</span>
+                <span>{lang === 'bn' ? 'সব শিক্ষকের রুটিন' : 'All Teachers Routine'}</span>
               </button>
             </div>
           </div>
@@ -992,7 +996,7 @@ export function RoleDashboards({
                     : 'Daily Class Schedule'}
               </h2>
               <div className="flex items-center gap-2">
-                {teacherMatchedRoutines.length > 0 && (
+                {(
                   <button
                     type="button"
                     onClick={() => setTeacherAllSchedule((v) => !v)}
@@ -1003,7 +1007,7 @@ export function RoleDashboards({
                         ? 'শুধু আমার ক্লাস'
                         : 'My Classes Only'
                       : lang === 'bn'
-                        ? 'সকল ক্লাস দেখুন'
+                        ? 'সব ক্লাস / সব শিক্ষক'
                         : 'Show All'}
                   </button>
                 )}
@@ -1128,9 +1132,9 @@ export function RoleDashboards({
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
                   {teacherLabel}
                 </h1>
-                <p className="text-xs text-teal-100 mt-1">
+                <p className="text-sm sm:text-base text-teal-100 mt-1 leading-relaxed">
                   {lang === 'bn'
-                    ? `${assignedNames}-এর শিক্ষার্থী হাজিরা, কাগজপত্র যাচাই, মাসিক বেতন ও পরীক্ষার নম্বর পরিচালনা করুন।`
+                    ? `আমার ক্লাস (${assignedNames}) আগে দেখুন। সব শ্রেণি, সব শিক্ষকের রুটিন, শিক্ষার্থী তালিকা ও ফলাফলও দেখতে পারবেন; নম্বর বদলাতে পারবেন শুধু নিজের দায়িত্বের শ্রেণিতে। বেতন/ফি-এর বিস্তারিত তথ্য অফিসে থাকবে।`
                     : `Homeroom supervision for ${assignedNames}.`}
                 </p>
               </div>
@@ -1140,18 +1144,18 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', false)}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
               >
                 <Users className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'আমার শ্রেণির শিক্ষার্থী' : 'My Class Roster'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => onQuickAddStudent(scopedClasses[0]?.id)}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                onClick={onOpenRoutineTab}
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
-                <UserPlus className="w-4 h-4 text-[#E5A913]" />
-                <span>{lang === 'bn' ? 'নতুন শিক্ষার্থী' : 'Add Student'}</span>
+                <Calendar className="w-4 h-4 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'সব শিক্ষকের রুটিন' : 'All Teachers Routine'}</span>
               </button>
             </div>
           </div>
@@ -1202,22 +1206,22 @@ export function RoleDashboards({
 
           <button
             type="button"
-            onClick={onOpenFeesTab}
+            onClick={onOpenClassesTab}
             className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#136F46] crest-card-hover cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-slate-500">
-                {lang === 'bn' ? `${currentMonthLabel} বেতন আদায়` : `${currentMonthLabel} Tuition`}
+                {lang === 'bn' ? 'সব শ্রেণির শিক্ষার্থী' : 'All Classes Students'}
               </p>
-              <Banknote className="w-4 h-4 text-[#136F46]" />
+              <Layers className="w-4 h-4 text-[#136F46]" />
             </div>
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-[#136F46]">
-              {formatNumber(metrics.monthlyPaidStudents, lang)}/{formatNumber(metrics.totalStudents, lang)}
+              {formatNumber(students.length, lang)}
             </p>
             <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
               {lang === 'bn'
-                ? `আদায় ৳${formatNumber(metrics.monthlyCollected, 'bn')} · বাকি ${formatNumber(metrics.monthlyDueStudents, 'bn')} জন`
-                : `৳${metrics.monthlyCollected} collected · ${metrics.monthlyDueStudents} due`}
+                ? `${formatNumber(classes.length, 'bn')}টি শ্রেণি · সব ক্লাস দেখুন →`
+                : `${classes.length} classes · view all →`}
             </p>
           </button>
 
@@ -1245,15 +1249,36 @@ export function RoleDashboards({
           <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <h2 className="font-display text-sm sm:text-base font-bold text-teal-950">
-                {lang === 'bn' ? 'আমার শ্রেণির আজকের রুটিন' : 'My Class Today Schedule'}
+                {teacherAllSchedule
+                  ? lang === 'bn'
+                    ? 'সব ক্লাস / সব শিক্ষকের আজকের রুটিন'
+                    : 'All Classes / Teachers Today'
+                  : lang === 'bn'
+                    ? 'আমার শ্রেণির আজকের রুটিন'
+                    : 'My Class Today Schedule'}
               </h2>
-              <button
-                type="button"
-                onClick={onOpenRoutineTab}
-                className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
-              >
-                {lang === 'bn' ? 'পূর্ণ রুটিন →' : 'Full Routine →'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTeacherAllSchedule((v) => !v)}
+                  className="px-2.5 py-1 text-[11px] font-semibold text-teal-900 bg-teal-50 rounded-lg hover:bg-teal-100 cursor-pointer"
+                >
+                  {teacherAllSchedule
+                    ? lang === 'bn'
+                      ? 'শুধু আমার ক্লাস'
+                      : 'My Class Only'
+                    : lang === 'bn'
+                      ? 'সব ক্লাস / সব শিক্ষক'
+                      : 'All Classes / Teachers'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenRoutineTab}
+                  className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
+                >
+                  {lang === 'bn' ? 'পূর্ণ রুটিন →' : 'Full Routine →'}
+                </button>
+              </div>
             </div>
             {roleDayRoutines.length === 0 ? (
               <p className="p-6 text-xs text-slate-500 text-center">
@@ -1265,6 +1290,9 @@ export function RoleDashboards({
                   <div key={r.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs">
                     <div className="min-w-0">
                       <p className="font-semibold text-slate-900 truncate">
+                        {teacherAllSchedule
+                          ? `${classMap.get(r.classId) ? (lang === 'bn' ? classMap.get(r.classId)!.nameBn : classMap.get(r.classId)!.nameEn) : r.classId} · `
+                          : ''}
                         {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
                       </p>
                       <p className="text-[11px] text-slate-500 truncate">
@@ -1377,10 +1405,10 @@ export function RoleDashboards({
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-[#092C44] leading-snug mt-1">
                   {madrasaTitle}
                 </h1>
-                <p className="text-xs text-slate-600 mt-1">
+                <p className="text-sm sm:text-base text-slate-600 mt-1.5 leading-relaxed">
                   {lang === 'bn'
-                    ? 'অভিভাবক, শিক্ষক বা অফিস সদস্য হিসেবে প্রবেশ করে আপনার নির্ধারিত ড্যাশবোর্ড খুলুন।'
-                    : 'Choose your role below to open your tailored portal dashboard.'}
+                    ? 'সবাই নিজের অ্যাকাউন্ট দিয়ে ঢুকবেন—অভিভাবক নিজের অভিভাবক অ্যাকাউন্টে, শিক্ষক ও অফিস সদস্য নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্টে। পাসওয়ার্ড কাউকে দেবেন না।'
+                    : 'Everyone signs in with their own account — guardians with a guardian account, teachers and office staff with their Google / email-password account. Never share your password.'}
                 </p>
               </div>
             </div>
@@ -1389,18 +1417,18 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={() => onOpenLoginModal('guardian')}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer"
               >
-                <UserCheck className="w-4 h-4 text-[#E5A913]" />
-                <span>{lang === 'bn' ? 'অভিভাবক প্রবেশ (সন্তানের তথ্য)' : 'Guardian Portal'}</span>
+                <UserCheck className="w-5 h-5 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'অভিভাবক লগইন' : 'Guardian Sign In'}</span>
               </button>
               <button
                 type="button"
-                onClick={() => onOpenLoginModal('admin_pin')}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+                onClick={() => onOpenLoginModal('google')}
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
               >
-                <KeyRound className="w-4 h-4 text-[#E5A913]" />
-                <span>{lang === 'bn' ? 'শিক্ষক / অ্যাডমিন লগইন' : 'Teacher & Admin Login'}</span>
+                <KeyRound className="w-5 h-5 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'শিক্ষক / অ্যাডমিন লগইন' : 'Teacher & Admin Sign In'}</span>
               </button>
             </div>
           </div>
@@ -1410,62 +1438,62 @@ export function RoleDashboards({
           <button
             type="button"
             onClick={() => onOpenLoginModal('guardian')}
-            className="bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#136F46] crest-card-hover cursor-pointer space-y-2"
+            className="min-h-[52px] bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#136F46] crest-card-hover cursor-pointer space-y-2.5"
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-[#092C44]">
-                {lang === 'bn' ? 'অভিভাবক পোর্টাল' : 'Guardian Portal'}
+              <span className="text-base sm:text-lg font-bold text-[#092C44]">
+                {lang === 'bn' ? 'অভিভাবক' : 'Guardians'}
               </span>
-              <UserCheck className="w-4 h-4 text-[#136F46]" />
+              <UserCheck className="w-5 h-5 text-[#136F46]" />
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
+            <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
               {lang === 'bn'
-                ? 'অভিভাবকের মোবাইল ও সন্তানের রোল দিয়ে ঢুকে সন্তানের বেতন রসিদ, পরীক্ষার রেজাল্ট ও ক্লাস রুটিন দেখুন।'
-                : "Sign in with Guardian Mobile & child's Roll to view tuition receipts, exam results, and routine."}
+                ? 'নিজের Google / ইমেইল-পাসওয়ার্ড অভিভাবক অ্যাকাউন্ট খুলুন। অফিস অনুমোদন দিলে শুধু নিজের সন্তানের বেতন রসিদ, রেজাল্ট ও রুটিন দেখতে পারবেন।'
+                : 'Create your own Google / email-password guardian account. After office approval you can see only your own child’s receipts, results and routine.'}
             </p>
-            <p className="text-xs font-bold text-[#136F46]">
-              {lang === 'bn' ? 'অভিভাবক প্রবেশ →' : 'Open Guardian Portal →'}
+            <p className="text-sm sm:text-base font-bold text-[#136F46]">
+              {lang === 'bn' ? 'অভিভাবক লগইন →' : 'Guardian Sign In →'}
             </p>
           </button>
 
           <button
             type="button"
-            onClick={() => onOpenLoginModal('admin_pin')}
-            className="bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer space-y-2"
+            onClick={() => onOpenLoginModal('google')}
+            className="min-h-[52px] bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer space-y-2.5"
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-[#092C44]">
+              <span className="text-base sm:text-lg font-bold text-[#092C44]">
                 {lang === 'bn' ? 'শিক্ষক ও শ্রেণি শিক্ষক' : 'Teachers & Class Teachers'}
               </span>
-              <GraduationCap className="w-4 h-4 text-[#092C44]" />
+              <GraduationCap className="w-5 h-5 text-[#092C44]" />
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
+            <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
               {lang === 'bn'
-                ? 'অনুমোদিত ইমেইল ও গোপন পিন দিয়ে নিজস্ব পাঠদান রুটিন, দায়িত্বপ্রাপ্ত শ্রেণি ও নম্বর এন্ট্রি করুন।'
-                : 'Sign in with Gmail & PIN for your teaching schedule, homeroom roster, and marks entry.'}
+                ? 'অফিস থেকে আমন্ত্রণ পাওয়া ইমেইলে নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকুন। সব শ্রেণি ও সব শিক্ষকের রুটিন দেখতে পারবেন; নম্বর বদলাতে পারবেন শুধু নিজের দায়িত্বের শ্রেণিতে।'
+                : 'Sign in with your own Google / email-password account using the invited email, for your schedule, homeroom roster and marks entry.'}
             </p>
-            <p className="text-xs font-bold text-[#092C44]">
+            <p className="text-sm sm:text-base font-bold text-[#092C44]">
               {lang === 'bn' ? 'শিক্ষক লগইন →' : 'Teacher Sign In →'}
             </p>
           </button>
 
           <button
             type="button"
-            onClick={() => onOpenLoginModal('staff_pin')}
-            className="bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer space-y-2"
+            onClick={() => onOpenLoginModal('google')}
+            className="min-h-[52px] bg-white border border-slate-200 rounded-2xl p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer space-y-2.5"
           >
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-[#092C44]">
-                {lang === 'bn' ? 'অ্যাডমিন ও মডারেটর ডেস্ক' : 'Admin & Moderator Office'}
+              <span className="text-base sm:text-lg font-bold text-[#092C44]">
+                {lang === 'bn' ? 'অ্যাডমিন ও মডারেটর' : 'Admin & Moderator'}
               </span>
-              <ShieldCheck className="w-4 h-4 text-[#092C44]" />
+              <ShieldCheck className="w-5 h-5 text-[#092C44]" />
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
+            <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
               {lang === 'bn'
-                ? 'অফিস পিন বা অ্যাডমিন অ্যাকাউন্ট দিয়ে বেতন আদায়, ভর্তি, রুটিন, ছুটি এবং সেটিংস পরিচালনা করুন।'
-                : 'Unlock fee collection, admissions, routine, holidays, and institutional settings.'}
+                ? 'নিজের অনুমোদিত Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকে বেতন আদায়, ভর্তি, রুটিন, ছুটি ও সেটিংস পরিচালনা করুন।'
+                : 'Sign in with your own authorized Google / email-password account for fees, admissions, routine, holidays and settings.'}
             </p>
-            <p className="text-xs font-bold text-[#092C44]">
+            <p className="text-sm sm:text-base font-bold text-[#092C44]">
               {lang === 'bn' ? 'অফিস লগইন →' : 'Office Sign In →'}
             </p>
           </button>
@@ -1586,7 +1614,7 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={onOpenFeesTab}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
               >
                 <Receipt className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'বেতন রসিদ কাটুন' : 'Collect Fee / Receipt'}</span>
@@ -1594,7 +1622,7 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={() => onQuickAddStudent()}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
                 <UserPlus className="w-4 h-4 text-[#E5A913]" />
                 <span>{lang === 'bn' ? 'নতুন শিক্ষার্থী ভর্তি' : 'New Admission'}</span>
