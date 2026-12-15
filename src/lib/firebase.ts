@@ -7,6 +7,7 @@ import {
   onAuthStateChanged as firebaseOnAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -121,7 +122,14 @@ export async function consumePendingGoogleRedirect(): Promise<User | null> {
   return res?.user ?? auth.currentUser ?? null;
 }
 
-/** Email/password sign-in for staff and guardian accounts. */
+/** Anonymous sign-in used only for guardian mobile+roll sessions. */
+export async function signInGuardianAnonymous(): Promise<User> {
+  if (auth.currentUser?.isAnonymous) return auth.currentUser;
+  const res = await signInAnonymously(auth);
+  return res.user;
+}
+
+/** Email/password sign-in for staff accounts. */
 export async function signInWithEmailPassword(
   email: string,
   password: string

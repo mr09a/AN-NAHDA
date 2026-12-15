@@ -78,6 +78,8 @@ const emails = {
   unverifiedInvitee: 'unverified-invitee@demo.invalid',
   legacyOwner: 'legacy-owner@demo.invalid',
   impostor: 'impostor@demo.invalid',
+  phoneGuardian: 'phone-guardian@demo.invalid',
+  wrongPhoneGuardian: 'wrong-phone-guardian@demo.invalid',
 };
 
 const uids = {};
@@ -189,6 +191,16 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     status: 'approved', approvedBy: uids.admin, approvedAt: now,
     createdAt: now, updatedAt: now,
   });
+  await put(`workspaces/${ws}/guardianAccess/${'a'.repeat(64)}`, {
+    studentIds: ['student-1'],
+    students: [{ studentId: 'student-1', nameBn: 'শিক্ষার্থী 1', nameEn: 'Student 1', classId: 'class-5', classRoll: 1 }],
+    status: 'active', updatedByUid: uids.admin, createdAt: now, updatedAt: now,
+  });
+  await put(`workspaces/${ws}/guardianAccess/${'b'.repeat(64)}`, {
+    studentIds: ['student-1'],
+    students: [{ studentId: 'student-1', nameBn: 'শিক্ষার্থী 1', nameEn: 'Student 1', classId: 'class-5', classRoll: 1 }],
+    status: 'active', updatedByUid: uids.admin, createdAt: now, updatedAt: now,
+  });
   await put(`workspaces/${ws}/guardianLinks/${uids.pendingGuardian}_student-2`, {
     guardianUid: uids.pendingGuardian, studentId: 'student-2', relation: 'মাতা',
     status: 'pending', approvedBy: null, approvedAt: null,
@@ -288,6 +300,8 @@ const suspendedTeacher = ctx('suspendedTeacher');
 const guardianDb = ctx('guardian');
 const pendingGuardianDb = ctx('pendingGuardian');
 const suspendedGuardianDb = ctx('suspendedGuardian');
+const phoneGuardianDb = ctx('phoneGuardian');
+const wrongPhoneGuardianDb = ctx('wrongPhoneGuardian');
 const path = (suffix) => `workspaces/${ws}/${suffix}`;
 const list = (db, suffix, ...constraints) =>
   getDocs(query(collection(db, path(suffix)), ...constraints, limit(20)));
@@ -394,6 +408,41 @@ try {
     list(guardianDb, 'examResults',
       where('studentId', '==', 'student-1'), where('published', '==', true)));
   await deny('approved guardian cannot read other result', getDoc(doc(guardianDb, path('examResults/2026_annual_student-2'))));
+  // Guardian mobile+roll session (anonymous-style uid, no email link).
+  await allow('phone guardian gets access doc by hash id',
+    getDoc(doc(phoneGuardianDb, path(`guardianAccess/${'a'.repeat(64)}`))));
+  await deny('phone guardian cannot list access docs',
+    list(phoneGuardianDb, 'guardianAccess'));
+  await deny('phone guardian cannot write access doc',
+    setDoc(doc(phoneGuardianDb, path(`guardianAccess/${'c'.repeat(64)}`)), {
+      studentIds: ['student-2'],
+      students: [{ studentId: 'student-2', nameBn: 'x', nameEn: 'x', classId: 'class-6', classRoll: 2 }],
+      status: 'active', updatedByUid: uids.phoneGuardian,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await deny('wrong phone guardian session with other student denied',
+    setDoc(doc(wrongPhoneGuardianDb, path(`guardianSessions/${uids.wrongPhoneGuardian}`)), {
+      uid: uids.wrongPhoneGuardian, accessId: 'a'.repeat(64), studentIds: ['student-2'],
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('phone guardian creates own session',
+    setDoc(doc(phoneGuardianDb, path(`guardianSessions/${uids.phoneGuardian}`)), {
+      uid: uids.phoneGuardian, accessId: 'a'.repeat(64), studentIds: ['student-1'],
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('phone guardian reads own student', getDoc(doc(phoneGuardianDb, path('students/student-1'))));
+  await deny('phone guardian cannot read other student', getDoc(doc(phoneGuardianDb, path('students/student-2'))));
+  await allow('phone guardian lists own payments',
+    list(phoneGuardianDb, 'feePayments', where('studentId', '==', 'student-1')));
+  await deny('phone guardian cannot read other payment', getDoc(doc(phoneGuardianDb, path('feePayments/payment-2'))));
+  await allow('phone guardian lists own published results',
+    list(phoneGuardianDb, 'examResults', where('studentId', '==', 'student-1'), where('published', '==', true)));
+  await allow('phone guardian lists own messages',
+    list(phoneGuardianDb, 'guardianMessages', where('studentId', '==', 'student-1')));
+  await deny('phone guardian cannot read other message', getDoc(doc(phoneGuardianDb, path('guardianMessages/msg-2'))));
+  await allow('phone guardian reads guardians notice', getDoc(doc(phoneGuardianDb, path('notices/notice-guardians'))));
+  await deny('suspended teacher still denied student directory',
+    getDoc(doc(suspendedTeacher, path('studentDirectory/student-1'))));
   await deny('pending guardian cannot read student', getDoc(doc(pendingGuardianDb, path('students/student-2'))));
   await deny('pending guardian cannot read payment', getDoc(doc(pendingGuardianDb, path('feePayments/payment-2'))));
   await deny('pending guardian cannot read result', getDoc(doc(pendingGuardianDb, path('examResults/2026_annual_student-2'))));

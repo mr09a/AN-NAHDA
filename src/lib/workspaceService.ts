@@ -36,6 +36,8 @@ import {
   handleFirestoreError,
   OperationType,
   registerWithEmailPassword,
+  signInGuardianAnonymous,
+  signOutUser,
   type AuthUser,
   type CreatedAuthAccount,
 } from './firebase';
@@ -54,6 +56,13 @@ import {
   sanitizeWorkspaceRecord,
   stripCredentialFieldsDeep,
 } from './authAccess';
+import {
+  buildGuardianAccessDocs,
+  filterAccessStudentsByName,
+  guardianAccessId,
+  normalizeGuardianPhone,
+  normalizeRoll,
+} from './guardianAccess';
 import {
   sanitizeBackupClass,
   sanitizeBackupDailyLog,
@@ -1495,6 +1504,159 @@ export async function registerGuardianAccount(
 }
 
 /**
+ * Rebuilds every guardianAccess document from current student records.
+ * Idempotent: safe to run repeatedly (Settings backfill) and after any
+ * student save/archive/promotion so phone or roll changes take effect
+ * and removed numbers stop working. Returns access-document count.
+ */
+async function syncGuardianAccessQuietly(workspaceId: string): Promise<void> {
+  try {
+    await rebuildGuardianAccess(workspaceId);
+  } catch (error) {
+    console.warn('Guardian access sync failed; run Settings backfill', error);
+  }
+}
+
+export async function rebuildGuardianAccess(workspaceId: string): Promise<number> {
+  const actorUid = auth.currentUser?.uid || '';
+  const students: Array<Record<string, unknown> & { id: string }> = [];
+  let cursor: unknown = null;
+  for (;;) {
+    const constraints = [
+      orderBy(documentId()),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(400),
+    ];
+    const snap = await getDocs(
+      query(collection(db, 'workspaces', workspaceId, 'students'), ...constraints)
+    );
+    if (snap.empty) break;
+    snap.docs.forEach((d) => students.push({ id: d.id, ...(d.data() as Record<string, unknown>) }));
+    cursor = snap.docs[snap.docs.length - 1];
+    if (snap.size < 400) break;
+  }
+  const desired = await buildGuardianAccessDocs(
+    students.map((s) => ({
+      id: s.id,
+      nameBn: String(s.nameBn || ''),
+      nameEn: String(s.nameEn || ''),
+      classId: String(s.classId || ''),
+      classRoll: typeof s.classRoll === 'number' ? s.classRoll : undefined,
+      guardianPhone: String(s.guardianPhone || ''),
+      guardianPhone2: String(s.guardianPhone2 || ''),
+      enrollmentStatus: String(s.enrollmentStatus || 'active'),
+    }))
+  );
+  const existingSnap = await getDocs(
+    query(collection(db, 'workspaces', workspaceId, 'guardianAccess'), limit(500))
+  );
+  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+  let batch = writeBatch(db);
+  let ops = 0;
+  const flush = async () => {
+    if (ops > 0) await batch.commit();
+    batch = writeBatch(db);
+    ops = 0;
+  };
+  for (const [accessId, data] of desired) {
+    batch.set(doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId), {
+      studentIds: data.studentIds,
+      students: data.students,
+      status: 'active',
+      updatedByUid: actorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    ops += 1;
+    if (ops >= 400) await flush();
+  }
+  for (const id of existingIds) {
+    if (!desired.has(id)) {
+      batch.delete(doc(db, 'workspaces', workspaceId, 'guardianAccess', id));
+      ops += 1;
+      if (ops >= 400) await flush();
+    }
+  }
+  await flush();
+  return desired.size;
+}
+
+/**
+ * Guardian sign-in with mobile + roll only (student name optional).
+ * Anonymous Firebase Auth session is bound to the matching
+ * guardianAccess document; Rules scope every read to its studentIds.
+ * Throws a generic Bengali error that reveals nothing about records.
+ */
+export async function signInGuardianWithPhoneRoll(
+  workspaceId: string,
+  phone: string,
+  rollInput: string,
+  optionalStudentName = ''
+): Promise<{ uid: string; studentIds: string[] }> {
+  const normalizedPhone = normalizeGuardianPhone(phone);
+  const roll = normalizeRoll(rollInput);
+  const genericError = new Error(
+    'মোবাইল নম্বর বা রোল মিলছে না। অফিসে দেওয়া নম্বর ও শিক্ষার্থীর রোল ঠিক করে আবার চেষ্টা করুন।'
+  );
+  if (!normalizedPhone || !roll) throw genericError;
+  const user = await signInGuardianAnonymous();
+  try {
+    const accessId = await guardianAccessId(normalizedPhone, roll);
+    const snap = await getDoc(
+      doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId)
+    );
+    if (!snap.exists()) throw genericError;
+    const data = snap.data() as {
+      studentIds?: string[];
+      students?: Array<{ studentId: string; nameBn: string; nameEn: string; classId: string; classRoll: number }>;
+      status?: string;
+    };
+    if (data.status !== 'active' || !Array.isArray(data.students)) throw genericError;
+    const matched = filterAccessStudentsByName(data.students, optionalStudentName);
+    if (matched.length === 0) throw genericError;
+    const studentIds = matched.map((s) => s.studentId);
+    await setDoc(doc(db, 'workspaces', workspaceId, 'guardianSessions', user.uid), {
+      uid: user.uid,
+      accessId,
+      studentIds,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { uid: user.uid, studentIds };
+  } catch (error) {
+    await signOutUser().catch(() => undefined);
+    throw error instanceof Error && error.message === genericError.message
+      ? error
+      : genericError;
+  }
+}
+
+/** Reads the caller's guardian session studentIds, verified against access doc. */
+export async function getGuardianSessionStudentIds(
+  workspaceId: string,
+  uid: string
+): Promise<string[]> {
+  try {
+    const sessionSnap = await getDoc(
+      doc(db, 'workspaces', workspaceId, 'guardianSessions', uid)
+    );
+    if (!sessionSnap.exists()) return [];
+    const session = sessionSnap.data() as { accessId?: string; studentIds?: string[] };
+    if (!session.accessId || !Array.isArray(session.studentIds)) return [];
+    const accessSnap = await getDoc(
+      doc(db, 'workspaces', workspaceId, 'guardianAccess', session.accessId)
+    );
+    if (!accessSnap.exists()) return [];
+    const access = accessSnap.data() as { studentIds?: string[]; status?: string };
+    if (access.status !== 'active' || !Array.isArray(access.studentIds)) return [];
+    const allowed = new Set(access.studentIds);
+    return session.studentIds.filter((id) => allowed.has(id));
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Resolves what a signed-in UID may access: staff member record first,
  * then approved guardian links. Rules must allow a user to get their own
  * members/{uid} and guardians/{uid} documents and list guardianLinks
@@ -1508,12 +1670,13 @@ export async function resolveWorkspaceAccess(
   const email = typeof user === 'string' ? null : user.email ?? null;
   const displayName =
     typeof user === 'string' ? null : user.displayName ?? null;
-  const [member, guardian, guardianLinks] = await Promise.all([
+  const [member, guardian, guardianLinks, sessionStudentIds] = await Promise.all([
     getWorkspaceMemberByUid(workspaceId, uid),
     getGuardianProfile(workspaceId, uid),
     listGuardianLinks(workspaceId, { guardianUid: uid }),
+    getGuardianSessionStudentIds(workspaceId, uid),
   ]);
-  return resolveAccessFromRecords({
+  const resolved = resolveAccessFromRecords({
     uid,
     email,
     displayName,
@@ -1521,6 +1684,20 @@ export async function resolveWorkspaceAccess(
     guardian,
     guardianLinks,
   });
+  // Mobile+roll guardian session (anonymous auth). Staff records and
+  // suspensions above always win; a session only grants guardian scope.
+  if (!member && sessionStudentIds.length > 0 && guardian?.status !== 'suspended') {
+    return {
+      ...resolved,
+      kind: 'guardian',
+      portalRole: 'guardian',
+      status: 'active',
+      studentIds: Array.from(new Set([...resolved.studentIds, ...sessionStudentIds])),
+      isGuardian: true,
+      reason: undefined,
+    };
+  }
+  return resolved;
 }
 
 export async function updateClassTargetsAndPrevious(
@@ -2123,6 +2300,7 @@ export async function saveStudentAdmission(
       studentDirectoryWriteData({ id, ...baseData, ...currentEnrollment, updatedAt: null })
     );
     await batch.commit();
+    await syncGuardianAccessQuietly(workspaceId);
 
     await syncClassExistingCount(workspaceId, payload.classId);
     if (previousClassId && previousClassId !== payload.classId) {
@@ -2282,6 +2460,7 @@ export async function saveBatchExistingStudents(
 
   try {
     await batch.commit();
+    await syncGuardianAccessQuietly(workspaceId);
     await syncClassExistingCount(workspaceId, cls.id);
 
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
@@ -2411,6 +2590,7 @@ export async function archiveStudentAdmission(
       })
     );
     await batch.commit();
+    await syncGuardianAccessQuietly(workspaceId);
     if (classId || student.classId) {
       await syncClassExistingCount(workspaceId, classId || student.classId);
     }
@@ -2479,6 +2659,7 @@ export async function restoreStudentAdmission(
     })
   );
   await batch.commit();
+  await syncGuardianAccessQuietly(workspaceId);
 }
 
 export async function promoteStudentsToClass(
@@ -2570,6 +2751,7 @@ export async function promoteStudentsToClass(
         );
       }
       await batch.commit();
+      await syncGuardianAccessQuietly(workspaceId);
     }
 
     await syncClassExistingCount(workspaceId, fromClass.id);

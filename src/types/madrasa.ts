@@ -204,6 +204,27 @@ export interface GuardianLink {
   updatedAt: Timestamp | null;
 }
 
+/** Mobile+roll guardian access at guardianAccess/{sha256(phone|roll)}. */
+export interface GuardianAccessRecord {
+  id: string;
+  studentIds: string[];
+  students: Array<{ studentId: string; nameBn: string; nameEn: string; classId: string; classRoll: number }>;
+  status: 'active';
+  updatedByUid: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+/** Anonymous guardian session bound to one guardianAccess document. */
+export interface GuardianSession {
+  id: string;
+  uid: string;
+  accessId: string;
+  studentIds: string[];
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
 export type AccessKind = 'admin' | 'moderator' | 'teacher' | 'guardian' | 'none';
 
 export type AccessStatus = 'active' | 'pending' | 'suspended' | 'none';

@@ -154,7 +154,8 @@ import {
   resolveWorkspaceAccess,
   restoreFullWorkspaceBackup,
   revokeGuardianLinkById,
-  saveGuardianProfile,
+  rebuildGuardianAccess,
+  signInGuardianWithPhoneRoll,
   saveAcademicClass,
   saveBatchExistingStudents,
   saveDocumentType,
@@ -234,6 +235,8 @@ export default function App() {
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [guardianPhoneInput, setGuardianPhoneInput] = useState('');
+  const [guardianRollInput, setGuardianRollInput] = useState('');
+  const [guardianStudentNameInput, setGuardianStudentNameInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
 
@@ -639,7 +642,11 @@ export default function App() {
         const messageRows = new Map<string, GuardianMessage>();
         for (const studentId of approvedStudentIds.slice(0, 30)) {
           listen<StudentAdmission>(query(col('students'), where(documentId(), '==', studentId), limit(1)), 'students', (rows) => {
-            rows.forEach((r) => studentRows.set(r.id, r));
+            // Guardian view never carries phone/address/private fields.
+            rows.forEach((r) => studentRows.set(r.id, {
+              ...r, guardianPhone: '', guardianPhone2: '', address: '',
+              birthRegNo: '', fatherName: '', motherName: '', notes: '',
+            }));
             setStudents(Array.from(studentRows.values()));
           });
           listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId), limit(500)), 'feePayments', (rows) => {
@@ -1436,29 +1443,42 @@ export default function App() {
           loginPassword,
           loginName.trim()
         );
-        if (unlockModalTab === 'guardian') {
-          await saveGuardianProfile(workspace.id, {
-            uid: user.uid,
-            email: user.email || loginEmail.trim(),
-            displayName: loginName.trim(),
-            phone: guardianPhoneInput.trim(),
-          });
-          finishLogin(
-            'অভিভাবক অ্যাকাউন্ট তৈরি হয়েছে। অফিস অনুমোদন দিলে সন্তানের তথ্য দেখতে পারবেন।',
-            'Guardian account created. Child data will appear after office approval.'
-          );
-        } else {
-          finishLogin(
-            'স্টাফ অ্যাকাউন্ট তৈরি হয়েছে। অ্যাডমিন অনুমতি দিলে আপনার পর্দা খুলবে।',
-            'Staff account created. Your dashboard will open after admin approval.'
-          );
-        }
+        void user;
+        finishLogin(
+          'স্টাফ অ্যাকাউন্ট তৈরি হয়েছে। অ্যাডমিন অনুমতি দিলে আপনার পর্দা খুলবে।',
+          'Staff account created. Your dashboard will open after admin approval.'
+        );
       } else {
         await signInWithEmailPassword(loginEmail.trim(), loginPassword);
         finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
       }
     } catch (err) {
       setPinError(formatAuthError(err, lang));
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleGuardianPhoneRollSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginBusy(true);
+    setPinError(null);
+    try {
+      await signInGuardianWithPhoneRoll(
+        workspace.id,
+        guardianPhoneInput.trim(),
+        guardianRollInput.trim(),
+        guardianStudentNameInput.trim()
+      );
+      finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
+    } catch (err) {
+      setPinError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'মোবাইল নম্বর বা রোল মিলছে না। আবার চেষ্টা করুন।'
+            : 'Mobile number or roll did not match. Please try again.'
+      );
     } finally {
       setLoginBusy(false);
     }
@@ -2015,6 +2035,7 @@ export default function App() {
     if (!verifyAdminOrPrompt('শিক্ষকদের শিক্ষার্থী তালিকা তৈরি')) return 0;
     const count = await backfillStudentDirectory(workspace.id);
     const historyCount = await backfillEnrollmentHistory(workspace.id, workspace.academicYear);
+    await rebuildGuardianAccess(workspace.id);
     showToast(
       lang === 'bn'
         ? `${formatNumber(count, 'bn')} জন শিক্ষার্থীর নিরাপদ তালিকা ও ${formatNumber(historyCount, 'bn')}টি নতুন ইতিহাস তৈরি হয়েছে`
@@ -3334,13 +3355,34 @@ export default function App() {
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-sm text-emerald-950 leading-relaxed">
                 {unlockModalTab === 'guardian'
                   ? lang === 'bn'
-                    ? 'নিজের ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন। অফিস অনুমোদন দিলে শুধু নিজের সন্তানের ফি, রসিদ ও ফলাফল দেখতে পারবেন।'
-                    : 'Sign in with your own email and password. After office approval you will see only your child’s fees, receipts and results.'
+                    ? 'অফিসে দেওয়া অভিভাবকের মোবাইল নম্বর ও শিক্ষার্থীর রোল নম্বর দিয়ে প্রবেশ করুন। শুধু নিজের সন্তানের ফি, বার্তা ও ফলাফল দেখতে পারবেন।'
+                    : 'Sign in with the guardian mobile number given to the office and the student roll number. You will see only your child’s fees, messages and results.'
                   : lang === 'bn'
-                    ? 'নিজের Google অথবা ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন। শেয়ার করা অফিস PIN আর ব্যবহার হবে না।'
-                    : 'Sign in with your own Google or email/password account. Shared office PINs are no longer used.'}
+                    ? 'Google অথবা ইমেইল ও পাসওয়ার্ড — যেটা সুবিধা সেটা দিয়ে প্রবেশ করুন। দুটোই সমানভাবে চলবে।'
+                    : 'Sign in with Google or email/password — whichever you prefer. Both work equally.'}
               </div>
 
+              {unlockModalTab === 'guardian' ? (
+              <form onSubmit={(e) => void handleGuardianPhoneRollSubmit(e)} className="space-y-3">
+                <div>
+                  <label htmlFor="guardianPhoneInput" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'অভিভাবকের মোবাইল নম্বর' : 'Guardian mobile number'}</label>
+                  <input type="tel" required autoComplete="tel" inputMode="tel" id="guardianPhoneInput" value={guardianPhoneInput} onChange={(e) => setGuardianPhoneInput(e.target.value)} placeholder="01XXXXXXXXX" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                </div>
+                <div>
+                  <label htmlFor="guardianRollInput" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'শিক্ষার্থীর রোল নম্বর' : 'Student roll number'}</label>
+                  <input type="text" required inputMode="numeric" id="guardianRollInput" value={guardianRollInput} onChange={(e) => setGuardianRollInput(e.target.value)} placeholder={lang === 'bn' ? 'যেমন: ৫' : 'e.g. 5'} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                </div>
+                <div>
+                  <label htmlFor="guardianStudentNameInput" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'শিক্ষার্থীর নাম (ঐচ্ছিক)' : 'Student name (optional)'}</label>
+                  <input type="text" id="guardianStudentNameInput" value={guardianStudentNameInput} onChange={(e) => setGuardianStudentNameInput(e.target.value)} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                </div>
+                {pinError && <p className="text-sm text-red-700 font-medium" role="alert">{pinError}</p>}
+                <button type="submit" disabled={loginBusy} className="w-full min-h-[50px] py-2 text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer">
+                  {loginBusy ? (lang === 'bn' ? 'অপেক্ষা করুন…' : 'Please wait…') : (lang === 'bn' ? 'প্রবেশ করুন' : 'Sign in')}
+                </button>
+              </form>
+              ) : (
+              <>
               <form onSubmit={(e) => void handleEmailLoginSubmit(e)} className="space-y-3">
                 {loginMode === 'register' && (
                   <>
@@ -3348,12 +3390,6 @@ export default function App() {
                       <label htmlFor="loginName" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'আপনার নাম' : 'Your name'}</label>
                       <input type="text" required id="loginName" value={loginName} onChange={(e) => setLoginName(e.target.value)} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
                     </div>
-                    {unlockModalTab === 'guardian' && (
-                      <div>
-                        <label htmlFor="guardianPhoneInput" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'মোবাইল নম্বর' : 'Mobile number'}</label>
-                        <input type="tel" required id="guardianPhoneInput" value={guardianPhoneInput} onChange={(e) => setGuardianPhoneInput(e.target.value)} placeholder="01XXXXXXXXX" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
-                      </div>
-                    )}
                   </>
                 )}
                 <div>
@@ -3374,7 +3410,12 @@ export default function App() {
                 </button>
               </form>
 
-              <button type="button" disabled={googleUnlocking} onClick={() => void handleGoogleVerifyUnlock()} className="w-full min-h-[50px] px-4 py-2 text-base font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer">
+              <div className="flex items-center gap-3 text-sm font-semibold text-slate-500">
+                <span className="h-px flex-1 bg-slate-200" />
+                {lang === 'bn' ? 'অথবা' : 'or'}
+                <span className="h-px flex-1 bg-slate-200" />
+              </div>
+              <button type="button" disabled={googleUnlocking} onClick={() => void handleGoogleVerifyUnlock()} className="w-full min-h-[50px] px-4 py-2 text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer">
                 {googleUnlocking
                   ? lang === 'bn' ? 'Google যাচাই হচ্ছে…' : 'Verifying with Google…'
                   : lang === 'bn' ? 'Google দিয়ে প্রবেশ করুন' : 'Continue with Google'}
@@ -3392,6 +3433,8 @@ export default function App() {
                   </button>
                 )}
               </div>
+              </>
+              )}
             </div>
           </div>
         </div>

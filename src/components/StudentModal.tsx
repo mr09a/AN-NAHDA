@@ -1030,11 +1030,11 @@ export function StudentModal({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {lang === 'bn'
                     ? isExistingType
-                      ? 'অভিভাবকের মোবাইল (ঐচ্ছিক)'
-                      : 'অভিভাবকের মোবাইল নম্বর *'
+                      ? 'অভিভাবকের মোবাইল ১ — login-এর জন্য (ঐচ্ছিক)'
+                      : 'অভিভাবকের মোবাইল ১ — login-এর জন্য *'
                     : isExistingType
-                      ? 'Guardian Mobile (Optional)'
-                      : 'Guardian Mobile *'}
+                      ? 'Guardian Mobile 1 — for login (Optional)'
+                      : 'Guardian Mobile 1 — for login *'}
                 </label>
                 <input
                   type="tel"
@@ -1053,7 +1053,7 @@ export function StudentModal({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {lang === 'bn' ? 'বিকল্প জরুরি নম্বর (ঐচ্ছিক)' : 'Alt Phone (Optional)'}
+                  {lang === 'bn' ? 'অভিভাবকের মোবাইল ২ — এটিও login-এ চলবে (ঐচ্ছিক)' : 'Guardian Mobile 2 — also works for login (Optional)'}
                 </label>
                 <input
                   type="tel"
