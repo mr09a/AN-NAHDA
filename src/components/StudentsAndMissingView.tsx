@@ -32,11 +32,14 @@ import { getAssetUrl } from '../lib/appVersion';
 import { useBackLayer } from '../lib/backNavigation';
 import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import { exportStudentsCsv } from '../lib/workspaceService';
+import { EnrollmentTimeline } from './EnrollmentTimeline';
 import type {
   AcademicClass,
   DocumentType,
   LangMode,
+  EnrollmentStatus,
   StudentAdmission,
+  StudentEnrollmentHistory,
 } from '../types/madrasa';
 
 interface StudentsAndMissingViewProps {
@@ -45,6 +48,9 @@ interface StudentsAndMissingViewProps {
   classes: AcademicClass[];
   docTypes: DocumentType[];
   students: StudentAdmission[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
+  canArchive?: boolean;
+  onRestoreStudent?: (student: StudentAdmission) => Promise<void>;
   editableClassIds: string[] | null;
   /** Teacher directory view: all classes, basic fields only, no edits. */
   readOnly?: boolean;
@@ -57,7 +63,7 @@ interface StudentsAndMissingViewProps {
   onAddStudent: (classId?: string) => void;
   onEditStudent: (student: StudentAdmission) => void;
   onToggleDoc: (student: StudentAdmission, docId: string) => Promise<void>;
-  onRemoveStudent?: (student: StudentAdmission, reasonBn?: string) => Promise<void>;
+  onRemoveStudent?: (student: StudentAdmission, reasonBn?: string, status?: 'transferred' | 'dropped' | 'graduated' | 'archived') => Promise<void>;
   onNotify?: (msg: string) => void;
 }
 
@@ -67,6 +73,9 @@ export function StudentsAndMissingView({
   classes,
   docTypes,
   students,
+  enrollmentHistory = [],
+  canArchive = false,
+  onRestoreStudent,
   editableClassIds,
   readOnly = false,
   lang,
@@ -100,13 +109,14 @@ export function StudentsAndMissingView({
   );
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new'>('all');
+  const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new' | 'archived'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'complete' | 'incomplete'>('all');
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [profileStudent, setProfileStudent] = useState<StudentAdmission | null>(null);
   const [removingStudent, setRemovingStudent] = useState<StudentAdmission | null>(null);
+  const [removeStatus, setRemoveStatus] = useState<'transferred' | 'dropped' | 'graduated' | 'archived'>('transferred');
   const [removeReason, setRemoveReason] = useState('অভিভাবকের আবেদনে অন্যত্র ভর্তি / ছাড়পত্র');
   const [removeConduct, setRemoveConduct] = useState('অত্যন্ত ভালো ও ভদ্র (Excellent)');
   const [removingBusy, setRemovingBusy] = useState(false);
@@ -147,7 +157,13 @@ export function StudentsAndMissingView({
       if (selectedClassId !== 'all' && s.classId !== selectedClassId) return false;
 
       const sType = s.studentType === 'existing' ? 'existing' : 'new';
-      if (effectiveRosterFilter !== 'all' && sType !== effectiveRosterFilter) return false;
+      const isArchived = Boolean(s.enrollmentStatus && s.enrollmentStatus !== 'active');
+      if (effectiveRosterFilter === 'archived') {
+        if (!isArchived) return false;
+      } else {
+        if (isArchived) return false;
+        if (effectiveRosterFilter !== 'all' && sType !== effectiveRosterFilter) return false;
+      }
 
       const { missingRequired } = getMissingDocs(s, sortedDocs);
       const isComplete = missingRequired.length === 0;
@@ -369,6 +385,7 @@ export function StudentsAndMissingView({
                   { id: 'all', bn: 'মোট তালিকা', en: 'All Students' },
                   { id: 'existing', bn: 'পূর্ববর্তী', en: 'Previous' },
                   { id: 'new', bn: 'নতুন ভর্তি', en: 'New Admissions' },
+                  { id: 'archived', bn: 'আর্কাইভ', en: 'Archived' },
                 ] as const
               ).map((seg) => (
                 <button
@@ -628,6 +645,11 @@ export function StudentsAndMissingView({
                         <FileText className="w-3 h-3" />
                         <span>{lang === 'bn' ? 'প্রোফাইল' : 'Profile'}</span>
                       </button>
+                      {canArchive && onRestoreStudent && stu.enrollmentStatus && stu.enrollmentStatus !== 'active' && (
+                        <button type="button" onClick={() => void onRestoreStudent(stu)} className="min-h-[44px] px-3 py-2 text-sm font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
+                          {lang === 'bn' ? 'আবার সক্রিয় করুন' : 'Restore'}
+                        </button>
+                      )}
                       {!readOnly && !isExisting && (missingRequired.length > 0 || missingOptional.length > 0) && (
                         <button
                           type="button"
@@ -648,7 +670,7 @@ export function StudentsAndMissingView({
                             <Edit3 className="w-3 h-3" />
                             <span>{t.edit}</span>
                           </button>
-                          {onRemoveStudent && (
+                          {canArchive && onRemoveStudent && (!stu.enrollmentStatus || stu.enrollmentStatus === 'active') && (
                             <button
                               type="button"
                               onClick={() => {
@@ -888,6 +910,11 @@ export function StudentsAndMissingView({
                               <FileText className="w-3 h-3" />
                               <span>{lang === 'bn' ? 'প্রোফাইল' : 'Profile'}</span>
                             </button>
+                            {canArchive && onRestoreStudent && stu.enrollmentStatus && stu.enrollmentStatus !== 'active' && (
+                              <button type="button" onClick={() => void onRestoreStudent(stu)} className="min-h-[44px] px-3 py-2 text-sm font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
+                                {lang === 'bn' ? 'আবার সক্রিয় করুন' : 'Restore'}
+                              </button>
+                            )}
                             {!isExisting &&
                               (missingRequired.length > 0 || missingOptional.length > 0) && (
                                 <button
@@ -911,7 +938,7 @@ export function StudentsAndMissingView({
                                   <Edit3 className="w-3 h-3" />
                                   <span>{t.edit}</span>
                                 </button>
-                                {onRemoveStudent && (
+                                {canArchive && onRemoveStudent && (!stu.enrollmentStatus || stu.enrollmentStatus === 'active') && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1297,6 +1324,12 @@ export function StudentsAndMissingView({
                   )}
                 </div>
 
+                <EnrollmentTimeline
+                  history={enrollmentHistory.filter((row) => row.studentId === profileStudent.id)}
+                  classes={classes}
+                  lang={lang}
+                />
+
                 {!isExisting && applicable.length > 0 && (
                   <div className="space-y-2">
                     <p className="font-bold text-[#092C44]">
@@ -1402,6 +1435,21 @@ export function StudentsAndMissingView({
               </div>
 
               <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'বিদায়ের ধরন' : 'Departure type'}
+                </label>
+                <select
+                  value={removeStatus}
+                  onChange={(e) => setRemoveStatus(e.target.value as typeof removeStatus)}
+                  className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  <option value="transferred">{lang === 'bn' ? 'ছাড়পত্র / অন্যত্র ভর্তি' : 'Transferred'}</option>
+                  <option value="dropped">{lang === 'bn' ? 'ঝরে পড়েছে' : 'Dropped'}</option>
+                  <option value="graduated">{lang === 'bn' ? 'পাঠ সমাপ্ত' : 'Graduated'}</option>
+                  <option value="archived">{lang === 'bn' ? 'শুধু আর্কাইভ' : 'Archive only'}</option>
+                </select>
+              </div>
+              <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   {lang === 'bn' ? 'বিদায় / ছাড়পত্রের কারণ' : 'Reason for Leaving'}
                 </label>
@@ -1476,7 +1524,7 @@ export function StudentsAndMissingView({
                         setRemovingBusy(true);
                         setRemoveError(null);
                         try {
-                          await onRemoveStudent(removingStudent, removeReason);
+                          await onRemoveStudent(removingStudent, removeReason, removeStatus);
                           setRemovingStudent(null);
                         } catch (err) {
                           setRemoveError(
@@ -1496,10 +1544,10 @@ export function StudentsAndMissingView({
                       <span>
                         {removingBusy
                           ? lang === 'bn'
-                            ? 'মাইনাস হচ্ছে...'
+                            ? 'আর্কাইভ হচ্ছে...'
                             : 'Removing...'
                           : lang === 'bn'
-                            ? 'তালিকা থেকে মাইনাস করুন'
+                            ? 'আর্কাইভ করুন (ইতিহাস থাকবে)'
                             : 'Confirm Remove (-1)'}
                       </span>
                     </button>

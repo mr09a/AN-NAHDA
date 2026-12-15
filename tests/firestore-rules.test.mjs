@@ -123,7 +123,7 @@ check('teacher policy: read all academic data, edit assigned only, no fees', () 
   assert.ok(/allow get:[^;]*isAnyMember\(workspaceId\)/.test(directory));
   assert.ok(/allow list:[^;]*isAnyMember\(workspaceId\)/.test(directory));
   assert.ok(/allow create, update:[^;]*isStaff\(workspaceId\)/.test(directory));
-  assert.ok(/allow delete:[^]*?isAdmin\(workspaceId\)/.test(directory));
+  assert.ok(/allow delete: if false;/.test(directory));
   const subjects = block('match /examSubjects/{subjectId}');
   assert.ok(subjects.includes('isTeacher(workspaceId)'));
   assert.ok(subjects.includes('teacherAssignedTo(workspaceId, incoming().classId)'));
@@ -156,10 +156,25 @@ check('fee ledger: immutable entries, idempotency, admin reversals, counter', ()
   assert.ok(/allow delete: if false;/.test(counters));
 });
 
-check('students: staff create/update, admin-only delete', () => {
+check('students: staff create/update, soft archive only', () => {
   const students = block('match /students/{studentId}');
   assert.ok(/allow create:[^]*?isStaff\(workspaceId\)/.test(students));
-  assert.ok(/allow delete:[^]*?isAdmin\(workspaceId\)/.test(students));
+  assert.ok(/allow delete: if false;/.test(students));
+});
+
+check('enrollment history: immutable, teacher/guardian scoped, admin archive/restore', () => {
+  const history = block('match /enrollmentHistory/{historyId}');
+  assert.ok(history.includes('isAnyMember(workspaceId)'));
+  assert.ok(history.includes("guardianLinkedTo(workspaceId, existing().get('studentId', ''))"));
+  assert.ok(history.includes('incoming().changedByUid == authUid()'));
+  assert.ok(history.includes("incoming().eventType in ['archived', 'restored']"));
+  assert.ok(history.includes('isAdmin(workspaceId)'));
+  assert.ok(/allow update, delete: if false;/.test(history));
+  const start = code.indexOf('function isValidEnrollmentHistory(data)');
+  const validator = code.slice(start, code.indexOf('function isValidMember', start));
+  for (const field of ['guardianPhone', 'address', 'birthRegNo', 'fatherName', 'notes']) {
+    assert.ok(!validator.includes(`'${field}'`), `history must not allow ${field}`);
+  }
 });
 
 check('daily logs: append-only, actorUid must be caller, staff read', () => {
@@ -183,6 +198,7 @@ check('private collections are not publicly readable', () => {
     'match /documentTypes/{docId}',
     'match /students/{studentId}',
     'match /studentDirectory/{studentId}',
+    'match /enrollmentHistory/{historyId}',
     'match /examResults/{resultId}',
     'match /feePayments/{paymentId}',
     'match /dailyLogs/{logId}',
@@ -201,7 +217,7 @@ check('private collections are not publicly readable', () => {
 check('schema validators retained for existing collections', () => {
   for (const fn of [
     'isValidWorkspace', 'isValidClass', 'isValidDocumentType', 'isValidStudent', 'isValidStudentDirectory',
-    'isValidMember', 'isValidGuardian', 'isValidGuardianLink', 'isValidExamSubject',
+    'isValidEnrollmentHistory', 'isValidMember', 'isValidGuardian', 'isValidGuardianLink', 'isValidExamSubject',
     'isValidExamResult', 'isValidFeePayment', 'isValidDailyLog',
     'isValidRoutineEntry', 'isValidHolidayEntry', 'isValidNoticeEntry',
   ]) {

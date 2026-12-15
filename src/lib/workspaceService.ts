@@ -18,6 +18,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { getDualCalendarSnapshot } from './calendar';
+import { enrollmentBackfillId, normalizeAcademicYear, nextAcademicYear, sortEnrollmentHistory } from './enrollmentHistory';
 import { getBoardSubjectsForClass } from './curriculum';
 import {
   auth,
@@ -74,6 +75,8 @@ import {
   type AcademicClass,
   type ClassLevel,
   type DailyLog,
+  type EnrollmentEventType,
+  type EnrollmentStatus,
   type DocumentType,
   type ExamResult,
   type ExamSubject,
@@ -97,6 +100,7 @@ import {
   type StaffRole,
   type StudentAdmission,
   type StudentDirectoryEntry,
+  type StudentEnrollmentHistory,
   type StudentFormPayload,
   type Workspace,
   type WorkspaceMember,
@@ -1700,7 +1704,10 @@ async function syncClassExistingCount(
       )
     );
     await updateDoc(doc(db, 'workspaces', workspaceId, 'classes', classId), {
-      previousCount: snap.size,
+      previousCount: snap.docs.filter((d) => {
+        const status = (d.data() as Partial<StudentAdmission>).enrollmentStatus;
+        return !status || status === 'active';
+      }).length,
       updatedAt: serverTimestamp(),
     });
   } catch {
@@ -1729,8 +1736,162 @@ function studentDirectoryWriteData(
     admissionDate: entry.admissionDate,
     submittedDocIds: entry.submittedDocIds,
     docStatus: entry.docStatus,
+    academicYear: entry.academicYear || '',
+    enrollmentStatus: entry.enrollmentStatus || 'active',
+    currentEnrollmentId: entry.currentEnrollmentId || '',
     updatedAt: serverTimestamp(),
   };
+}
+
+
+function enrollmentHistoryRef(workspaceId: string, historyId: string) {
+  return doc(db, 'workspaces', workspaceId, 'enrollmentHistory', historyId);
+}
+
+interface EnrollmentSnapshot {
+  studentId: string;
+  academicYear: string;
+  classId: string;
+  section: string;
+  classRoll?: number;
+  studentType?: StudentAdmission['studentType'];
+}
+
+function enrollmentHistoryWriteData(input: EnrollmentSnapshot & {
+  status: EnrollmentStatus;
+  eventType: EnrollmentEventType;
+  startDate: string;
+  endDate?: string;
+  previousEnrollmentId?: string;
+  reason?: string;
+}): Record<string, unknown> {
+  return {
+    studentId: input.studentId,
+    academicYear: normalizeAcademicYear(input.academicYear, input.startDate),
+    classId: input.classId,
+    section: sanitizeText(input.section || '', FIELD_LIMITS.SECTION_MAX),
+    ...(input.classRoll ? { classRoll: Math.max(1, Math.min(5000, Math.round(input.classRoll))) } : {}),
+    studentType: input.studentType || 'new',
+    status: input.status,
+    eventType: input.eventType,
+    startDate: sanitizeText(input.startDate, 30),
+    endDate: sanitizeText(input.endDate || '', 30),
+    previousEnrollmentId: sanitizeText(input.previousEnrollmentId || '', 128),
+    changedByUid: auth.currentUser?.uid || '',
+    reason: sanitizeText(input.reason || '', 300),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function listStudentEnrollmentHistory(
+  workspaceId: string,
+  studentId: string
+): Promise<StudentEnrollmentHistory[]> {
+  const snap = await getDocs(
+    query(
+      collection(db, 'workspaces', workspaceId, 'enrollmentHistory'),
+      where('studentId', '==', studentId),
+      limit(100)
+    )
+  );
+  return sortEnrollmentHistory(
+    snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StudentEnrollmentHistory, 'id'>) }))
+  );
+}
+
+/**
+ * Idempotent admin backfill for legacy students. Deterministic history IDs
+ * plus an existence check make repeated runs create no duplicates.
+ */
+export async function backfillEnrollmentHistory(
+  workspaceId: string,
+  academicYear?: string
+): Promise<number> {
+  let created = 0;
+  let cursor: unknown = null;
+  const year = normalizeAcademicYear(academicYear);
+  try {
+    for (;;) {
+      const constraints = [
+        orderBy(documentId()),
+        ...(cursor ? [startAfter(cursor)] : []),
+        limit(200),
+      ];
+      const snap = await getDocs(
+        query(collection(db, 'workspaces', workspaceId, 'students'), ...constraints)
+      );
+      if (snap.empty) break;
+      const checks = await Promise.all(
+        snap.docs.map(async (studentDoc) => {
+          const data = studentDoc.data() as Partial<StudentAdmission>;
+          const studentYear = normalizeAcademicYear(data.academicYear || year, data.admissionDate);
+          const historyId = data.currentEnrollmentId || enrollmentBackfillId(studentDoc.id, studentYear);
+          const existing = await getDoc(enrollmentHistoryRef(workspaceId, historyId));
+          return { studentDoc, data, studentYear, historyId, exists: existing.exists() };
+        })
+      );
+      const batch = writeBatch(db);
+      let writes = 0;
+      for (const item of checks) {
+        const status = item.data.enrollmentStatus || 'active';
+        if (!item.exists) {
+          batch.set(
+            enrollmentHistoryRef(workspaceId, item.historyId),
+            enrollmentHistoryWriteData({
+              studentId: item.studentDoc.id,
+              academicYear: item.studentYear,
+              classId: item.data.classId || '',
+              section: item.data.section || '',
+              classRoll: item.data.classRoll,
+              studentType: item.data.studentType,
+              status,
+              eventType: 'backfill',
+              startDate: item.data.admissionDate || `${item.studentYear}-01-01`,
+              endDate: status === 'active' ? '' : item.data.admissionDate || '',
+              reason: 'আগের শিক্ষার্থী তথ্য থেকে বছরভিত্তিক ইতিহাস তৈরি',
+            })
+          );
+          created += 1;
+          writes += 1;
+        }
+        if (!item.data.currentEnrollmentId || !item.data.academicYear || !item.data.enrollmentStatus) {
+          const current = {
+            academicYear: item.studentYear,
+            enrollmentStatus: status,
+            currentEnrollmentId: item.historyId,
+          };
+          batch.update(item.studentDoc.ref, { ...current, updatedAt: serverTimestamp() });
+          batch.set(
+            studentDirectoryRef(workspaceId, item.studentDoc.id),
+            studentDirectoryWriteData({
+              id: item.studentDoc.id,
+              admissionNo: item.data.admissionNo || '',
+              classRoll: item.data.classRoll,
+              studentType: item.data.studentType,
+              nameBn: item.data.nameBn || '',
+              nameEn: item.data.nameEn || '',
+              classId: item.data.classId || '',
+              section: item.data.section || '',
+              admissionDate: item.data.admissionDate || '',
+              submittedDocIds: item.data.submittedDocIds || [],
+              docStatus: item.data.docStatus || 'pending',
+              ...current,
+              updatedAt: null,
+            })
+          );
+          writes += 2;
+        }
+      }
+      if (writes > 0) await batch.commit();
+      cursor = snap.docs[snap.docs.length - 1];
+      if (snap.size < 200) break;
+    }
+    return created;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/enrollmentHistory`);
+    return created;
+  }
 }
 
 /**
@@ -1773,6 +1934,9 @@ export async function backfillStudentDirectory(
             admissionDate: data.admissionDate || '',
             submittedDocIds: data.submittedDocIds || [],
             docStatus: data.docStatus || 'pending',
+            academicYear: data.academicYear || '',
+            enrollmentStatus: data.enrollmentStatus || 'active',
+            currentEnrollmentId: data.currentEnrollmentId || '',
             updatedAt: data.updatedAt || null,
           })
         );
@@ -1801,7 +1965,8 @@ export async function saveStudentAdmission(
   studentId: string | null,
   payload: StudentFormPayload,
   docTypes: DocumentType[],
-  hijriOffsetDays: number
+  hijriOffsetDays: number,
+  options?: { academicYear?: string; reason?: string }
 ): Promise<void> {
   const isExisting = payload.studentType === 'existing';
   const cleanPhone = toLatinDigits(payload.guardianPhone).replace(/\D/g, '');
@@ -1864,16 +2029,18 @@ export async function saveStudentAdmission(
     notes: sanitizeText(payload.notes, FIELD_LIMITS.NOTES_MAX),
     updatedAt: serverTimestamp(),
   };
+  const academicYear = normalizeAcademicYear(options?.academicYear, baseData.admissionDate);
 
   try {
     let previousClassId: string | null = null;
+    let existingData: Partial<StudentAdmission> | null = null;
     const stuRef = doc(db, 'workspaces', workspaceId, 'students', id);
 
     const batch = writeBatch(db);
     if (studentId) {
       const existingSnap = await getDoc(stuRef);
       if (existingSnap.exists()) {
-        const existingData = existingSnap.data() as Partial<StudentAdmission>;
+        existingData = existingSnap.data() as Partial<StudentAdmission>;
         previousClassId = existingData.classId || null;
         if (existingData.createdAt && existingData.createdBy) {
           batch.update(stuRef, baseData);
@@ -1898,9 +2065,48 @@ export async function saveStudentAdmission(
         createdAt: serverTimestamp(),
       });
     }
+    const enrollmentChanged =
+      !existingData ||
+      !existingData.currentEnrollmentId ||
+      existingData.classId !== baseData.classId ||
+      existingData.section !== baseData.section ||
+      existingData.classRoll !== baseData.classRoll ||
+      existingData.studentType !== baseData.studentType ||
+      normalizeAcademicYear(existingData.academicYear, existingData.admissionDate) !== academicYear;
+    const currentEnrollmentId = enrollmentChanged
+      ? generateCleanId('enroll')
+      : existingData?.currentEnrollmentId || enrollmentBackfillId(id, academicYear);
+    const enrollmentStatus = existingData?.enrollmentStatus || 'active';
+    const currentEnrollment = {
+      academicYear,
+      enrollmentStatus,
+      currentEnrollmentId,
+    };
+    // Re-write the current pointers in the same batch. For a brand-new
+    // student this merges into the create above; for an edit it is the
+    // authoritative current segment pointer.
+    batch.set(stuRef, currentEnrollment, { merge: true });
+    if (enrollmentChanged) {
+      batch.set(
+        enrollmentHistoryRef(workspaceId, currentEnrollmentId),
+        enrollmentHistoryWriteData({
+          studentId: id,
+          academicYear,
+          classId: baseData.classId,
+          section: baseData.section,
+          classRoll: baseData.classRoll,
+          studentType: baseData.studentType,
+          status: enrollmentStatus,
+          eventType: !existingData ? 'admission' : existingData.currentEnrollmentId ? 'class_change' : 'backfill',
+          startDate: baseData.admissionDate || cal.dateKey,
+          previousEnrollmentId: existingData?.currentEnrollmentId || '',
+          reason: options?.reason || (!existingData ? 'নতুন ভর্তি' : 'শ্রেণি/রোল/বছর হালনাগাদ'),
+        })
+      );
+    }
     batch.set(
       studentDirectoryRef(workspaceId, id),
-      studentDirectoryWriteData({ id, ...baseData, updatedAt: null })
+      studentDirectoryWriteData({ id, ...baseData, ...currentEnrollment, updatedAt: null })
     );
     await batch.commit();
 
@@ -1944,7 +2150,8 @@ export async function saveBatchExistingStudents(
   cls: AcademicClass,
   existingStudentsInClass: StudentAdmission[],
   rows: BatchExistingStudentInput[],
-  hijriOffsetDays: number
+  hijriOffsetDays: number,
+  options?: { academicYear?: string }
 ): Promise<number> {
   if (rows.length === 0) return 0;
 
@@ -1958,6 +2165,7 @@ export async function saveBatchExistingStudents(
   }
 
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
+  const academicYear = normalizeAcademicYear(options?.academicYear, cal.dateKey);
   const batch = writeBatch(db);
   let savedCount = 0;
 
@@ -2019,9 +2227,41 @@ export async function saveBatchExistingStudents(
     } else {
       batch.update(stuRef, recordFields);
     }
+    const enrollmentChanged =
+      !matchedExisting ||
+      !matchedExisting.currentEnrollmentId ||
+      matchedExisting.classId !== cls.id ||
+      matchedExisting.classRoll !== roll;
+    const currentEnrollmentId = enrollmentChanged
+      ? generateCleanId('enroll')
+      : matchedExisting.currentEnrollmentId || enrollmentBackfillId(stuId, academicYear);
+    const currentEnrollment = {
+      academicYear,
+      enrollmentStatus: matchedExisting?.enrollmentStatus || ('active' as const),
+      currentEnrollmentId,
+    };
+    batch.set(stuRef, currentEnrollment, { merge: true });
+    if (enrollmentChanged) {
+      batch.set(
+        enrollmentHistoryRef(workspaceId, currentEnrollmentId),
+        enrollmentHistoryWriteData({
+          studentId: stuId,
+          academicYear,
+          classId: cls.id,
+          section: recordFields.section,
+          classRoll: roll,
+          studentType: 'existing',
+          status: currentEnrollment.enrollmentStatus,
+          eventType: matchedExisting?.currentEnrollmentId ? 'class_change' : 'backfill',
+          startDate: recordFields.admissionDate,
+          previousEnrollmentId: matchedExisting?.currentEnrollmentId || '',
+          reason: 'পূর্ববর্তী শিক্ষার্থীর বছরভিত্তিক ইতিহাস',
+        })
+      );
+    }
     batch.set(
       studentDirectoryRef(workspaceId, stuId),
-      studentDirectoryWriteData({ id: stuId, ...recordFields, updatedAt: null })
+      studentDirectoryWriteData({ id: stuId, ...recordFields, ...currentEnrollment, updatedAt: null })
     );
     savedCount += 1;
   }
@@ -2098,7 +2338,7 @@ export async function toggleStudentDocument(
   }
 }
 
-export async function deleteStudentAdmission(
+export async function archiveStudentAdmission(
   workspaceId: string,
   studentId: string,
   classId?: string,
@@ -2107,31 +2347,124 @@ export async function deleteStudentAdmission(
     hijriOffsetDays: number;
     studentName: string;
     reasonBn?: string;
+    enrollmentStatus?: Exclude<EnrollmentStatus, 'active' | 'promoted' | 'repeated'>;
+    academicYear?: string;
   }
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/students/${studentId}`;
   try {
+    const stuRef = doc(db, 'workspaces', workspaceId, 'students', studentId);
+    const snap = await getDoc(stuRef);
+    if (!snap.exists()) return;
+    const student = { id: studentId, ...(snap.data() as Partial<StudentAdmission>) } as StudentAdmission;
+    const status = logInfo?.enrollmentStatus || 'archived';
+    if (student.enrollmentStatus === status) return;
+    const academicYear = normalizeAcademicYear(logInfo?.academicYear || student.academicYear, student.admissionDate);
+    const historyId = generateCleanId('enroll');
+    const dateKey = new Date().toISOString().slice(0, 10);
     const batch = writeBatch(db);
-    batch.delete(doc(db, 'workspaces', workspaceId, 'students', studentId));
-    batch.delete(studentDirectoryRef(workspaceId, studentId));
+    batch.set(
+      enrollmentHistoryRef(workspaceId, historyId),
+      enrollmentHistoryWriteData({
+        studentId,
+        academicYear,
+        classId: student.classId || classId || '',
+        section: student.section || '',
+        classRoll: student.classRoll,
+        studentType: student.studentType,
+        status,
+        eventType: status,
+        startDate: student.admissionDate || dateKey,
+        endDate: dateKey,
+        previousEnrollmentId: student.currentEnrollmentId || '',
+        reason: logInfo?.reasonBn || 'সক্রিয় তালিকা থেকে আর্কাইভ',
+      })
+    );
+    batch.update(stuRef, {
+      academicYear,
+      enrollmentStatus: status,
+      currentEnrollmentId: historyId,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(
+      studentDirectoryRef(workspaceId, studentId),
+      studentDirectoryWriteData({
+        ...student,
+        academicYear,
+        enrollmentStatus: status,
+        currentEnrollmentId: historyId,
+        updatedAt: null,
+      })
+    );
     await batch.commit();
-    if (classId) {
-      await syncClassExistingCount(workspaceId, classId);
+    if (classId || student.classId) {
+      await syncClassExistingCount(workspaceId, classId || student.classId);
     }
     if (logInfo) {
       const reasonText = logInfo.reasonBn?.trim() ? ` (${logInfo.reasonBn.trim()})` : '';
       await writeDailyLog(workspaceId, logInfo.actorName, logInfo.hijriOffsetDays, {
         actionType: 'admission',
-        classId: classId || '',
+        classId: classId || student.classId || '',
         studentId,
         studentName: logInfo.studentName,
-        summaryBn: `${logInfo.studentName} — তালিকা থেকে বিদায়/মাইনাস করা হয়েছে${reasonText}`,
-        summaryEn: `${logInfo.studentName} removed / transferred out from active roster`,
+        summaryBn: `${logInfo.studentName} — সক্রিয় তালিকা থেকে আর্কাইভ করা হয়েছে${reasonText}`,
+        summaryEn: `${logInfo.studentName} archived from active roster`,
       });
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+/** Backwards-compatible name: this no longer hard-deletes the student. */
+export const deleteStudentAdmission = archiveStudentAdmission;
+
+export async function restoreStudentAdmission(
+  workspaceId: string,
+  studentId: string,
+  options?: { academicYear?: string; reason?: string }
+): Promise<void> {
+  const stuRef = doc(db, 'workspaces', workspaceId, 'students', studentId);
+  const snap = await getDoc(stuRef);
+  if (!snap.exists()) throw new Error('শিক্ষার্থী পাওয়া যায়নি।');
+  const student = { id: studentId, ...(snap.data() as Partial<StudentAdmission>) } as StudentAdmission;
+  const academicYear = normalizeAcademicYear(options?.academicYear || student.academicYear, student.admissionDate);
+  const historyId = generateCleanId('enroll');
+  const dateKey = new Date().toISOString().slice(0, 10);
+  const batch = writeBatch(db);
+  batch.set(
+    enrollmentHistoryRef(workspaceId, historyId),
+    enrollmentHistoryWriteData({
+      studentId,
+      academicYear,
+      classId: student.classId,
+      section: student.section,
+      classRoll: student.classRoll,
+      studentType: student.studentType,
+      status: 'active',
+      eventType: 'restored',
+      startDate: dateKey,
+      previousEnrollmentId: student.currentEnrollmentId || '',
+      reason: options?.reason || 'আর্কাইভ থেকে আবার সক্রিয় করা হয়েছে',
+    })
+  );
+  batch.update(stuRef, {
+    academicYear,
+    enrollmentStatus: 'active',
+    currentEnrollmentId: historyId,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(
+    studentDirectoryRef(workspaceId, studentId),
+    studentDirectoryWriteData({
+      ...student,
+      academicYear,
+      enrollmentStatus: 'active',
+      currentEnrollmentId: historyId,
+      updatedAt: null,
+    })
+  );
+  await batch.commit();
 }
 
 export async function promoteStudentsToClass(
@@ -2144,10 +2477,16 @@ export async function promoteStudentsToClass(
     student: StudentAdmission;
     newRoll: number;
     markAsExisting: boolean;
-  }>
+  }>,
+  options?: { academicYear?: string }
 ): Promise<number> {
   if (items.length === 0) return 0;
-  const CHUNK_SIZE = 200;
+  const fromYear = normalizeAcademicYear(options?.academicYear);
+  const toYear = nextAcademicYear(fromYear);
+  const repeated = fromClass.id === toClass.id;
+  const dateKey = new Date().toISOString().slice(0, 10);
+  // Four writes per student: closing history, new history, student, directory.
+  const CHUNK_SIZE = 100;
   try {
     for (let i = 0; i < items.length; i += CHUNK_SIZE) {
       const slice = items.slice(i, i + CHUNK_SIZE);
@@ -2155,19 +2494,60 @@ export async function promoteStudentsToClass(
       for (const item of slice) {
         const stuRef = doc(db, 'workspaces', workspaceId, 'students', item.student.id);
         const nextType = item.markAsExisting ? ('existing' as const) : item.student.studentType || ('existing' as const);
+        const closingId = generateCleanId('enroll');
+        const currentEnrollmentId = generateCleanId('enroll');
         const promoted = {
           ...item.student,
           classId: toClass.id,
           classRoll: Math.max(1, Math.min(5000, Math.round(item.newRoll))),
           studentType: nextType,
           docStatus: item.markAsExisting ? ('complete' as const) : item.student.docStatus,
+          academicYear: toYear,
+          enrollmentStatus: 'active' as const,
+          currentEnrollmentId,
           updatedAt: null,
         };
+        batch.set(
+          enrollmentHistoryRef(workspaceId, closingId),
+          enrollmentHistoryWriteData({
+            studentId: item.student.id,
+            academicYear: normalizeAcademicYear(item.student.academicYear || fromYear, item.student.admissionDate),
+            classId: item.student.classId || fromClass.id,
+            section: item.student.section,
+            classRoll: item.student.classRoll,
+            studentType: item.student.studentType,
+            status: repeated ? 'repeated' : 'promoted',
+            eventType: repeated ? 'repeated' : 'promoted',
+            startDate: item.student.admissionDate || dateKey,
+            endDate: dateKey,
+            previousEnrollmentId: item.student.currentEnrollmentId || '',
+            reason: repeated ? 'একই শ্রেণিতে পুনরায় ভর্তি' : `${fromClass.nameBn} থেকে ${toClass.nameBn}-তে উত্তীর্ণ`,
+          })
+        );
+        batch.set(
+          enrollmentHistoryRef(workspaceId, currentEnrollmentId),
+          enrollmentHistoryWriteData({
+            studentId: item.student.id,
+            academicYear: toYear,
+            classId: promoted.classId,
+            section: promoted.section,
+            classRoll: promoted.classRoll,
+            studentType: promoted.studentType,
+            status: 'active',
+            eventType: repeated ? 'repeated' : 'promoted',
+            startDate: dateKey,
+            previousEnrollmentId: closingId,
+            reason: repeated ? 'নতুন শিক্ষাবর্ষে একই শ্রেণি' : 'নতুন শিক্ষাবর্ষে উত্তীর্ণ শ্রেণি',
+          })
+        );
         batch.update(stuRef, {
           classId: promoted.classId,
           classRoll: promoted.classRoll,
           studentType: promoted.studentType,
           docStatus: promoted.docStatus,
+          academicYear: toYear,
+          enrollmentStatus: 'active',
+          currentEnrollmentId,
           updatedAt: serverTimestamp(),
         });
         batch.set(
@@ -2188,8 +2568,12 @@ export async function promoteStudentsToClass(
       classId: toClass.id,
       studentId: toClass.id,
       studentName: `${fromClass.nameBn} → ${toClass.nameBn}`,
-      summaryBn: `বার্ষিক প্রোমোশন: ${fromClass.nameBn} থেকে ${items.length} জন শিক্ষার্থী ${toClass.nameBn}-তে উত্তীর্ণ হয়েছে`,
-      summaryEn: `Promoted ${items.length} students from ${fromClass.nameEn} to ${toClass.nameEn}`,
+      summaryBn: repeated
+        ? `${fromClass.nameBn}-এ ${items.length} জন শিক্ষার্থী একই শ্রেণিতে পুনরায় থাকবে`
+        : `বার্ষিক প্রোমোশন: ${fromClass.nameBn} থেকে ${items.length} জন শিক্ষার্থী ${toClass.nameBn}-তে উত্তীর্ণ হয়েছে`,
+      summaryEn: repeated
+        ? `${items.length} students repeat ${fromClass.nameEn}`
+        : `Promoted ${items.length} students from ${fromClass.nameEn} to ${toClass.nameEn}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `workspaces/${workspaceId}/students`);
@@ -3275,6 +3659,9 @@ export async function restoreFullWorkspaceBackup(
             cleanStu.docStatus === 'complete' || cleanStu.docStatus === 'partial'
               ? cleanStu.docStatus
               : 'pending',
+          academicYear: String(cleanStu.academicYear || ''),
+          enrollmentStatus: cleanStu.enrollmentStatus,
+          currentEnrollmentId: String(cleanStu.currentEnrollmentId || ''),
           updatedAt: null,
         }),
       });

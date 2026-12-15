@@ -137,3 +137,15 @@ bun run emulators:start
 Test-এ admin, moderator, active/suspended teacher, approved/pending guardian,
 staff invitee ও signed-out viewer-এর মোট ৫৩টি allow/deny permission যাচাই করা
 হয়। Emulator বন্ধ হলে ডেমো data থাকে না।
+
+## শিক্ষার্থীর বছরভিত্তিক ইতিহাস
+
+`enrollmentHistory/{historyId}`-তে প্রতি শিক্ষাবর্ষের class, section, roll,
+student type, status, start/end date, previous enrollment, changedByUid ও
+reason থাকে। Record immutable: promotion/repeat/transfer/dropout/graduation/
+archive/restore-এ পুরোনো record বদলানো বা মোছা হয় না, নতুন record তৈরি হয়।
+Student hard-delete বন্ধ; archive/restore শুধু admin করতে পারবেন। Teacher
+basic history দেখতে পারবেন, guardian শুধু অনুমোদিত নিজের সন্তানের history
+দেখবেন। Production rollout-এর পর admin Settings থেকে একবার
+“তালিকা ও ইতিহাস তৈরি করুন” চালাবেন; deterministic ID থাকায় বারবার
+চালালেও duplicate history হবে না।

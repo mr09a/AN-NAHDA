@@ -34,6 +34,7 @@ import type {
   NoticeEntry,
   RoutineEntry,
   StudentAdmission,
+  StudentEnrollmentHistory,
   WorkspaceMember,
 } from '../types/madrasa';
 import { RoleDashboards } from './RoleDashboards';
@@ -50,6 +51,7 @@ interface OverviewAndClassesViewProps {
   docTypes: DocumentType[];
   students: StudentAdmission[];
   guardianStudents?: StudentAdmission[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
   feePayments?: FeePayment[];
   examResults?: ExamResult[];
   dailyLogs: DailyLog[];
@@ -143,6 +145,7 @@ export function OverviewAndClassesView({
   docTypes,
   students,
   guardianStudents = [],
+  enrollmentHistory = [],
   feePayments = [],
   examResults = [],
   dailyLogs,
@@ -319,6 +322,7 @@ export function OverviewAndClassesView({
     const map = new Map<string, StudentAdmission[]>();
     for (const c of sortedClasses) map.set(c.id, []);
     for (const s of students) {
+      if (s.enrollmentStatus && s.enrollmentStatus !== 'active') continue;
       const list = map.get(s.classId);
       if (list) list.push(s);
     }
@@ -480,6 +484,7 @@ export function OverviewAndClassesView({
           docTypes={docTypes}
           students={students}
           guardianStudents={guardianStudents}
+          enrollmentHistory={enrollmentHistory}
           feePayments={feePayments}
           examResults={examResults}
           dailyLogs={dailyLogs}

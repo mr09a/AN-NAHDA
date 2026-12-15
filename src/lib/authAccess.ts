@@ -25,6 +25,7 @@ import type {
   MemberStatus,
   StaffRole,
   StudentAdmission,
+  EnrollmentStatus,
   StudentDirectoryEntry,
   Workspace,
   WorkspaceMember,
@@ -390,6 +391,9 @@ export function buildStudentDirectoryEntry(
     | 'admissionDate'
     | 'submittedDocIds'
     | 'docStatus'
+    | 'academicYear'
+    | 'enrollmentStatus'
+    | 'currentEnrollmentId'
     | 'updatedAt'
   >
 ): StudentDirectoryEntry {
@@ -406,6 +410,9 @@ export function buildStudentDirectoryEntry(
     admissionDate: student.admissionDate || '',
     submittedDocIds: [...(student.submittedDocIds || [])].slice(0, 40),
     docStatus: student.docStatus || 'pending',
+    academicYear: student.academicYear || '',
+    enrollmentStatus: student.enrollmentStatus || 'active',
+    currentEnrollmentId: student.currentEnrollmentId || '',
     updatedAt: student.updatedAt || null,
   };
 }
@@ -436,6 +443,11 @@ export function sanitizeStudentDirectoryRecord(
     admissionDate: asString(r.admissionDate, 30),
     submittedDocIds: asStringArray(r.submittedDocIds, 40, 128),
     docStatus,
+    academicYear: asString(r.academicYear, 20),
+    enrollmentStatus: (['active','promoted','repeated','transferred','dropped','graduated','archived'].includes(String(r.enrollmentStatus))
+      ? r.enrollmentStatus
+      : 'active') as EnrollmentStatus,
+    currentEnrollmentId: asString(r.currentEnrollmentId, 128),
     updatedAt: asTimestamp(r.updatedAt),
   };
 }
@@ -471,6 +483,9 @@ export function studentDirectoryToAdmission(
     admissionDate: entry.admissionDate,
     submittedDocIds: [...entry.submittedDocIds],
     docStatus: entry.docStatus,
+    academicYear: entry.academicYear,
+    enrollmentStatus: entry.enrollmentStatus || 'active',
+    currentEnrollmentId: entry.currentEnrollmentId,
     notes: '',
     createdBy: '',
     createdAt: null,

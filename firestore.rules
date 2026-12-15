@@ -253,7 +253,8 @@ service cloud.firestore {
           'classId', 'section', 'guardianName', 'guardianRelation', 'guardianPhone',
           'guardianPhone2', 'siblingGroupId', 'siblingFeeRole',
           'address', 'admissionDate', 'hijriDateLabel', 'entryTime24',
-          'submittedDocIds', 'docStatus', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+          'submittedDocIds', 'docStatus', 'notes', 'academicYear', 'enrollmentStatus',
+          'currentEnrollmentId', 'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.admissionNo is string && data.admissionNo.size() >= 1 && data.admissionNo.size() <= 40
         && (!('classRoll' in data) || (data.classRoll is number && data.classRoll >= 1 && data.classRoll <= 5000))
@@ -270,6 +271,9 @@ service cloud.firestore {
         && data.submittedDocIds is list && data.submittedDocIds.size() <= 40
         && (data.submittedDocIds.size() == 0 || data.submittedDocIds[0] is string)
         && data.docStatus in ['complete', 'partial', 'pending']
+        && (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 20))
+        && (!('enrollmentStatus' in data) || data.enrollmentStatus in ['active','promoted','repeated','transferred','dropped','graduated','archived'])
+        && (!('currentEnrollmentId' in data) || (data.currentEnrollmentId is string && data.currentEnrollmentId.size() <= 128))
         && data.notes is string && data.notes.size() <= 500
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
     }
@@ -300,7 +304,38 @@ service cloud.firestore {
         && data.admissionDate is string && data.admissionDate.size() <= 30
         && data.submittedDocIds is list && data.submittedDocIds.size() <= 40
         && (data.submittedDocIds.size() == 0 || data.submittedDocIds[0] is string)
-        && data.docStatus in ['complete', 'partial', 'pending'];
+        && data.docStatus in ['complete', 'partial', 'pending']
+        && (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 20))
+        && (!('enrollmentStatus' in data) || data.enrollmentStatus in ['active','promoted','repeated','transferred','dropped','graduated','archived'])
+        && (!('currentEnrollmentId' in data) || (data.currentEnrollmentId is string && data.currentEnrollmentId.size() <= 128));
+    }
+
+    // Immutable enrollment history: basic academic fields only, never
+    // guardian/contact/private student fields.
+    function isValidEnrollmentHistory(data) {
+      return data.keys().hasAll([
+          'studentId', 'academicYear', 'classId', 'section', 'studentType',
+          'status', 'eventType', 'startDate', 'endDate',
+          'previousEnrollmentId', 'changedByUid', 'reason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studentId', 'academicYear', 'classId', 'section', 'classRoll',
+          'studentType', 'status', 'eventType', 'startDate', 'endDate',
+          'previousEnrollmentId', 'changedByUid', 'reason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.studentId)
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
+        && isValidId(data.classId)
+        && data.section is string && data.section.size() <= 40
+        && (!('classRoll' in data) || (data.classRoll is number && data.classRoll >= 1 && data.classRoll <= 5000))
+        && data.studentType in ['existing', 'new']
+        && data.status in ['active','promoted','repeated','transferred','dropped','graduated','archived']
+        && data.eventType in ['admission','backfill','class_change','promoted','repeated','transferred','dropped','graduated','archived','restored']
+        && data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 30
+        && data.endDate is string && data.endDate.size() <= 30
+        && data.previousEnrollmentId is string && data.previousEnrollmentId.size() <= 128
+        && isValidId(data.changedByUid)
+        && data.reason is string && data.reason.size() <= 300;
     }
 
     function isValidMember(data) {
@@ -757,8 +792,7 @@ service cloud.firestore {
               isActiveGuardian(workspaceId)
               && incoming().guardianUid == authUid()
               && incoming().status == 'pending'
-              && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(incoming().studentId))
-            )
+                )
           );
 
         // Staff only (approve/revoke); a guardian can never approve their own
@@ -828,8 +862,8 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().createdBy == existing().createdBy
           && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(studentId)
-          && isAdmin(workspaceId);
+        // Soft archive only; student history must never be hard-deleted.
+        allow delete: if false;
       }
 
       // ---- student directory (teacher-safe basic academic roster) -------------
@@ -848,8 +882,28 @@ service cloud.firestore {
           && isValidStudentDirectory(incoming())
           && incoming().studentId == studentId
           && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(studentId)
-          && isAdmin(workspaceId);
+        allow delete: if false;
+      }
+
+      // ---- enrollment history (immutable, basic academic fields) ----------
+      match /enrollmentHistory/{historyId} {
+        allow get: if isValidId(workspaceId) && isValidId(historyId)
+          && (isAnyMember(workspaceId)
+              || guardianLinkedTo(workspaceId, existing().get('studentId', '')));
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isAnyMember(workspaceId)
+              || guardianLinkedTo(workspaceId, resource.data.get('studentId', '')));
+        allow create: if isValidId(workspaceId) && isValidId(historyId)
+          && isStaff(workspaceId)
+          && isValidEnrollmentHistory(incoming())
+          && incoming().changedByUid == authUid()
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            !(incoming().eventType in ['archived', 'restored'])
+            || isAdmin(workspaceId)
+          );
+        allow update, delete: if false;
       }
 
       // ---- exam subjects ------------------------------------------------------

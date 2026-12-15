@@ -112,6 +112,7 @@ import {
 import { isSafeHttpsUrl } from './lib/security';
 import {
   approveGuardianLinkById,
+  backfillEnrollmentHistory,
   backfillStudentDirectory,
   bootstrapDefaultWorkspace,
   bootstrapFirstAdmin,
@@ -122,7 +123,8 @@ import {
   deleteHolidayEntry,
   deleteNoticeEntry,
   deleteRoutineEntry,
-  deleteStudentAdmission,
+  archiveStudentAdmission,
+  restoreStudentAdmission,
   exportFullWorkspaceBackup,
   getDefaultWorkspace,
   getBackupHealthStatus,
@@ -180,6 +182,7 @@ import type {
   StaffRole,
   StudentAdmission,
   StudentDirectoryEntry,
+  StudentEnrollmentHistory,
   StudentFormPayload,
   Workspace,
   WorkspaceMember,
@@ -221,6 +224,7 @@ export default function App() {
   const [classes, setClasses] = useState<AcademicClass[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
   const [students, setStudents] = useState<StudentAdmission[]>([]);
+  const [enrollmentHistory, setEnrollmentHistory] = useState<StudentEnrollmentHistory[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [guardians, setGuardians] = useState<GuardianProfile[]>([]);
   const [guardianLinks, setGuardianLinks] = useState<GuardianLink[]>([]);
@@ -517,7 +521,7 @@ export default function App() {
     );
 
     if (!authUser || kind === 'none') {
-      setDocTypes([]); setStudents([]); setMembers([]); setGuardians([]); setGuardianLinks([]);
+      setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setGuardians([]); setGuardianLinks([]);
       setExamSubjects([]); setExamResults([]); setFeePayments([]); setDailyLogs([]);
       setDataLoading(false);
       return () => unsubs.forEach((u) => u());
@@ -529,6 +533,7 @@ export default function App() {
 
     if (isOffice) {
       listen<StudentAdmission>(query(col('students'), limit(500)), 'students', setStudents);
+      listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), limit(500)), 'enrollmentHistory', setEnrollmentHistory);
       listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc'), limit(200)), 'examSubjects', setExamSubjects);
       listen<ExamResult>(query(col('examResults'), limit(500)), 'examResults', setExamResults);
       listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc'), limit(500)), 'feePayments', setFeePayments);
@@ -559,6 +564,11 @@ export default function App() {
             )
           )
       );
+      listen<StudentEnrollmentHistory>(
+        query(col('enrollmentHistory'), limit(500)),
+        'enrollmentHistory',
+        setEnrollmentHistory
+      );
       listen<ExamSubject>(
         query(col('examSubjects'), orderBy('order', 'asc'), limit(500)),
         'examSubjects',
@@ -576,6 +586,7 @@ export default function App() {
       if (approvedStudentIds.length > 0) {
         const studentRows = new Map<string, StudentAdmission>();
         const feeRows = new Map<string, FeePayment>();
+        const historyRows = new Map<string, StudentEnrollmentHistory>();
         const resultRows = new Map<string, ExamResult>();
         const subjectRows = new Map<string, ExamSubject>();
         for (const studentId of approvedStudentIds.slice(0, 30)) {
@@ -586,6 +597,10 @@ export default function App() {
           listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId), limit(500)), 'feePayments', (rows) => {
             rows.forEach((r) => feeRows.set(r.id, r));
             setFeePayments(Array.from(feeRows.values()));
+          });
+          listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), where('studentId', '==', studentId), limit(100)), 'enrollmentHistory', (rows) => {
+            rows.forEach((r) => historyRows.set(r.id, r));
+            setEnrollmentHistory(Array.from(historyRows.values()));
           });
           listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), limit(500)), 'examResults', (rows) => {
             rows.forEach((r) => resultRows.set(r.id, r));
@@ -599,7 +614,7 @@ export default function App() {
           setExamSubjects(Array.from(subjectRows.values()));
         });
       } else {
-        setStudents([]); setFeePayments([]); setExamResults([]); setExamSubjects([]);
+        setStudents([]); setEnrollmentHistory([]); setFeePayments([]); setExamResults([]); setExamSubjects([]);
       }
     }
 
@@ -1786,7 +1801,8 @@ export default function App() {
       existingId,
       payload,
       docTypes,
-      hijriOffsetDays
+      hijriOffsetDays,
+      { academicYear: workspace.academicYear }
     );
     showToast(
       lang === 'bn'
@@ -1806,7 +1822,7 @@ export default function App() {
       );
       return;
     }
-    await deleteStudentAdmission(
+    await archiveStudentAdmission(
       workspace.id,
       studentId,
       target?.classId,
@@ -1815,15 +1831,17 @@ export default function App() {
             actorName: verifiedEmail || 'স্টাফ (অফিস)',
             hijriOffsetDays,
             studentName: target.nameBn,
+            enrollmentStatus: 'archived',
+            academicYear: workspace.academicYear,
           }
         : undefined
     );
     showToast(
-      lang === 'bn' ? 'শিক্ষার্থীর রেকর্ড তালিকা থেকে মাইনাস হয়েছে' : 'Student record removed'
+      lang === 'bn' ? 'শিক্ষার্থী আর্কাইভ হয়েছে; ইতিহাস সংরক্ষিত আছে' : 'Student archived; history preserved'
     );
   };
 
-  const handleRemoveStudent = async (student: StudentAdmission, reasonBn?: string) => {
+  const handleRemoveStudent = async (student: StudentAdmission, reasonBn?: string, enrollmentStatus: 'transferred' | 'dropped' | 'graduated' | 'archived' = 'transferred') => {
     if (!verifyUnlockOrPrompt('শিক্ষার্থী তালিকা থেকে মাইনাস')) return;
     if (editableClassIds && !editableClassIds.includes(student.classId)) {
       showToast(
@@ -1833,17 +1851,27 @@ export default function App() {
       );
       return;
     }
-    await deleteStudentAdmission(workspace.id, student.id, student.classId, {
+    await archiveStudentAdmission(workspace.id, student.id, student.classId, {
       actorName: verifiedEmail || 'স্টাফ (অফিস)',
       hijriOffsetDays,
       studentName: student.nameBn,
       reasonBn,
+      enrollmentStatus,
+      academicYear: workspace.academicYear,
     });
     showToast(
       lang === 'bn'
-        ? `${student.nameBn}-কে সক্রিয় তালিকা থেকে মাইনাস করা হয়েছে`
+        ? `${student.nameBn}-কে সক্রিয় তালিকা থেকে আর্কাইভ করা হয়েছে; ইতিহাস থাকবে`
         : `${student.nameBn} removed from active roster`
     );
+  };
+
+  const handleRestoreStudent = async (student: StudentAdmission) => {
+    if (!verifyAdminOrPrompt('শিক্ষার্থী আবার সক্রিয় করা')) return;
+    await restoreStudentAdmission(workspace.id, student.id, {
+      academicYear: workspace.academicYear,
+    });
+    showToast(lang === 'bn' ? `${student.nameBn} আবার সক্রিয় হয়েছে` : `${student.nameBn} restored`);
   };
 
   const handlePromoteStudents = async (
@@ -1858,7 +1886,8 @@ export default function App() {
       hijriOffsetDays,
       fromClass,
       toClass,
-      items
+      items,
+      { academicYear: workspace.academicYear }
     );
     if (count > 0) {
       showToast(
@@ -1897,10 +1926,11 @@ export default function App() {
   const handleBackfillStudentDirectory = async (): Promise<number> => {
     if (!verifyAdminOrPrompt('শিক্ষকদের শিক্ষার্থী তালিকা তৈরি')) return 0;
     const count = await backfillStudentDirectory(workspace.id);
+    const historyCount = await backfillEnrollmentHistory(workspace.id, workspace.academicYear);
     showToast(
       lang === 'bn'
-        ? `${formatNumber(count, 'bn')} জন শিক্ষার্থীর নিরাপদ তালিকা তৈরি হয়েছে`
-        : `Teacher-safe directory prepared for ${count} students`
+        ? `${formatNumber(count, 'bn')} জন শিক্ষার্থীর নিরাপদ তালিকা ও ${formatNumber(historyCount, 'bn')}টি নতুন ইতিহাস তৈরি হয়েছে`
+        : `Directory prepared for ${count} students; ${historyCount} history records created`
     );
     return count;
   };
@@ -2549,6 +2579,7 @@ export default function App() {
               classes={classes}
               docTypes={docTypes}
               students={students}
+              enrollmentHistory={enrollmentHistory}
               guardianStudents={guardianStudents}
               feePayments={feePayments}
               examResults={examResults}
@@ -2585,7 +2616,8 @@ export default function App() {
                   cls,
                   inClass,
                   rows,
-                  hijriOffsetDays
+                  hijriOffsetDays,
+                  { academicYear: workspace.academicYear }
                 );
                 if (created > 0) {
                   showToast(
@@ -2733,6 +2765,9 @@ export default function App() {
               classes={classes}
               docTypes={docTypes}
               students={students}
+              enrollmentHistory={enrollmentHistory}
+              canArchive={canAdmin}
+              onRestoreStudent={handleRestoreStudent}
               editableClassIds={
                 portalRole === 'class_teacher' || portalRole === 'subject_teacher'
                   ? []
@@ -3409,7 +3444,7 @@ export default function App() {
         onClose={() => setModalOpen(false)}
         onSave={handleSaveStudent}
         onDelete={handleDeleteStudent}
-        canDelete={isOfficeManager}
+        canDelete={canAdmin}
         studentToEdit={editingStudent}
         classes={classes}
         editableClassIds={editableClassIds}
