@@ -46,6 +46,8 @@ interface StudentsAndMissingViewProps {
   docTypes: DocumentType[];
   students: StudentAdmission[];
   editableClassIds: string[] | null;
+  /** Teacher directory view: all classes, basic fields only, no edits. */
+  readOnly?: boolean;
   lang: LangMode;
   selectedClassId: string;
   onClassFilterChange: (classId: string) => void;
@@ -66,6 +68,7 @@ export function StudentsAndMissingView({
   docTypes,
   students,
   editableClassIds,
+  readOnly = false,
   lang,
   selectedClassId,
   onClassFilterChange,
@@ -135,7 +138,7 @@ export function StudentsAndMissingView({
   const effectiveRosterFilter = mode === 'missing_docs' ? 'new' : rosterFilter;
 
   const canModifyClass = (classId: string) =>
-    !editableClassIds || editableClassIds.includes(classId);
+    !readOnly && (!editableClassIds || editableClassIds.includes(classId));
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -271,9 +274,13 @@ export function StudentsAndMissingView({
                 ? lang === 'bn'
                   ? 'নতুন ভর্তির বাকি ডকুমেন্ট তালিকা'
                   : 'Pending Documents Report'
-                : lang === 'bn'
-                  ? 'মোট শিক্ষার্থী, রোল ও অভিভাবক রেজিস্টার'
-                  : 'Student Roll, Guardian & Admission Register'}
+                : readOnly
+                  ? lang === 'bn'
+                    ? 'সব শ্রেণির মৌলিক শিক্ষার্থী তালিকা — ব্যক্তিগত যোগাযোগের তথ্য ছাড়া'
+                    : 'Basic roster for every class — without private contact details'
+                  : lang === 'bn'
+                    ? 'মোট শিক্ষার্থী, রোল ও অভিভাবক রেজিস্টার'
+                    : 'Student Roll, Guardian & Admission Register'}
             </p>
           </div>
         </div>
@@ -294,6 +301,7 @@ export function StudentsAndMissingView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {!readOnly && (
             <button
               type="button"
               onClick={() => exportStudentsCsv(filteredStudents, sortedClasses, sortedDocs, lang)}
@@ -302,6 +310,7 @@ export function StudentsAndMissingView({
               <Download className="w-3.5 h-3.5" />
               <span>{t.exportCsv}</span>
             </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -324,7 +333,7 @@ export function StudentsAndMissingView({
               <Printer className="w-3.5 h-3.5" />
               <span>{t.printReport}</span>
             </button>
-            {(!editableClassIds || editableClassIds.length > 0) && (
+            {!readOnly && (!editableClassIds || editableClassIds.length > 0) && (
               <button
                 type="button"
                 onClick={() =>
@@ -438,7 +447,7 @@ export function StudentsAndMissingView({
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
               {mode === 'missing_docs' ? t.allClearDesc : t.noStudentsDesc}
             </p>
-            {mode === 'students' && (!editableClassIds || editableClassIds.length > 0) && (
+            {mode === 'students' && !readOnly && (!editableClassIds || editableClassIds.length > 0) && (
               <button
                 type="button"
                 onClick={() => onAddStudent()}
@@ -522,9 +531,14 @@ export function StudentsAndMissingView({
                     <div className="bg-[#F6F8FA] border border-slate-200 rounded-lg px-3 py-2 text-xs space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-slate-700 font-medium">
-                          {stu.guardianName}
-                          {stu.guardianRelation ? ` (${stu.guardianRelation})` : ''}
+                          {readOnly
+                            ? lang === 'bn'
+                              ? 'মৌলিক শিক্ষার্থী তথ্য'
+                              : 'Basic student information'
+                            : stu.guardianName}
+                          {!readOnly && stu.guardianRelation ? ` (${stu.guardianRelation})` : ''}
                         </span>
+                        {!readOnly && (
                         <a
                           href={`tel:${stu.guardianPhone}`}
                           className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#092C44] hover:underline"
@@ -532,6 +546,7 @@ export function StudentsAndMissingView({
                           <Phone className="w-3 h-3" />
                           <span>{stu.guardianPhone}</span>
                         </a>
+                        )}
                       </div>
                       {!isExisting && (
                         <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-200/70">
@@ -561,10 +576,12 @@ export function StudentsAndMissingView({
                             {stu.motherName ? ` · ${lang === 'bn' ? 'মাতা:' : 'Mother:'} ${stu.motherName}` : ''}
                           </p>
                         )}
+                        {!readOnly && (
                         <p className="text-slate-600 flex items-start gap-1.5">
                           <MapPin className="w-3.5 h-3.5 text-[#092C44] shrink-0 mt-0.5" />
                           <span>{stu.address || (lang === 'bn' ? 'ঠিকানা যুক্ত নেই' : 'No address')}</span>
                         </p>
+                        )}
                         {!isExisting && (
                           <div className="grid grid-cols-1 gap-1.5 pt-1">
                             {applicable.map((docItem) => {
@@ -611,7 +628,7 @@ export function StudentsAndMissingView({
                         <FileText className="w-3 h-3" />
                         <span>{lang === 'bn' ? 'প্রোফাইল' : 'Profile'}</span>
                       </button>
-                      {!isExisting && (missingRequired.length > 0 || missingOptional.length > 0) && (
+                      {!readOnly && !isExisting && (missingRequired.length > 0 || missingOptional.length > 0) && (
                         <button
                           type="button"
                           onClick={() => void handleCopyReminder(stu)}
@@ -735,14 +752,19 @@ export function StudentsAndMissingView({
                         </td>
                         <td className="py-3 px-3 text-slate-700 min-w-[200px] max-w-[260px]">
                           <div className="font-medium text-slate-900">
-                            {stu.guardianName}
-                            {stu.guardianRelation ? (
+                            {readOnly
+                              ? lang === 'bn'
+                                ? 'মৌলিক তথ্য'
+                                : 'Basic information'
+                              : stu.guardianName}
+                            {!readOnly && stu.guardianRelation ? (
                               <span className="text-slate-500 font-normal">
                                 {' '}
                                 ({stu.guardianRelation})
                               </span>
                             ) : null}
                           </div>
+                          {!readOnly && (
                           <div className="font-mono-tabular text-[11px] text-[#092C44] mt-0.5 flex flex-wrap items-center gap-2">
                             <a
                               href={`tel:${stu.guardianPhone}`}
@@ -760,7 +782,14 @@ export function StudentsAndMissingView({
                               </a>
                             )}
                           </div>
-                          {stu.address ? (
+                          )}
+                          {readOnly ? (
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {lang === 'bn'
+                                ? 'যোগাযোগের তথ্য অফিসে সংরক্ষিত'
+                                : 'Contact details stay with the office'}
+                            </p>
+                          ) : stu.address ? (
                             <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
                               {stu.address}
                             </p>
@@ -913,9 +942,13 @@ export function StudentsAndMissingView({
                               <div className="space-y-1.5 text-xs">
                                 <p className="font-semibold text-slate-900">
                                   {stu.nameBn}
-                                  {stu.nameEn ? ` (${stu.nameEn})` : ''} ·{' '}
-                                  {lang === 'bn' ? 'অভিভাবক:' : 'Guardian:'} {stu.guardianName}{' '}
-                                  {stu.guardianRelation ? `(${stu.guardianRelation})` : ''}
+                                  {stu.nameEn ? ` (${stu.nameEn})` : ''}
+                                  {!readOnly && (
+                                    <>
+                                      {' '}· {lang === 'bn' ? 'অভিভাবক:' : 'Guardian:'} {stu.guardianName}{' '}
+                                      {stu.guardianRelation ? `(${stu.guardianRelation})` : ''}
+                                    </>
+                                  )}
                                 </p>
                                 {(stu.fatherName || stu.motherName || stu.birthDate || stu.birthRegNo || stu.bloodGroup) && (
                                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
@@ -948,6 +981,7 @@ export function StudentsAndMissingView({
                                     )}
                                   </div>
                                 )}
+                                {!readOnly && (
                                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
                                   <span className="inline-flex items-center gap-1 font-mono-tabular">
                                     <Phone className="w-3.5 h-3.5 text-[#092C44]" />
@@ -966,6 +1000,7 @@ export function StudentsAndMissingView({
                                     </span>
                                   </span>
                                 </div>
+                                )}
                                 {stu.notes && (
                                   <p className="text-[11px] text-slate-500">
                                     {lang === 'bn' ? 'নোট:' : 'Notes:'} {stu.notes}
@@ -1232,6 +1267,8 @@ export function StudentsAndMissingView({
                       </span>
                     </div>
                   )}
+                  {!readOnly && (
+                  <>
                   <div>
                     <span className="text-slate-500">{lang === 'bn' ? 'অভিভাবক:' : 'Guardian:'} </span>
                     <span className="font-semibold text-slate-800">
@@ -1250,6 +1287,8 @@ export function StudentsAndMissingView({
                     <span className="text-slate-500">{lang === 'bn' ? 'পূর্ণ ঠিকানা:' : 'Full Address:'} </span>
                     <span className="text-slate-800">{profileStudent.address || '—'}</span>
                   </div>
+                  </>
+                  )}
                   {profileStudent.notes && (
                     <div className="sm:col-span-2">
                       <span className="text-slate-500">{lang === 'bn' ? 'বিশেষ নোট:' : 'Notes:'} </span>

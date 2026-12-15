@@ -369,16 +369,40 @@ export function AndroidAppGuideModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-300 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+            className="min-h-[48px] min-w-[48px] flex items-center justify-center text-slate-300 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
             aria-label="Close"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5 max-h-[78vh] overflow-y-auto text-xs sm:text-sm text-slate-700 leading-relaxed">
+        <div className="p-5 sm:p-6 space-y-5 max-h-[78vh] overflow-y-auto text-sm sm:text-base text-slate-700 leading-relaxed">
+          {/* Account guidance: own Google / email-password account for everyone */}
+          <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-4 sm:p-5 space-y-2.5 text-sm sm:text-base">
+            <p className="font-bold text-base sm:text-lg text-slate-900">
+              {lang === 'bn' ? 'লগইন: সবার নিজের অ্যাকাউন্ট' : 'Sign-in: everyone uses their own account'}
+            </p>
+            <ul className="list-disc list-inside space-y-1.5 text-slate-800 leading-relaxed">
+              <li>
+                {lang === 'bn'
+                  ? 'অ্যাডমিন ও শিক্ষক: অফিস থেকে আমন্ত্রণ পাওয়া ইমেইলে নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকুন।'
+                  : 'Admins and teachers: sign in with your own Google / email-password account using the invited email.'}
+              </li>
+              <li>
+                {lang === 'bn'
+                  ? 'অভিভাবক: নিজের Google / ইমেইল-পাসওয়ার্ড অভিভাবক অ্যাকাউন্ট খুলে সন্তানের সঙ্গে যুক্ত হওয়ার আবেদন করুন। অফিস অনুমোদন দিলে শুধু নিজের সন্তানের তথ্য দেখতে পারবেন।'
+                  : 'Guardians: create your own Google / email-password guardian account and request a link to your child. After office approval you see only your own child\u2019s data.'}
+              </li>
+              <li>
+                {lang === 'bn'
+                  ? 'পাসওয়ার্ড কাউকে দেবেন না—অফিসও চাইবে না। পাসওয়ার্ড ভুলে গেলে লগইন পর্দা থেকে নিজে রিসেট করুন। অন্যের ফোনে ঢুকলে কাজ শেষে লগআউট করুন।'
+                  : 'Never share your password — the office will never ask for it. Reset it yourself from the sign-in screen if forgotten, and sign out on shared phones.'}
+              </li>
+            </ul>
+          </div>
+
           {/* Why APK doesn't auto-update & why Google login fails in WebView */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-sm sm:text-base">
             <p className="font-bold text-slate-900">
               {lang === 'bn'
                 ? 'কেন আগে GitHub আপডেট ও Google লগইন সমস্যা হচ্ছিল?'
@@ -392,8 +416,8 @@ export function AndroidAppGuideModal({
               </li>
               <li>
                 {lang === 'bn'
-                  ? 'Google-এর নিরাপত্তার কারণে Android WebView APK-তে Google পপআপ লগইন ব্লক থাকে। তাই APK-তে "ইমেইল ও পিন" ট্যাব দিয়ে আপনার অনুমোদিত জিমেইল ও নির্ধারিত পিন ব্যবহার করুন — যা একবার দিলে অ্যাপ বন্ধ করলেও মনে থাকবে।'
-                  : 'Google blocks OAuth inside Android WebView APKs; use your authorized Gmail & assigned PIN in the Email & PIN tab, which stays remembered across restarts.'}
+                  ? 'কোনো ফোনে Google পপআপ লগইন আটকে গেলে একই ইমেইলের ইমেইল-পাসওয়ার্ড লগইন ব্যবহার করুন, অথবা Chrome-এ ওয়েব অ্যাপ খুলে Google দিয়ে ঢুকুন। অভিভাবকরাও একইভাবে নিজের অভিভাবক অ্যাকাউন্ট ব্যবহার করবেন।'
+                  : 'If Google popup sign-in is blocked on a phone, use email-password sign-in with the same email, or open the web app in Chrome and sign in with Google. Guardians likewise use their own guardian account.'}
               </li>
             </ul>
           </div>
@@ -783,7 +807,7 @@ export function AndroidAppGuideModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-5 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] transition-colors cursor-pointer"
+            className="min-h-[52px] px-6 py-3 text-base font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] transition-colors cursor-pointer"
           >
             {lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
           </button>

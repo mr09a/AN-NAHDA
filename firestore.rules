@@ -1,11 +1,49 @@
 rules_version = '2';
 
+// ============================================================================
+// An-Nahda Phase 1 security rules: deny-by-default, role/guardian scoped.
+//
+// Identity model (all docs under workspaces/{workspaceId}):
+//   members/{uid}        uid,email,displayName,role(admin|moderator|teacher),
+//                        assignedClassIds,status(active|suspended),createdAt,updatedAt
+//   guardians/{uid}      uid,email,phone,displayName,status,createdAt,updatedAt
+//   guardianLinks/{id}   id MUST be deterministic: ${guardianUid}_${studentId}
+//                        guardianUid,studentId,familyId?,relation,
+//                        status(pending|approved|revoked),approvedBy,approvedAt,
+//                        createdAt,updatedAt
+//
+// Bootstrap / migration:
+//   * A workspace is created only by its authenticated owner
+//     (ownerId == auth.uid, ownerEmail == verified token email).
+//   * The workspace owner (ownerId == auth.uid) may create their own first
+//     admin member doc. For legacy workspaces whose ownerId is not yet a
+//     Firebase uid, the verified ownerEmail holder may claim ownership
+//     (set ownerId to their uid) and/or create their own admin member doc.
+//     No other self-promotion path exists; there is no hardcoded admin email.
+//   * PIN fields (staffPin/adminPin/accessPin and hashes) are rejected on
+//     every write, so legacy docs must drop them on their next update.
+//
+// Public reads: classes (fee structure), routines, holidays, notices with
+// audience='all'. The workspace doc itself is private (owner/staff fields).
+// Active teachers may READ academic data for every class: all routines and
+// teacher schedules, studentDirectory basic roster entries, exam subjects,
+// exam results, document types, holidays, and notices. Their EDIT scope is
+// narrower: assignedClassIds only for subject/result academic work. Full
+// students records and feePayments are never teacher-readable; the separate
+// studentDirectory collection prevents sensitive student fields leaking.
+// List queries must include a limit (<= 500); guardian queries remain scoped
+// to linked students.
+// ============================================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Deny-by-default catch-all. More specific matches below grant access;
+    // anything not explicitly granted stays denied.
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // ---- generic helpers -------------------------------------------------
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -22,23 +60,138 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function workspaceExists(workspaceId) {
-      return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
+    function authUid() {
+      return request.auth.uid;
     }
 
-    function isVerifiedAdmin(workspaceId) {
+    function authEmail() {
+      return (isSignedIn() && 'email' in request.auth.token) ? request.auth.token.email : '';
+    }
+
+    function emailVerified() {
       return isSignedIn()
-        && request.auth.token.email_verified == true
-        && (
-          request.auth.token.email == 'aaalamin804@gmail.com'
-          || (
-            workspaceExists(workspaceId)
-            && (
-              get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerEmail == request.auth.token.email
-              || request.auth.token.email in get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.staffEmails
-            )
-          )
-        );
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true;
+    }
+
+    function listLimitOk() {
+      return request.query.limit != null && request.query.limit <= 500;
+    }
+
+    function workspacePath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId);
+    }
+
+    function workspaceExists(workspaceId) {
+      return exists(workspacePath(workspaceId));
+    }
+
+    function workspaceData(workspaceId) {
+      return get(workspacePath(workspaceId)).data;
+    }
+
+    // ---- staff membership --------------------------------------------------
+    function memberPath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(authUid());
+    }
+
+    function hasMemberDoc(workspaceId) {
+      return isSignedIn() && exists(memberPath(workspaceId));
+    }
+
+    function memberData(workspaceId) {
+      return get(memberPath(workspaceId)).data;
+    }
+
+    function isActiveMember(workspaceId) {
+      return hasMemberDoc(workspaceId)
+        && memberData(workspaceId).get('uid', '') == authUid()
+        && memberData(workspaceId).get('status', 'suspended') == 'active';
+    }
+
+    function memberRole(workspaceId) {
+      return isActiveMember(workspaceId) ? memberData(workspaceId).get('role', '') : '';
+    }
+
+    // Workspace owner is the security root and counts as admin even before
+    // their member doc exists (bootstrap / migration).
+    function isWorkspaceOwner(workspaceId) {
+      return isSignedIn()
+        && workspaceExists(workspaceId)
+        && workspaceData(workspaceId).get('ownerId', '') == authUid();
+    }
+
+    // Legacy migration claim: verified holder of the workspace ownerEmail.
+    // Only usable to claim ownership / create own admin member doc, never as
+    // a general admin grant.
+    function isOwnerEmailClaimant(workspaceId) {
+      return emailVerified()
+        && authEmail() != ''
+        && workspaceExists(workspaceId)
+        && workspaceData(workspaceId).get('ownerEmail', '') == authEmail();
+    }
+
+    function isAdmin(workspaceId) {
+      return isWorkspaceOwner(workspaceId) || memberRole(workspaceId) == 'admin';
+    }
+
+    function isModerator(workspaceId) {
+      return memberRole(workspaceId) == 'moderator';
+    }
+
+    function isTeacher(workspaceId) {
+      return memberRole(workspaceId) == 'teacher';
+    }
+
+    // Operational staff: admin or moderator.
+    function isStaff(workspaceId) {
+      return isAdmin(workspaceId) || isModerator(workspaceId);
+    }
+
+    function isAnyMember(workspaceId) {
+      return isAdmin(workspaceId) || isModerator(workspaceId) || isTeacher(workspaceId);
+    }
+
+    function teacherAssignedTo(workspaceId, classId) {
+      return isTeacher(workspaceId)
+        && classId is string
+        && classId in memberData(workspaceId).get('assignedClassIds', []);
+    }
+
+    // ---- guardians ---------------------------------------------------------
+    function guardianPath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/guardians/$(authUid());
+    }
+
+    function isActiveGuardian(workspaceId) {
+      return isSignedIn()
+        && exists(guardianPath(workspaceId))
+        && get(guardianPath(workspaceId)).data.get('uid', '') == authUid()
+        && get(guardianPath(workspaceId)).data.get('status', 'suspended') == 'active';
+    }
+
+    // Approved link check via the deterministic doc id; no query needed.
+    function guardianLinkedTo(workspaceId, studentId) {
+      return isActiveGuardian(workspaceId)
+        && studentId is string
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianLinks/$(authUid() + '_' + studentId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianLinks/$(authUid() + '_' + studentId)).data.get('status', '') == 'approved'
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianLinks/$(authUid() + '_' + studentId)).data.get('guardianUid', '') == authUid()
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianLinks/$(authUid() + '_' + studentId)).data.get('studentId', '') == studentId;
+    }
+
+
+
+    // Denormalized classId on a result must match the student's real class,
+    // so a teacher cannot write another class's student by spoofing classId.
+    function studentInClass(workspaceId, studentId, classId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(studentId))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(studentId)).data.get('classId', '') == classId;
+    }
+
+    // True for single-doc gets; list queries must carry a bounded limit.
+    function getOrListLimitOk() {
+      return request.method == 'get' || listLimitOk();
     }
 
     function isValidWorkspace(data) {
@@ -48,15 +201,12 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'madrasaNameBn', 'madrasaNameEn', 'academicYear', 'hijriOffsetDays',
-          'staffPin', 'adminPin', 'githubRepo', 'ownerId', 'ownerEmail', 'staffEmails', 'createdAt', 'updatedAt'
+          'ownerId', 'ownerEmail', 'staffEmails', 'createdAt', 'updatedAt'
         ])
         && data.madrasaNameBn is string && data.madrasaNameBn.size() >= 1 && data.madrasaNameBn.size() <= 160
         && data.madrasaNameEn is string && data.madrasaNameEn.size() >= 1 && data.madrasaNameEn.size() <= 160
         && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
         && (!('hijriOffsetDays' in data) || (data.hijriOffsetDays is number && data.hijriOffsetDays >= -2 && data.hijriOffsetDays <= 2))
-        && (!('staffPin' in data) || (data.staffPin is string && data.staffPin.size() <= 32))
-        && (!('adminPin' in data) || (data.adminPin is string && data.adminPin.size() <= 32))
-        && (!('githubRepo' in data) || (data.githubRepo is string && data.githubRepo.size() <= 160))
         && isValidId(data.ownerId)
         && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
         && data.staffEmails is list && data.staffEmails.size() <= 20
@@ -124,15 +274,51 @@ service cloud.firestore {
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
     }
 
+    // Teacher-safe directory: basic academic fields only. The strict
+    // hasOnly list is the field-level privacy boundary; guardian phone,
+    // address, birth registration, parents, notes, and sibling/fee hints
+    // can never be written here.
+    function isValidStudentDirectory(data) {
+      return data.keys().hasAll([
+          'studentId', 'admissionNo', 'studentType', 'nameBn', 'nameEn',
+          'classId', 'section', 'admissionDate', 'submittedDocIds',
+          'docStatus', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studentId', 'admissionNo', 'classRoll', 'studentType', 'nameBn',
+          'nameEn', 'classId', 'section', 'admissionDate', 'submittedDocIds',
+          'docStatus', 'updatedAt'
+        ])
+        && isValidId(data.studentId)
+        && data.admissionNo is string && data.admissionNo.size() <= 40
+        && (!('classRoll' in data) || (data.classRoll is number && data.classRoll >= 1 && data.classRoll <= 5000))
+        && data.studentType in ['existing', 'new']
+        && data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 120
+        && data.nameEn is string && data.nameEn.size() <= 120
+        && isValidId(data.classId)
+        && data.section is string && data.section.size() <= 40
+        && data.admissionDate is string && data.admissionDate.size() <= 30
+        && data.submittedDocIds is list && data.submittedDocIds.size() <= 40
+        && (data.submittedDocIds.size() == 0 || data.submittedDocIds[0] is string)
+        && data.docStatus in ['complete', 'partial', 'pending'];
+    }
+
     function isValidMember(data) {
-      return data.keys().hasAll(['email', 'displayName', 'role', 'assignedClassIds', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'displayName', 'role', 'assignedClassIds', 'accessPin', 'updatedAt'])
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'assignedClassIds',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'assignedClassIds',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() <= 120
         && data.role in ['admin', 'moderator', 'teacher']
         && data.assignedClassIds is list && data.assignedClassIds.size() <= 20
         && (data.assignedClassIds.size() == 0 || data.assignedClassIds[0] is string)
-        && (!('accessPin' in data) || (data.accessPin is string && data.accessPin.size() <= 32));
+        && data.status in ['active', 'suspended'];
     }
 
     function isValidExamSubject(data) {
@@ -208,12 +394,12 @@ service cloud.firestore {
       return data.keys().hasAll([
           'dateKey', 'time24', 'hijriDateLabel', 'weekdayBn', 'weekdayAr',
           'actionType', 'classId', 'studentId', 'studentName', 'summaryBn',
-          'summaryEn', 'actorEmail', 'createdAt'
+          'summaryEn', 'actorEmail', 'actorUid', 'createdAt'
         ])
         && data.keys().hasOnly([
           'dateKey', 'time24', 'hijriDateLabel', 'weekdayBn', 'weekdayAr',
           'actionType', 'classId', 'studentId', 'studentName', 'summaryBn',
-          'summaryEn', 'actorEmail', 'createdAt'
+          'summaryEn', 'actorEmail', 'actorUid', 'createdAt'
         ])
         && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
         && data.time24 is string && data.time24.size() >= 4 && data.time24.size() <= 20
@@ -226,7 +412,8 @@ service cloud.firestore {
         && data.studentName is string && data.studentName.size() <= 120
         && data.summaryBn is string && data.summaryBn.size() >= 1 && data.summaryBn.size() <= 300
         && data.summaryEn is string && data.summaryEn.size() >= 1 && data.summaryEn.size() <= 300
-        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160;
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && isValidId(data.actorUid);
     }
 
     function isValidRoutineEntry(data) {
@@ -289,99 +476,538 @@ service cloud.firestore {
         && data.postedBy is string && data.postedBy.size() >= 1 && data.postedBy.size() <= 160;
     }
 
-    match /workspaces/{workspaceId} {
-      allow get: if isValidId(workspaceId);
-      allow list: if request.query.limit != null && request.query.limit <= 20;
-      allow create: if isValidId(workspaceId) && isValidWorkspace(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(workspaceId) && isValidWorkspace(incoming()) && incoming().createdAt == existing().createdAt && incoming().ownerId == existing().ownerId && incoming().ownerEmail == existing().ownerEmail && incoming().updatedAt == request.time && (
-        isVerifiedAdmin(workspaceId) ||
-        incoming().diff(existing()).affectedKeys().hasOnly(['madrasaNameBn', 'madrasaNameEn', 'academicYear', 'hijriOffsetDays', 'staffPin', 'adminPin', 'githubRepo', 'staffEmails', 'updatedAt'])
-      );
+    function isValidGuardian(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'phone', 'displayName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'phone', 'displayName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 160
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.status in ['active', 'suspended'];
+    }
 
+    // Deterministic doc id: guardianLinks/{guardianUid}_{studentId}
+    function isValidGuardianLink(data) {
+      return data.keys().hasAll([
+          'guardianUid', 'studentId', 'relation', 'status',
+          'approvedBy', 'approvedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'guardianUid', 'studentId', 'familyId', 'relation', 'status',
+          'approvedBy', 'approvedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.guardianUid)
+        && isValidId(data.studentId)
+        && (!('familyId' in data) || (data.familyId is string && data.familyId.size() <= 64))
+        && data.relation is string && data.relation.size() >= 1 && data.relation.size() <= 60
+        && data.status in ['pending', 'approved', 'revoked']
+        && (data.approvedBy == null || isValidId(data.approvedBy))
+        && (data.approvedAt == null || data.approvedAt is timestamp)
+        && (data.status != 'approved' || (data.approvedBy != null && data.approvedAt != null))
+        && (data.status == 'approved' || (data.approvedBy == null && data.approvedAt == null));
+    }
+
+    function isValidMemberInvite(data) {
+      return data.keys().hasAll([
+          'email', 'displayName', 'role', 'assignedClassIds', 'status',
+          'invitedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'displayName', 'role', 'assignedClassIds', 'status',
+          'invitedByUid', 'claimedByUid', 'claimedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['admin', 'moderator', 'teacher']
+        && data.assignedClassIds is list && data.assignedClassIds.size() <= 20
+        && data.status in ['pending', 'claimed', 'revoked']
+        && isValidId(data.invitedByUid)
+        && (!('claimedByUid' in data) || data.claimedByUid == null || isValidId(data.claimedByUid))
+        && (!('claimedAt' in data) || data.claimedAt == null || data.claimedAt is timestamp);
+    }
+
+    function invitePath(workspaceId, inviteId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/memberInvites/$(inviteId);
+    }
+
+    // A verified invitee may create exactly the member record an admin
+    // invited: same email, role and class assignment, status active.
+    function claimableInviteFor(workspaceId, data) {
+      return emailVerified()
+        && data.email == authEmail()
+        && exists(invitePath(workspaceId, data.email))
+        && get(invitePath(workspaceId, data.email)).data.get('status', '') == 'pending'
+        && get(invitePath(workspaceId, data.email)).data.get('email', '') == data.email
+        && get(invitePath(workspaceId, data.email)).data.get('role', '') == data.role
+        && get(invitePath(workspaceId, data.email)).data.get('assignedClassIds', []) == data.assignedClassIds;
+    }
+
+    // ---- workspace ---------------------------------------------------------
+    match /workspaces/{workspaceId} {
+      // Private: owner/staff fields must not be public. Public screens use a
+      // static profile plus public subcollections; signed-in members,
+      // guardians and the verified ownerEmail claimant may read it.
+      allow get: if isValidId(workspaceId)
+        && isSignedIn()
+        && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId)
+            || isOwnerEmailClaimant(workspaceId));
+      allow list: if isValidId(workspaceId) && listLimitOk() && isAdmin(workspaceId);
+
+      // Only the authenticated owner creates their own workspace.
+      allow create: if isValidId(workspaceId)
+        && emailVerified()
+        && isValidWorkspace(incoming())
+        && incoming().ownerId == authUid()
+        && incoming().ownerEmail == authEmail()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Admin/owner only. ownerEmail is immutable here; ownerId may only be
+      // claimed by the verified ownerEmail holder setting it to their own uid
+      // (legacy migration). Moderators/teachers/guardians cannot touch it.
+      allow update: if isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin(workspaceId) && incoming().ownerId == existing().ownerId)
+          || (isOwnerEmailClaimant(workspaceId) && incoming().ownerId == authUid())
+        );
+
+      // Workspace deletion is not a client operation.
+      allow delete: if false;
+
+      // ---- members (staff roles) ------------------------------------------
+      match /members/{memberId} {
+        allow get: if isValidId(workspaceId) && isValidId(memberId)
+          && isSignedIn()
+          && (isAdmin(workspaceId) || memberId == authUid());
+        allow list: if isValidId(workspaceId) && listLimitOk() && isAdmin(workspaceId);
+
+        // Admin creates members; bootstrap: workspace owner (or verified
+        // ownerEmail claimant on a legacy workspace) creates ONLY their own
+        // admin member doc. Nobody else can self-create or self-promote.
+        allow create: if isValidId(workspaceId) && isValidId(memberId)
+          && workspaceExists(workspaceId)
+          && isValidMember(incoming())
+          && incoming().uid == memberId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin(workspaceId)
+            || (
+              memberId == authUid()
+              && incoming().status == 'active'
+              && claimableInviteFor(workspaceId, incoming())
+            )
+            || (
+              memberId == authUid()
+              && incoming().role == 'admin'
+              && incoming().status == 'active'
+              && incoming().email == authEmail()
+              && (isWorkspaceOwner(workspaceId) || isOwnerEmailClaimant(workspaceId))
+            )
+          );
+
+        // Admin manages roles/status/assignments. The workspace owner's own
+        // member doc cannot be demoted or suspended. A member may update
+        // only their own displayName (no self-promotion, no status change).
+        allow update: if isValidId(workspaceId) && isValidId(memberId)
+          && isValidMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().uid == memberId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isAdmin(workspaceId)
+              && (
+                memberId != workspaceData(workspaceId).get('ownerId', '')
+                || (incoming().role == 'admin' && incoming().status == 'active')
+              )
+            )
+            || (
+              memberId == authUid()
+              && isActiveMember(workspaceId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            )
+          );
+
+        // Admin only; never delete yourself or the workspace owner.
+        allow delete: if isValidId(workspaceId) && isValidId(memberId)
+          && isAdmin(workspaceId)
+          && memberId != authUid()
+          && memberId != workspaceData(workspaceId).get('ownerId', '');
+      }
+
+      // ---- member invites ---------------------------------------------------
+      match /memberInvites/{inviteId} {
+        allow get: if isValidId(workspaceId) && isSignedIn()
+          && (isAdmin(workspaceId)
+              || (emailVerified() && existing().get('email', '') == authEmail()));
+        allow list: if isValidId(workspaceId) && listLimitOk() && isAdmin(workspaceId);
+        allow create: if isValidId(workspaceId)
+          && isAdmin(workspaceId)
+          && isValidMemberInvite(incoming())
+          && incoming().status == 'pending'
+          && incoming().invitedByUid == authUid()
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId)
+          && isValidMemberInvite(incoming())
+          && incoming().email == existing().email
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin(workspaceId)
+            || (
+              emailVerified()
+              && existing().status == 'pending'
+              && existing().email == authEmail()
+              && incoming().status == 'claimed'
+              && incoming().claimedByUid == authUid()
+              && incoming().claimedAt == request.time
+              && incoming().diff(existing()).affectedKeys()
+                   .hasOnly(['status', 'claimedByUid', 'claimedAt', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(workspaceId) && isAdmin(workspaceId);
+      }
+
+      // ---- guardians --------------------------------------------------------
+      match /guardians/{guardianId} {
+        allow get: if isValidId(workspaceId) && isValidId(guardianId)
+          && isSignedIn()
+          && (isStaff(workspaceId) || guardianId == authUid());
+        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
+
+        // Self-registration (active profile; access still requires an
+        // approved guardianLink) or staff-created.
+        allow create: if isValidId(workspaceId) && isValidId(guardianId)
+          && workspaceExists(workspaceId)
+          && isValidGuardian(incoming())
+          && incoming().uid == guardianId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isStaff(workspaceId)
+            || (
+              guardianId == authUid()
+              && incoming().status == 'active'
+              && (authEmail() == '' || incoming().email == authEmail())
+            )
+          );
+
+        // Staff manage (incl. suspend); guardian edits only own contact info.
+        allow update: if isValidId(workspaceId) && isValidId(guardianId)
+          && isValidGuardian(incoming())
+          && incoming().uid == existing().uid
+          && incoming().uid == guardianId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isStaff(workspaceId)
+            || (
+              guardianId == authUid()
+              && isActiveGuardian(workspaceId)
+              && incoming().diff(existing()).affectedKeys()
+                   .hasOnly(['displayName', 'phone', 'email', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isValidId(workspaceId) && isValidId(guardianId)
+          && isAdmin(workspaceId);
+      }
+
+      // ---- guardian links ---------------------------------------------------
+      match /guardianLinks/{linkId} {
+        allow get: if isValidId(workspaceId)
+          && isSignedIn()
+          && (isStaff(workspaceId) || existing().get('guardianUid', '') == authUid());
+        // Guardian list query must constrain where guardianUid == auth.uid.
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && isSignedIn()
+          && (isStaff(workspaceId) || existing().get('guardianUid', '') == authUid());
+
+        // Deterministic id enforced for everyone. Guardians may only request
+        // a pending link for themselves to an existing student; staff may
+        // create directly (approval stamp must be their own).
+        allow create: if isValidId(workspaceId)
+          && workspaceExists(workspaceId)
+          && isValidGuardianLink(incoming())
+          && linkId == incoming().guardianUid + '_' + incoming().studentId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isStaff(workspaceId)
+              && (incoming().status != 'approved'
+                  || (incoming().approvedBy == authUid() && incoming().approvedAt == request.time))
+            )
+            || (
+              isActiveGuardian(workspaceId)
+              && incoming().guardianUid == authUid()
+              && incoming().status == 'pending'
+              && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(incoming().studentId))
+            )
+          );
+
+        // Staff only (approve/revoke); a guardian can never approve their own
+        // link. Identity fields immutable; approval stamp must be the
+        // approver's own, or unchanged if already approved.
+        allow update: if isValidId(workspaceId)
+          && isStaff(workspaceId)
+          && isValidGuardianLink(incoming())
+          && incoming().guardianUid == existing().guardianUid
+          && incoming().studentId == existing().studentId
+          && linkId == incoming().guardianUid + '_' + incoming().studentId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().status != 'approved'
+            || (incoming().approvedBy == authUid() && incoming().approvedAt == request.time)
+            || (existing().status == 'approved'
+                && incoming().approvedBy == existing().approvedBy
+                && incoming().approvedAt == existing().approvedAt)
+          );
+
+        // Prefer status='revoked'; hard delete is admin-only.
+        allow delete: if isValidId(workspaceId) && isAdmin(workspaceId);
+      }
+
+      // ---- classes (public fee structure) -----------------------------------
       match /classes/{classId} {
         allow get: if isValidId(workspaceId) && isValidId(classId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create: if isValidId(workspaceId) && isValidId(classId) && isValidClass(incoming()) && incoming().updatedAt == request.time;
-        allow update: if isValidId(workspaceId) && isValidId(classId) && isValidClass(incoming()) && incoming().updatedAt == request.time && (
-          isVerifiedAdmin(workspaceId) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['targetSeats', 'previousCount', 'monthlyFee', 'admissionFee', 'examFee', 'nameBn', 'nameEn', 'level', 'order', 'updatedAt'])
-        );
-        allow delete: if isValidId(workspaceId) && isValidId(classId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk();
+        allow create, update: if isValidId(workspaceId) && isValidId(classId)
+          && isStaff(workspaceId)
+          && isValidClass(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(classId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- document types (private) -----------------------------------------
       match /documentTypes/{docId} {
-        allow get: if isValidId(workspaceId) && isValidId(docId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create: if isValidId(workspaceId) && isValidId(docId) && isValidDocumentType(incoming()) && incoming().updatedAt == request.time;
-        allow update: if isValidId(workspaceId) && isValidId(docId) && workspaceExists(workspaceId) && isValidDocumentType(incoming()) && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(docId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
+        allow get: if isValidId(workspaceId) && isValidId(docId)
+          && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId));
+        allow create, update: if isValidId(workspaceId) && isValidId(docId)
+          && isStaff(workspaceId)
+          && isValidDocumentType(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(docId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- students (full private record; never teacher-readable) -------------
       match /students/{studentId} {
-        allow get: if isValidId(workspaceId) && isValidId(studentId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create: if isValidId(workspaceId) && isValidId(studentId) && workspaceExists(workspaceId) && isValidStudent(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-        allow update: if isValidId(workspaceId) && isValidId(studentId) && isValidStudent(incoming()) && incoming().createdAt == existing().createdAt && incoming().createdBy == existing().createdBy && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(studentId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
+        // Teachers use studentDirectory below. Guardian access is per linked
+        // student (get, or list by doc ids).
+        allow get: if isValidId(workspaceId) && isValidId(studentId)
+          && (isStaff(workspaceId) || guardianLinkedTo(workspaceId, studentId));
+        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(studentId)
+          && isStaff(workspaceId)
+          && isValidStudent(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(studentId)
+          && isStaff(workspaceId)
+          && isValidStudent(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdBy == existing().createdBy
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(studentId)
+          && isAdmin(workspaceId);
       }
 
-      match /members/{memberId} {
-        allow get: if isValidId(workspaceId) && isValidId(memberId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create: if isValidId(workspaceId) && isValidId(memberId) && isValidMember(incoming()) && incoming().updatedAt == request.time;
-        allow update: if isValidId(workspaceId) && isValidId(memberId) && workspaceExists(workspaceId) && isValidMember(incoming()) && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(memberId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
+      // ---- student directory (teacher-safe basic academic roster) -------------
+      match /studentDirectory/{studentId} {
+        // Every active member (including every active teacher) may read the
+        // basic roster for all classes. Suspended members fail isAnyMember.
+        allow get: if isValidId(workspaceId) && isValidId(studentId)
+          && isAnyMember(workspaceId)
+          && existing().get('studentId', '') == studentId;
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && isAnyMember(workspaceId);
+        // Only office staff maintain the denormalized directory, in the same
+        // batch as the full student record. Teachers cannot edit it.
+        allow create, update: if isValidId(workspaceId) && isValidId(studentId)
+          && isStaff(workspaceId)
+          && isValidStudentDirectory(incoming())
+          && incoming().studentId == studentId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(studentId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- exam subjects ------------------------------------------------------
       match /examSubjects/{subjectId} {
-        allow get: if isValidId(workspaceId) && isValidId(subjectId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create, update: if isValidId(workspaceId) && isValidId(subjectId) && workspaceExists(workspaceId) && isValidExamSubject(incoming()) && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(subjectId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
+        allow get: if isValidId(workspaceId) && isValidId(subjectId)
+          && (isStaff(workspaceId) || isTeacher(workspaceId) || isActiveGuardian(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isStaff(workspaceId) || isTeacher(workspaceId) || isActiveGuardian(workspaceId));
+        // Staff manage; teacher may create/update subjects for assigned
+        // classes only (cannot move a subject into/out of scope).
+        allow create: if isValidId(workspaceId) && isValidId(subjectId)
+          && isValidExamSubject(incoming())
+          && incoming().updatedAt == request.time
+          && (isStaff(workspaceId) || teacherAssignedTo(workspaceId, incoming().classId));
+        allow update: if isValidId(workspaceId) && isValidId(subjectId)
+          && isValidExamSubject(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            isStaff(workspaceId)
+            || (teacherAssignedTo(workspaceId, existing().get('classId', ''))
+                && teacherAssignedTo(workspaceId, incoming().classId))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(subjectId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- exam results (private; classId present in existing schema) --------
       match /examResults/{resultId} {
-        allow get: if isValidId(workspaceId) && isValidId(resultId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create, update: if isValidId(workspaceId) && isValidId(resultId) && workspaceExists(workspaceId) && isValidExamResult(incoming()) && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(resultId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
+        allow get: if isValidId(workspaceId) && isValidId(resultId)
+          && (
+            isStaff(workspaceId)
+            || isTeacher(workspaceId)
+            || guardianLinkedTo(workspaceId, existing().get('studentId', ''))
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            isStaff(workspaceId)
+            || isTeacher(workspaceId)
+            || guardianLinkedTo(workspaceId, resource.data.get('studentId', ''))
+          );
+        allow create: if isValidId(workspaceId) && isValidId(resultId)
+          && isValidExamResult(incoming())
+          && incoming().updatedAt == request.time
+          && (isStaff(workspaceId)
+              || (teacherAssignedTo(workspaceId, incoming().classId)
+                  && studentInClass(workspaceId, incoming().studentId, incoming().classId)));
+        allow update: if isValidId(workspaceId) && isValidId(resultId)
+          && isValidExamResult(incoming())
+          && incoming().studentId == existing().studentId
+          && incoming().updatedAt == request.time
+          && (
+            isStaff(workspaceId)
+            || (teacherAssignedTo(workspaceId, existing().get('classId', ''))
+                && teacherAssignedTo(workspaceId, incoming().classId)
+                && studentInClass(workspaceId, incoming().studentId, incoming().classId))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(resultId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- fee payments (private; teacher has no access) ----------------------
       match /feePayments/{paymentId} {
-        allow get: if isValidId(workspaceId) && isValidId(paymentId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create: if isValidId(workspaceId) && isValidId(paymentId) && workspaceExists(workspaceId) && isValidFeePayment(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-        allow update: if isValidId(workspaceId) && isValidId(paymentId) && isValidFeePayment(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(paymentId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
+        allow get: if isValidId(workspaceId) && isValidId(paymentId)
+          && (
+            isStaff(workspaceId)
+            || guardianLinkedTo(workspaceId, existing().get('studentId', ''))
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            isStaff(workspaceId)
+            || guardianLinkedTo(workspaceId, resource.data.get('studentId', ''))
+          );
+        allow create: if isValidId(workspaceId) && isValidId(paymentId)
+          && isStaff(workspaceId)
+          && isValidFeePayment(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        // Corrections are admin-only until void/reversal lands (Phase 2);
+        // student/class identity cannot be rewritten.
+        allow update: if isValidId(workspaceId) && isValidId(paymentId)
+          && isAdmin(workspaceId)
+          && isValidFeePayment(incoming())
+          && incoming().studentId == existing().studentId
+          && incoming().classId == existing().classId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(paymentId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- daily logs (append-only audit) -------------------------------------
       match /dailyLogs/{logId} {
-        allow get: if isValidId(workspaceId) && isValidId(logId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create: if isValidId(workspaceId) && isValidId(logId) && workspaceExists(workspaceId) && isValidDailyLog(incoming()) && incoming().createdAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(logId) && (isVerifiedAdmin(workspaceId) || workspaceExists(workspaceId));
+        allow get: if isValidId(workspaceId) && isValidId(logId) && isStaff(workspaceId);
+        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
+        // Any active member logs as themselves only: actorUid must be the
+        // caller and actorEmail must match the token email when present.
+        allow create: if isValidId(workspaceId) && isValidId(logId)
+          && isAnyMember(workspaceId)
+          && isValidDailyLog(incoming())
+          && incoming().actorUid == authUid()
+          && (authEmail() == '' || incoming().actorEmail == authEmail())
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(logId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- routines (public) ---------------------------------------------------
       match /routines/{routineId} {
         allow get: if isValidId(workspaceId) && isValidId(routineId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create, update: if isValidId(workspaceId) && isValidId(routineId) && workspaceExists(workspaceId) && isValidRoutineEntry(incoming()) && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(routineId) && workspaceExists(workspaceId);
+        allow list: if isValidId(workspaceId) && listLimitOk();
+        allow create, update: if isValidId(workspaceId) && isValidId(routineId)
+          && isStaff(workspaceId)
+          && isValidRoutineEntry(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(routineId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- holidays (public) ---------------------------------------------------
       match /holidays/{holidayId} {
         allow get: if isValidId(workspaceId) && isValidId(holidayId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create, update: if isValidId(workspaceId) && isValidId(holidayId) && workspaceExists(workspaceId) && isValidHolidayEntry(incoming()) && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(holidayId) && workspaceExists(workspaceId);
+        allow list: if isValidId(workspaceId) && listLimitOk();
+        allow create, update: if isValidId(workspaceId) && isValidId(holidayId)
+          && isStaff(workspaceId)
+          && isValidHolidayEntry(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(holidayId)
+          && isAdmin(workspaceId);
       }
 
+      // ---- notices -------------------------------------------------------------
       match /notices/{noticeId} {
-        allow get: if isValidId(workspaceId) && isValidId(noticeId);
-        allow list: if isValidId(workspaceId) && workspaceExists(workspaceId) && request.query.limit != null && request.query.limit <= 500;
-        allow create: if isValidId(workspaceId) && isValidId(noticeId) && workspaceExists(workspaceId) && isValidNoticeEntry(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-        allow update: if isValidId(workspaceId) && isValidId(noticeId) && workspaceExists(workspaceId) && isValidNoticeEntry(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
-        allow delete: if isValidId(workspaceId) && isValidId(noticeId) && workspaceExists(workspaceId);
+        // audience=all is public. Active teachers may read every notice
+        // audience; guardians may read all/guardians. Public list queries
+        // must constrain where audience == 'all'.
+        allow get: if isValidId(workspaceId) && isValidId(noticeId)
+          && (
+            existing().get('audience', '') == 'all'
+            || isStaff(workspaceId)
+            || isTeacher(workspaceId)
+            || (existing().get('audience', '') == 'guardians' && isActiveGuardian(workspaceId))
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            resource.data.get('audience', '') == 'all'
+            || isStaff(workspaceId)
+            || isTeacher(workspaceId)
+            || (resource.data.get('audience', '') == 'guardians' && isActiveGuardian(workspaceId))
+          );
+        allow create: if isValidId(workspaceId) && isValidId(noticeId)
+          && isStaff(workspaceId)
+          && isValidNoticeEntry(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(noticeId)
+          && isStaff(workspaceId)
+          && isValidNoticeEntry(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(noticeId)
+          && isAdmin(workspaceId);
       }
     }
   }

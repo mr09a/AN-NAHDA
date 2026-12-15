@@ -1,10 +1,20 @@
-import { initializeApp } from 'firebase/app';
+import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  onAuthStateChanged as firebaseOnAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
+  signOut as firebaseSignOut,
+  updateProfile,
+  type Auth,
+  type Unsubscribe,
+  type User,
 } from 'firebase/auth';
 import {
   doc,
@@ -20,12 +30,43 @@ import { isNativeAndroidApp } from './appVersion';
 
 const app = initializeApp(firebaseConfig);
 
-export const auth = getAuth(app);
+export const auth: Auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+export type { Unsubscribe, User };
+/** The signed-in Firebase Auth user; identity is `uid`, never email alone. */
+export type AuthUser = User;
 
 const REDIRECT_PENDING_KEY = 'annahda_pending_google_redirect';
 
-export async function signInWithGoogle(): Promise<string> {
+/**
+ * Single source of truth for authentication state. The UI should drive
+ * every signed-in/signed-out decision from this subscription (and the UID
+ * it reports), not from localStorage flags or email strings.
+ */
+export function subscribeAuthState(
+  callback: (user: User | null) => void
+): Unsubscribe {
+  return firebaseOnAuthStateChanged(auth, callback);
+}
+
+/** Alias with the Firebase SDK name, for call sites that prefer it. */
+export function onAuthStateChanged(
+  callback: (user: User | null) => void
+): Unsubscribe {
+  return subscribeAuthState(callback);
+}
+
+export function getCurrentAuthUser(): User | null {
+  return auth.currentUser;
+}
+
+/**
+ * Google sign-in. Resolves with the authenticated User, or `null` when a
+ * redirect flow was started and the result will arrive after navigation
+ * (see consumePendingGoogleRedirect / subscribeAuthState).
+ */
+export async function signInWithGoogle(): Promise<User | null> {
   if (isNativeAndroidApp()) {
     try {
       sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
@@ -33,12 +74,12 @@ export async function signInWithGoogle(): Promise<string> {
       // ignore
     }
     await signInWithRedirect(auth, googleProvider);
-    return '';
+    return null;
   }
 
   try {
     const res = await signInWithPopup(auth, googleProvider);
-    return res.user.email || 'office@annahda.edu';
+    return res.user;
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
     if (
@@ -51,48 +92,17 @@ export async function signInWithGoogle(): Promise<string> {
         // ignore
       }
       await signInWithRedirect(auth, googleProvider);
-      return '';
+      return null;
     }
     throw err;
   }
 }
 
-export function formatGoogleAuthError(err: unknown, lang: 'bn' | 'en'): string {
-  const code = (err as { code?: string })?.code || '';
-  const host = typeof window !== 'undefined' ? window.location.hostname : '';
-
-  if (isNativeAndroidApp()) {
-    return lang === 'bn'
-      ? 'Android APK-এর WebView-তে Google নিরাপত্তা নীতিমালায় পপআপ/রিডাইরেক্ট ব্লক থাকে। অনুগ্রহ করে "ইমেইল ও পিন" ট্যাবে আপনার ইমেইল ও গোপন পিন দিয়ে প্রবেশ করুন।'
-      : 'Google blocks OAuth popups inside Android APK WebViews. Please sign in using the Email & PIN tab.';
-  }
-
-  if (code === 'auth/unauthorized-domain') {
-    return lang === 'bn'
-      ? `এই ডোমেইনটি (${host || 'github.io'}) Firebase Authorized Domains-এ যুক্ত করা নেই। Firebase Console → Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন অথবা এখনই "ইমেইল ও পিন" ট্যাব ব্যবহার করুন।`
-      : `Domain "${host}" is not in Firebase Authorized Domains. Add it in Firebase Console → Authentication → Settings, or use the Email & PIN tab.`;
-  }
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return lang === 'bn'
-      ? 'Google পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন অথবা "ইমেইল ও পিন" ট্যাব ব্যবহার করুন।'
-      : 'Google sign-in popup was closed. Try again or use Email & PIN.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return lang === 'bn'
-      ? 'ইন্টারনেট সংযোগের কারণে Google ভেরিফিকেশন হয়নি। "ইমেইল ও পিন" দিয়ে লগইন করুন।'
-      : 'Network error during Google sign-in. Use Email & PIN instead.';
-  }
-  if (code === 'auth/popup-blocked') {
-    return lang === 'bn'
-      ? 'ব্রাউজার পপআপ ব্লক করেছে। অনুগ্রহ করে "ইমেইল ও পিন" ট্যাব ব্যবহার করুন।'
-      : 'Popup blocked by browser. Please use the Email & PIN tab.';
-  }
-  return lang === 'bn'
-    ? `গুগল ভেরিফিকেশন সম্পন্ন হয়নি${code ? ` (${code})` : ''}। অনুগ্রহ করে "ইমেইল ও পিন" ট্যাব দিয়ে লগইন করুন।`
-    : `Google verification failed${code ? ` (${code})` : ''}. Please use Email & PIN.`;
-}
-
-export async function consumePendingGoogleRedirect(): Promise<string | null> {
+/**
+ * Completes a Google redirect started by signInWithGoogle. Resolves with
+ * the authenticated User, or `null` when no redirect was pending.
+ */
+export async function consumePendingGoogleRedirect(): Promise<User | null> {
   let pending = false;
   try {
     pending = sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
@@ -108,7 +118,203 @@ export async function consumePendingGoogleRedirect(): Promise<string | null> {
   }
 
   const res = await getRedirectResult(auth);
-  return res?.user?.email || auth.currentUser?.email || null;
+  return res?.user ?? auth.currentUser ?? null;
+}
+
+/** Email/password sign-in for staff and guardian accounts. */
+export async function signInWithEmailPassword(
+  email: string,
+  password: string
+): Promise<User> {
+  const res = await signInWithEmailAndPassword(
+    auth,
+    email.trim().toLowerCase(),
+    password
+  );
+  return res.user;
+}
+
+/**
+ * Self-registration (e.g. a guardian creating their own account). This
+ * signs the new account in on the primary Auth instance. Creating an
+ * account for someone else while staying signed in as admin must use
+ * createEmailPasswordAccount instead.
+ */
+export async function registerWithEmailPassword(
+  email: string,
+  password: string,
+  displayName?: string
+): Promise<User> {
+  const res = await createUserWithEmailAndPassword(
+    auth,
+    email.trim().toLowerCase(),
+    password
+  );
+  const name = (displayName || '').trim();
+  if (name) {
+    try {
+      await updateProfile(res.user, { displayName: name });
+    } catch {
+      // The account exists; a missing display name is not fatal.
+    }
+  }
+  return res.user;
+}
+
+export interface CreatedAuthAccount {
+  uid: string;
+  email: string;
+  displayName: string;
+}
+
+/**
+ * Creates an email/password account for a guardian or staff member WITHOUT
+ * disturbing the currently signed-in (admin) session: the account is
+ * created on a throwaway secondary Firebase app, signed out there, and
+ * the secondary app is deleted. Only the new UID/email are returned —
+ * the password is never stored anywhere by this app.
+ */
+export async function createEmailPasswordAccount(
+  email: string,
+  password: string,
+  displayName?: string
+): Promise<CreatedAuthAccount> {
+  const normalizedEmail = email.trim().toLowerCase();
+  const name = (displayName || '').trim();
+  const secondaryApp: FirebaseApp = initializeApp(
+    firebaseConfig,
+    `account-creation-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
+  try {
+    const secondaryAuth = getAuth(secondaryApp);
+    const res = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      normalizedEmail,
+      password
+    );
+    if (name) {
+      try {
+        await updateProfile(res.user, { displayName: name });
+      } catch {
+        // The account exists; a missing display name is not fatal.
+      }
+    }
+    const created: CreatedAuthAccount = {
+      uid: res.user.uid,
+      email: res.user.email || normalizedEmail,
+      displayName: name,
+    };
+    await firebaseSignOut(secondaryAuth);
+    return created;
+  } finally {
+    await deleteApp(secondaryApp).catch(() => undefined);
+  }
+}
+
+/** Sends a Firebase password-reset email; no password ever passes through the app. */
+export async function sendPasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+}
+
+/** Sends an email-verification message to the currently signed-in user. */
+export async function sendEmailVerificationToCurrentUser(): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('auth/no-current-user');
+  }
+  await sendEmailVerification(auth.currentUser);
+}
+
+/** Real Firebase sign-out. UI state must follow subscribeAuthState. */
+export async function signOutUser(): Promise<void> {
+  await firebaseSignOut(auth);
+}
+
+function authErrorCode(err: unknown): string {
+  return (err as { code?: string })?.code || '';
+}
+
+/**
+ * User-facing message for any Firebase Auth failure. There is no PIN
+ * fallback: the alternatives offered are email/password sign-in, Google
+ * sign-in, or contacting the madrasa office.
+ */
+export function formatAuthError(err: unknown, lang: 'bn' | 'en'): string {
+  const code = authErrorCode(err);
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  const bn = lang === 'bn';
+
+  if (isNativeAndroidApp() && code.startsWith('auth/') && code !== 'auth/invalid-credential') {
+    // Google OAuth popups/redirects are blocked inside Android WebViews;
+    // email/password accounts are the supported path in the APK until a
+    // native Google sign-in plugin is added.
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/unauthorized-domain'
+    ) {
+      return bn
+        ? 'Android অ্যাপের ভেতরে Google লগইন কাজ করে না। অনুগ্রহ করে আপনার ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন; পাসওয়ার্ড না থাকলে মাদ্রাসা অফিস থেকে অ্যাকাউন্ট তৈরি করে নিন।'
+        : 'Google sign-in does not work inside the Android app. Please sign in with your email and password; ask the madrasa office to create an account if you do not have one.';
+    }
+  }
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return bn
+        ? `এই ডোমেইনটি (${host || 'github.io'}) Firebase Authorized Domains-এ যুক্ত করা নেই। Firebase Console → Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন, অথবা ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।`
+        : `Domain "${host}" is not in Firebase Authorized Domains. Add it in Firebase Console → Authentication → Settings, or sign in with email and password.`;
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return bn
+        ? 'Google পপআপ বন্ধ করা হয়েছে। আবার চেষ্টা করুন অথবা ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।'
+        : 'Google sign-in popup was closed. Try again or sign in with email and password.';
+    case 'auth/popup-blocked':
+    case 'auth/operation-not-supported-in-this-environment':
+      return bn
+        ? 'ব্রাউজার Google পপআপ ব্লক করেছে। ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।'
+        : 'Popup blocked by browser. Please sign in with email and password.';
+    case 'auth/network-request-failed':
+      return bn
+        ? 'ইন্টারনেট সংযোগের কারণে যাচাই সম্পন্ন হয়নি। সংযোগ ঠিক করে আবার চেষ্টা করুন।'
+        : 'Network error during sign-in. Check your connection and try again.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return bn
+        ? 'ইমেইল বা পাসওয়ার্ড সঠিক নয়। আবার চেষ্টা করুন, অথবা "পাসওয়ার্ড ভুলে গেছেন" থেকে নতুন পাসওয়ার্ড সেট করুন।'
+        : 'Email or password is incorrect. Try again, or use "Forgot password" to set a new one.';
+    case 'auth/invalid-email':
+      return bn ? 'সঠিক ইমেইল ঠিকানা লিখুন।' : 'Please enter a valid email address.';
+    case 'auth/email-already-in-use':
+      return bn
+        ? 'এই ইমেইল দিয়ে ইতিমধ্যে অ্যাকাউন্ট আছে। লগইন করুন, অথবা পাসওয়ার্ড রিসেট করুন।'
+        : 'An account already exists for this email. Sign in, or reset the password.';
+    case 'auth/weak-password':
+      return bn
+        ? 'পাসওয়ার্ড খুব দুর্বল। অন্তত ৬ অক্ষরের শক্তিশালী পাসওয়ার্ড দিন।'
+        : 'Password is too weak. Use at least 6 characters.';
+    case 'auth/user-disabled':
+      return bn
+        ? 'এই অ্যাকাউন্টটি বন্ধ করা হয়েছে। মাদ্রাসা অফিসে যোগাযোগ করুন।'
+        : 'This account has been disabled. Please contact the madrasa office.';
+    case 'auth/too-many-requests':
+      return bn
+        ? 'অনেকবার ভুল চেষ্টা হয়েছে। কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।'
+        : 'Too many failed attempts. Please wait a while and try again.';
+    case 'auth/operation-not-allowed':
+      return bn
+        ? 'এই লগইন পদ্ধতিটি Firebase Console-এ চালু করা নেই। অ্যাডমিনকে Authentication → Sign-in method থেকে চালু করতে বলুন।'
+        : 'This sign-in method is not enabled in Firebase Console. Ask the admin to enable it under Authentication → Sign-in method.';
+    default:
+      return bn
+        ? `লগইন সম্পন্ন হয়নি${code ? ` (${code})` : ''}। আবার চেষ্টা করুন অথবা মাদ্রাসা অফিসে যোগাযোগ করুন।`
+        : `Sign-in failed${code ? ` (${code})` : ''}. Try again or contact the madrasa office.`;
+  }
+}
+
+/** Kept for existing call sites; now delegates to formatAuthError. */
+export function formatGoogleAuthError(err: unknown, lang: 'bn' | 'en'): string {
+  return formatAuthError(err, lang);
 }
 
 function createDb(): Firestore {
@@ -159,7 +365,7 @@ export function handleFirestoreError(
 
   if (code === 'permission-denied' || /missing or insufficient permissions/i.test(rawMessage)) {
     throw new Error(
-      'অনুমতি প্রয়োজন: এই পরিবর্তনটি সংরক্ষণ করতে অনুগ্রহ করে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে যাচাই করুন। (Permission denied — verified admin Google sign-in required for protected settings)'
+      'অনুমতি প্রয়োজন: আপনার অ্যাকাউন্টের এই তথ্য দেখা বা পরিবর্তনের অনুমতি নেই। অনুমোদিত অ্যাকাউন্ট দিয়ে লগইন করুন অথবা অ্যাডমিনের অনুমোদনের জন্য অপেক্ষা করুন। (Permission denied — an authorized account is required)'
     );
   }
   if (code === 'unavailable' || /offline/i.test(rawMessage)) {
@@ -178,4 +384,6 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-void testConnection();
+// NOTE: testConnection is intentionally no longer run on module load —
+// under UID-based rules an unauthenticated probe only produces
+// permission-denied noise.

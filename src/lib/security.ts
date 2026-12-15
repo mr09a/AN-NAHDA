@@ -1,4 +1,4 @@
-// Client-side security utilities: salted SHA-256 PIN hashing, CSV formula defense,
+// Client-side security utilities: CSV formula defense,
 // safe URL validation, DOM/HTML sanitization, and prototype-safe JSON allowlisting.
 
 import type {
@@ -102,42 +102,6 @@ export async function sha256Hex(input: string): Promise<string> {
     }
   }
   return sha256Fallback(input);
-}
-
-export async function hashPin(workspaceId: string, rawPin: string): Promise<string> {
-  const clean = rawPin.trim();
-  if (!clean) return '';
-  const digest = await sha256Hex(`annahda-pin-v1:${workspaceId}:${clean}`);
-  return `sha256:${digest}`;
-}
-
-function timingSafeEqualStr(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-export async function verifyPinMatch(
-  workspaceId: string,
-  enteredPin: string,
-  storedHash?: string,
-  legacyPlainPin?: string
-): Promise<boolean> {
-  const cleanEntered = enteredPin.trim();
-  if (!cleanEntered) return false;
-
-  const cleanHash = (storedHash || '').trim();
-  if (cleanHash.startsWith('sha256:')) {
-    const computed = await hashPin(workspaceId, cleanEntered);
-    return timingSafeEqualStr(computed, cleanHash);
-  }
-
-  const cleanLegacy = (legacyPlainPin || '').trim();
-  if (!cleanLegacy) return false;
-  return timingSafeEqualStr(cleanEntered, cleanLegacy);
 }
 
 // Neutralizes CSV formula triggers (=, +, -, @, TAB, CR) before RFC-4180 quoting
@@ -286,16 +250,14 @@ export function sanitizeBackupMember(raw: unknown) {
     r.role === 'admin' || r.role === 'moderator' || r.role === 'teacher'
       ? r.role
       : 'teacher';
-  const out: Record<string, unknown> = {
+  return {
+    uid: str(r.uid, 128),
     email: str(r.email, 160).toLowerCase(),
     displayName: str(r.displayName, 120, 'Staff'),
     role,
     assignedClassIds: role === 'teacher' ? strArr(r.assignedClassIds, 20, 64) : [],
+    status: r.status === 'suspended' ? 'suspended' : 'active',
   };
-  if (typeof r.accessPinHash === 'string' && r.accessPinHash.startsWith('sha256:')) {
-    out.accessPinHash = r.accessPinHash.slice(0, 128);
-  }
-  return out;
 }
 
 export function sanitizeBackupStudent(raw: unknown, fallbackActor: string) {
