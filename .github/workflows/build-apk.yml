@@ -138,7 +138,7 @@ jobs:
             g = g.replace(/versionName\s+\"[^\"]*\"/, 'versionName \"1.0.${{ github.run_number }}\"');
             if (!/applicationId\s+\"com\.annahda\.madrasa\.portal\"/.test(g)) throw new Error('Unexpected applicationId in build.gradle');
             if (!g.includes('signingConfigs')) {
-              g = g.replace('    buildTypes {', "    signingConfigs {\\n        debug {\\n            storeFile file(System.getProperty('user.home') + '/.android/debug.keystore')\\n            storePassword 'android'\\n            keyAlias 'androiddebugkey'\\n            keyPassword 'android'\\n        }\\n    }\\n    buildTypes {\\n        debug {\\n            signingConfig signingConfigs.debug\\n        }");
+              g = g.replace('    buildTypes {', \"    signingConfigs {\\n        debug {\\n            storeFile file(System.getProperty('user.home') + '/.android/debug.keystore')\\n            storePassword 'android'\\n            keyAlias 'androiddebugkey'\\n            keyPassword 'android'\\n        }\\n    }\\n    buildTypes {\\n        debug {\\n            signingConfig signingConfigs.debug\\n        }\");
             }
             fs.writeFileSync(p, g);
           "
