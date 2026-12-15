@@ -1610,9 +1610,9 @@ export function SettingsView({
               {onBackfillStudentDirectory && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-sm text-emerald-950 leading-relaxed">
-                    <strong>{lang === 'bn' ? 'শিক্ষকদের নিরাপদ শিক্ষার্থী তালিকা: ' : 'Teacher-safe student directory: '}</strong>
+                    <strong>{lang === 'bn' ? 'শিক্ষকদের নিরাপদ তালিকা ও বছরভিত্তিক ইতিহাস: ' : 'Teacher-safe student directory: '}</strong>
                     {lang === 'bn'
-                      ? 'সব শিক্ষক সব শ্রেণির মৌলিক শিক্ষার্থী তালিকা দেখতে পারবেন, কিন্তু অভিভাবকের মোবাইল, ঠিকানা বা জন্ম নিবন্ধন দেখতে পারবেন না। পুরোনো শিক্ষার্থীদের জন্য একবার এই তালিকা তৈরি/হালনাগাদ করুন।'
+                      ? 'সব শিক্ষক সব শ্রেণির মৌলিক শিক্ষার্থী তালিকা দেখতে পারবেন, কিন্তু অভিভাবকের মোবাইল, ঠিকানা বা জন্ম নিবন্ধন দেখতে পারবেন না। পুরোনো শিক্ষার্থীদের জন্য একবার এই তালিকা ও ইতিহাস তৈরি/হালনাগাদ করুন; বারবার চালালেও duplicate ইতিহাস হবে না।'
                       : 'Teachers can view the basic roster for every class without guardian phone, address, or birth-registration details. Run this once for existing students.'}
                   </p>
                   <button
@@ -1626,7 +1626,7 @@ export function SettingsView({
                   >
                     {backfillingDirectory
                       ? (lang === 'bn' ? 'তৈরি হচ্ছে…' : 'Preparing…')
-                      : (lang === 'bn' ? 'তালিকা তৈরি/হালনাগাদ করুন' : 'Prepare / refresh directory')}
+                      : (lang === 'bn' ? 'তালিকা ও ইতিহাস তৈরি করুন' : 'Prepare / refresh directory')}
                   </button>
                 </div>
               )}

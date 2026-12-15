@@ -23,6 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
+import { EnrollmentTimeline } from './EnrollmentTimeline';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
 import {
   formatNumber,
@@ -50,6 +51,7 @@ import type {
   NoticeEntry,
   RoutineEntry,
   StudentAdmission,
+  StudentEnrollmentHistory,
   WeekdayKey,
   WorkspaceMember,
 } from '../types/madrasa';
@@ -65,6 +67,7 @@ export interface RoleDashboardProps {
   docTypes: DocumentType[];
   students: StudentAdmission[];
   guardianStudents: StudentAdmission[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
   feePayments: FeePayment[];
   examResults: ExamResult[];
   dailyLogs: DailyLog[];
@@ -135,6 +138,7 @@ export function RoleDashboards({
   docTypes,
   students,
   guardianStudents,
+  enrollmentHistory = [],
   feePayments,
   examResults,
   dailyLogs,
@@ -736,6 +740,13 @@ export function RoleDashboards({
               </div>
             )}
 
+            <div className="px-5 py-4 border-t border-slate-100">
+              <EnrollmentTimeline
+                history={enrollmentHistory.filter((row) => row.studentId === activeChild.id)}
+                classes={classes}
+                lang={lang}
+              />
+            </div>
             <div className="px-5 py-4 border-t border-slate-100 bg-emerald-50/40 space-y-1.5 text-xs">
               <p className="font-bold text-[#092C44]">
                 {lang === 'bn' ? 'পারিবারিক ও যোগাযোগ তথ্য' : 'Student & Family Details'}

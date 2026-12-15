@@ -5,6 +5,7 @@ import type {
   AcademicClass,
   ClassLevel,
   DocStatus,
+  EnrollmentStatus,
   FeeEntryType,
   FeeType,
   PaymentMethod,
@@ -269,6 +270,10 @@ export function sanitizeBackupStudent(raw: unknown, fallbackActor: string) {
     r.docStatus === 'complete' || r.docStatus === 'partial' || r.docStatus === 'pending'
       ? r.docStatus
       : 'pending';
+  const enrollmentStatus: EnrollmentStatus =
+    ['active','promoted','repeated','transferred','dropped','graduated','archived'].includes(String(r.enrollmentStatus))
+      ? (r.enrollmentStatus as EnrollmentStatus)
+      : 'active';
   const siblingFeeRole: SiblingFeeRole =
     r.siblingFeeRole === 'full' || r.siblingFeeRole === 'half' ? r.siblingFeeRole : 'auto';
   const cleanClassId = str(r.classId, 64, 'play').replace(/[^a-zA-Z0-9_-]/g, '') || 'play';
@@ -299,6 +304,9 @@ export function sanitizeBackupStudent(raw: unknown, fallbackActor: string) {
     submittedDocIds: strArr(r.submittedDocIds, 40, 64),
     docStatus,
     notes: str(r.notes, 500),
+    academicYear: str(r.academicYear, 20),
+    enrollmentStatus,
+    currentEnrollmentId: str(r.currentEnrollmentId, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
     createdBy: str(r.createdBy, 128, fallbackActor) || fallbackActor,
   };
 }

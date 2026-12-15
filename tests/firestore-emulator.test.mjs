@@ -132,6 +132,13 @@ const payment = (studentId, classId, receiptNo) => ({
   paidAmount: 1200, receiptNo, dateKey: '2026-12-15', collectedBy: emails.moderator,
   notes: '', createdAt: now, updatedAt: now,
 });
+const enrollment = (uid, overrides = {}) => ({
+  studentId: 'student-1', academicYear: '2026', classId: 'class-5', section: 'A',
+  classRoll: 1, studentType: 'existing', status: 'active', eventType: 'backfill',
+  startDate: '2026-01-01', endDate: '', previousEnrollmentId: '',
+  changedByUid: uid, reason: 'ইতিহাস তৈরি',
+  createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...overrides,
+});
 const ledgerEntry = (uid, email, overrides = {}) => ({
   entryType: 'payment', studentId: 'student-1', classId: 'class-5', feeType: 'monthly',
   periodKey: '2026-12', periodLabelBn: 'ডিসেম্বর', periodLabelEn: 'December',
@@ -186,6 +193,13 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
   await put(`workspaces/${ws}/students/student-2`, student('student-2', 'class-6', 2));
   await put(`workspaces/${ws}/studentDirectory/student-1`, directory('student-1', 'class-5', 1));
   await put(`workspaces/${ws}/studentDirectory/student-2`, directory('student-2', 'class-6', 2));
+  await put(`workspaces/${ws}/enrollmentHistory/student-1_2026_initial`, {
+    ...enrollment(uids.admin), createdAt: now, updatedAt: now,
+  });
+  await put(`workspaces/${ws}/enrollmentHistory/student-2_2026_initial`, {
+    ...enrollment(uids.admin, { studentId: 'student-2', classId: 'class-6', classRoll: 2 }),
+    createdAt: now, updatedAt: now,
+  });
   await put(`workspaces/${ws}/examSubjects/subject-5`, subject('class-5', 'Q5'));
   await put(`workspaces/${ws}/examSubjects/subject-6`, subject('class-6', 'Q6'));
   await put(`workspaces/${ws}/examResults/result-1`, result('student-1', 'class-5'));
@@ -434,6 +448,63 @@ try {
       ...directory('student-4', 'class-5', 4), guardianPhone: '01000000000',
       updatedAt: serverTimestamp(),
     }));
+
+
+  // Enrollment history: broad basic read, immutable, admin archive/restore.
+  await allow('teacher reads basic enrollment history',
+    getDoc(doc(teacher, path('enrollmentHistory/student-1_2026_initial'))));
+  await allow('teacher lists enrollment history', list(teacher, 'enrollmentHistory'));
+  await deny('suspended teacher cannot read enrollment history',
+    getDoc(doc(suspendedTeacher, path('enrollmentHistory/student-1_2026_initial'))));
+  await deny('teacher cannot create enrollment history',
+    setDoc(doc(teacher, path('enrollmentHistory/teacher-history')), enrollment(uids.teacher)));
+  await allow('approved guardian reads linked child history',
+    getDoc(doc(guardianDb, path('enrollmentHistory/student-1_2026_initial'))));
+  await allow('approved guardian lists linked child history',
+    list(guardianDb, 'enrollmentHistory', where('studentId', '==', 'student-1')));
+  await deny('approved guardian cannot read other child history',
+    getDoc(doc(guardianDb, path('enrollmentHistory/student-2_2026_initial'))));
+  // Admin approved this guardian earlier in the suite; isolation still applies.
+  await allow('newly approved guardian reads own child history',
+    getDoc(doc(pendingGuardianDb, path('enrollmentHistory/student-2_2026_initial'))));
+  await deny('newly approved guardian cannot read other child history',
+    getDoc(doc(pendingGuardianDb, path('enrollmentHistory/student-1_2026_initial'))));
+  await allow('moderator creates promotion closing history',
+    setDoc(doc(moderator, path('enrollmentHistory/promoted-2026')),
+      enrollment(uids.moderator, {
+        status: 'promoted', eventType: 'promoted', endDate: '2026-12-31',
+        previousEnrollmentId: 'student-1_2026_initial', reason: 'উত্তীর্ণ',
+      })));
+  await allow('moderator creates next-year active history',
+    setDoc(doc(moderator, path('enrollmentHistory/active-2027')),
+      enrollment(uids.moderator, {
+        academicYear: '2027', classId: 'class-6', classRoll: 4,
+        status: 'active', eventType: 'promoted', startDate: '2027-01-01',
+        previousEnrollmentId: 'promoted-2026', reason: 'নতুন শিক্ষাবর্ষ',
+      })));
+  await deny('duplicate backfill history cannot overwrite existing record',
+    setDoc(doc(admin, path('enrollmentHistory/student-1_2026_initial')),
+      enrollment(uids.admin, { reason: 'duplicate' })));
+  await deny('moderator cannot archive student history',
+    setDoc(doc(moderator, path('enrollmentHistory/archive-mod')),
+      enrollment(uids.moderator, { status: 'archived', eventType: 'archived', endDate: '2026-12-31' })));
+  await allow('admin archives student with history record',
+    setDoc(doc(admin, path('enrollmentHistory/archive-admin')),
+      enrollment(uids.admin, { status: 'archived', eventType: 'archived', endDate: '2026-12-31' })));
+  await allow('admin restores student with new history record',
+    setDoc(doc(admin, path('enrollmentHistory/restore-admin')),
+      enrollment(uids.admin, { status: 'active', eventType: 'restored', previousEnrollmentId: 'archive-admin' })));
+  await deny('history cannot be edited',
+    updateDoc(doc(admin, path('enrollmentHistory/student-1_2026_initial')), {
+      classRoll: 99, updatedAt: serverTimestamp(),
+    }));
+  await deny('history cannot be deleted',
+    deleteDoc(doc(admin, path('enrollmentHistory/student-1_2026_initial'))));
+  await deny('admin cannot hard-delete student',
+    deleteDoc(doc(admin, path('students/student-1'))));
+  await deny('admin cannot put guardian phone in enrollment history',
+    setDoc(doc(admin, path('enrollmentHistory/private-history')),
+      enrollment(uids.admin, { guardianPhone: '01000000000' })));
 
   // Legacy owner claim: only the verified ownerEmail holder can claim the
   // workspace and create their own active admin member record.

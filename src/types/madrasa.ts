@@ -8,6 +8,27 @@ export type DocStatus = 'complete' | 'partial' | 'pending';
 
 export type StudentType = 'existing' | 'new';
 
+export type EnrollmentStatus =
+  | 'active'
+  | 'promoted'
+  | 'repeated'
+  | 'transferred'
+  | 'dropped'
+  | 'graduated'
+  | 'archived';
+
+export type EnrollmentEventType =
+  | 'admission'
+  | 'backfill'
+  | 'class_change'
+  | 'promoted'
+  | 'repeated'
+  | 'transferred'
+  | 'dropped'
+  | 'graduated'
+  | 'archived'
+  | 'restored';
+
 export type StaffRole = 'admin' | 'moderator' | 'teacher';
 
 export type ActivePortalRole =
@@ -272,6 +293,9 @@ export interface StudentAdmission {
   submittedDocIds: string[];
   docStatus: DocStatus;
   notes: string;
+  academicYear?: string;
+  enrollmentStatus?: EnrollmentStatus;
+  currentEnrollmentId?: string;
   createdBy: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
@@ -301,6 +325,33 @@ export interface StudentDirectoryEntry {
   admissionDate: string;
   submittedDocIds: string[];
   docStatus: DocStatus;
+  academicYear?: string;
+  enrollmentStatus?: EnrollmentStatus;
+  currentEnrollmentId?: string;
+  updatedAt: Timestamp | null;
+}
+
+/**
+ * Immutable academic-year enrollment segment/event. Corrections and later
+ * years are new records; previousEnrollmentId links the chain. Basic fields
+ * only, so teachers and linked guardians can read it safely.
+ */
+export interface StudentEnrollmentHistory {
+  id: string;
+  studentId: string;
+  academicYear: string;
+  classId: string;
+  section: string;
+  classRoll?: number;
+  studentType: StudentType;
+  status: EnrollmentStatus;
+  eventType: EnrollmentEventType;
+  startDate: string;
+  endDate: string;
+  previousEnrollmentId: string;
+  changedByUid: string;
+  reason: string;
+  createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
 
