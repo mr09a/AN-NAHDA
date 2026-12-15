@@ -810,12 +810,9 @@ service cloud.firestore {
       match /students/{studentId} {
         // Teachers use studentDirectory below. Guardian access is per linked
         // student (get, or list by doc ids).
-        allow get, list: if isValidId(workspaceId) && isValidId(studentId)
-          && getOrListLimitOk()
-          && (
-            isStaff(workspaceId)
-            || guardianLinkedTo(workspaceId, studentId)
-          );
+        allow get: if isValidId(workspaceId) && isValidId(studentId)
+          && (isStaff(workspaceId) || guardianLinkedTo(workspaceId, studentId));
+        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
         allow create: if isValidId(workspaceId) && isValidId(studentId)
           && isStaff(workspaceId)
           && isValidStudent(incoming())
@@ -835,10 +832,11 @@ service cloud.firestore {
       match /studentDirectory/{studentId} {
         // Every active member (including every active teacher) may read the
         // basic roster for all classes. Suspended members fail isAnyMember.
-        allow get, list: if isValidId(workspaceId) && isValidId(studentId)
-          && getOrListLimitOk()
+        allow get: if isValidId(workspaceId) && isValidId(studentId)
           && isAnyMember(workspaceId)
           && existing().get('studentId', '') == studentId;
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && isAnyMember(workspaceId);
         // Only office staff maintain the denormalized directory, in the same
         // batch as the full student record. Teachers cannot edit it.
         allow create, update: if isValidId(workspaceId) && isValidId(studentId)
@@ -852,8 +850,9 @@ service cloud.firestore {
 
       // ---- exam subjects ------------------------------------------------------
       match /examSubjects/{subjectId} {
-        allow get, list: if isValidId(workspaceId) && isValidId(subjectId)
-          && getOrListLimitOk()
+        allow get: if isValidId(workspaceId) && isValidId(subjectId)
+          && (isStaff(workspaceId) || isTeacher(workspaceId) || isActiveGuardian(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk()
           && (isStaff(workspaceId) || isTeacher(workspaceId) || isActiveGuardian(workspaceId));
         // Staff manage; teacher may create/update subjects for assigned
         // classes only (cannot move a subject into/out of scope).
@@ -875,12 +874,17 @@ service cloud.firestore {
 
       // ---- exam results (private; classId present in existing schema) --------
       match /examResults/{resultId} {
-        allow get, list: if isValidId(workspaceId) && isValidId(resultId)
-          && getOrListLimitOk()
+        allow get: if isValidId(workspaceId) && isValidId(resultId)
           && (
             isStaff(workspaceId)
             || isTeacher(workspaceId)
             || guardianLinkedTo(workspaceId, existing().get('studentId', ''))
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            isStaff(workspaceId)
+            || isTeacher(workspaceId)
+            || guardianLinkedTo(workspaceId, resource.data.get('studentId', ''))
           );
         allow create: if isValidId(workspaceId) && isValidId(resultId)
           && isValidExamResult(incoming())
@@ -904,11 +908,15 @@ service cloud.firestore {
 
       // ---- fee payments (private; teacher has no access) ----------------------
       match /feePayments/{paymentId} {
-        allow get, list: if isValidId(workspaceId) && isValidId(paymentId)
-          && getOrListLimitOk()
+        allow get: if isValidId(workspaceId) && isValidId(paymentId)
           && (
             isStaff(workspaceId)
             || guardianLinkedTo(workspaceId, existing().get('studentId', ''))
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            isStaff(workspaceId)
+            || guardianLinkedTo(workspaceId, resource.data.get('studentId', ''))
           );
         allow create: if isValidId(workspaceId) && isValidId(paymentId)
           && isStaff(workspaceId)
@@ -974,13 +982,19 @@ service cloud.firestore {
         // audience=all is public. Active teachers may read every notice
         // audience; guardians may read all/guardians. Public list queries
         // must constrain where audience == 'all'.
-        allow get, list: if isValidId(workspaceId) && isValidId(noticeId)
-          && getOrListLimitOk()
+        allow get: if isValidId(workspaceId) && isValidId(noticeId)
           && (
             existing().get('audience', '') == 'all'
             || isStaff(workspaceId)
             || isTeacher(workspaceId)
             || (existing().get('audience', '') == 'guardians' && isActiveGuardian(workspaceId))
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            resource.data.get('audience', '') == 'all'
+            || isStaff(workspaceId)
+            || isTeacher(workspaceId)
+            || (resource.data.get('audience', '') == 'guardians' && isActiveGuardian(workspaceId))
           );
         allow create: if isValidId(workspaceId) && isValidId(noticeId)
           && isStaff(workspaceId)

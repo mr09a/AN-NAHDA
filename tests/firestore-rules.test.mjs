@@ -1,11 +1,8 @@
 // Static guard-rail tests for firestore.rules.
 //
-// IMPORTANT: this is NOT an emulator test. It does not evaluate rules against
-// requests; it only asserts that critical security patterns are present (and
-// dangerous ones absent) in the rules text, plus that firebase.json /
-// firestore.indexes.json are wired correctly. Real allow/deny behaviour must
-// still be verified with @firebase/rules-unit-testing against the Firestore
-// emulator before production deploy (see Phase 1 report).
+// This static suite complements tests/firestore-emulator.test.mjs, which
+// evaluates real allow/deny requests against local Auth + Firestore
+// emulators. Run both before production deploy.
 //
 // Run: bun run test:rules   (or: node tests/firestore-rules.test.mjs)
 // No dependencies; uses only node:fs / node:assert.
@@ -123,7 +120,8 @@ check('teacher policy: read all academic data, edit assigned only, no fees', () 
   // Full student documents contain sensitive fields: no teacher read at all.
   assert.ok(!students.includes('isTeacher') && !students.includes('teacherAssignedTo'));
   const directory = block('match /studentDirectory/{studentId}');
-  assert.ok(/allow get, list:[^;]*isAnyMember\(workspaceId\)/.test(directory));
+  assert.ok(/allow get:[^;]*isAnyMember\(workspaceId\)/.test(directory));
+  assert.ok(/allow list:[^;]*isAnyMember\(workspaceId\)/.test(directory));
   assert.ok(/allow create, update:[^;]*isStaff\(workspaceId\)/.test(directory));
   assert.ok(/allow delete:[^]*?isAdmin\(workspaceId\)/.test(directory));
   const subjects = block('match /examSubjects/{subjectId}');
@@ -229,4 +227,4 @@ check('workspace document is not public', () => {
   has('isOwnerEmailClaimant(workspaceId));');
 });
 
-console.log(`\n${passed} static rules checks passed (NOT an emulator test).`);
+console.log(`\n${passed} static rules checks passed.`);

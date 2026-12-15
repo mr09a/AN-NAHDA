@@ -89,15 +89,15 @@ Phone OTP এই phase-এ চালু করা হয়নি, কারণ 
 
 ## Production rollout-এর আগে checklist
 
-- [ ] Staging Firebase project বা emulator-এ test data তৈরি
-- [ ] Admin, moderator, teacher, guardian ও viewer test account
-- [ ] দুটি পরিবার দিয়ে guardian isolation test
-- [ ] দুটি class দিয়ে teacher test: অন্য class-এর routine/student/result দেখা যায়, কিন্তু অন্য class-এর marks বদলানো যায় না
-- [ ] Teacher full student record, guardian phone/address/birth registration বা feePayments পড়তে পারেন না—test
+- [x] Local emulator-এ demo test data তৈরি (staging project আলাদা সিদ্ধান্ত)
+- [x] Admin, moderator, teacher, guardian ও viewer emulator test account
+- [x] দুটি পরিবার দিয়ে guardian isolation emulator test
+- [x] দুটি class দিয়ে teacher emulator test: অন্য class-এর routine/student/result দেখা যায়, কিন্তু অন্য class-এর marks বদলানো যায় না
+- [x] Teacher full student record, guardian phone/address/birth registration বা feePayments পড়তে পারেন না—emulator test
 - [ ] Admin studentDirectory backfill চালিয়েছেন এবং পুরোনো সব শিক্ষার্থী teacher roster-এ এসেছে—test
-- [ ] Suspended teacher private তথ্য পান না—test
-- [ ] Moderator নিজেকে admin করতে পারে না—test
-- [ ] Login ছাড়া private collection পড়া যায় না—test
+- [x] Suspended teacher private তথ্য পান না—emulator test
+- [x] Moderator নিজেকে admin করতে পারে না—emulator test
+- [x] Login ছাড়া private collection পড়া যায় না—emulator test
 - [ ] পুরোনো browser storage দিয়ে role পাওয়া যায় না—test
 - [ ] Production backup ও rollback Rules সংরক্ষণ
 - [ ] Owner/admin Auth UID যাচাই
@@ -107,3 +107,32 @@ Phone OTP এই phase-এ চালু করা হয়নি, কারণ 
 ## Rollback
 
 সমস্যা হলে নতুন code deploy বন্ধ করে আগের code ও সংরক্ষিত Rules-এ ফিরতে হবে। Migration-এর সময় পুরোনো member/student/fee record মুছবেন না, যাতে তুলনা ও rollback সম্ভব থাকে। PIN-ভিত্তিক পুরোনো login নিরাপত্তার কারণে স্থায়ী rollback পথ হিসেবে রাখা যাবে না; জরুরি অবস্থায় admin Firebase Console থেকে access ঠিক করবেন।
+
+## নিরাপদ emulator test
+
+Production Firebase ব্যবহার না করে local Auth + Firestore emulator-এ প্রকৃত
+allow/deny পরীক্ষা চালানো যায়। এতে শুধু `demo-an-nahda` project ID ও ডেমো
+account/data ব্যবহার হয়; Firebase login বা deploy হয় না।
+
+প্রয়োজন:
+
+- Node/Bun
+- Java 21 বা নতুন version (`JAVA_HOME` set থাকলে script সেটি ব্যবহার করবে;
+  repo-র পাশে `.tools/jre25` বা `.tools/jre` থাকলেও script খুঁজে নেবে)
+
+চালান:
+
+```bash
+bun install
+bun run test:emulator
+```
+
+শুধু emulator চালু রাখতে:
+
+```bash
+bun run emulators:start
+```
+
+Test-এ admin, moderator, active/suspended teacher, approved/pending guardian,
+staff invitee ও signed-out viewer-এর মোট ৫৩টি allow/deny permission যাচাই করা
+হয়। Emulator বন্ধ হলে ডেমো data থাকে না।
