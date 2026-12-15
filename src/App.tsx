@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   documentId,
@@ -39,17 +39,21 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { DailyLogView } from './components/DailyLogView';
-import { ExamResultsView } from './components/ExamResultsView';
-import { FeesView } from './components/FeesView';
-import { HolidaysAndNoticesView } from './components/HolidaysAndNoticesView';
-import { OverviewAndClassesView } from './components/OverviewAndClassesView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
-import { RoutineView } from './components/RoutineView';
-import { SettingsView, type SettingsSection } from './components/SettingsView';
-import { StudentModal } from './components/StudentModal';
-import { StudentsAndMissingView } from './components/StudentsAndMissingView';
-import { AndroidAppGuideModal } from './components/AndroidAppGuideModal';
+import { GlobalSearch } from './components/GlobalSearch';
+import { tabFromHash } from './lib/globalSearch';
+import type { SettingsSection } from './components/SettingsView';
+
+const DailyLogView = lazy(() => import('./components/DailyLogView').then((m) => ({ default: m.DailyLogView })));
+const ExamResultsView = lazy(() => import('./components/ExamResultsView').then((m) => ({ default: m.ExamResultsView })));
+const FeesView = lazy(() => import('./components/FeesView').then((m) => ({ default: m.FeesView })));
+const HolidaysAndNoticesView = lazy(() => import('./components/HolidaysAndNoticesView').then((m) => ({ default: m.HolidaysAndNoticesView })));
+const OverviewAndClassesView = lazy(() => import('./components/OverviewAndClassesView').then((m) => ({ default: m.OverviewAndClassesView })));
+const RoutineView = lazy(() => import('./components/RoutineView').then((m) => ({ default: m.RoutineView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const StudentModal = lazy(() => import('./components/StudentModal').then((m) => ({ default: m.StudentModal })));
+const StudentsAndMissingView = lazy(() => import('./components/StudentsAndMissingView').then((m) => ({ default: m.StudentsAndMissingView })));
+const AndroidAppGuideModal = lazy(() => import('./components/AndroidAppGuideModal').then((m) => ({ default: m.AndroidAppGuideModal })));
 import {
   applyCleanWebUpdateAndReload,
   BUILT_GITHUB_REPO,
@@ -237,7 +241,25 @@ export default function App() {
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => tabFromHash(window.location.hash) || 'overview');
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+
+  useEffect(() => {
+    const updateOnline = () => setIsOnline(navigator.onLine);
+    const updateTab = () => {
+      const tab = tabFromHash(window.location.hash);
+      if (tab) setActiveTab(tab);
+    };
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    window.addEventListener('hashchange', updateTab);
+    return () => {
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+      window.removeEventListener('hashchange', updateTab);
+    };
+  }, []);
+
   const [navHistory, setNavHistory] = useState<
     Array<{ tab: ActiveTab; filterClassId: string; filterMissingDocId: string }>
   >([]);
@@ -1609,6 +1631,7 @@ export default function App() {
       setSettingsSectionNonce((n) => n + 1);
     }
     setActiveTab(nextTab);
+    try { window.history.replaceState(window.history.state, '', `#/${nextTab}`); } catch { /* ignore */ }
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -2029,7 +2052,8 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => navigateTo(item.id)}
-                  className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 text-xs rounded-xl transition-colors cursor-pointer active:scale-[0.99] border-l-[3px] ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`w-full min-h-[48px] text-base flex items-center justify-between px-3 py-2 rounded-xl transition-colors cursor-pointer active:scale-[0.99] border-l-[3px] ${
                     isActive
                       ? 'bg-[#092C44]/[0.07] text-[#092C44] font-bold border-[#136F46]'
                       : 'border-transparent text-slate-600 font-medium hover:bg-slate-100/80 hover:text-slate-900'
@@ -2267,6 +2291,18 @@ export default function App() {
             </div>
           </div>
 
+          <div className="px-3 sm:px-8 py-2.5 border-t border-slate-100 bg-white">
+            <GlobalSearch
+              students={students}
+              classes={classes}
+              routines={routines}
+              notices={notices}
+              allowedTabs={allowedTabsForRole}
+              lang={lang}
+              onSelect={(result) => navigateTo(result.tab, { classId: result.classId })}
+            />
+          </div>
+
           {/* Slim 24-Hour Gregorian + Arabic/Hijri Calendar Strip */}
           <div className="px-3 sm:px-8 py-1.5 bg-[#F6F8FA] border-t border-slate-200/80 flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-600">
             <div className="flex items-center gap-2 min-w-0 truncate">
@@ -2296,6 +2332,33 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+          {!isOnline && (
+            <div className="no-print mb-4 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-base leading-relaxed text-amber-950" role="status">
+              <b>{lang === 'bn' ? 'ইন্টারনেট নেই।' : 'You are offline.'}</b>{' '}
+              {lang === 'bn' ? 'আগের তথ্য দেখা যেতে পারে, কিন্তু নতুন তথ্য এখন সংরক্ষণ নাও হতে পারে। ইন্টারনেট এলে আবার চেষ্টা করুন।' : 'Saved information may still be visible, but new changes may not save until you reconnect.'}
+            </div>
+          )}
+          {[students.length, enrollmentHistory.length, examResults.length, feePayments.length, routines.length].some((count) => count >= 500) && (
+            <div className="no-print mb-4 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-base leading-relaxed text-amber-950" role="status">
+              {lang === 'bn' ? 'অনেক তথ্য আছে। প্রথম ৫০০টি দেখানো হচ্ছে; দরকারি তথ্য খুঁজতে শ্রেণি বা নাম দিয়ে খুঁজুন। সব তথ্য দরকার হলে অ্যাডমিনকে জানান।' : 'There is a lot of data. The first 500 records are shown; search by class or name, or ask an admin if you need everything.'}
+            </div>
+          )}
+          {activeTab === 'overview' && !dataLoading && (
+            <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mb-4 rounded-2xl border border-slate-200 bg-white p-4">
+              <h2 className="text-lg font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {navItems.filter((item) => item.id !== 'overview').slice(0, 4).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button key={item.id} type="button" onClick={() => navigateTo(item.id)} className="flex min-h-[56px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-base font-bold text-slate-800 hover:bg-emerald-50 cursor-pointer">
+                      <Icon className="h-5 w-5 shrink-0 text-[#136F46]" aria-hidden="true" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           {authUser && !accessLoading && (!access || access.kind === 'none') && (
             <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950">
               <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
@@ -2403,54 +2466,6 @@ export default function App() {
             </div>
           )}
 
-          {canAdmin && commitInfo?.hasNewerCommit &&
-            dismissedCommitSha !== commitInfo.sha &&
-            !liveWebUpdate?.hasNewerWebBuild && (
-            <div className="no-print mb-4 bg-white border border-[#136F46]/30 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-              <div className="text-xs text-slate-900 min-w-0">
-                <p className="font-bold text-[#136F46]">
-                  {lang === 'bn'
-                    ? `GitHub-এ নতুন কোড আপডেট (${commitInfo.shortSha}) পাওয়া গেছে!`
-                    : `New GitHub commit (${commitInfo.shortSha}) detected!`}
-                </p>
-                <p className="text-[11px] text-slate-600 mt-0.5 truncate">
-                  {commitInfo.message}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                {isSafeHttpsUrl(commitInfo.commitUrl) && (
-                  <a
-                    href={commitInfo.commitUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200"
-                  >
-                    <span>{lang === 'bn' ? 'GitHub দেখুন' : 'View Commit'}</span>
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleMarkCommitSeen(commitInfo.sha);
-                    void handleApplyLiveWebUpdate();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'আপডেট / রিফ্রেশ' : 'Sync & Refresh'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleMarkCommitSeen(commitInfo.sha)}
-                  className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
-                  aria-label="Dismiss commit alert"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
-
           {backupHealth.isEmergencyDue &&
             !emergencyBackupDismissed &&
             !dataLoading &&
@@ -2505,6 +2520,7 @@ export default function App() {
             </div>
           )}
 
+          <Suspense fallback={<div className="rounded-2xl border border-slate-200 bg-white p-6 text-base font-semibold text-slate-700" role="status">{lang === 'bn' ? 'পর্দা খুলছে, একটু অপেক্ষা করুন…' : 'Opening this page…'}</div>}>
           {dataLoading ? (
             <div className="space-y-4 animate-crest-fade-up">
               <div className="h-24 bg-white border border-slate-200 rounded-2xl relative overflow-hidden">
@@ -3058,6 +3074,7 @@ export default function App() {
               }}
             />
           )}
+          </Suspense>
         </main>
 
         {/* Mobile Quick Bottom Navigation Bar (Role-Scoped) */}
@@ -3091,7 +3108,7 @@ export default function App() {
                     ];
           const gridCls = mobileQuickItems.length === 3 ? 'grid-cols-4' : 'grid-cols-5';
           return (
-            <nav className={`no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid ${gridCls} pb-safe`}>
+            <nav aria-label={lang === 'bn' ? 'প্রধান মেনু' : 'Main menu'} className={`no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid ${gridCls} pb-safe`}>
               {mobileQuickItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
@@ -3100,7 +3117,9 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => navigateTo(item.id)}
-                    className={`min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer active:scale-[0.97] transition-transform ${
+                    aria-current={active ? 'page' : undefined}
+                    aria-label={item.label}
+                    className={`min-h-[56px] py-1.5 text-sm flex flex-col items-center justify-center gap-0.5 font-semibold cursor-pointer active:scale-[0.97] transition-transform ${
                       active ? 'text-[#092C44]' : 'text-slate-500'
                     }`}
                   >
@@ -3161,24 +3180,24 @@ export default function App() {
                 {loginMode === 'register' && (
                   <>
                     <div>
-                      <label className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'আপনার নাম' : 'Your name'}</label>
-                      <input type="text" required value={loginName} onChange={(e) => setLoginName(e.target.value)} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                      <label htmlFor="loginName" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'আপনার নাম' : 'Your name'}</label>
+                      <input type="text" required id="loginName" value={loginName} onChange={(e) => setLoginName(e.target.value)} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
                     </div>
                     {unlockModalTab === 'guardian' && (
                       <div>
-                        <label className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'মোবাইল নম্বর' : 'Mobile number'}</label>
-                        <input type="tel" required value={guardianPhoneInput} onChange={(e) => setGuardianPhoneInput(e.target.value)} placeholder="01XXXXXXXXX" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                        <label htmlFor="guardianPhoneInput" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'মোবাইল নম্বর' : 'Mobile number'}</label>
+                        <input type="tel" required id="guardianPhoneInput" value={guardianPhoneInput} onChange={(e) => setGuardianPhoneInput(e.target.value)} placeholder="01XXXXXXXXX" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
                       </div>
                     )}
                   </>
                 )}
                 <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'ইমেইল' : 'Email'}</label>
-                  <input type="email" required autoComplete="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="name@example.com" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none" />
+                  <label htmlFor="loginEmail" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'ইমেইল' : 'Email'}</label>
+                  <input type="email" required autoComplete="email" id="loginEmail" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="name@example.com" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none" />
                 </div>
                 <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'পাসওয়ার্ড' : 'Password'}</label>
-                  <input type="password" required minLength={6} autoComplete={loginMode === 'register' ? 'new-password' : 'current-password'} value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="••••••••" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none" />
+                  <label htmlFor="loginPassword" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'পাসওয়ার্ড' : 'Password'}</label>
+                  <input type="password" required minLength={6} autoComplete={loginMode === 'register' ? 'new-password' : 'current-password'} id="loginPassword" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="••••••••" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none" />
                 </div>
                 {pinError && <p className="text-sm text-red-700 font-medium" role="alert">{pinError}</p>}
                 <button type="submit" disabled={loginBusy} className="w-full min-h-[50px] py-2 text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer">
@@ -3439,6 +3458,7 @@ export default function App() {
       )}
 
       {/* Add / Edit Student Modal */}
+      <Suspense fallback={null}>
       <StudentModal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -3460,13 +3480,14 @@ export default function App() {
         onClose={() => setAndroidGuideOpen(false)}
         lang={lang}
       />
+      </Suspense>
 
       {/* Offline Status Pill */}
       <OfflineIndicator lang={lang} />
 
       {/* Save Feedback Toast */}
       {toastMsg && (
-        <div className="no-print fixed bottom-16 lg:bottom-5 right-4 sm:right-5 z-50 inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#092C44] border border-[#E5A913]/40 rounded-xl shadow-lg animate-crest-fade-up">
+        <div role="status" aria-live="polite" className="no-print fixed bottom-20 lg:bottom-5 right-4 sm:right-5 z-50 inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-[#092C44] border border-[#E5A913]/40 rounded-xl shadow-lg animate-crest-fade-up">
           <CheckCircle2 className="w-4 h-4 text-[#E5A913] shrink-0" />
           <span>{toastMsg}</span>
         </div>

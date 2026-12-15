@@ -181,3 +181,30 @@
     overflow: visible !important;
   }
 }
+
+/* Easy-use accessibility layer: larger Bengali text, touch targets and focus. */
+@layer base {
+  html { font-size: 16px; line-height: 1.55; }
+  body { font-size: 1rem; }
+  button, [role="button"] { min-height: 44px; }
+  input, select, textarea { min-height: 44px; font-size: 16px; }
+  label { font-size: 0.9375rem; line-height: 1.45; }
+  label:has(+ input:required)::after,
+  label:has(+ select:required)::after,
+  label:has(+ textarea:required)::after {
+    content: " *";
+    color: #b91c1c;
+    font-weight: 800;
+  }
+  :focus-visible {
+    outline: 3px solid #136F46;
+    outline-offset: 2px;
+  }
+  .text-xs { font-size: 0.875rem !important; line-height: 1.45 !important; }
+  [class*="text-[9px]"], [class*="text-[10px]"], [class*="text-[11px]"] {
+    font-size: 0.8125rem !important;
+    line-height: 1.45 !important;
+  }
+  .text-slate-400 { color: #64748b !important; }
+  .text-slate-500 { color: #526173 !important; }
+}

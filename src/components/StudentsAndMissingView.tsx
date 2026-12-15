@@ -109,6 +109,7 @@ export function StudentsAndMissingView({
   );
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(50);
   const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new' | 'archived'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'complete' | 'incomplete'>('all');
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
@@ -143,6 +144,8 @@ export function StudentsAndMissingView({
       setSearchQuery('');
     }
   }, [filterResetNonce]);
+
+  useEffect(() => { setVisibleCount(50); }, [searchQuery, selectedClassId, selectedMissingDocId, rosterFilter, statusFilter, mode]);
 
   const effectiveStatusFilter = mode === 'missing_docs' ? 'incomplete' : statusFilter;
   const effectiveRosterFilter = mode === 'missing_docs' ? 'new' : rosterFilter;
@@ -205,6 +208,8 @@ export function StudentsAndMissingView({
     sortedDocs,
     classMap,
   ]);
+
+  const visibleStudents = filteredStudents.slice(0, visibleCount);
 
   const handleCopyReminder = async (student: StudentAdmission) => {
     const { missingRequired, missingOptional } = getMissingDocs(student, sortedDocs);
@@ -311,8 +316,9 @@ export function StudentsAndMissingView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label={lang === 'bn' ? 'শিক্ষার্থী খুঁজুন' : 'Search students'}
               placeholder={t.searchPlaceholder}
-              className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#092C44]"
+              className="w-full min-h-[48px] pl-10 pr-3 py-2 text-base bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#092C44]"
             />
           </div>
 
@@ -464,6 +470,7 @@ export function StudentsAndMissingView({
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
               {mode === 'missing_docs' ? t.allClearDesc : t.noStudentsDesc}
             </p>
+            {searchQuery && (<button type="button" onClick={() => setSearchQuery('')} className="mt-4 mr-2 inline-flex min-h-[48px] items-center px-4 py-2 text-base font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl cursor-pointer">{lang === 'bn' ? 'খোঁজা মুছে সব দেখুন' : 'Clear search'}</button>)}
             {mode === 'students' && !readOnly && (!editableClassIds || editableClassIds.length > 0) && (
               <button
                 type="button"
@@ -479,7 +486,7 @@ export function StudentsAndMissingView({
           <>
             {/* Mobile Clean Card Layout */}
             <div className="no-print md:hidden divide-y divide-slate-100">
-              {filteredStudents.map((stu) => {
+              {visibleStudents.map((stu) => {
                 const cls = classMap.get(stu.classId);
                 const isExisting = stu.studentType === 'existing';
                 const applicable = getApplicableDocs(sortedDocs, stu.classId);
@@ -706,7 +713,7 @@ export function StudentsAndMissingView({
                   </tr>
                 </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredStudents.map((stu) => {
+                {visibleStudents.map((stu) => {
                   const cls = classMap.get(stu.classId);
                   const isExisting = stu.studentType === 'existing';
                   const applicable = getApplicableDocs(sortedDocs, stu.classId);
@@ -1109,6 +1116,12 @@ export function StudentsAndMissingView({
                               </tbody>
             </table>
           </div>
+          {visibleCount < filteredStudents.length && (
+            <div className="no-print border-t border-slate-200 p-4 text-center">
+              <p className="mb-2 text-base text-slate-700">{lang === 'bn' ? `${formatNumber(visibleStudents.length, 'bn')} জন দেখানো হচ্ছে, মোট ${formatNumber(filteredStudents.length, 'bn')} জন` : `Showing ${visibleStudents.length} of ${filteredStudents.length}`}</p>
+              <button type="button" onClick={() => setVisibleCount((count) => count + 50)} className="min-h-[52px] rounded-xl bg-[#092C44] px-6 py-3 text-base font-bold text-white hover:bg-[#0E3D5E] cursor-pointer">{lang === 'bn' ? 'আরও শিক্ষার্থী দেখুন' : 'Show more students'}</button>
+            </div>
+          )}
           </>
         )}
       </div>
