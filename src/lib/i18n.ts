@@ -1,3 +1,4 @@
+import { posterFeeRowForClass } from './madrasaInfo';
 import type {
   AcademicClass,
   ActivePortalRole,
@@ -22,20 +23,22 @@ export const DEFAULT_ALIA_CLASSES: Array<{
   previousCount: number;
   monthlyFee: number;
   admissionFee: number;
+  sessionFee: number;
+  developmentFee: number;
   examFee: number;
 }> = [
-  { id: 'play', nameBn: 'প্লে', nameEn: 'Play', level: 'pre_primary', order: 1, targetSeats: 35, previousCount: 0, monthlyFee: 500, admissionFee: 1500, examFee: 300 },
-  { id: 'nursery', nameBn: 'নার্সারি', nameEn: 'Nursery', level: 'pre_primary', order: 2, targetSeats: 35, previousCount: 0, monthlyFee: 500, admissionFee: 1500, examFee: 300 },
-  { id: 'class-1', nameBn: '১ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 1 (Ebtedayee)', level: 'ebtedayee', order: 3, targetSeats: 40, previousCount: 0, monthlyFee: 600, admissionFee: 1800, examFee: 400 },
-  { id: 'class-2', nameBn: '২য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 2 (Ebtedayee)', level: 'ebtedayee', order: 4, targetSeats: 40, previousCount: 0, monthlyFee: 600, admissionFee: 1800, examFee: 400 },
-  { id: 'class-3', nameBn: '৩য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 3 (Ebtedayee)', level: 'ebtedayee', order: 5, targetSeats: 40, previousCount: 0, monthlyFee: 700, admissionFee: 2000, examFee: 450 },
-  { id: 'class-4', nameBn: '৪র্থ শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 4 (Ebtedayee)', level: 'ebtedayee', order: 6, targetSeats: 40, previousCount: 0, monthlyFee: 700, admissionFee: 2000, examFee: 450 },
-  { id: 'class-5', nameBn: '৫ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 5 (Ebtedayee)', level: 'ebtedayee', order: 7, targetSeats: 45, previousCount: 0, monthlyFee: 800, admissionFee: 2200, examFee: 500 },
-  { id: 'class-6', nameBn: '৬ষ্ঠ শ্রেণি (দাখিল)', nameEn: 'Class 6 (Dakhil)', level: 'dakhil', order: 8, targetSeats: 50, previousCount: 0, monthlyFee: 900, admissionFee: 2500, examFee: 600 },
-  { id: 'class-7', nameBn: '৭ম শ্রেণি (দাখিল)', nameEn: 'Class 7 (Dakhil)', level: 'dakhil', order: 9, targetSeats: 50, previousCount: 0, monthlyFee: 900, admissionFee: 2500, examFee: 600 },
-  { id: 'class-8', nameBn: '৮ম শ্রেণি (দাখিল)', nameEn: 'Class 8 (Dakhil)', level: 'dakhil', order: 10, targetSeats: 50, previousCount: 0, monthlyFee: 1000, admissionFee: 2800, examFee: 650 },
-  { id: 'class-9', nameBn: '৯ম শ্রেণি (দাখিল)', nameEn: 'Class 9 (Dakhil)', level: 'dakhil', order: 11, targetSeats: 50, previousCount: 0, monthlyFee: 1100, admissionFee: 3000, examFee: 750 },
-  { id: 'class-10', nameBn: '১০ম শ্রেণি (দাখিল)', nameEn: 'Class 10 (Dakhil)', level: 'dakhil', order: 12, targetSeats: 50, previousCount: 0, monthlyFee: 1200, admissionFee: 3000, examFee: 800 },
+  { id: 'play', nameBn: 'প্লে', nameEn: 'Play', level: 'pre_primary', order: 1, targetSeats: 35, previousCount: 0, monthlyFee: 600, admissionFee: 600, sessionFee: 500, developmentFee: 500, examFee: 300 },
+  { id: 'nursery', nameBn: 'নার্সারি', nameEn: 'Nursery', level: 'pre_primary', order: 2, targetSeats: 35, previousCount: 0, monthlyFee: 600, admissionFee: 600, sessionFee: 500, developmentFee: 500, examFee: 300 },
+  { id: 'class-1', nameBn: '১ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 1 (Ebtedayee)', level: 'ebtedayee', order: 3, targetSeats: 40, previousCount: 0, monthlyFee: 650, admissionFee: 650, sessionFee: 500, developmentFee: 500, examFee: 400 },
+  { id: 'class-2', nameBn: '২য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 2 (Ebtedayee)', level: 'ebtedayee', order: 4, targetSeats: 40, previousCount: 0, monthlyFee: 650, admissionFee: 650, sessionFee: 500, developmentFee: 500, examFee: 400 },
+  { id: 'class-3', nameBn: '৩য় শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 3 (Ebtedayee)', level: 'ebtedayee', order: 5, targetSeats: 40, previousCount: 0, monthlyFee: 700, admissionFee: 700, sessionFee: 500, developmentFee: 500, examFee: 450 },
+  { id: 'class-4', nameBn: '৪র্থ শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 4 (Ebtedayee)', level: 'ebtedayee', order: 6, targetSeats: 40, previousCount: 0, monthlyFee: 700, admissionFee: 700, sessionFee: 500, developmentFee: 500, examFee: 450 },
+  { id: 'class-5', nameBn: '৫ম শ্রেণি (ইবতেদায়ী)', nameEn: 'Class 5 (Ebtedayee)', level: 'ebtedayee', order: 7, targetSeats: 45, previousCount: 0, monthlyFee: 800, admissionFee: 800, sessionFee: 500, developmentFee: 500, examFee: 500 },
+  { id: 'class-6', nameBn: '৬ষ্ঠ শ্রেণি (দাখিল)', nameEn: 'Class 6 (Dakhil)', level: 'dakhil', order: 8, targetSeats: 50, previousCount: 0, monthlyFee: 800, admissionFee: 800, sessionFee: 500, developmentFee: 500, examFee: 600 },
+  { id: 'class-7', nameBn: '৭ম শ্রেণি (দাখিল)', nameEn: 'Class 7 (Dakhil)', level: 'dakhil', order: 9, targetSeats: 50, previousCount: 0, monthlyFee: 850, admissionFee: 850, sessionFee: 500, developmentFee: 500, examFee: 600 },
+  { id: 'class-8', nameBn: '৮ম শ্রেণি (দাখিল)', nameEn: 'Class 8 (Dakhil)', level: 'dakhil', order: 10, targetSeats: 50, previousCount: 0, monthlyFee: 850, admissionFee: 850, sessionFee: 500, developmentFee: 500, examFee: 650 },
+  { id: 'class-9', nameBn: '৯ম শ্রেণি (দাখিল)', nameEn: 'Class 9 (Dakhil)', level: 'dakhil', order: 11, targetSeats: 50, previousCount: 0, monthlyFee: 1000, admissionFee: 1000, sessionFee: 500, developmentFee: 500, examFee: 750 },
+  { id: 'class-10', nameBn: '১০ম শ্রেণি (দাখিল)', nameEn: 'Class 10 (Dakhil)', level: 'dakhil', order: 12, targetSeats: 50, previousCount: 0, monthlyFee: 1000, admissionFee: 1000, sessionFee: 500, developmentFee: 500, examFee: 800 },
 ];
 
 const UPPER_CLASS_IDS = [
@@ -280,27 +283,41 @@ export const ROLE_LABELS: Record<StaffRole, { bn: string; en: string }> = {
 export function getClassFeeRates(cls: AcademicClass | undefined): {
   monthlyFee: number;
   admissionFee: number;
+  sessionFee: number;
+  developmentFee: number;
   examFee: number;
 } {
   const fallback = cls
     ? DEFAULT_ALIA_CLASSES.find((d) => d.id === cls.id)
     : undefined;
+  const poster = posterFeeRowForClass(cls?.id);
   const levelDefault =
     cls?.level === 'pre_primary'
-      ? { monthlyFee: 500, admissionFee: 1500, examFee: 300 }
+      ? { monthlyFee: 600, admissionFee: 600, sessionFee: 500, developmentFee: 500, examFee: 300 }
       : cls?.level === 'dakhil'
-        ? { monthlyFee: 1000, admissionFee: 2500, examFee: 650 }
-        : { monthlyFee: 700, admissionFee: 2000, examFee: 450 };
+        ? { monthlyFee: 1000, admissionFee: 1000, sessionFee: 500, developmentFee: 500, examFee: 650 }
+        : { monthlyFee: 700, admissionFee: 700, sessionFee: 500, developmentFee: 500, examFee: 450 };
+
+  // Poster rates win over the old seeded defaults. Once an admin saves the
+  // structure from the app, sessionFee/developmentFee are written too, and
+  // from then on the admin-saved rates are used.
+  const adminSaved =
+    typeof cls?.sessionFee === 'number' || typeof cls?.developmentFee === 'number';
+  const pick = (
+    stored: number | undefined,
+    posterValue: number | undefined,
+    fallbackValue: number | undefined,
+    levelValue: number
+  ) =>
+    adminSaved && typeof stored === 'number'
+      ? stored
+      : posterValue ?? (typeof stored === 'number' ? stored : fallbackValue ?? levelValue);
 
   return {
-    monthlyFee:
-      typeof cls?.monthlyFee === 'number'
-        ? cls.monthlyFee
-        : fallback?.monthlyFee ?? levelDefault.monthlyFee,
-    admissionFee:
-      typeof cls?.admissionFee === 'number'
-        ? cls.admissionFee
-        : fallback?.admissionFee ?? levelDefault.admissionFee,
+    monthlyFee: pick(cls?.monthlyFee, poster?.monthlyFee, fallback?.monthlyFee, levelDefault.monthlyFee),
+    admissionFee: pick(cls?.admissionFee, poster?.admissionFee, fallback?.admissionFee, levelDefault.admissionFee),
+    sessionFee: pick(cls?.sessionFee, poster?.sessionFee, fallback?.sessionFee, levelDefault.sessionFee),
+    developmentFee: pick(cls?.developmentFee, poster?.developmentFee, fallback?.developmentFee, levelDefault.developmentFee),
     examFee:
       typeof cls?.examFee === 'number'
         ? cls.examFee

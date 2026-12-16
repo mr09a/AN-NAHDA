@@ -38,6 +38,10 @@ import type {
   WorkspaceMember,
 } from '../types/madrasa';
 import { RoleDashboards } from './RoleDashboards';
+import {
+  MadrasaFeaturesSection,
+  PosterFeeStructureSection,
+} from './MadrasaInfoSections';
 
 interface OverviewAndClassesViewProps {
   mode: 'overview' | 'classes';
@@ -508,6 +512,13 @@ export function OverviewAndClassesView({
           onOpenAndroidGuide={onOpenAndroidGuide}
           onOpenLoginModal={onOpenLoginModal}
         />
+      )}
+
+      {mode === 'overview' && (
+        <>
+          <MadrasaFeaturesSection lang={lang} />
+          <PosterFeeStructureSection classes={classes} lang={lang} />
+        </>
       )}
 
       {/* DEDICATED CLASSES OPTION PAGE (mode === 'classes') */}
