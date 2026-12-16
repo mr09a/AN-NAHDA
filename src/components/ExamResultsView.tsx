@@ -402,7 +402,7 @@ export function ExamResultsView({
         {/* Summary Metrics for Selected Class */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-500">
               {lang === 'bn' ? 'তালিকাভুক্ত শিক্ষার্থী' : 'Students in Class'}
             </p>
             <p className="font-mono-tabular text-lg font-bold text-[#092C44] mt-0.5">
@@ -410,7 +410,7 @@ export function ExamResultsView({
             </p>
           </div>
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-500">
               {lang === 'bn' ? 'রেজাল্ট এন্ট্রি সম্পন্ন' : 'Evaluated'}
             </p>
             <p className="font-mono-tabular text-lg font-bold text-slate-900 mt-0.5">
@@ -418,7 +418,7 @@ export function ExamResultsView({
             </p>
           </div>
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-500">
               {lang === 'bn' ? 'উত্তীর্ণ (পাস) / A+' : 'Passed / A+'}
             </p>
             <p className="font-mono-tabular text-lg font-bold text-emerald-700 mt-0.5">
@@ -427,7 +427,7 @@ export function ExamResultsView({
             </p>
           </div>
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-500">
               {lang === 'bn' ? 'অনুত্তীর্ণ (ফেল)' : 'Failed'}
             </p>
             <p className="font-mono-tabular text-lg font-bold text-red-700 mt-0.5">
@@ -640,7 +640,7 @@ export function ExamResultsView({
                   ? `${classObj?.nameBn}-এর ফলাফল ও মেধাতালিকা (${formatNumber(classSubjects.length, 'bn')}টি বিষয়)`
                   : `${classObj?.nameEn} Results & Merit List (${classSubjects.length} subjects)`}
               </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 {readOnlyGuardian
                   ? lang === 'bn'
                     ? 'আপনার সন্তানের পরীক্ষার ফলাফল ও প্রিন্টযোগ্য একাডেমিক মার্কশিট'
@@ -666,7 +666,7 @@ export function ExamResultsView({
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
                     <th className="py-3 pl-5 pr-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
                     <th className="py-3 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}</th>
                     <th className="py-3 px-3 text-right">{lang === 'bn' ? 'প্রাপ্ত নম্বর' : 'Marks'}</th>
@@ -690,7 +690,7 @@ export function ExamResultsView({
                           <div className="font-semibold text-slate-900">
                             {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
                           </div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-xs text-slate-500">
                             {stu.studentType === 'existing'
                               ? lang === 'bn'
                                 ? 'পূর্ববর্তী'
@@ -719,7 +719,7 @@ export function ExamResultsView({
                               }
                             >
                               {res.letterGrade}
-                              <span className="block text-[10px] font-semibold">
+                              <span className="block text-xs font-semibold">
                                 {res.passed
                                   ? lang === 'bn' ? 'উত্তীর্ণ' : 'Passed'
                                   : lang === 'bn' ? 'অনুত্তীর্ণ' : 'Failed'}
@@ -738,7 +738,7 @@ export function ExamResultsView({
                               <button
                                 type="button"
                                 onClick={() => openMarksEditor(stu)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded hover:bg-slate-200 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded hover:bg-slate-200 cursor-pointer"
                               >
                                 <Edit3 className="w-3 h-3" />
                                 <span>
@@ -756,7 +756,7 @@ export function ExamResultsView({
                               <button
                                 type="button"
                                 onClick={() => setMarksheetStudent(stu)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
                               >
                                 <FileSpreadsheet className="w-3 h-3" />
                                 <span>{lang === 'bn' ? 'রিপোর্ট কার্ড' : 'Report Card'}</span>
@@ -811,7 +811,7 @@ export function ExamResultsView({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
                   <th className="py-3 pl-5 pr-3">{lang === 'bn' ? 'মেধাক্রম' : 'Merit'}</th>
                   <th className="py-3 px-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
                   <th className="py-3 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student'}</th>
@@ -860,7 +860,7 @@ export function ExamResultsView({
             </table>
           </div>
           {classSummary.failed > 0 && (
-            <p className="px-6 py-3 text-[11px] text-red-700 border-t border-slate-100">
+            <p className="px-6 py-3 text-xs text-red-700 border-t border-slate-100">
               {lang === 'bn'
                 ? `অনুত্তীর্ণ: ${formatNumber(classSummary.failed, 'bn')} জন (মেধাতালিকায় নেই)`
                 : `Failed: ${classSummary.failed} (not in merit list)`}
@@ -908,7 +908,7 @@ export function ExamResultsView({
               <div className="p-6 max-h-[68vh] overflow-y-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                    <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                       <th className="py-2 pr-3">{lang === 'bn' ? 'কোড ও বিষয়' : 'Subject'}</th>
                       <th className="py-2 px-2 text-center">{lang === 'bn' ? 'পূর্ণমান' : 'Full'}</th>
                       <th className="py-2 px-2 text-center">{lang === 'bn' ? 'লিখিত / সৃজনশীল' : 'Written/CQ'}</th>
@@ -935,7 +935,7 @@ export function ExamResultsView({
                       return (
                         <tr key={subj.id}>
                           <td className="py-2.5 pr-3">
-                            <span className="font-mono-tabular text-[11px] text-slate-400 mr-1.5">
+                            <span className="font-mono-tabular text-xs text-slate-400 mr-1.5">
                               [{subj.code}]
                             </span>
                             <span className="font-semibold text-slate-900">
@@ -1144,7 +1144,7 @@ export function ExamResultsView({
                 <p className="mt-2 text-sm font-bold text-slate-900 underline underline-offset-4">
                   {examTitle} — রিপোর্ট কার্ড (Report Card)
                 </p>
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-xs text-slate-500 mt-1">
                   {todayCal.gregorian.fullBn} · {todayCal.hijri.fullBn}
                 </p>
               </div>
@@ -1202,7 +1202,7 @@ export function ExamResultsView({
 
               <table className="w-full text-left border-collapse text-xs border border-slate-200">
                 <thead>
-                  <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-semibold text-slate-700">
+                  <tr className="bg-slate-100 border-b border-slate-200 text-xs font-semibold text-slate-700">
                     <th className="py-2 px-3 border-r border-slate-200">কোড</th>
                     <th className="py-2 px-3 border-r border-slate-200">বিষয়ের নাম</th>
                     <th className="py-2 px-3 border-r border-slate-200 text-center">পূর্ণমান</th>

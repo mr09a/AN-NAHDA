@@ -487,7 +487,7 @@ export function AndroidAppGuideModal({
               </div>
             </div>
 
-            <ol className="list-decimal list-inside text-[11px] sm:text-xs text-slate-700 space-y-1 bg-white border border-emerald-200 rounded-lg p-3">
+            <ol className="list-decimal list-inside text-xs sm:text-xs text-slate-700 space-y-1 bg-white border border-emerald-200 rounded-lg p-3">
               <li>
                 {lang === 'bn'
                   ? 'আগের খোলা Pull Request (#1) বন্ধ/Close বা Delete করে দিন—কারণ Pull Request-এ "Run workflow" বাটন আসে না।'
@@ -567,7 +567,7 @@ export function AndroidAppGuideModal({
 
             {/* Copyable Deploy Command */}
             <div className="bg-[#092C44] text-slate-100 rounded-lg p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[11px] text-amber-300 font-semibold">
+              <div className="flex items-center justify-between gap-2 text-xs text-amber-300 font-semibold">
                 <span className="inline-flex items-center gap-1.5">
                   <Terminal className="w-3.5 h-3.5" />
                   <span>
@@ -579,7 +579,7 @@ export function AndroidAppGuideModal({
                 <button
                   type="button"
                   onClick={() => void copyText(FIREBASE_DEPLOY_CMD, 'cmd')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white/15 text-white rounded hover:bg-white/25 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-white/15 text-white rounded hover:bg-white/25 cursor-pointer"
                 >
                   {copiedKey === 'cmd' ? (
                     <Check className="w-3 h-3 text-emerald-300" />
@@ -597,14 +597,14 @@ export function AndroidAppGuideModal({
                   </span>
                 </button>
               </div>
-              <code className="block text-[11px] font-mono-tabular text-slate-100 break-all select-all">
+              <code className="block text-xs font-mono-tabular text-slate-100 break-all select-all">
                 {FIREBASE_DEPLOY_CMD}
               </code>
             </div>
 
             {/* Public URL + Live Manifest Probe + PWABuilder */}
             <div className="space-y-2">
-              <label className="block text-[11px] font-semibold text-slate-700">
+              <label className="block text-xs font-semibold text-slate-700">
                 {lang === 'bn'
                   ? 'পাবলিক অ্যাপ লিংক (PWABuilder-এর জন্য):'
                   : 'Public App URL (for PWABuilder):'}
@@ -633,7 +633,7 @@ export function AndroidAppGuideModal({
               </div>
 
               {liveStatus === 'ready' && (
-                <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
+                <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>
                     {lang === 'bn'
@@ -643,14 +643,14 @@ export function AndroidAppGuideModal({
                 </p>
               )}
               {liveStatus === 'not_ready' && !pwabuilderWarning && (
-                <p className="text-[11px] font-medium text-amber-800">
+                <p className="text-xs font-medium text-amber-800">
                   {lang === 'bn'
                     ? 'এই পাবলিক লিংকটি এখনো Deploy করা হয়নি। উপরের কমান্ড চালিয়ে Deploy করুন, অথবা নিচের ২ নম্বর GitHub বিল্ডার ব্যবহার করুন।'
                     : 'Not deployed publicly yet. Run the deploy command above, or use Method 2 (GitHub Builder) below.'}
                 </p>
               )}
               {pwabuilderWarning && (
-                <p className="text-[11px] text-red-600 font-medium">{pwabuilderWarning}</p>
+                <p className="text-xs text-red-600 font-medium">{pwabuilderWarning}</p>
               )}
             </div>
 
@@ -710,12 +710,12 @@ export function AndroidAppGuideModal({
 
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                <label className="text-[11px] font-semibold text-slate-700">
+                <label className="text-xs font-semibold text-slate-700">
                   {lang === 'bn'
                     ? 'APK-এর ভেতর যে লাইভ লিংক চলবে:'
                     : 'Live App URL embedded in APK:'}
                 </label>
-                <div className="flex items-center gap-1.5 text-[10px]">
+                <div className="flex items-center gap-1.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setApkProjectUrl(FIREBASE_PUBLIC_URL)}
@@ -766,7 +766,7 @@ export function AndroidAppGuideModal({
               </span>
             </button>
 
-            <ol className="list-decimal list-inside text-[11px] text-slate-600 space-y-1 pt-0.5">
+            <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1 pt-0.5">
               <li>
                 {lang === 'bn'
                   ? 'ডাউনলোড করা ZIP ফাইল আনজিপ করে (.github ফোল্ডারসহ) GitHub (github.com)-এ একটি ফ্রি রিপোজিটরিতে আপলোড করুন।'

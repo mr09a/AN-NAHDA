@@ -231,7 +231,7 @@ export function DailyLogView({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
                   <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'সময় (২৪ ঘ.)' : 'Time (24h)'}</th>
                   <th className="py-2.5 px-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
                   <th className="py-2.5 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}</th>
@@ -263,7 +263,7 @@ export function DailyLogView({
                           <span className="font-mono-tabular text-[#092C44]">{s.guardianPhone}</span>
                         </div>
                         {s.address && (
-                          <div className="text-[11px] text-slate-500 mt-0.5">{s.address}</div>
+                          <div className="text-xs text-slate-500 mt-0.5">{s.address}</div>
                         )}
                       </td>
                     </tr>
@@ -314,7 +314,7 @@ export function DailyLogView({
                     <p className="font-semibold text-slate-900">
                       {lang === 'bn' ? log.summaryBn : log.summaryEn}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5">
                       {actionLabels[log.actionType][lang]} · {log.hijriDateLabel} ·{' '}
                       {log.actorEmail}
                     </p>

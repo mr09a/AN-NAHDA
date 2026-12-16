@@ -31,9 +31,14 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
 
   const rawOrigin =
     typeof window !== 'undefined' ? window.location.origin : '';
+  // Include the app base path (e.g. /AN-NAHDA/ on GitHub Pages), not just
+  // the origin, so copied/shared links open this app.
+  const basePath = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
   const appUrl = /ais-dev-/i.test(rawOrigin)
     ? 'https://ais-pre-5eu26d6nma2aolibuxjdea-542796225198.asia-southeast1.run.app'
-    : rawOrigin;
+    : rawOrigin
+      ? `${rawOrigin}${basePath}`
+      : 'https://mr09a.github.io/AN-NAHDA/';
 
   const handlePrimaryClick = async () => {
     if (isInstallable) {
@@ -134,7 +139,7 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
                       ? 'যেকোনো মোবাইলে অ্যাপ ইনস্টল ও ব্যবহার'
                       : 'Install & Run on Any Mobile Phone'}
                   </h3>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs text-slate-500">
                     {lang === 'bn'
                       ? 'প্লে স্টোর ছাড়াই সরাসরি হোমস্ক্রিনে অ্যাপ আইকন সেভ করুন'
                       : 'Add directly to Android or iPhone Home Screen'}
@@ -177,7 +182,7 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
                       : 'Direct Mobile App Link:'}
                   </span>
                 </p>
-                <p className="font-mono-tabular text-[11px] text-slate-600 bg-white border border-slate-200 rounded px-2.5 py-1.5 break-all">
+                <p className="font-mono-tabular text-xs text-slate-600 bg-white border border-slate-200 rounded px-2.5 py-1.5 break-all">
                   {appUrl}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">

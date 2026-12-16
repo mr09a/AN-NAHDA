@@ -558,7 +558,7 @@ export function FeesView({
           <section className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
                   {lang === 'bn' ? 'শ্রেণি নির্বাচন' : 'Class'}
                 </label>
                 <select
@@ -578,7 +578,7 @@ export function FeesView({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
                   {lang === 'bn' ? 'ফি-এর ধরন' : 'Fee Type'}
                 </label>
                 <select
@@ -599,7 +599,7 @@ export function FeesView({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
                   {feeType === 'monthly'
                     ? lang === 'bn'
                       ? 'কোন মাস?'
@@ -644,7 +644,7 @@ export function FeesView({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
                   {lang === 'bn' ? 'অবস্থা ও সাবলিংক ফিল্টার' : 'Status & Sibling Filter'}
                 </label>
                 <select
@@ -681,7 +681,7 @@ export function FeesView({
                   onClick={() =>
                     setStatusFilter((prev) => (prev === 'siblings' ? 'all' : 'siblings'))
                   }
-                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border cursor-pointer ${
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-md border cursor-pointer ${
                     statusFilter === 'siblings'
                       ? 'bg-[#136F46] text-white border-[#136F46]'
                       : 'bg-white text-[#136F46] border-emerald-300 hover:bg-emerald-100'
@@ -752,7 +752,7 @@ export function FeesView({
               <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-[#092C44]">
                 ৳ {formatNumber(totals.expected, lang)}
               </p>
-              <p className="mt-1 text-[11px] text-slate-500">
+              <p className="mt-1 text-xs text-slate-500">
                 {lang === 'bn'
                   ? `${activePeriod.periodLabelBn} · ${formatNumber(studentFeeRows.length, 'bn')} জন`
                   : `${activePeriod.periodLabelEn} · ${studentFeeRows.length} students`}
@@ -766,7 +766,7 @@ export function FeesView({
               <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-[#136F46]">
                 ৳ {formatNumber(totals.collected, lang)}
               </p>
-              <p className="mt-1 text-[11px] text-[#136F46] font-medium">
+              <p className="mt-1 text-xs text-[#136F46] font-medium">
                 {lang === 'bn'
                   ? `পরিশোধিত: ${formatNumber(totals.paidCount, 'bn')} জন`
                   : `Fully Paid: ${totals.paidCount}`}
@@ -780,7 +780,7 @@ export function FeesView({
               <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-red-700">
                 ৳ {formatNumber(totals.due, lang)}
               </p>
-              <p className="mt-1 text-[11px] text-red-700 font-medium">
+              <p className="mt-1 text-xs text-red-700 font-medium">
                 {lang === 'bn'
                   ? `বকেয়া আছে: ${formatNumber(totals.dueCount, 'bn')} জন`
                   : `Pending/Partial: ${totals.dueCount}`}
@@ -836,7 +836,7 @@ export function FeesView({
                               </p>
                               {sib?.isLinked && (
                                 <span
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold ${
                                     sib.effectiveRole === 'half'
                                       ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
                                       : 'bg-slate-100 text-[#092C44] border border-slate-200'
@@ -847,7 +847,7 @@ export function FeesView({
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
+                            <p className="text-xs text-slate-500 mt-0.5">
                               {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
                               {formatNumber(row.student.classRoll ?? row.student.admissionNo, lang)} ·{' '}
                               {row.cls ? (lang === 'bn' ? row.cls.nameBn : row.cls.nameEn) : row.student.classId}
@@ -878,20 +878,20 @@ export function FeesView({
 
                         <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2 text-center font-mono-tabular text-xs">
                           <div>
-                            <p className="text-[10px] font-sans text-slate-500">
+                            <p className="text-xs font-sans text-slate-500">
                               {lang === 'bn' ? 'নির্ধারিত' : 'Fee'}
                             </p>
                             <p className="font-semibold text-slate-900 mt-0.5">
                               ৳{formatNumber(row.expectedAmount, lang)}
                               {row.expectedAmount < row.baseAmount && (
-                                <span className="ml-1 text-[10px] line-through text-slate-400">
+                                <span className="ml-1 text-xs line-through text-slate-400">
                                   ৳{formatNumber(row.baseAmount, lang)}
                                 </span>
                               )}
                             </p>
                           </div>
                           <div>
-                            <p className="text-[10px] font-sans text-slate-500">
+                            <p className="text-xs font-sans text-slate-500">
                               {lang === 'bn' ? 'জমা' : 'Paid'}
                             </p>
                             <p className="font-semibold text-emerald-700 mt-0.5">
@@ -899,7 +899,7 @@ export function FeesView({
                             </p>
                           </div>
                           <div>
-                            <p className="text-[10px] font-sans text-slate-500">
+                            <p className="text-xs font-sans text-slate-500">
                               {lang === 'bn' ? 'বকেয়া' : 'Due'}
                             </p>
                             <p className="font-semibold text-red-700 mt-0.5">
@@ -960,7 +960,7 @@ export function FeesView({
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
                         <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
                         <th className="py-2.5 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}</th>
                         <th className="py-2.5 px-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
@@ -998,7 +998,7 @@ export function FeesView({
                                 </p>
                                 {sib?.isLinked && (
                                   <span
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold ${
                                       sib.effectiveRole === 'half'
                                         ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
                                         : 'bg-slate-100 text-[#092C44] border border-slate-200'
@@ -1009,7 +1009,7 @@ export function FeesView({
                                   </span>
                                 )}
                               </div>
-                              <p className="text-[11px] text-slate-500">
+                              <p className="text-xs text-slate-500">
                                 {row.student.fatherName ? `পিতা: ${row.student.fatherName} · ` : `${row.student.guardianName} · `}
                                 <span className="font-mono-tabular">{row.student.guardianPhone}</span>
                               </p>
@@ -1020,7 +1020,7 @@ export function FeesView({
                             <td className="py-3 px-3 text-right font-mono-tabular text-slate-800">
                               <span>৳{formatNumber(row.expectedAmount, lang)}</span>
                               {row.expectedAmount < row.baseAmount && (
-                                <span className="block text-[10px] line-through text-slate-400">
+                                <span className="block text-xs line-through text-slate-400">
                                   ৳{formatNumber(row.baseAmount, lang)}
                                 </span>
                               )}
@@ -1187,7 +1187,7 @@ export function FeesView({
                             <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
                               <div className="grid grid-cols-3 gap-2">
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                                  <label className="block text-xs font-semibold text-slate-600 mb-1">
                                     {lang === 'bn' ? 'মাসিক বেতন (৳)' : 'Monthly (৳)'}
                                   </label>
                                   <input
@@ -1199,7 +1199,7 @@ export function FeesView({
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                                  <label className="block text-xs font-semibold text-slate-600 mb-1">
                                     {lang === 'bn' ? 'ভর্তি ফি (৳)' : 'Admission (৳)'}
                                   </label>
                                   <input
@@ -1211,7 +1211,7 @@ export function FeesView({
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                                  <label className="block text-xs font-semibold text-slate-600 mb-1">
                                     {lang === 'bn' ? 'পরীক্ষা ফি (৳)' : 'Exam (৳)'}
                                   </label>
                                   <input
@@ -1244,7 +1244,7 @@ export function FeesView({
                           ) : (
                             <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-center font-mono-tabular text-xs">
                               <div>
-                                <p className="text-[10px] font-sans text-slate-500">
+                                <p className="text-xs font-sans text-slate-500">
                                   {lang === 'bn' ? 'মাসিক বেতন' : 'Monthly'}
                                 </p>
                                 <p className="font-bold text-[#092C44] mt-0.5">
@@ -1252,7 +1252,7 @@ export function FeesView({
                                 </p>
                               </div>
                               <div>
-                                <p className="text-[10px] font-sans text-slate-500">
+                                <p className="text-xs font-sans text-slate-500">
                                   {lang === 'bn' ? 'ভর্তি / সেশন' : 'Admission'}
                                 </p>
                                 <p className="font-bold text-slate-900 mt-0.5">
@@ -1260,7 +1260,7 @@ export function FeesView({
                                 </p>
                               </div>
                               <div>
-                                <p className="text-[10px] font-sans text-slate-500">
+                                <p className="text-xs font-sans text-slate-500">
                                   {lang === 'bn' ? 'পরীক্ষা ফি' : 'Exam Fee'}
                                 </p>
                                 <p className="font-bold text-emerald-700 mt-0.5">
@@ -1278,7 +1278,7 @@ export function FeesView({
                   <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-slate-100 text-[11px] font-semibold text-slate-500">
+                        <tr className="border-b border-slate-100 text-xs font-semibold text-slate-500">
                           <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
                           <th className="py-2.5 px-3 text-right">
                             {lang === 'bn' ? 'মাসিক বেতন (৳)' : 'Monthly Tuition (৳)'}
@@ -1358,14 +1358,14 @@ export function FeesView({
                                         type="button"
                                         disabled={savingStructure}
                                         onClick={() => void handleSaveClassStructure(cls)}
-                                        className="px-3 py-1 text-[11px] font-semibold text-white bg-[#092C44] rounded disabled:opacity-60 cursor-pointer"
+                                        className="px-3 py-1 text-xs font-semibold text-white bg-[#092C44] rounded disabled:opacity-60 cursor-pointer"
                                       >
                                         {savingStructure ? '...' : lang === 'bn' ? 'সেভ' : 'Save'}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setEditingClassId(null)}
-                                        className="px-2.5 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                                        className="px-2.5 py-1 text-xs text-slate-600 border border-slate-200 rounded cursor-pointer"
                                       >
                                         {lang === 'bn' ? 'বাতিল' : 'Cancel'}
                                       </button>
@@ -1420,7 +1420,7 @@ export function FeesView({
                   <h3 className="font-display text-sm font-bold truncate">
                     {lang === 'bn' ? 'বেতন / ফি জমা রসিদ' : 'Collect Student Fee'}
                   </h3>
-                  <p className="text-[11px] text-slate-200 truncate">
+                  <p className="text-xs text-slate-200 truncate">
                     {collectingStudent.nameBn} ·{' '}
                     {lang === 'bn' ? activePeriod.periodLabelBn : activePeriod.periodLabelEn}
                   </p>
@@ -1445,7 +1445,7 @@ export function FeesView({
                           ? 'সতর্কতা: এই পর্বে পূর্ণ ফি ইতিমধ্যে পরিশোধিত!'
                           : 'Double-Payment Warning: Already Paid!'}
                       </p>
-                      <p className="text-[11px] text-amber-800 mt-0.5">
+                      <p className="text-xs text-amber-800 mt-0.5">
                         {lang === 'bn'
                           ? `${activePeriod.periodLabelBn}-এর জন্য ৳${formatNumber(modalTotalPaid, 'bn')} ইতিমধ্যে জমা নেওয়া হয়েছে। ভুল করে ডাবল এন্ট্রি এড়াতে নিচের রসিদ দেখে নিশ্চিত হোন।`
                           : `BDT ${modalTotalPaid} is already recorded for ${activePeriod.periodLabelEn}. Verify receipts below before adding another entry.`}
@@ -1467,7 +1467,7 @@ export function FeesView({
                         </span>
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        className={`px-2 py-0.5 rounded text-xs font-bold ${
                           siblingInfo.effectiveRole === 'half'
                             ? 'bg-[#136F46] text-white'
                             : 'bg-[#092C44] text-white'
@@ -1486,7 +1486,7 @@ export function FeesView({
                         return (
                           <span
                             key={sib.id}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-200 rounded text-[10px] text-slate-700"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-200 rounded text-xs text-slate-700"
                           >
                             <span className="font-semibold">{sib.nameBn}</span>
                             <span className={isFull ? 'text-[#092C44] font-bold' : 'text-[#136F46] font-bold'}>
@@ -1506,7 +1506,7 @@ export function FeesView({
 
                 {modalExistingPayments.length > 0 && (
                   <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2">
-                    <p className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
+                    <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-[#136F46]" />
                       <span>
                         {lang === 'bn' ? 'পূর্ববর্তী জমার রসিদসমূহ:' : 'Recorded Payments:'}
@@ -1522,7 +1522,7 @@ export function FeesView({
                             <p className="font-mono-tabular font-semibold text-emerald-950">
                               ৳{formatNumber(p.paidAmount, lang)} · {feeEntryLabelBn(p.entryType)} · {p.receiptNo}
                             </p>
-                            <p className="text-[10px] text-emerald-800 truncate">
+                            <p className="text-xs text-emerald-800 truncate">
                               {p.dateKey} {p.notes ? `· ${p.notes}` : ''}
                             </p>
                           </div>
@@ -1541,7 +1541,7 @@ export function FeesView({
                                   siblingBadge
                                 );
                               }}
-                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#092C44] bg-white border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#092C44] bg-white border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
                               title={lang === 'bn' ? 'রসিদ প্রিন্ট' : 'Print Receipt'}
                             >
                               <Printer className="w-3 h-3" />
@@ -1570,7 +1570,7 @@ export function FeesView({
                                         setDeletingPayId(null);
                                       }
                                     }}
-                                    className="min-h-[48px] px-2 py-1 text-[11px] font-bold text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
+                                    className="min-h-[48px] px-2 py-1 text-xs font-bold text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
                                   >
                                     {kind === 'void' ? 'বাতিল' : kind === 'refund' ? 'ফেরত' : 'ছাড়'}
                                   </button>
@@ -1586,7 +1586,7 @@ export function FeesView({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       {lang === 'bn' ? 'জমার পরিমাণ (৳)*' : 'Amount Paid (৳)*'}
                     </label>
                     <input
@@ -1599,7 +1599,7 @@ export function FeesView({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
                       {lang === 'bn' ? 'জমার তারিখ' : 'Payment Date'}
                     </label>
                     <input
@@ -1642,7 +1642,7 @@ export function FeesView({
                 </p>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn' ? 'মন্তব্য / ছাড়ের বিবরণ (ঐচ্ছিক)' : 'Notes / Discount Note (Optional)'}
                   </label>
                   <input
@@ -1777,7 +1777,7 @@ export function FeesView({
                       <h2 className="font-display text-lg font-bold text-[#092C44]">
                         {madrasaName}
                       </h2>
-                      <p className="text-[11px] font-semibold text-[#136F46]">
+                      <p className="text-xs font-semibold text-[#136F46]">
                         {lang === 'bn'
                           ? 'অফিসিয়াল বেতন ও ফি আদায় রসিদ'
                           : 'Official Tuition & Fee Receipt'}
@@ -1788,8 +1788,8 @@ export function FeesView({
                     <p className="text-xs font-bold text-[#092C44]">
                       {lang === 'bn' ? 'রসিদ নং:' : 'Receipt #'} {printingReceipt.receiptNo}
                     </p>
-                    <p className="text-[11px] text-slate-600">{cal.gregorian.fullBn}</p>
-                    <p className="text-[11px] text-[#136F46]">{cal.hijri.fullBn}</p>
+                    <p className="text-xs text-slate-600">{cal.gregorian.fullBn}</p>
+                    <p className="text-xs text-[#136F46]">{cal.hijri.fullBn}</p>
                   </div>
                 </div>
 
@@ -1829,7 +1829,7 @@ export function FeesView({
 
                 <table className="w-full text-left border-collapse border border-slate-200">
                   <thead>
-                    <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-semibold text-slate-700">
+                    <tr className="bg-slate-100 border-b border-slate-200 text-xs font-semibold text-slate-700">
                       <th className="py-2.5 px-3 border-r border-slate-200">
                         {lang === 'bn' ? 'বিবরণ ও মেয়াদ' : 'Fee Description & Period'}
                       </th>
@@ -1849,12 +1849,12 @@ export function FeesView({
                             ? printingReceipt.feeTypeLabelBn
                             : printingReceipt.feeTypeLabelEn}
                           {printingReceipt.siblingBadge && (
-                            <span className="ml-2 px-1.5 py-0.5 bg-emerald-50 text-[#136F46] border border-emerald-200 rounded text-[10px] font-bold">
+                            <span className="ml-2 px-1.5 py-0.5 bg-emerald-50 text-[#136F46] border border-emerald-200 rounded text-xs font-bold">
                               {printingReceipt.siblingBadge}
                             </span>
                           )}
                         </p>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-xs text-slate-500">
                           {lang === 'bn'
                             ? printingReceipt.periodLabelBn
                             : printingReceipt.periodLabelEn}
@@ -1865,7 +1865,7 @@ export function FeesView({
                         ৳ {formatNumber(printingReceipt.expectedAmount, lang)}
                         {typeof printingReceipt.baseAmount === 'number' &&
                           printingReceipt.expectedAmount < printingReceipt.baseAmount && (
-                            <span className="block text-[10px] line-through text-slate-400">
+                            <span className="block text-xs line-through text-slate-400">
                               ৳ {formatNumber(printingReceipt.baseAmount, lang)}
                             </span>
                           )}
@@ -1879,7 +1879,7 @@ export function FeesView({
 
                 <div className="bg-[#F6F8FA] border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="text-[11px] font-semibold text-slate-500">
+                    <span className="text-xs font-semibold text-slate-500">
                       {lang === 'bn' ? 'কথায়:' : 'In Words:'}{' '}
                     </span>
                     <span className="font-bold text-[#092C44]">
@@ -1909,7 +1909,7 @@ export function FeesView({
                   </span>
                 </div>
 
-                <div className="pt-10 flex items-center justify-between gap-6 text-[11px] text-slate-600">
+                <div className="pt-10 flex items-center justify-between gap-6 text-xs text-slate-600">
                   <div className="border-t border-slate-400 pt-1.5 px-4">
                     {lang === 'bn' ? 'অভিভাবকের স্বাক্ষর' : 'Guardian Signature'}
                   </div>
