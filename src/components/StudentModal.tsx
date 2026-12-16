@@ -704,7 +704,7 @@ export function StudentModal({
                   className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
                 <div className="flex flex-wrap gap-1 mt-1.5">
-                  {['ক', 'খ', 'নূরাণী', 'হিফজ'].map((secOpt) => (
+                  {['ক', 'খ', 'গ'].map((secOpt) => (
                     <button
                       key={secOpt}
                       type="button"

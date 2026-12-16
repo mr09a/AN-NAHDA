@@ -713,6 +713,44 @@ try {
       updatedAt: serverTimestamp(),
     }));
 
+
+  // Madrasa income & expense: office only, immutable, admin void.
+  const accountEntry = (uid, extra = {}) => ({
+    entryType: 'entry', kind: 'income', category: 'zakat', amount: 5000,
+    dateKey: '2026-12-16', method: 'bkash', notes: 'যাকাত',
+    recordedByUid: uid, recordedByName: 'Office', originalEntryId: '',
+    reason: '', createdAt: serverTimestamp(), ...extra,
+  });
+  await allow('moderator records zakat income',
+    setDoc(doc(moderator, path('accountEntries/acct-test-1')), accountEntry(uids.moderator)));
+  await allow('admin lists account entries', list(admin, 'accountEntries'));
+  await deny('teacher cannot read account entries',
+    getDoc(doc(teacher, path('accountEntries/acct-test-1'))));
+  await deny('guardian cannot read account entries',
+    getDoc(doc(guardianDb, path('accountEntries/acct-test-1'))));
+  await deny('viewer cannot list account entries', list(viewer, 'accountEntries'));
+  await deny('teacher cannot record account entry',
+    setDoc(doc(teacher, path('accountEntries/acct-test-2')), accountEntry(uids.teacher)));
+  await deny('moderator cannot forge recorder UID',
+    setDoc(doc(moderator, path('accountEntries/acct-test-3')), accountEntry(uids.admin)));
+  await deny('income cannot use expense category',
+    setDoc(doc(moderator, path('accountEntries/acct-test-4')),
+      accountEntry(uids.moderator, { category: 'salary' })));
+  await deny('moderator cannot void account entry',
+    setDoc(doc(moderator, path('accountEntries/acct-void-mod')),
+      accountEntry(uids.moderator, {
+        entryType: 'void', originalEntryId: 'acct-test-1', reason: 'ভুল এন্ট্রি',
+      })));
+  await allow('admin voids account entry with reason',
+    setDoc(doc(admin, path('accountEntries/acct-void-admin')),
+      accountEntry(uids.admin, {
+        entryType: 'void', originalEntryId: 'acct-test-1', reason: 'ভুল এন্ট্রি',
+      })));
+  await deny('account entry cannot be edited',
+    updateDoc(doc(admin, path('accountEntries/acct-test-1')), { amount: 1 }));
+  await deny('account entry cannot be deleted',
+    deleteDoc(doc(admin, path('accountEntries/acct-test-1'))));
+
   // Legacy owner claim: only the verified ownerEmail holder can claim the
   // workspace and create their own active admin member record.
   const legacyOwner = ctx('legacyOwner');

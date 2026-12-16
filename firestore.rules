@@ -528,6 +528,34 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 300;
     }
 
+
+    function isValidAccountEntry(data) {
+      return data.keys().hasAll([
+          'entryType', 'kind', 'category', 'amount', 'dateKey', 'method',
+          'notes', 'recordedByUid', 'recordedByName', 'originalEntryId',
+          'reason', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'entryType', 'kind', 'category', 'amount', 'dateKey', 'method',
+          'notes', 'recordedByUid', 'recordedByName', 'originalEntryId',
+          'reason', 'createdAt'
+        ])
+        && data.entryType in ['entry', 'void']
+        && data.kind in ['income', 'expense']
+        && (
+          (data.kind == 'income' && data.category in ['donation', 'zakat', 'other_income'])
+          || (data.kind == 'expense' && data.category in ['salary', 'utilities', 'food', 'maintenance', 'books', 'other_expense'])
+        )
+        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
+        && data.method in ['cash', 'bkash', 'nagad', 'bank', 'other']
+        && data.notes is string && data.notes.size() <= 300
+        && isValidId(data.recordedByUid)
+        && data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120
+        && data.originalEntryId is string && data.originalEntryId.size() <= 128
+        && data.reason is string && data.reason.size() <= 300;
+    }
+
     function isValidDailyLog(data) {
       return data.keys().hasAll([
           'dateKey', 'time24', 'hijriDateLabel', 'weekdayBn', 'weekdayAr',
@@ -544,7 +572,7 @@ service cloud.firestore {
         && data.hijriDateLabel is string && data.hijriDateLabel.size() >= 1 && data.hijriDateLabel.size() <= 100
         && data.weekdayBn is string && data.weekdayBn.size() >= 1 && data.weekdayBn.size() <= 40
         && data.weekdayAr is string && data.weekdayAr.size() >= 1 && data.weekdayAr.size() <= 40
-        && data.actionType in ['admission', 'document', 'exam', 'fee', 'routine', 'holiday', 'notice', 'message', 'settings']
+        && data.actionType in ['admission', 'document', 'exam', 'fee', 'routine', 'holiday', 'notice', 'message', 'accounts', 'settings']
         && data.classId is string && data.classId.size() <= 64
         && data.studentId is string && data.studentId.size() <= 128
         && data.studentName is string && data.studentName.size() <= 120
@@ -1170,6 +1198,32 @@ service cloud.firestore {
           && incoming().nextReceiptNumber == existing().nextReceiptNumber + 1
           && incoming().updatedByUid == authUid()
           && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+
+      // ---- madrasa income & expense (office only, immutable) --------------
+      match /accountEntries/{entryId} {
+        allow get: if isValidId(workspaceId) && isValidId(entryId)
+          && isStaff(workspaceId);
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && isStaff(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(entryId)
+          && isValidAccountEntry(incoming())
+          && incoming().recordedByUid == authUid()
+          && incoming().createdAt == request.time
+          && (
+            (isStaff(workspaceId) && incoming().entryType == 'entry'
+              && incoming().originalEntryId == '')
+            || (isAdmin(workspaceId) && incoming().entryType == 'void'
+              && incoming().originalEntryId.size() >= 1
+              && incoming().reason.size() >= 3
+              && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/accountEntries/$(incoming().originalEntryId))
+              && get(/databases/$(database)/documents/workspaces/$(workspaceId)/accountEntries/$(incoming().originalEntryId)).data.get('entryType', '') == 'entry'
+              && get(/databases/$(database)/documents/workspaces/$(workspaceId)/accountEntries/$(incoming().originalEntryId)).data.get('kind', '') == incoming().kind
+              && get(/databases/$(database)/documents/workspaces/$(workspaceId)/accountEntries/$(incoming().originalEntryId)).data.get('amount', 0) == incoming().amount)
+          );
+        allow update: if false;
         allow delete: if false;
       }
 

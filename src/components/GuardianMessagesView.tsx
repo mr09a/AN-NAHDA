@@ -3,6 +3,7 @@ import { BellRing, CheckCheck, Mail, MailOpen, Send, Trash2 } from 'lucide-react
 import {
   GUARDIAN_MESSAGE_TYPES,
   guardianMessageTypeLabel,
+  duesReminderPlan,
   resolveGuardianMessageRecipients,
   sortGuardianMessages,
   unreadGuardianMessageCount,
@@ -153,6 +154,63 @@ export function GuardianMessagesView({
     [senderRole, type, scopedStudents, feePayments, examResults, titleBn, bodyBn]
   );
 
+  const [duesClassId, setDuesClassId] = useState<string>('');
+  const [duesSending, setDuesSending] = useState(false);
+  const todayDateKey = useMemo(() => {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }, []);
+  const isOfficeSender = senderRole === 'admin' || senderRole === 'moderator';
+  const duesPlan = useMemo(
+    () =>
+      isOfficeSender
+        ? duesReminderPlan({
+            students: sendableStudents,
+            feePayments,
+            messages,
+            dateKey: todayDateKey,
+            classId: duesClassId || undefined,
+          })
+        : null,
+    [isOfficeSender, sendableStudents, feePayments, messages, todayDateKey, duesClassId]
+  );
+
+  const handleDuesReminder = async () => {
+    if (!duesPlan || duesPlan.recipients.length === 0 || duesSending) return;
+    const skipped = duesPlan.alreadyRemindedToday.length;
+    const ok = window.confirm(
+      bn
+        ? `${formatNumber(duesPlan.recipients.length, 'bn')} জন শিক্ষার্থীর অভিভাবককে বকেয়া মনে করানো বার্তা পাঠানো হবে।${skipped > 0 ? ` আজকে ইতিমধ্যে পাঠানো ${formatNumber(skipped, 'bn')} জনকে আবার পাঠানো হবে না।` : ''} পাঠাবেন?`
+        : `Send dues reminders to ${duesPlan.recipients.length} guardian(s)?${skipped > 0 ? ` ${skipped} already reminded today will be skipped.` : ''}`
+    );
+    if (!ok) return;
+    setDuesSending(true);
+    setError(null);
+    try {
+      await onSend(
+        duesPlan.recipients.map((r) => ({
+          studentId: r.student.id,
+          classId: r.student.classId,
+          type: 'dues' as const,
+          titleBn: r.titleBn,
+          bodyBn: r.bodyBn,
+        }))
+      );
+      onNotify?.(
+        bn
+          ? `${formatNumber(duesPlan.recipients.length, 'bn')} জন অভিভাবককে বকেয়া বার্তা পাঠানো হয়েছে`
+          : `Dues reminders sent to ${duesPlan.recipients.length} guardian(s)`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : bn ? 'বার্তা পাঠানো যায়নি' : 'Could not send'
+      );
+    } finally {
+      setDuesSending(false);
+    }
+  };
+
   const sortedMessages = useMemo(() => sortGuardianMessages(messages), [messages]);
   const visibleMessages = useMemo(
     () =>
@@ -274,6 +332,66 @@ export function GuardianMessagesView({
               : 'Send an in-app message to all guardians, one class, or one student guardian.'}
         </p>
       </section>
+
+      {isOfficeSender && duesPlan && (
+        <section className="bg-red-50 border border-red-200 rounded-xl p-5 space-y-3">
+          <h3 className="font-display text-base font-bold text-red-900 flex items-center gap-2">
+            <BellRing className="w-5 h-5" />
+            <span>{bn ? 'বকেয়া মনে করানো — এক ক্লিকে' : 'Dues reminder — one click'}</span>
+          </h3>
+          <p className="text-sm text-red-900">
+            {bn
+              ? `বকেয়া আছে ${formatNumber(duesPlan.recipients.length + duesPlan.alreadyRemindedToday.length, 'bn')} জন শিক্ষার্থীর, মোট ৳${formatNumber(Math.round(duesPlan.totalDues), 'bn')}। প্রত্যেক অভিভাবক শুধু নিজের সন্তানের বকেয়া দেখবেন। আজকে যাদের পাঠানো হয়েছে, তাদের আবার পাঠানো হবে না।`
+              : `${duesPlan.recipients.length + duesPlan.alreadyRemindedToday.length} student(s) have dues totalling ৳${formatNumber(Math.round(duesPlan.totalDues), 'en')}. Each guardian sees only their own child's amount. Students already reminded today are skipped.`}
+          </p>
+          <div className="flex flex-wrap gap-3 items-end">
+            <label className="text-sm font-semibold text-slate-700 space-y-1 block">
+              <span>{bn ? 'শ্রেণি' : 'Class'}</span>
+              <select
+                value={duesClassId}
+                onChange={(e) => setDuesClassId(e.target.value)}
+                className="min-h-[48px] px-3 py-2 text-base bg-white border border-slate-300 rounded-lg"
+              >
+                <option value="">{bn ? 'সব শ্রেণি' : 'All classes'}</option>
+                {sortedClasses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {bn ? c.nameBn : c.nameEn}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={duesSending || duesPlan.recipients.length === 0}
+              onClick={() => void handleDuesReminder()}
+              className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-base font-bold text-white bg-red-700 rounded-lg disabled:opacity-50 cursor-pointer"
+            >
+              <Send className="w-5 h-5" />
+              <span>
+                {duesSending
+                  ? bn
+                    ? 'পাঠানো হচ্ছে…'
+                    : 'Sending…'
+                  : bn
+                    ? `বকেয়া বার্তা পাঠান (${formatNumber(duesPlan.recipients.length, 'bn')} জন)`
+                    : `Send dues reminders (${duesPlan.recipients.length})`}
+              </span>
+            </button>
+          </div>
+          {duesPlan.alreadyRemindedToday.length > 0 && (
+            <p className="text-sm font-semibold text-amber-800">
+              {bn
+                ? `আজকে ইতিমধ্যে পাঠানো হয়েছে ${formatNumber(duesPlan.alreadyRemindedToday.length, 'bn')} জনকে — তাদের আবার পাঠানো হবে না।`
+                : `${duesPlan.alreadyRemindedToday.length} student(s) already reminded today — they will not be sent again.`}
+            </p>
+          )}
+          {duesPlan.recipients.length === 0 && duesPlan.alreadyRemindedToday.length === 0 && (
+            <p className="text-sm text-slate-600">
+              {bn ? 'কারো বকেয়া নেই, আলহামদুলিল্লাহ।' : 'No outstanding dues.'}
+            </p>
+          )}
+        </section>
+      )}
 
       {senderRole && (
         <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">

@@ -33,6 +33,7 @@ import {
   Menu,
   Pencil,
   RefreshCw,
+  Scale,
   Settings,
   ShieldCheck,
   Unlock,
@@ -49,6 +50,7 @@ import type { SettingsSection } from './components/SettingsView';
 
 const DailyLogView = lazy(() => import('./components/DailyLogView').then((m) => ({ default: m.DailyLogView })));
 const ExamResultsView = lazy(() => import('./components/ExamResultsView').then((m) => ({ default: m.ExamResultsView })));
+const AccountsView = lazy(() => import('./components/AccountsView').then((m) => ({ default: m.AccountsView })));
 const FeesView = lazy(() => import('./components/FeesView').then((m) => ({ default: m.FeesView })));
 const GuardianMessagesView = lazy(() => import('./components/GuardianMessagesView').then((m) => ({ default: m.GuardianMessagesView })));
 const HolidaysAndNoticesView = lazy(() => import('./components/HolidaysAndNoticesView').then((m) => ({ default: m.HolidaysAndNoticesView })));
@@ -127,6 +129,8 @@ import {
   markGuardianMessageRead,
   publishExamResults,
   sendGuardianMessages,
+  saveAccountEntry,
+  voidAccountEntry,
   backfillStudentDirectory,
   bootstrapDefaultWorkspace,
   bootstrapFirstAdmin,
@@ -187,6 +191,7 @@ import type {
   DocumentType,
   ExamResult,
   ExamSubject,
+  AccountEntry,
   FeePayment,
   GuardianLink,
   GuardianMessage,
@@ -250,6 +255,7 @@ export default function App() {
   const [examSubjects, setExamSubjects] = useState<ExamSubject[]>([]);
   const [examResults, setExamResults] = useState<ExamResult[]>([]);
   const [feePayments, setFeePayments] = useState<FeePayment[]>([]);
+  const [accountEntries, setAccountEntries] = useState<AccountEntry[]>([]);
   const [routines, setRoutines] = useState<RoutineEntry[]>([]);
   const [holidays, setHolidays] = useState<HolidayEntry[]>([]);
   const [notices, setNotices] = useState<NoticeEntry[]>([]);
@@ -561,7 +567,7 @@ export default function App() {
 
     if (!authUser || kind === 'none') {
       setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setGuardians([]); setGuardianLinks([]);
-      setExamSubjects([]); setExamResults([]); setFeePayments([]); setDailyLogs([]);
+      setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setDailyLogs([]);
       setGuardianMessages([]); setGuardianMessageReads([]);
       setDataLoading(false);
       return () => unsubs.forEach((u) => u());
@@ -579,6 +585,7 @@ export default function App() {
       listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc'), limit(500)), 'guardianMessages', setGuardianMessages);
       listen<GuardianMessageRead>(query(col('guardianMessageReads'), limit(500)), 'guardianMessageReads', setGuardianMessageReads);
       listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc'), limit(500)), 'feePayments', setFeePayments);
+      listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc'), limit(500)), 'accountEntries', setAccountEntries);
       listen<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc'), limit(300)), 'dailyLogs', setDailyLogs);
       listen<GuardianProfile>(query(col('guardians'), limit(500)), 'guardians', setGuardians);
       listen<GuardianLink>(query(col('guardianLinks'), limit(500)), 'guardianLinks', setGuardianLinks);
@@ -592,7 +599,7 @@ export default function App() {
       // comes only from the teacher-safe studentDirectory (basic roster),
       // never from full students records or feePayments. Assigned classes
       // remain the edit scope for subjects/results in the UI and Rules.
-      setFeePayments([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]);
+      setFeePayments([]); setAccountEntries([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]);
       setGuardianMessageReads([]);
       if (authUser) {
         listen<GuardianMessage>(
@@ -630,7 +637,7 @@ export default function App() {
         (rows) => setExamResults(dedupeExamResults(rows))
       );
     } else if (kind === 'guardian') {
-      setMembers([]); setDailyLogs([]);
+      setMembers([]); setAccountEntries([]); setDailyLogs([]);
       setGuardians(access?.guardian ? [access.guardian] : []);
       setGuardianLinks(access?.guardianLinks || []);
       if (approvedStudentIds.length > 0) {
@@ -1334,6 +1341,7 @@ export default function App() {
           'routine',
           'holidays',
           'fees',
+          'accounts',
           'daily_log',
           'classes',
           'students',
@@ -1346,6 +1354,7 @@ export default function App() {
         return [
           'overview',
           'fees',
+          'accounts',
           'daily_log',
           'students',
           'missing_docs',
@@ -1651,6 +1660,7 @@ export default function App() {
     { id: 'routine', label: t.navRoutine, icon: Calendar, count: routines.length > 0 ? routines.length : undefined },
     { id: 'holidays', label: t.navHolidays, icon: CalendarDays, count: holidays.length > 0 ? holidays.length : undefined },
     { id: 'fees', label: portalRole === 'guardian' ? (lang === 'bn' ? 'বেতন ও রসিদ' : 'Fees & Receipts') : t.navFees, icon: Banknote },
+    { id: 'accounts', label: lang === 'bn' ? 'আয়-ব্যয়' : 'Income & Expense', icon: Scale },
     { id: 'daily_log', label: t.navDailyLog, icon: Clock },
     { id: 'classes', label: t.navClasses, icon: GraduationCap },
     {
@@ -2961,6 +2971,42 @@ export default function App() {
               }}
               onOpenAdminLogin={() => openUnlockModal('staff')}
               onPromptUnlock={() => openUnlockModal('staff')}
+              onNotify={showToast}
+            />
+          ) : activeTab === 'accounts' ? (
+            <AccountsView
+              lang={lang}
+              entries={accountEntries}
+              isAdmin={canAdmin}
+              onSave={async (payload) => {
+                if (!authUser) throw new Error('লগইন করুন');
+                if (!verifyUnlockOrPrompt('মাদ্রাসার আয়-ব্যয়')) throw new Error('অনুমতি নেই।');
+                await saveAccountEntry(
+                  workspace.id,
+                  {
+                    uid: authUser.uid,
+                    name: activeMember?.displayName || verifiedEmail || 'মাদ্রাসা অফিস',
+                    email: verifiedEmail || '',
+                  },
+                  hijriOffsetDays,
+                  payload
+                );
+              }}
+              onVoid={async (entry, reason) => {
+                if (!authUser) throw new Error('লগইন করুন');
+                if (!verifyAdminOrPrompt('আয়-ব্যয় বাতিল')) throw new Error('শুধু অ্যাডমিন বাতিল করতে পারবেন।');
+                await voidAccountEntry(
+                  workspace.id,
+                  {
+                    uid: authUser.uid,
+                    name: activeMember?.displayName || verifiedEmail || 'অ্যাডমিন',
+                    email: verifiedEmail || '',
+                  },
+                  hijriOffsetDays,
+                  entry,
+                  reason
+                );
+              }}
               onNotify={showToast}
             />
           ) : activeTab === 'results' ? (

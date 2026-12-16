@@ -16,7 +16,7 @@ export interface SubjectTemplate {
 }
 
 const PLAY_NURSERY_SUBJECTS: SubjectTemplate[] = [
-  { code: '001', nameBn: 'কুরআন ও নূরানী কায়দা', nameEn: 'Quran & Noorani Qaida', fullMarks: 100, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 50, passMarks: 33 },
+  { code: '001', nameBn: 'কুরআন ও কায়দা', nameEn: 'Quran & Qaida', fullMarks: 100, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 50, passMarks: 33 },
   { code: '002', nameBn: 'আরবি ও দোয়া-আদব', nameEn: 'Arabic & Dua-Adab', fullMarks: 100, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 50, passMarks: 33 },
   { code: '003', nameBn: 'বাংলা', nameEn: 'Bangla', fullMarks: 100, writtenMarks: 70, mcqMarks: 0, oralPracticalMarks: 30, passMarks: 33 },
   { code: '004', nameBn: 'ইংরেজি', nameEn: 'English', fullMarks: 100, writtenMarks: 70, mcqMarks: 0, oralPracticalMarks: 30, passMarks: 33 },
