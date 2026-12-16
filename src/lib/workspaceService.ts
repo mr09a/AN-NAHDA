@@ -16,6 +16,8 @@ import {
   startAfter,
   where,
   writeBatch,
+  type CollectionReference,
+  type QueryConstraint,
 } from 'firebase/firestore';
 import { getDualCalendarSnapshot } from './calendar';
 import { enrollmentBackfillId, normalizeAcademicYear, nextAcademicYear, sortEnrollmentHistory } from './enrollmentHistory';
@@ -63,6 +65,26 @@ import {
   normalizeGuardianPhone,
   normalizeRoll,
 } from './guardianAccess';
+
+/** Fetch every document in pages of 400 (no silent 200/500 truncation). */
+async function getAllDocsPaged(
+  ref: CollectionReference,
+  constraints: QueryConstraint[] = []
+) {
+  const docs: Array<{ id: string; data: () => Record<string, unknown> }> = [];
+  let cursor: unknown = null;
+  for (;;) {
+    const snap = await getDocs(
+      query(ref, ...constraints, orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(400))
+    );
+    if (snap.empty) break;
+    snap.docs.forEach((d) => docs.push(d as never));
+    cursor = snap.docs[snap.docs.length - 1];
+    if (snap.size < 400) break;
+  }
+  return docs;
+}
+
 import {
   sanitizeBackupClass,
   sanitizeBackupDailyLog,
@@ -501,10 +523,8 @@ export async function listWorkspaceMembers(
 ): Promise<WorkspaceMember[]> {
   const path = `workspaces/${workspaceId}/members`;
   try {
-    const snap = await getDocs(
-      query(collection(db, 'workspaces', workspaceId, 'members'), limit(200))
-    );
-    return snap.docs
+    const docs = await getAllDocsPaged(collection(db, 'workspaces', workspaceId, 'members'));
+    return docs
       .map((d) => sanitizeMemberRecord(d.id, d.data()))
       .sort((a, b) =>
         (a.displayName || a.email).localeCompare(b.displayName || b.email)
@@ -868,10 +888,8 @@ export async function listMemberInvites(
   await requireWorkspaceAdmin(workspaceId);
   const path = `workspaces/${workspaceId}/memberInvites`;
   try {
-    const snap = await getDocs(
-      query(collection(db, 'workspaces', workspaceId, 'memberInvites'), limit(200))
-    );
-    return snap.docs
+    const docs = await getAllDocsPaged(collection(db, 'workspaces', workspaceId, 'memberInvites'));
+    return docs
       .map((d) => sanitizeMemberInviteRecord(d.id, d.data()))
       .sort((a, b) => a.email.localeCompare(b.email));
   } catch (error) {
@@ -1089,10 +1107,8 @@ export async function listGuardianProfiles(
   await requireWorkspaceAdmin(workspaceId);
   const path = `workspaces/${workspaceId}/guardians`;
   try {
-    const snap = await getDocs(
-      query(collection(db, 'workspaces', workspaceId, 'guardians'), limit(500))
-    );
-    return snap.docs
+    const docs = await getAllDocsPaged(collection(db, 'workspaces', workspaceId, 'guardians'));
+    return docs
       .map((d) => sanitizeGuardianProfileRecord(d.id, d.data()))
       .sort((a, b) =>
         (a.displayName || a.email).localeCompare(b.displayName || b.email)
@@ -1215,14 +1231,11 @@ export async function listGuardianLinks(
     } else if (filter?.studentId) {
       constraints.push(where('studentId', '==', filter.studentId));
     }
-    const snap = await getDocs(
-      query(
-        collection(db, 'workspaces', workspaceId, 'guardianLinks'),
-        ...constraints,
-        limit(500)
-      )
+    const docs = await getAllDocsPaged(
+      collection(db, 'workspaces', workspaceId, 'guardianLinks'),
+      constraints
     );
-    return snap.docs
+    return docs
       .map((d) => sanitizeGuardianLinkRecord(d.id, d.data()))
       .filter((link) => !filter?.status || link.status === filter.status)
       .sort((a, b) => a.id.localeCompare(b.id));
@@ -1550,10 +1563,10 @@ export async function rebuildGuardianAccess(workspaceId: string): Promise<number
       enrollmentStatus: String(s.enrollmentStatus || 'active'),
     }))
   );
-  const existingSnap = await getDocs(
-    query(collection(db, 'workspaces', workspaceId, 'guardianAccess'), limit(500))
+  const existingDocs = await getAllDocsPaged(
+    collection(db, 'workspaces', workspaceId, 'guardianAccess')
   );
-  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+  const existingIds = new Set(existingDocs.map((d) => d.id));
   let batch = writeBatch(db);
   let ops = 0;
   const flush = async () => {
@@ -1889,16 +1902,12 @@ async function syncClassExistingCount(
 ): Promise<void> {
   if (!classId) return;
   try {
-    const snap = await getDocs(
-      query(
-        collection(db, 'workspaces', workspaceId, 'students'),
-        where('classId', '==', classId),
-        where('studentType', '==', 'existing'),
-        limit(500)
-      )
+    const docs = await getAllDocsPaged(
+      collection(db, 'workspaces', workspaceId, 'students'),
+      [where('classId', '==', classId), where('studentType', '==', 'existing')]
     );
     await updateDoc(doc(db, 'workspaces', workspaceId, 'classes', classId), {
-      previousCount: snap.docs.filter((d) => {
+      previousCount: docs.filter((d) => {
         const status = (d.data() as Partial<StudentAdmission>).enrollmentStatus;
         return !status || status === 'active';
       }).length,

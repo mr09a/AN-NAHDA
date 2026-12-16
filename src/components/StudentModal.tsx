@@ -534,7 +534,7 @@ export function StudentModal({
         </div>
 
         {/* Live Required Fields Progress Strip */}
-        <div className="px-5 sm:px-6 py-2.5 bg-[#F6F8FA] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="px-5 sm:px-6 py-2.5 bg-[#F6F8FA] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             {[
               { ok: requiredStatus.name, req: true, label: lang === 'bn' ? 'নাম' : 'Name' },
@@ -660,7 +660,7 @@ export function StudentModal({
                   }`}
                 />
                 {selectedClassObj && (
-                  <p className="text-[11px] text-slate-500 mt-1">
+                  <p className="text-xs text-slate-500 mt-1">
                     {lang === 'bn'
                       ? `পূর্ববর্তী নিবন্ধিত: ${formatNumber(
                           allStudents.filter(
@@ -709,7 +709,7 @@ export function StudentModal({
                       key={secOpt}
                       type="button"
                       onClick={() => setSection(section === secOpt ? '' : secOpt)}
-                      className={`px-2 py-0.5 text-[10px] font-semibold rounded border cursor-pointer transition-colors ${
+                      className={`px-2 py-0.5 text-xs font-semibold rounded border cursor-pointer transition-colors ${
                         section === secOpt
                           ? 'bg-[#092C44] text-white border-[#092C44]'
                           : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -748,7 +748,7 @@ export function StudentModal({
               <h3 className="text-xs font-bold uppercase tracking-wide text-[#092C44]">
                 {lang === 'bn' ? '২. শিক্ষার্থী ও পিতা-মাতার তথ্য' : '2. Student & Parent Details'}
               </h3>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-xs text-slate-500">
                 {lang === 'bn' ? '* চিহ্নিত তথ্য বাধ্যতামূলক' : '* Mandatory fields'}
               </span>
             </div>
@@ -902,7 +902,7 @@ export function StudentModal({
                       key={bg}
                       type="button"
                       onClick={() => setBloodGroup(bloodGroup === bg ? '' : bg)}
-                      className={`px-2 py-1 text-[11px] font-mono-tabular font-bold rounded border cursor-pointer transition-colors ${
+                      className={`px-2 py-1 text-xs font-mono-tabular font-bold rounded border cursor-pointer transition-colors ${
                         bloodGroup === bg
                           ? 'bg-[#092C44] text-white border-[#092C44]'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -935,7 +935,7 @@ export function StudentModal({
                     setGuardianRelation('পিতা');
                     if (fatherName.trim()) setGuardianName(fatherName);
                   }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer transition-colors ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
                     guardianSyncSource === 'father'
                       ? 'bg-[#092C44] text-white border-[#092C44]'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -951,7 +951,7 @@ export function StudentModal({
                     setGuardianRelation('মাতা');
                     if (motherName.trim()) setGuardianName(motherName);
                   }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer transition-colors ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
                     guardianSyncSource === 'mother'
                       ? 'bg-[#136F46] text-white border-[#136F46]'
                       : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -1098,7 +1098,7 @@ export function StudentModal({
               />
               {recentAddresses.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500">
                     <Sparkles className="w-3 h-3 text-[#E5A913]" />
                     <span>{lang === 'bn' ? 'সাম্প্রতিক ঠিকানা (১ ট্যাপ):' : 'Recent:'}</span>
                   </span>
@@ -1107,7 +1107,7 @@ export function StudentModal({
                       key={addrOpt}
                       type="button"
                       onClick={() => setAddress(addrOpt)}
-                      className="px-2 py-0.5 text-[10px] font-medium text-[#092C44] bg-slate-100 border border-slate-200 rounded hover:bg-[#092C44] hover:text-white transition-colors truncate max-w-[200px] cursor-pointer"
+                      className="px-2 py-0.5 text-xs font-medium text-[#092C44] bg-slate-100 border border-slate-200 rounded hover:bg-[#092C44] hover:text-white transition-colors truncate max-w-[200px] cursor-pointer"
                     >
                       {addrOpt}
                     </button>
@@ -1129,7 +1129,7 @@ export function StudentModal({
                         ? 'সহোদর / সাবলিংক ও ফি নিয়ম (১ জন ফুল · বাকিরা ৫০% হাফ)'
                         : 'Sibling Sub-Link & Fee Rule (1 Full · Others 50% Half)'}
                     </h4>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-xs text-slate-500">
                       {lang === 'bn'
                         ? 'পিতার নাম অথবা অভিভাবকের মোবাইল নম্বর মিলে গেলে স্বয়ংক্রিয় সাবলিংক হয়'
                         : 'Auto-linked by matching father name or guardian mobile number'}
@@ -1139,7 +1139,7 @@ export function StudentModal({
 
                 {draftSiblingResolution?.isLinked && (
                   <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold ${
                       draftSiblingResolution.effectiveRole === 'full'
                         ? 'bg-[#092C44] text-white'
                         : 'bg-[#136F46] text-white'
@@ -1162,7 +1162,7 @@ export function StudentModal({
               {draftSiblingResolution?.isLinked && (
                 <div className="bg-white border border-emerald-200 rounded-lg p-2.5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[11px] font-semibold text-[#136F46]">
+                    <p className="text-xs font-semibold text-[#136F46]">
                       {lang === 'bn'
                         ? `সাবলিংক শনাক্ত (${formatNumber(draftSiblingResolution.siblings.length, 'bn')} জন ভাই-বোন) — ${
                             draftSiblingResolution.matchReason === 'phone'
@@ -1181,7 +1181,7 @@ export function StudentModal({
                         setSiblingGroupId(`solo-${studentToEdit?.id || Date.now()}`);
                         setSiblingFeeRole('full');
                       }}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 cursor-pointer"
                     >
                       <Unlink className="w-3 h-3" />
                       <span>{lang === 'bn' ? 'সাবলিংক আলাদা করুন' : 'Unlink'}</span>
@@ -1195,7 +1195,7 @@ export function StudentModal({
                       return (
                         <span
                           key={sib.id}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] border ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border ${
                             isCurrent
                               ? 'bg-[#092C44]/5 border-[#092C44]/30 font-bold text-[#092C44]'
                               : 'bg-slate-50 border-slate-200 text-slate-700'
@@ -1221,7 +1221,7 @@ export function StudentModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn' ? 'সাবলিংক ফি নিয়ম' : 'Sibling Fee Rule'}
                   </label>
                   <select
@@ -1244,7 +1244,7 @@ export function StudentModal({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn'
                       ? 'অন্য শিক্ষার্থীর সাথে ম্যানুয়াল সাবলিংক (ঐচ্ছিক)'
                       : 'Manual Sibling Link (Optional)'}
@@ -1264,7 +1264,7 @@ export function StudentModal({
               </div>
 
               {siblingGroupId.startsWith('solo-') && (
-                <div className="flex items-center justify-between gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
                   <span>
                     {lang === 'bn'
                       ? 'এই শিক্ষার্থীকে ম্যানুয়ালি সাবলিংক থেকে আলাদা রাখা হয়েছে।'
@@ -1299,11 +1299,11 @@ export function StudentModal({
                         <div className="min-w-0">
                           <p className="font-semibold text-slate-900 truncate">
                             {cand.nameBn}{' '}
-                            <span className="text-[11px] font-normal text-slate-500">
+                            <span className="text-xs font-normal text-slate-500">
                               ({candCls?.nameBn || cand.classId} · রোল {formatNumber(cand.classRoll ?? '-', lang)})
                             </span>
                           </p>
-                          <p className="text-[11px] text-slate-500 truncate">
+                          <p className="text-xs text-slate-500 truncate">
                             পিতা: {cand.fatherName || '-'} · {cand.guardianPhone}
                           </p>
                         </div>
@@ -1319,7 +1319,7 @@ export function StudentModal({
                             }
                             setSiblingSearch('');
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#092C44] rounded-md hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#092C44] rounded-md hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
                         >
                           <Link2 className="w-3 h-3" />
                           <span>{lang === 'bn' ? 'লিংক করুন' : 'Link'}</span>
@@ -1410,7 +1410,7 @@ export function StudentModal({
                           <p className="text-xs font-semibold leading-snug">
                             {lang === 'bn' ? docItem.nameBn : docItem.nameEn}
                           </p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             {docItem.isRequired
                               ? lang === 'bn'
                                 ? 'বাধ্যতামূলক'
@@ -1520,7 +1520,7 @@ export function StudentModal({
                           ? 'সতর্কতা: শিক্ষার্থীর রেকর্ড স্থায়ীভাবে মুছে ফেলা'
                           : 'Warning: Permanently Remove Student Record'}
                       </p>
-                      <p className="text-[11px] text-red-700 mt-0.5">
+                      <p className="text-xs text-red-700 mt-0.5">
                         {lang === 'bn'
                           ? 'এটি করলে শিক্ষার্থীর রোল, ভর্তি ও ডকুমেন্টের তথ্য ক্লাউড থেকে মুছে যাবে এবং পুনরায় ফিরিয়ে আনা যাবে না।'
                           : 'This permanently deletes the student admission and document checklist from cloud storage.'}

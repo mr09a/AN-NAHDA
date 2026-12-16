@@ -114,8 +114,14 @@ export function HolidaysAndNoticesView({
   const sortedHolidays = useMemo(() => {
     return [...holidays]
       .filter((h) => categoryFilter === 'all' || h.category === categoryFilter)
-      .sort((a, b) => a.startDate.localeCompare(b.startDate));
-  }, [holidays, categoryFilter]);
+      .sort((a, b) => {
+        // Today/upcoming first, past holidays last.
+        const aPast = a.endDate < todayKey ? 1 : 0;
+        const bPast = b.endDate < todayKey ? 1 : 0;
+        if (aPast !== bPast) return aPast - bPast;
+        return a.startDate.localeCompare(b.startDate);
+      });
+  }, [holidays, categoryFilter, todayKey]);
 
   const isPublicOrGuardian = portalRole === 'guardian' || portalRole === 'viewer';
 
@@ -503,18 +509,24 @@ export function HolidaysAndNoticesView({
             <div className="p-10 text-center space-y-3">
               <CalendarDays className="w-8 h-8 text-slate-300 mx-auto" />
               <div className="space-y-1">
-                <p className="text-sm font-semibold text-slate-800">
-                  {lang === 'bn'
-                    ? 'এখনো কোনো ছুটির তালিকা যুক্ত করা হয়নি'
-                    : 'No holidays added yet'}
+                <p className="text-base font-semibold text-slate-800">
+                  {holidays.length > 0
+                    ? lang === 'bn'
+                      ? 'এই ধরনের কোনো ছুটি পাওয়া যায়নি'
+                      : 'No holiday of this type found'
+                    : lang === 'bn'
+                      ? 'এখনো কোনো ছুটির তালিকা যুক্ত করা হয়নি'
+                      : 'No holidays added yet'}
                 </p>
-                <p className="text-xs text-slate-500">
-                  {lang === 'bn'
-                    ? '১ ক্লিকে ২০২৬ সালের বাংলাদেশের সরকারি ও ইসলামী ছুটিগুলো লোড করুন অথবা নতুন ছুটি যোগ করুন।'
-                    : 'Load 2026 Bangladesh Govt & Islamic holidays in one click or add manually.'}
-                </p>
+                {holidays.length === 0 && canEdit && (
+                  <p className="text-sm text-slate-500">
+                    {lang === 'bn'
+                      ? '১ ক্লিকে ২০২৬ সালের বাংলাদেশের সরকারি ও ইসলামী ছুটিগুলো লোড করুন অথবা নতুন ছুটি যোগ করুন।'
+                      : 'Load 2026 Bangladesh Govt & Islamic holidays in one click or add manually.'}
+                  </p>
+                )}
               </div>
-              {canEdit && (
+              {canEdit && holidays.length === 0 && (
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
@@ -562,7 +574,7 @@ export function HolidaysAndNoticesView({
                           {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}
                         </p>
                         <span
-                          className={`text-[11px] font-semibold ${
+                          className={`text-xs font-semibold ${
                             isOngoing
                               ? 'text-amber-700'
                               : isPast
@@ -614,7 +626,7 @@ export function HolidaysAndNoticesView({
                               onClick={() =>
                                 void handleConfirmDelete(delKey, () => onDeleteHoliday(h.id))
                               }
-                              className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                              className="px-2.5 py-1 text-xs font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
                             >
                               {deletingKey === delKey
                                 ? '...'
@@ -625,7 +637,7 @@ export function HolidaysAndNoticesView({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteKey(null)}
-                              className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                              className="px-2 py-1 text-xs text-slate-600 border border-slate-200 rounded cursor-pointer"
                             >
                               ×
                             </button>
@@ -659,7 +671,7 @@ export function HolidaysAndNoticesView({
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-slate-800">
                   {lang === 'bn'
-                    ? 'কোনো অফিশিয়াল নোটিশ প্রকাশিত হয়নি'
+                    ? 'কোনো অফিসিয়াল নোটিশ প্রকাশিত হয়নি'
                     : 'No official notices published yet'}
                 </p>
                 <p className="text-xs text-slate-500">
@@ -690,7 +702,7 @@ export function HolidaysAndNoticesView({
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                         {n.isPinned && (
                           <span className="inline-flex items-center gap-1 font-bold text-amber-700">
                             <Pin className="w-3 h-3" />
@@ -727,7 +739,7 @@ export function HolidaysAndNoticesView({
                               onClick={() =>
                                 void handleConfirmDelete(delKey, () => onDeleteNotice(n.id))
                               }
-                              className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                              className="px-2.5 py-1 text-xs font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
                             >
                               {deletingKey === delKey
                                 ? '...'
@@ -738,7 +750,7 @@ export function HolidaysAndNoticesView({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteKey(null)}
-                              className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                              className="px-2 py-1 text-xs text-slate-600 border border-slate-200 rounded cursor-pointer"
                             >
                               ×
                             </button>

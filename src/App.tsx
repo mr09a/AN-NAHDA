@@ -2,11 +2,15 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   documentId,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
+  startAfter,
   where,
+  type Query,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   AlertTriangle,
@@ -268,6 +272,7 @@ export default function App() {
   const [guardianMessageReads, setGuardianMessageReads] = useState<GuardianMessageRead[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+  const [pagedDataNotice, setPagedDataNotice] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => tabFromHash(window.location.hash) || 'overview');
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
@@ -293,6 +298,7 @@ export default function App() {
   >([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [filterClassId, setFilterClassId] = useState<string>('all');
+  const [routineDay, setRoutineDay] = useState<string | undefined>(undefined);
   const [filterMissingDocId, setFilterMissingDocId] = useState<string>('all');
   const [filterResetNonce, setFilterResetNonce] = useState<number>(0);
 
@@ -529,19 +535,42 @@ export default function App() {
       console.warn('Scoped listener unavailable', path, err);
       setDataLoading(false);
     };
+    // Paginated listener: first page (500) is realtime; further pages are
+    // fetched with startAfter so dues/reports never silently lose records
+    // beyond 500. A notice is shown when paging was needed.
+    const PAGE_SIZE = 500;
+    const MAX_PAGES = 40;
     const listen = <T,>(
-      q: ReturnType<typeof query>,
+      baseQuery: Query,
       path: string,
       setter: (rows: T[]) => void
     ) => {
+      let cancelled = false;
+      let generation = 0;
+      unsubs.push(() => { cancelled = true; });
       unsubs.push(
         onSnapshot(
-          q,
+          query(baseQuery, limit(PAGE_SIZE)),
           (snap) => {
-            setter(
-              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T)
-            );
-            setDataLoading(false);
+            const gen = ++generation;
+            void (async () => {
+              let docs: QueryDocumentSnapshot[] = [...snap.docs];
+              let last = snap.docs[snap.docs.length - 1];
+              let pageCount = 1;
+              while (!cancelled && last && docs.length % PAGE_SIZE === 0 && pageCount < MAX_PAGES) {
+                const next = await getDocs(query(baseQuery, startAfter(last), limit(PAGE_SIZE)));
+                if (cancelled || gen !== generation) return;
+                if (next.empty) break;
+                docs = docs.concat(next.docs);
+                last = next.docs[next.docs.length - 1];
+                pageCount += 1;
+                if (next.size < PAGE_SIZE) break;
+              }
+              if (cancelled || gen !== generation) return;
+              if (docs.length > PAGE_SIZE) setPagedDataNotice(true);
+              setter(docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+              setDataLoading(false);
+            })().catch(onErr(path));
           },
           onErr(path)
         )
@@ -555,9 +584,9 @@ export default function App() {
     const approvedStudentIds = access?.studentIds || [];
 
     // Public: class/fee structure, routine, holidays, public notices.
-    listen<AcademicClass>(query(col('classes'), orderBy('order', 'asc'), limit(50)), 'classes', setClasses);
-    listen<RoutineEntry>(query(col('routines'), limit(500)), 'routines', setRoutines);
-    listen<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc'), limit(200)), 'holidays', setHolidays);
+    listen<AcademicClass>(query(col('classes'), orderBy('order', 'asc')), 'classes', setClasses);
+    listen<RoutineEntry>(query(col('routines')), 'routines', setRoutines);
+    listen<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc')), 'holidays', setHolidays);
     const noticeAudiences =
       kind === 'guardian'
         ? ['all', 'guardians']
@@ -565,7 +594,7 @@ export default function App() {
           ? ['all', 'teachers', 'guardians']
           : ['all'];
     listen<NoticeEntry>(
-      query(col('notices'), where('audience', 'in', noticeAudiences), limit(200)),
+      query(col('notices'), where('audience', 'in', noticeAudiences)),
       'notices',
       setNotices
     );
@@ -579,24 +608,24 @@ export default function App() {
     }
 
     if (isStaff || kind === 'guardian') {
-      listen<DocumentType>(query(col('documentTypes'), orderBy('order', 'asc'), limit(100)), 'documentTypes', setDocTypes);
+      listen<DocumentType>(query(col('documentTypes'), orderBy('order', 'asc')), 'documentTypes', setDocTypes);
     }
 
     if (isOffice) {
-      listen<StudentAdmission>(query(col('students'), limit(500)), 'students', setStudents);
-      listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), limit(500)), 'enrollmentHistory', setEnrollmentHistory);
-      listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc'), limit(200)), 'examSubjects', setExamSubjects);
-      listen<ExamResult>(query(col('examResults'), limit(500)), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)));
-      listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc'), limit(500)), 'guardianMessages', setGuardianMessages);
-      listen<GuardianMessageRead>(query(col('guardianMessageReads'), limit(500)), 'guardianMessageReads', setGuardianMessageReads);
-      listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc'), limit(500)), 'feePayments', setFeePayments);
-      listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc'), limit(500)), 'accountEntries', setAccountEntries);
-      listen<AccountCustomCategory>(query(col('accountCategories'), limit(200)), 'accountCategories', setAccountCategories);
-      listen<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc'), limit(300)), 'dailyLogs', setDailyLogs);
-      listen<GuardianProfile>(query(col('guardians'), limit(500)), 'guardians', setGuardians);
-      listen<GuardianLink>(query(col('guardianLinks'), limit(500)), 'guardianLinks', setGuardianLinks);
+      listen<StudentAdmission>(query(col('students')), 'students', setStudents);
+      listen<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory);
+      listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc')), 'examSubjects', setExamSubjects);
+      listen<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)));
+      listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc')), 'guardianMessages', setGuardianMessages);
+      listen<GuardianMessageRead>(query(col('guardianMessageReads')), 'guardianMessageReads', setGuardianMessageReads);
+      listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments);
+      listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries);
+      listen<AccountCustomCategory>(query(col('accountCategories')), 'accountCategories', setAccountCategories);
+      listen<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc')), 'dailyLogs', setDailyLogs);
+      listen<GuardianProfile>(query(col('guardians')), 'guardians', setGuardians);
+      listen<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks);
       if (kind === 'admin') {
-        listen<WorkspaceMember>(query(col('members'), limit(200)), 'members', setMembers);
+        listen<WorkspaceMember>(query(col('members')), 'members', setMembers);
       } else {
         setMembers(access?.member ? [access.member] : []);
       }
@@ -609,14 +638,14 @@ export default function App() {
       setGuardianMessageReads([]);
       if (authUser) {
         listen<GuardianMessage>(
-          query(col('guardianMessages'), where('senderUid', '==', authUser.uid), limit(500)),
+          query(col('guardianMessages'), where('senderUid', '==', authUser.uid)),
           'guardianMessages',
           setGuardianMessages
         );
       }
       setMembers(access?.member ? [access.member] : []);
       listen<StudentDirectoryEntry>(
-        query(col('studentDirectory'), limit(500)),
+        query(col('studentDirectory')),
         'studentDirectory',
         (rows) =>
           setStudents(
@@ -628,17 +657,17 @@ export default function App() {
           )
       );
       listen<StudentEnrollmentHistory>(
-        query(col('enrollmentHistory'), limit(500)),
+        query(col('enrollmentHistory')),
         'enrollmentHistory',
         setEnrollmentHistory
       );
       listen<ExamSubject>(
-        query(col('examSubjects'), orderBy('order', 'asc'), limit(500)),
+        query(col('examSubjects'), orderBy('order', 'asc')),
         'examSubjects',
         setExamSubjects
       );
       listen<ExamResult>(
-        query(col('examResults'), limit(500)),
+        query(col('examResults')),
         'examResults',
         (rows) => setExamResults(dedupeExamResults(rows))
       );
@@ -662,21 +691,21 @@ export default function App() {
             }));
             setStudents(Array.from(studentRows.values()));
           });
-          listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId), limit(500)), 'feePayments', (rows) => {
+          listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId)), 'feePayments', (rows) => {
             rows.forEach((r) => feeRows.set(r.id, r));
             setFeePayments(Array.from(feeRows.values()));
           });
-          listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), where('studentId', '==', studentId), limit(100)), 'enrollmentHistory', (rows) => {
+          listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), where('studentId', '==', studentId)), 'enrollmentHistory', (rows) => {
             rows.forEach((r) => historyRows.set(r.id, r));
             setEnrollmentHistory(Array.from(historyRows.values()));
           });
           // Published only: Rules deny a guardian list that could return
           // an unpublished report, so the query itself must filter it.
-          listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), where('published', '==', true), limit(500)), 'examResults', (rows) => {
+          listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), where('published', '==', true)), 'examResults', (rows) => {
             rows.forEach((r) => resultRows.set(r.id, r));
             setExamResults(dedupeExamResults(Array.from(resultRows.values())));
           });
-          listen<GuardianMessage>(query(col('guardianMessages'), where('studentId', '==', studentId), limit(500)), 'guardianMessages', (rows) => {
+          listen<GuardianMessage>(query(col('guardianMessages'), where('studentId', '==', studentId)), 'guardianMessages', (rows) => {
             rows.forEach((r) => messageRows.set(r.id, r));
             setGuardianMessages(Array.from(messageRows.values()));
           });
@@ -685,12 +714,12 @@ export default function App() {
         // is derived only from already-approved students as they arrive.
         if (authUser) {
           listen<GuardianMessageRead>(
-            query(col('guardianMessageReads'), where('guardianUid', '==', authUser.uid), limit(500)),
+            query(col('guardianMessageReads'), where('guardianUid', '==', authUser.uid)),
             'guardianMessageReads',
             setGuardianMessageReads
           );
         }
-        listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc'), limit(200)), 'examSubjects', (rows) => {
+        listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc')), 'examSubjects', (rows) => {
           rows.forEach((r) => subjectRows.set(r.id, r));
           setExamSubjects(Array.from(subjectRows.values()));
         });
@@ -1419,7 +1448,7 @@ export default function App() {
             />
           </div>
         </div>
-        <p className="text-[11px] font-semibold text-[#136F46] tracking-wide mb-1 animate-crest-fade-up">
+        <p className="text-xs font-semibold text-[#136F46] tracking-wide mb-1 animate-crest-fade-up">
           {lang === 'bn' ? 'বিসমিল্লাহির রাহমানির রাহিম' : 'Bismillahir Rahmanir Rahim'}
         </p>
         <h2 className="font-display text-lg font-bold text-[#092C44] animate-crest-fade-up">
@@ -2131,7 +2160,7 @@ export default function App() {
                 <p className="font-display font-bold text-[13px] text-[#092C44] leading-snug truncate">
                   {madrasaTitle}
                 </p>
-                <p className="text-[11px] font-mono-tabular font-semibold text-[#136F46] mt-0.5">
+                <p className="text-xs font-mono-tabular font-semibold text-[#136F46] mt-0.5">
                   {lang === 'bn'
                     ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
                     : `Session ${workspace.academicYear}`}
@@ -2174,7 +2203,7 @@ export default function App() {
                   </span>
                   {typeof item.count === 'number' && (
                     <span
-                      className={`font-mono-tabular text-[11px] ${
+                      className={`font-mono-tabular text-xs ${
                         isActive
                           ? 'text-[#092C44] font-bold'
                           : item.id === 'missing_docs' && item.count > 0
@@ -2200,17 +2229,17 @@ export default function App() {
                 ) : (
                   <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 )}
-                <span className="text-[11px] font-bold text-slate-900 truncate">
+                <span className="text-xs font-bold text-slate-900 truncate">
                   {displayRoleMeta.label}
                 </span>
               </div>
               {isPreviewingOtherRole && (
-                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 shrink-0">
+                <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 shrink-0">
                   {lang === 'bn' ? 'প্রিভিউ' : 'Preview'}
                 </span>
               )}
             </div>
-            <p className="text-[10px] text-slate-500 leading-tight truncate">
+            <p className="text-xs text-slate-500 leading-tight truncate">
               {isPreviewingOtherRole
                 ? displayRoleMeta.description
                 : activeMember?.displayName ||
@@ -2294,10 +2323,10 @@ export default function App() {
               )}
 
               <div className="min-w-0">
-                <h1 className="font-display text-sm sm:text-base font-bold text-[#092C44] truncate leading-tight">
+                <h1 className="font-display text-sm sm:text-base font-bold text-[#092C44] leading-tight break-words">
                   {activeNavTitle}
                 </h1>
-                <p className="text-[11px] text-slate-500 truncate leading-tight hidden sm:block">
+                <p className="text-xs text-slate-500 truncate leading-tight hidden sm:block">
                   {madrasaTitle} ·{' '}
                   {lang === 'bn'
                     ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
@@ -2350,7 +2379,7 @@ export default function App() {
                   <Bell className="w-4 h-4 text-slate-600" />
                 )}
                 {notificationAlerts.length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold font-mono-tabular flex items-center justify-center">
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-xs font-bold font-mono-tabular flex items-center justify-center">
                     {formatNumber(notificationAlerts.length, lang)}
                   </span>
                 )}
@@ -2402,14 +2431,15 @@ export default function App() {
               classes={classes}
               routines={routines}
               notices={notices}
+              holidays={holidays}
               allowedTabs={allowedTabsForRole}
               lang={lang}
-              onSelect={(result) => navigateTo(result.tab, { classId: result.classId })}
+              onSelect={(result) => { if (result.dayOfWeek) setRoutineDay(result.dayOfWeek); navigateTo(result.tab, { classId: result.classId }); }}
             />
           </div>
 
           {/* Slim 24-Hour Gregorian + Arabic/Hijri Calendar Strip */}
-          <div className="px-3 sm:px-8 py-1.5 bg-[#F6F8FA] border-t border-slate-200/80 flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-600">
+          <div className="px-3 sm:px-8 py-1.5 bg-[#F6F8FA] border-t border-slate-200/80 flex items-center justify-between gap-2 text-xs sm:text-xs text-slate-600">
             <div className="flex items-center gap-2 min-w-0 truncate">
               <span className="font-medium text-slate-800 truncate">
                 {lang === 'bn' ? dualCalendar.gregorian.fullBn : dualCalendar.gregorian.fullEn}
@@ -2443,9 +2473,9 @@ export default function App() {
               {lang === 'bn' ? 'আগের তথ্য দেখা যেতে পারে, কিন্তু নতুন তথ্য এখন সংরক্ষণ নাও হতে পারে। ইন্টারনেট এলে আবার চেষ্টা করুন।' : 'Saved information may still be visible, but new changes may not save until you reconnect.'}
             </div>
           )}
-          {[students.length, enrollmentHistory.length, examResults.length, feePayments.length, routines.length].some((count) => count >= 500) && (
-            <div className="no-print mb-4 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-base leading-relaxed text-amber-950" role="status">
-              {lang === 'bn' ? 'অনেক তথ্য আছে। প্রথম ৫০০টি দেখানো হচ্ছে; দরকারি তথ্য খুঁজতে শ্রেণি বা নাম দিয়ে খুঁজুন। সব তথ্য দরকার হলে অ্যাডমিনকে জানান।' : 'There is a lot of data. The first 500 records are shown; search by class or name, or ask an admin if you need everything.'}
+          {pagedDataNotice && (
+            <div className="no-print mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-base leading-relaxed text-emerald-950" role="status">
+              {lang === 'bn' ? 'অনেক তথ্য আছে — সব রেকর্ড ধাপে ধাপে (৫০০ করে) লোড করা হয়েছে, তাই বকেয়া ও রিপোর্টে সব তথ্যই ধরা হয়েছে।' : 'Large data set: all records were loaded page by page (500 at a time), so dues and reports include everything.'}
             </div>
           )}
           {portalRole === 'guardian' && unreadMessageCount > 0 && activeTab !== 'messages' && (
@@ -2496,8 +2526,8 @@ export default function App() {
                 <CheckCircle2 className="w-4 h-4 text-[#136F46] shrink-0" />
                 <p className="font-semibold">
                   {lang === 'bn'
-                    ? `সফলভাবে নতুন সংস্করণে (v${postUpdatedVersion}) আপডেট সম্পন্ন হয়েছে — সকল ডেটা সুরক্ষিত আছে।`
-                    : `Successfully updated to version v${postUpdatedVersion} — all your data is intact.`}
+                    ? `সফলভাবে নতুন ওয়েব সংস্করণে (Web v${postUpdatedVersion}) আপডেট সম্পন্ন হয়েছে — সকল ডেটা সুরক্ষিত আছে।`
+                    : `Successfully updated to Web version v${postUpdatedVersion} — all your data is intact.`}
                 </p>
               </div>
               <button
@@ -2518,10 +2548,10 @@ export default function App() {
               <div className="text-xs text-slate-900">
                 <p className="font-bold text-[#136F46]">
                   {lang === 'bn'
-                    ? `নতুন GitHub ওয়েব আপডেট (v${liveWebUpdate.version}) পাওয়া গেছে!`
+                    ? `নতুন ওয়েব আপডেট (Web v${liveWebUpdate.version}) পাওয়া গেছে!`
                     : `New Live GitHub Update (v${liveWebUpdate.version}) is available!`}
                 </p>
-                <p className="text-[11px] text-slate-600 mt-0.5">
+                <p className="text-xs text-slate-600 mt-0.5">
                   {lang === 'bn'
                     ? 'কোনো প্যাকেজ কনফ্লিক্ট বা আলাদা APK ইনস্টল ছাড়াই সরাসরি নতুন ফিচার চালু করতে রিফ্রেশ করুন।'
                     : 'Tap below to apply the latest update immediately without reinstalling any APK.'}
@@ -2555,10 +2585,10 @@ export default function App() {
               <div className="text-xs text-slate-900">
                 <p className="font-bold text-[#092C44]">
                   {lang === 'bn'
-                    ? `অ্যাপের নতুন আপডেট (v${releaseInfo.version}) এসেছে!`
-                    : `A new app update (v${releaseInfo.version}) is available!`}
+                    ? `Android অ্যাপের নতুন আপডেট (APK v${releaseInfo.version}) এসেছে!`
+                    : `A new Android app update (APK v${releaseInfo.version}) is available!`}
                 </p>
-                <p className="text-[11px] text-slate-600 mt-0.5">
+                <p className="text-xs text-slate-600 mt-0.5">
                   {lang === 'bn'
                     ? 'বাটনে চাপ দিয়ে নতুন APK ডাউনলোড করে ইনস্টল করুন। আগের অ্যাপ মুছতে হবে না, তথ্য ঠিক থাকবে।'
                     : 'Tap the button to download and install the new APK over this app. Your data stays intact.'}
@@ -2599,7 +2629,7 @@ export default function App() {
                       ? 'জরুরি ব্যাকআপ সতর্কতা (Emergency Data Backup)'
                       : 'Emergency Data Backup Alert'}
                   </p>
-                  <p className="text-[11px] text-red-800 mt-0.5">
+                  <p className="text-xs text-red-800 mt-0.5">
                     {backupHealth.lastBackupAt === null
                       ? lang === 'bn'
                         ? `আপনার মাদ্রাসার ${formatNumber(students.length, 'bn')} জন শিক্ষার্থীর তথ্য ও বেতন রসিদের কোনো পূর্ণ ব্যাকআপ এখনো নেওয়া হয়নি। এখনই ১ ক্লিকে নিরাপদ কপি ডাউনলোড করুন।`
@@ -2665,7 +2695,7 @@ export default function App() {
                     <span className="font-bold text-[#092C44]">
                       {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ:' : 'Dashboard Preview:'}
                     </span>
-                    <span className="text-[11px] text-slate-500 hidden sm:inline">
+                    <span className="text-xs text-slate-500 hidden sm:inline">
                       {lang === 'bn'
                         ? 'অন্যান্য রোলের ইউজাররা অ্যাপে কেমন দেখবেন তা যাচাই করুন'
                         : 'Inspect how each user role sees their dedicated dashboard'}
@@ -2690,7 +2720,7 @@ export default function App() {
                           onClick={() =>
                             setPreviewRole(opt.id === portalRole ? null : opt.id)
                           }
-                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer ${
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
                             active
                               ? 'bg-[#092C44] text-white border-[#092C44]'
                               : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
@@ -2780,8 +2810,13 @@ export default function App() {
               canEdit={canAdminOrMod}
               editableClassIds={editableClassIds}
               defaultClassId={
-                portalRole === 'guardian' ? guardianStudents[0]?.classId : undefined
+                filterClassId !== 'all'
+                  ? filterClassId
+                  : portalRole === 'guardian'
+                    ? guardianStudents[0]?.classId
+                    : undefined
               }
+              defaultDay={routineDay as never}
               defaultViewMode={portalRole === 'subject_teacher' || portalRole === 'class_teacher' ? 'by_teacher' : 'by_class'}
               lang={lang}
               onSaveRoutine={async (routineId, payload) => {
@@ -3390,7 +3425,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold text-slate-500 cursor-pointer active:scale-[0.97] transition-transform"
+                className="min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-0.5 text-xs font-semibold text-slate-500 cursor-pointer active:scale-[0.97] transition-transform"
               >
                 <Menu className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'মেনু' : 'Menu'}</span>
@@ -3527,8 +3562,12 @@ export default function App() {
                 <BellRing className="w-4 h-4 text-[#E5A913] shrink-0" />
                 <h3 className="font-display font-bold text-sm truncate">
                   {lang === 'bn'
-                    ? 'নোটিফিকেশন, ফাঁকা তথ্য ও স্টোরেজ কেন্দ্র'
-                    : 'Notifications, Missing Data & Storage'}
+                    ? isOfficeManager
+                      ? 'নোটিফিকেশন, ফাঁকা তথ্য ও স্টোরেজ কেন্দ্র'
+                      : 'নোটিফিকেশন'
+                    : isOfficeManager
+                      ? 'Notifications, Missing Data & Storage'
+                      : 'Notifications'}
                 </h3>
               </div>
               <button
@@ -3542,7 +3581,8 @@ export default function App() {
             </div>
 
             <div className="p-4 space-y-4 overflow-y-auto flex-1">
-              {/* Storage & Notification Permission Status */}
+              {/* Storage status is office-only; viewers/guardians don't need it. */}
+              {isOfficeManager && (
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
@@ -3552,7 +3592,7 @@ export default function App() {
                     </span>
                   </span>
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                    className={`text-xs font-bold px-2 py-0.5 rounded border ${
                       storageHealth?.persisted
                         ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
                         : 'bg-amber-50 text-amber-800 border-amber-200'
@@ -3570,7 +3610,7 @@ export default function App() {
 
                 {storageHealth && (
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-600">
+                    <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-600">
                       <span>{storageHealth.usageLabel}</span>
                       <span>
                         {storageHealth.quotaLabel} ({formatNumber(storageHealth.usagePercent, lang)}%)
@@ -3607,6 +3647,7 @@ export default function App() {
                   </button>
                 )}
               </div>
+              )}
 
               {/* Actionable Blank Student Profiles List */}
               {canManageStudents && incompleteStudentProfiles.length > 0 && (
@@ -3626,7 +3667,7 @@ export default function App() {
                         setNotificationsOpen(false);
                         navigateTo('students');
                       }}
-                      className="text-[11px] font-bold text-[#092C44] hover:underline cursor-pointer shrink-0"
+                      className="text-xs font-bold text-[#092C44] hover:underline cursor-pointer shrink-0"
                     >
                       {lang === 'bn' ? 'সব তালিকা →' : 'View All →'}
                     </button>
@@ -3643,7 +3684,7 @@ export default function App() {
                             <span className="text-xs font-bold text-slate-900 truncate">
                               {entry.student.nameBn}
                             </span>
-                            <span className="text-[10px] font-mono-tabular font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                            <span className="text-xs font-mono-tabular font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                               {entry.classLabel} · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
                               {formatNumber(entry.student.classRoll ?? '-', lang)}
                             </span>
@@ -3652,7 +3693,7 @@ export default function App() {
                             {entry.coreMissing.map((fieldLabel) => (
                               <span
                                 key={fieldLabel}
-                                className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200"
+                                className="text-xs font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200"
                               >
                                 {fieldLabel}
                               </span>
@@ -3660,7 +3701,7 @@ export default function App() {
                             {entry.extraMissing.map((fieldLabel) => (
                               <span
                                 key={fieldLabel}
-                                className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
+                                className="text-xs font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
                               >
                                 {fieldLabel}
                               </span>
@@ -3674,7 +3715,7 @@ export default function App() {
                             setNotificationsOpen(false);
                             handleOpenEditStudentModal(entry.student);
                           }}
-                          className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
+                          className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
                         >
                           <Pencil className="w-3 h-3" />
                           <span>{lang === 'bn' ? 'তথ্য দিন' : 'Complete'}</span>
@@ -3687,7 +3728,7 @@ export default function App() {
 
               {/* Active Alerts List (including pending blank setup items, missing docs, holidays, notices) */}
               <div className="space-y-2">
-                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">
                   {lang === 'bn'
                     ? `সক্রিয় নোটিফিকেশন ও বাকি কাজ (${formatNumber(notificationAlerts.length, 'bn')})`
                     : `Active Alerts & Pending Items (${notificationAlerts.length})`}
@@ -3726,7 +3767,7 @@ export default function App() {
                       }`}
                     >
                       <p className="text-xs font-bold text-slate-900">{alert.title}</p>
-                      <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">
+                      <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">
                         {alert.desc}
                       </p>
                     </button>

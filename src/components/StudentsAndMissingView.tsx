@@ -503,7 +503,7 @@ export function StudentsAndMissingView({
                   <div key={stu.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-tabular">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular">
                           <span className="font-bold text-[#092C44]">
                             {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '-', lang)}
                           </span>
@@ -523,7 +523,7 @@ export function StudentsAndMissingView({
                           </span>
                           {sibInfo?.isLinked && (
                             <span
-                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-sans text-[10px] font-bold ${
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-sans text-xs font-bold ${
                                 sibInfo.effectiveRole === 'half'
                                   ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
                                   : 'bg-slate-100 text-[#092C44] border border-slate-200'
@@ -573,7 +573,7 @@ export function StudentsAndMissingView({
                         )}
                       </div>
                       {!isExisting && (
-                        <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-200/70">
+                        <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200/70">
                           <span className="text-slate-500">{lang === 'bn' ? 'ডকুমেন্ট জমা:' : 'Docs:'}</span>
                           <span
                             className={`font-mono-tabular font-semibold ${
@@ -647,7 +647,7 @@ export function StudentsAndMissingView({
                       <button
                         type="button"
                         onClick={() => setProfileStudent(stu)}
-                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
                       >
                         <FileText className="w-3 h-3" />
                         <span>{lang === 'bn' ? 'প্রোফাইল' : 'Profile'}</span>
@@ -661,7 +661,7 @@ export function StudentsAndMissingView({
                         <button
                           type="button"
                           onClick={() => void handleCopyReminder(stu)}
-                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
                         >
                           <Copy className="w-3 h-3" />
                           <span>{copiedId === stu.id ? t.copied : t.copyReminder}</span>
@@ -672,7 +672,7 @@ export function StudentsAndMissingView({
                           <button
                             type="button"
                             onClick={() => onEditStudent(stu)}
-                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                           >
                             <Edit3 className="w-3 h-3" />
                             <span>{t.edit}</span>
@@ -684,7 +684,7 @@ export function StudentsAndMissingView({
                                 setRemoveError(null);
                                 setRemovingStudent(stu);
                               }}
-                              className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+                              className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
                             >
                               <UserMinus className="w-3 h-3" />
                               <span>{lang === 'bn' ? 'বিদায় / মাইনাস' : 'Remove / TC'}</span>
@@ -702,7 +702,7 @@ export function StudentsAndMissingView({
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
                     <th className="py-3 pl-5 pr-3">{t.colAdmissionNo}</th>
                     <th className="py-3 px-3">{t.colStudent}</th>
                     <th className="py-3 px-3">{t.colClass}</th>
@@ -733,7 +733,7 @@ export function StudentsAndMissingView({
                             {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
                             {formatNumber(stu.classRoll ?? '-', lang)}
                           </div>
-                          <div className="font-mono-tabular text-[11px] text-slate-500">
+                          <div className="font-mono-tabular text-xs text-slate-500">
                             {stu.admissionNo} ·{' '}
                             {isExisting
                               ? lang === 'bn'
@@ -757,7 +757,7 @@ export function StudentsAndMissingView({
                             </button>
                             {siblingPlan.byStudentId.get(stu.id)?.isLinked && (
                               <span
-                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-bold ${
                                   siblingPlan.byStudentId.get(stu.id)?.effectiveRole === 'half'
                                     ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
                                     : 'bg-slate-100 text-[#092C44] border border-slate-200'
@@ -770,7 +770,7 @@ export function StudentsAndMissingView({
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
+                          <div className="text-xs text-slate-500 mt-0.5">
                             {stu.admissionDate}
                             {stu.hijriDateLabel ? ` · ${stu.hijriDateLabel}` : ''}
                           </div>
@@ -794,7 +794,7 @@ export function StudentsAndMissingView({
                             ) : null}
                           </div>
                           {!readOnly && (
-                          <div className="font-mono-tabular text-[11px] text-[#092C44] mt-0.5 flex flex-wrap items-center gap-2">
+                          <div className="font-mono-tabular text-xs text-[#092C44] mt-0.5 flex flex-wrap items-center gap-2">
                             <a
                               href={`tel:${stu.guardianPhone}`}
                               className="inline-flex items-center gap-1 hover:underline"
@@ -813,17 +813,17 @@ export function StudentsAndMissingView({
                           </div>
                           )}
                           {readOnly ? (
-                            <p className="text-[11px] text-slate-500 mt-0.5">
+                            <p className="text-xs text-slate-500 mt-0.5">
                               {lang === 'bn'
                                 ? 'যোগাযোগের তথ্য অফিসে সংরক্ষিত'
                                 : 'Contact details stay with the office'}
                             </p>
                           ) : stu.address ? (
-                            <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                            <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">
                               {stu.address}
                             </p>
                           ) : (
-                            <p className="text-[11px] text-amber-700 mt-0.5">
+                            <p className="text-xs text-amber-700 mt-0.5">
                               {lang === 'bn' ? 'ঠিকানা যোগ করুন' : 'Address missing'}
                             </p>
                           )}
@@ -911,7 +911,7 @@ export function StudentsAndMissingView({
                             <button
                               type="button"
                               onClick={() => setProfileStudent(stu)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
                               title={lang === 'bn' ? 'প্রোফাইল প্রিন্ট' : 'Print Profile'}
                             >
                               <FileText className="w-3 h-3" />
@@ -927,7 +927,7 @@ export function StudentsAndMissingView({
                                 <button
                                   type="button"
                                   onClick={() => void handleCopyReminder(stu)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
                                   title={t.copyReminder}
                                 >
                                   <Copy className="w-3 h-3" />
@@ -939,7 +939,7 @@ export function StudentsAndMissingView({
                                 <button
                                   type="button"
                                   onClick={() => onEditStudent(stu)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer"
                                   title={t.edit}
                                 >
                                   <Edit3 className="w-3 h-3" />
@@ -952,7 +952,7 @@ export function StudentsAndMissingView({
                                       setRemoveError(null);
                                       setRemovingStudent(stu);
                                     }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
                                     title={lang === 'bn' ? 'বিদায় / তালিকা থেকে মাইনাস' : 'Remove / TC'}
                                   >
                                     <UserMinus className="w-3 h-3" />
@@ -961,7 +961,7 @@ export function StudentsAndMissingView({
                                 )}
                               </>
                             ) : (
-                              <span className="text-[11px] text-slate-400">
+                              <span className="text-xs text-slate-400">
                                 {lang === 'bn' ? 'শুধু দেখা' : 'Read-only'}
                               </span>
                             )}
@@ -985,7 +985,7 @@ export function StudentsAndMissingView({
                                   )}
                                 </p>
                                 {(stu.fatherName || stu.motherName || stu.birthDate || stu.birthRegNo || stu.bloodGroup) && (
-                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
                                     {stu.fatherName && (
                                       <span>
                                         {lang === 'bn' ? 'পিতা:' : 'Father:'}{' '}
@@ -1036,7 +1036,7 @@ export function StudentsAndMissingView({
                                 </div>
                                 )}
                                 {stu.notes && (
-                                  <p className="text-[11px] text-slate-500">
+                                  <p className="text-xs text-slate-500">
                                     {lang === 'bn' ? 'নোট:' : 'Notes:'} {stu.notes}
                                   </p>
                                 )}
@@ -1224,7 +1224,7 @@ export function StudentsAndMissingView({
                       <h2 className="font-display text-lg font-bold text-[#092C44]">
                         {madrasaName}
                       </h2>
-                      <p className="text-[11px] font-semibold text-[#136F46]">
+                      <p className="text-xs font-semibold text-[#136F46]">
                         {lang === 'bn'
                           ? 'অফিসিয়াল শিক্ষার্থী প্রোফাইল ও ভর্তি ফরম'
                           : 'Official Student Profile & Admission Record'}
@@ -1235,9 +1235,9 @@ export function StudentsAndMissingView({
                     <p className="text-xs font-bold text-[#092C44]">
                       {lang === 'bn' ? 'ভর্তি নং:' : 'Adm #'} {profileStudent.admissionNo}
                     </p>
-                    <p className="text-[11px] text-slate-600">{profileStudent.admissionDate}</p>
+                    <p className="text-xs text-slate-600">{profileStudent.admissionDate}</p>
                     {profileStudent.hijriDateLabel && (
-                      <p className="text-[11px] text-[#136F46]">{profileStudent.hijriDateLabel}</p>
+                      <p className="text-xs text-[#136F46]">{profileStudent.hijriDateLabel}</p>
                     )}
                   </div>
                 </div>
@@ -1362,7 +1362,7 @@ export function StudentsAndMissingView({
                               {lang === 'bn' ? d.nameBn : d.nameEn}
                             </span>
                             <span
-                              className={`text-[11px] font-semibold ${
+                              className={`text-xs font-semibold ${
                                 ok ? 'text-[#136F46]' : 'text-red-700'
                               }`}
                             >
@@ -1381,7 +1381,7 @@ export function StudentsAndMissingView({
                   </div>
                 )}
 
-                <div className="pt-10 flex items-center justify-between gap-4 text-[11px] text-slate-600">
+                <div className="pt-10 flex items-center justify-between gap-4 text-xs text-slate-600">
                   <div className="border-t border-slate-400 pt-1.5 px-3">
                     {lang === 'bn' ? 'অভিভাবকের স্বাক্ষর' : 'Guardian Signature'}
                   </div>
@@ -1415,7 +1415,7 @@ export function StudentsAndMissingView({
                       ? 'শিক্ষার্থী বিদায়, ছাড়পত্র (TC) ও তালিকা থেকে মাইনাস'
                       : 'Student Transfer Out (TC) & Remove'}
                   </h3>
-                  <p className="text-[11px] text-slate-200 truncate">
+                  <p className="text-xs text-slate-200 truncate">
                     {removingStudent.nameBn} ·{' '}
                     {classMap.get(removingStudent.classId)?.nameBn || removingStudent.classId} ·{' '}
                     {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(removingStudent.classRoll ?? '-', lang)}
@@ -1440,7 +1440,7 @@ export function StudentsAndMissingView({
 
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2.5 text-amber-950">
                 <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                <p className="text-[11px] leading-relaxed">
+                <p className="text-xs leading-relaxed">
                   {lang === 'bn'
                     ? 'কোনো শিক্ষার্থী মাদ্রাসা ছেড়ে চলে গেলে আগে তার ছাড়পত্র (TC) প্রিন্ট করতে পারেন, এরপর নিচের লাল বাটনে ক্লিক করে শিক্ষার্থী তালিকা থেকে মাইনাস করলে মোট শিক্ষার্থী সংখ্যাও স্বয়ংক্রিয়ভাবে কমে যাবে।'
                     : 'If a student is leaving, you can print their Transfer Certificate (TC) first, then click the red button below to subtract them from the active roll and totals.'}
@@ -1463,7 +1463,7 @@ export function StudentsAndMissingView({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {lang === 'bn' ? 'বিদায় / ছাড়পত্রের কারণ' : 'Reason for Leaving'}
                 </label>
                 <input
@@ -1483,7 +1483,7 @@ export function StudentsAndMissingView({
                       key={preset}
                       type="button"
                       onClick={() => setRemoveReason(preset)}
-                      className="px-2 py-1 text-[10px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
+                      className="px-2 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
                     >
                       {preset}
                     </button>
@@ -1492,7 +1492,7 @@ export function StudentsAndMissingView({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {lang === 'bn' ? 'চরিত্র ও আচরণ মূল্যায়ন (TC সনদে থাকবে)' : 'Conduct & Character Note'}
                 </label>
                 <input
@@ -1657,7 +1657,7 @@ export function StudentsAndMissingView({
                       </p>
                     </div>
                   </div>
-                  <div className="text-right font-mono-tabular text-[11px] space-y-0.5">
+                  <div className="text-right font-mono-tabular text-xs space-y-0.5">
                     <p className="font-bold text-[#092C44]">
                       TC-{tcModal.student.admissionNo}
                     </p>
@@ -1701,7 +1701,7 @@ export function StudentsAndMissingView({
                   </p>
                 </div>
 
-                <div className="pt-12 flex items-center justify-between gap-6 text-[11px] text-slate-700">
+                <div className="pt-12 flex items-center justify-between gap-6 text-xs text-slate-700">
                   <div className="border-t border-slate-400 pt-1.5 px-4">
                     {lang === 'bn' ? 'অফিস সহকারী / শ্রেণি শিক্ষক' : 'Office / Class Teacher'}
                   </div>

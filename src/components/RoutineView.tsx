@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -45,6 +45,7 @@ interface RoutineViewProps {
   canEdit: boolean;
   editableClassIds: string[] | null;
   defaultClassId?: string;
+  defaultDay?: WeekdayKey;
   defaultViewMode?: 'by_class' | 'by_teacher';
   lang: LangMode;
   onSaveRoutine: (
@@ -65,6 +66,7 @@ export function RoutineView({
   canEdit,
   editableClassIds,
   defaultClassId,
+  defaultDay,
   defaultViewMode = 'by_class',
   lang,
   onSaveRoutine,
@@ -88,8 +90,15 @@ export function RoutineView({
     defaultClassId || (editableClassIds && editableClassIds[0]) || sortedClasses[0]?.id || 'class-6'
   );
   const [selectedDay, setSelectedDay] = useState<WeekdayKey | 'all'>(
-    todayKey === 'fri' ? 'sat' : todayKey
+    defaultDay || (todayKey === 'fri' ? 'sat' : todayKey)
   );
+  // Search results navigate here with a class/day: follow them.
+  useEffect(() => {
+    if (defaultClassId) setSelectedClassId(defaultClassId);
+  }, [defaultClassId]);
+  useEffect(() => {
+    if (defaultDay) setSelectedDay(defaultDay);
+  }, [defaultDay]);
   const [selectedTeacher, setSelectedTeacher] = useState<string>('all');
   const [seeding, setSeeding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -214,7 +223,7 @@ export function RoutineView({
     }
     return (
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse border border-slate-300 text-[11px]">
+        <table className="w-full text-left border-collapse border border-slate-300 text-xs">
           <thead>
             <tr className="bg-slate-100 border-b border-slate-300 text-[#092C44] font-bold">
               <th className="py-2.5 px-2.5 border-r border-slate-300 text-center w-16">
@@ -252,7 +261,7 @@ export function RoutineView({
                                   ? slot.subjectBn
                                   : slot.subjectEn || slot.subjectBn}
                               </p>
-                              <p className="text-[10px] font-medium text-[#136F46]">
+                              <p className="text-xs font-medium text-[#136F46]">
                                 {variant === 'teacher'
                                   ? (() => {
                                       const cls = classMap.get(slot.classId);
@@ -264,7 +273,7 @@ export function RoutineView({
                                     })()
                                   : slot.teacherName}
                               </p>
-                              <p className="text-[10px] font-mono-tabular text-slate-500">
+                              <p className="text-xs font-mono-tabular text-slate-500">
                                 {slot.startTime}–{slot.endTime}
                                 {slot.room ? ` · ${slot.room}` : ''}
                               </p>
@@ -704,7 +713,7 @@ export function RoutineView({
                   ? `সতর্কতা: ${formatNumber(conflictMap.size, 'bn')}টি পিরিয়ডে শিক্ষক বা কক্ষের সময় সংঘর্ষ (Conflict) রয়েছে`
                   : `Schedule Alert: ${conflictMap.size} routine slot(s) have a Teacher or Room overlap`}
               </p>
-              <div className="text-[11px] text-amber-900 space-y-0.5">
+              <div className="text-xs text-amber-900 space-y-0.5">
                 {conflictHighlights.slice(0, 4).map((item) => (
                   <p key={item.id}>
                     • {item.dayLabel} ({lang === 'bn' ? 'পিরিয়ড' : 'P'} {formatNumber(item.periodOrder, lang)}):{' '}
@@ -753,7 +762,7 @@ export function RoutineView({
                     : 'Weekly Routine'
                   : WEEKDAY_OPTIONS.find((w) => w.key === selectedDay)?.[lang]}
               </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                 {madrasaName} ·{' '}
                 {lang === 'bn'
                   ? `মোট ${formatNumber(classRoutines.length, 'bn')}টি পিরিয়ড প্রদর্শিত`
@@ -775,11 +784,13 @@ export function RoutineView({
                       ? 'নির্বাচিত দিনে কোনো ক্লাস নির্ধারিত নেই'
                       : 'No classes scheduled on this day'}
                 </p>
-                <p className="text-xs text-slate-500">
-                  {lang === 'bn'
-                    ? '১ ক্লিকে আদর্শ আলিয়া রুটিন লোড করুন অথবা নিজে পিরিয়ড ও শিক্ষক যোগ করুন।'
-                    : 'Load the default Alia routine in one click or add periods manually.'}
-                </p>
+                {canEdit && (
+                  <p className="text-sm text-slate-500">
+                    {lang === 'bn'
+                      ? '১ ক্লিকে আদর্শ আলিয়া রুটিন লোড করুন অথবা নিজে পিরিয়ড ও শিক্ষক যোগ করুন।'
+                      : 'Load the default Alia routine in one click or add periods manually.'}
+                  </p>
+                )}
               </div>
               {canEdit && (
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -813,7 +824,7 @@ export function RoutineView({
                 {classRoutines.map((entry) => {
                   const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
                   const isConfirming = confirmDeleteId === entry.id;
-                  const entryConflicts = conflictMap.get(entry.id) || [];
+                  const entryConflicts = canEdit ? conflictMap.get(entry.id) || [] : [];
                   return (
                     <div
                       key={entry.id}
@@ -821,7 +832,7 @@ export function RoutineView({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="text-[11px] font-mono-tabular font-semibold text-[#092C44]">
+                          <p className="text-xs font-mono-tabular font-semibold text-[#092C44]">
                             {selectedDay === 'all' && dayObj
                               ? `${lang === 'bn' ? dayObj.bn : dayObj.en} · `
                               : ''}
@@ -836,7 +847,7 @@ export function RoutineView({
                             {entry.room ? ` · ${entry.room}` : ''}
                           </p>
                           {entryConflicts.length > 0 && (
-                            <p className="text-[11px] font-semibold text-amber-800 mt-1 flex items-center gap-1">
+                            <p className="text-xs font-semibold text-amber-800 mt-1 flex items-center gap-1">
                               <AlertTriangle className="w-3 h-3 shrink-0" />
                               <span>
                                 {entryConflicts
@@ -874,7 +885,7 @@ export function RoutineView({
                                 type="button"
                                 disabled={deletingId === entry.id}
                                 onClick={() => void handleDelete(entry.id)}
-                                className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded cursor-pointer"
+                                className="px-2 py-1 text-xs font-semibold text-white bg-red-600 rounded cursor-pointer"
                               >
                                 {deletingId === entry.id ? '...' : lang === 'bn' ? 'মুছুন' : 'Del'}
                               </button>
@@ -899,7 +910,7 @@ export function RoutineView({
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
                     {selectedDay === 'all' && (
                       <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'বার' : 'Day'}</th>
                     )}
@@ -919,7 +930,7 @@ export function RoutineView({
                   {classRoutines.map((entry) => {
                     const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
                     const isConfirming = confirmDeleteId === entry.id;
-                    const entryConflicts = conflictMap.get(entry.id) || [];
+                    const entryConflicts = canEdit ? conflictMap.get(entry.id) || [] : [];
                     return (
                       <tr
                         key={entry.id}
@@ -945,7 +956,7 @@ export function RoutineView({
                         <td className="py-3 px-3 font-semibold text-slate-900">
                           <div>{lang === 'bn' ? entry.subjectBn : entry.subjectEn || entry.subjectBn}</div>
                           {entryConflicts.length > 0 && (
-                            <p className="no-print text-[10px] font-semibold text-amber-800 mt-0.5 inline-flex items-center gap-1">
+                            <p className="no-print text-xs font-semibold text-amber-800 mt-0.5 inline-flex items-center gap-1">
                               <AlertTriangle className="w-3 h-3 shrink-0" />
                               <span>
                                 {entryConflicts
@@ -992,7 +1003,7 @@ export function RoutineView({
                                     type="button"
                                     disabled={deletingId === entry.id}
                                     onClick={() => void handleDelete(entry.id)}
-                                    className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                                    className="px-2 py-1 text-xs font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
                                   >
                                     {deletingId === entry.id
                                       ? '...'
@@ -1003,7 +1014,7 @@ export function RoutineView({
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteId(null)}
-                                    className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                                    className="px-2 py-1 text-xs text-slate-600 border border-slate-200 rounded cursor-pointer"
                                   >
                                     ×
                                   </button>
@@ -1020,7 +1031,7 @@ export function RoutineView({
                               )}
                             </div>
                           ) : (
-                            <span className="text-[11px] text-slate-400">—</span>
+                            <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
                       </tr>
@@ -1102,7 +1113,7 @@ export function RoutineView({
                   {teacherRoutines.map((entry) => {
                     const cls = classMap.get(entry.classId);
                     const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
-                    const entryConflicts = conflictMap.get(entry.id) || [];
+                    const entryConflicts = canEdit ? conflictMap.get(entry.id) || [] : [];
                     return (
                       <div
                         key={entry.id}
@@ -1115,7 +1126,7 @@ export function RoutineView({
                             : 'hover:bg-slate-50'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#092C44] font-semibold">
+                        <div className="flex items-center justify-between gap-2 text-xs font-mono-tabular text-[#092C44] font-semibold">
                           <span>
                             {dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : entry.dayOfWeek} ·{' '}
                             {entry.startTime}–{entry.endTime}
@@ -1129,7 +1140,7 @@ export function RoutineView({
                           {entry.teacherName} {entry.room ? `· ${entry.room}` : ''}
                         </p>
                         {entryConflicts.length > 0 && (
-                          <p className="text-[11px] font-semibold text-amber-800 flex items-center gap-1 pt-0.5">
+                          <p className="text-xs font-semibold text-amber-800 flex items-center gap-1 pt-0.5">
                             <AlertTriangle className="w-3 h-3 shrink-0" />
                             <span>
                               {entryConflicts
@@ -1161,7 +1172,7 @@ export function RoutineView({
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
                         <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'শিক্ষকের নাম' : 'Teacher'}</th>
                         <th className="py-2.5 px-3">{lang === 'bn' ? 'বার' : 'Day'}</th>
                         <th className="py-2.5 px-3">{lang === 'bn' ? 'সময় (পিরিয়ড)' : 'Time'}</th>
@@ -1174,7 +1185,7 @@ export function RoutineView({
                       {teacherRoutines.map((entry) => {
                         const cls = classMap.get(entry.classId);
                         const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === entry.dayOfWeek);
-                        const entryConflicts = conflictMap.get(entry.id) || [];
+                        const entryConflicts = canEdit ? conflictMap.get(entry.id) || [] : [];
                         return (
                           <tr
                             key={entry.id}
@@ -1190,7 +1201,7 @@ export function RoutineView({
                             <td className="py-3 pl-6 pr-3 font-semibold text-[#092C44]">
                               <div>{entry.teacherName}</div>
                               {entryConflicts.length > 0 && (
-                                <p className="no-print text-[10px] font-semibold text-amber-800 mt-0.5 inline-flex items-center gap-1">
+                                <p className="no-print text-xs font-semibold text-amber-800 mt-0.5 inline-flex items-center gap-1">
                                   <AlertTriangle className="w-3 h-3 shrink-0" />
                                   <span>
                                     {entryConflicts
@@ -1413,7 +1424,7 @@ export function RoutineView({
                         : 'Warning: Schedule overlap detected!'}
                     </span>
                   </p>
-                  <div className="text-[11px] text-amber-900 space-y-0.5">
+                  <div className="text-xs text-amber-900 space-y-0.5">
                     {draftConflicts.map((c) => {
                       const otherCls = classMap.get(c.otherClassId);
                       const otherLabel = otherCls
@@ -1636,7 +1647,7 @@ export function RoutineView({
                 )
               )}
 
-              <div className="pt-8 flex items-center justify-between gap-6 text-[11px] text-slate-600">
+              <div className="pt-8 flex items-center justify-between gap-6 text-xs text-slate-600">
                 <div className="border-t border-slate-400 pt-1.5 px-4">
                   {lang === 'bn' ? 'শিক্ষা সচিব / রুটিন কমিটি' : 'Academic Coordinator'}
                 </div>

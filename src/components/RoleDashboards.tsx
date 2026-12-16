@@ -389,7 +389,17 @@ export function RoleDashboards({
     });
   }, [routines, verifiedEmail, activeMember]);
 
+  const closedToday = todayWeekday === 'fri' || Boolean(activeHolidayToday);
+  const closedTodayLabel =
+    lang === 'bn'
+      ? todayWeekday === 'fri'
+        ? 'আজ শুক্রবার — সাপ্তাহিক ছুটি, ক্লাস বন্ধ।'
+        : `আজ ছুটি (${activeHolidayToday?.titleBn || ''}) — ক্লাস বন্ধ।`
+      : todayWeekday === 'fri'
+        ? 'Friday weekly holiday — classes are closed today.'
+        : `Holiday today (${activeHolidayToday?.titleEn || activeHolidayToday?.titleBn || ''}) — classes are closed.`;
   const roleDayRoutines = useMemo(() => {
+    if (closedToday && routineDay === todayWeekday) return [];
     let source = routines;
     if (portalRole === 'class_teacher' && effectiveEditableClassIds && !teacherAllSchedule) {
       const set = new Set(effectiveEditableClassIds);
@@ -415,6 +425,8 @@ export function RoleDashboards({
     activeChild,
     routineDay,
     classOrderMap,
+    closedToday,
+    todayWeekday,
   ]);
 
   const dayTotalPeriodsCount = useMemo(
@@ -499,7 +511,7 @@ export function RoleDashboards({
                 {(activeChild.nameBn || activeChild.nameEn || 'S').trim().charAt(0)}
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#E5A913]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
                   {roleMeta.label} · {madrasaTitle}
                 </p>
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
@@ -536,7 +548,7 @@ export function RoleDashboards({
 
           {effectiveGuardianStudents.length > 1 && (
             <div className="mt-4 pt-4 border-t border-white/15 flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold text-emerald-100 mr-1">
+              <span className="text-xs font-semibold text-emerald-100 mr-1">
                 {lang === 'bn' ? 'আপনার সন্তান নির্বাচন করুন:' : 'Switch Child:'}
               </span>
               {effectiveGuardianStudents.map((child) => {
@@ -555,7 +567,7 @@ export function RoleDashboards({
                     }`}
                   >
                     <span>{child.nameBn}</span>
-                    <span className={`ml-1.5 text-[10px] ${selected ? 'text-[#136F46]' : 'text-emerald-100'}`}>
+                    <span className={`ml-1.5 text-xs ${selected ? 'text-[#136F46]' : 'text-emerald-100'}`}>
                       ({cCls ? (lang === 'bn' ? cCls.nameBn : cCls.nameEn) : child.classId}
                       {cSib?.isLinked
                         ? cSib.effectiveRole === 'half'
@@ -599,7 +611,7 @@ export function RoleDashboards({
                   : 'Paid'
                 : `৳${formatNumber(childMonthDue, lang)} ${lang === 'bn' ? 'বাকি' : 'Due'}`}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
               {lang === 'bn'
                 ? `মাসিক নির্ধারিত: ৳${formatNumber(childMonthlyExpected, 'bn')}`
                 : `Monthly Rate: ৳${childMonthlyExpected}`}
@@ -625,7 +637,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-xl sm:text-2xl font-bold text-[#092C44]">
               ৳{formatNumber(childSessionPaid, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
               {lang === 'bn'
                 ? `মোট ${formatNumber(childPayments.length, 'bn')}টি রসিদ সংরক্ষিত`
                 : `${childPayments.length} receipts recorded`}
@@ -650,7 +662,7 @@ export function RoleDashboards({
                   ? 'অপেক্ষমাণ'
                   : 'Pending'}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
               {childResult
                 ? lang === 'bn'
                   ? `প্রাপ্ত নম্বর: ${formatNumber(childResult.totalObtained, 'bn')} / ${formatNumber(childResult.totalFullMarks, 'bn')}`
@@ -685,7 +697,7 @@ export function RoleDashboards({
                   ? `${formatNumber(childMissing.missingRequired.length, 'bn')}টি বাকি`
                   : `${childMissing.missingRequired.length} Pending`}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500 truncate">
+            <p className="mt-1 text-xs text-slate-500 truncate">
               {childMissing.missingRequired.length === 0
                 ? lang === 'bn'
                   ? 'সব আবশ্যিক কাগজপত্র জমা হয়েছে'
@@ -725,7 +737,7 @@ export function RoleDashboards({
                       <p className="font-semibold text-slate-900 truncate">
                         {lang === 'bn' ? p.periodLabelBn : p.periodLabelEn}
                       </p>
-                      <p className="text-[11px] text-slate-500 font-mono-tabular">
+                      <p className="text-xs text-slate-500 font-mono-tabular">
                         {p.dateKey} {p.receiptNo ? `· #${p.receiptNo}` : ''}
                       </p>
                     </div>
@@ -797,11 +809,11 @@ export function RoleDashboards({
                         <p className="font-semibold text-slate-900 truncate">
                           {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
                         </p>
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="text-xs text-slate-500 truncate">
                           {r.teacherName} {r.room ? `(${r.room})` : ''}
                         </p>
                       </div>
-                      <span className="font-mono-tabular text-[11px] font-semibold text-[#092C44] shrink-0">
+                      <span className="font-mono-tabular text-xs font-semibold text-[#092C44] shrink-0">
                         {r.startTime} – {r.endTime}
                       </span>
                     </div>
@@ -819,7 +831,7 @@ export function RoleDashboards({
                 <button
                   type="button"
                   onClick={onOpenHolidaysTab}
-                  className="text-[11px] font-semibold text-[#136F46] hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-[#136F46] hover:underline cursor-pointer"
                 >
                   {lang === 'bn' ? 'সব দেখুন →' : 'View All →'}
                 </button>
@@ -830,11 +842,11 @@ export function RoleDashboards({
                     {n.isPinned ? '📌 ' : ''}
                     {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
                   </p>
-                  <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                  <p className="text-xs text-slate-600 line-clamp-2">{n.bodyBn}</p>
                 </div>
               ))}
               {nextHoliday && (
-                <p className="text-[11px] font-medium text-[#136F46] pt-1">
+                <p className="text-xs font-medium text-[#136F46] pt-1">
                   {lang === 'bn'
                     ? `আসন্ন ছুটি: ${nextHoliday.titleBn} (${nextHoliday.startDate})`
                     : `Next Holiday: ${nextHoliday.titleEn || nextHoliday.titleBn} (${nextHoliday.startDate})`}
@@ -872,7 +884,7 @@ export function RoleDashboards({
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#E5A913]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
                   {roleMeta.label} · {lang === 'bn' ? season.badgeBn : season.badgeEn}
                 </p>
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
@@ -920,7 +932,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-indigo-950">
               {formatNumber(roleDayRoutines.length, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-xs text-slate-500">
               {teacherMatchedRoutines.length > 0 && !teacherAllSchedule
                 ? lang === 'bn'
                   ? 'আপনার নির্ধারিত পিরিয়ড'
@@ -941,7 +953,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-[#136F46]">
               {formatNumber(teacherWeeklyCount, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-xs text-slate-500">
               {lang === 'bn'
                 ? `${formatNumber(teacherSubjects.size, 'bn')}টি বিষয়ে ক্লাস`
                 : `${teacherSubjects.size} subjects assigned`}
@@ -962,7 +974,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
               {formatNumber(metrics.evaluatedCount, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-indigo-700 font-medium">
+            <p className="mt-1 text-xs text-indigo-700 font-medium">
               {lang === 'bn' ? 'নম্বর এন্ট্রি শুরু করুন →' : 'Open Marks Entry →'}
             </p>
           </button>
@@ -981,7 +993,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
               {formatNumber(roleFilteredNotices.length, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-[#B45309] truncate">
+            <p className="mt-1 text-xs text-[#B45309] truncate">
               {nextHoliday
                 ? nextHoliday.titleBn
                 : lang === 'bn'
@@ -1008,7 +1020,7 @@ export function RoleDashboards({
                   <button
                     type="button"
                     onClick={() => setTeacherAllSchedule((v) => !v)}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-indigo-900 bg-indigo-50 rounded-lg hover:bg-indigo-100 cursor-pointer"
+                    className="px-2.5 py-1 text-xs font-semibold text-indigo-900 bg-indigo-50 rounded-lg hover:bg-indigo-100 cursor-pointer"
                   >
                     {teacherAllSchedule
                       ? lang === 'bn'
@@ -1052,11 +1064,11 @@ export function RoleDashboards({
                             {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
                           </span>
                         </p>
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="text-xs text-slate-500 truncate">
                           {r.teacherName} {r.room ? `(${r.room})` : ''}
                         </p>
                       </div>
-                      <span className="font-mono-tabular text-[11px] font-semibold text-indigo-950 shrink-0">
+                      <span className="font-mono-tabular text-xs font-semibold text-indigo-950 shrink-0">
                         {r.startTime} – {r.endTime}
                       </span>
                     </div>
@@ -1082,7 +1094,7 @@ export function RoleDashboards({
             <div className="divide-y divide-slate-100">
               {roleFilteredNotices.slice(0, 4).map((n) => (
                 <div key={n.id} className="px-5 py-3 space-y-1">
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-500">
                     {n.isPinned && <Pin className="w-3 h-3 text-[#B45309]" />}
                     <span className="font-mono-tabular">{n.dateKey}</span>
                     <span>·</span>
@@ -1093,7 +1105,7 @@ export function RoleDashboards({
                   <p className="text-xs font-bold text-slate-900">
                     {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
                   </p>
-                  <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                  <p className="text-xs text-slate-600 line-clamp-2">{n.bodyBn}</p>
                 </div>
               ))}
               {roleFilteredNotices.length === 0 && (
@@ -1134,7 +1146,7 @@ export function RoleDashboards({
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#E5A913]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
                   {roleMeta.label} · {assignedNames}
                 </p>
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
@@ -1184,7 +1196,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-teal-950">
               {formatNumber(metrics.totalStudents, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500 truncate">{assignedNames}</p>
+            <p className="mt-1 text-xs text-slate-500 truncate">{assignedNames}</p>
           </button>
 
           <button
@@ -1201,7 +1213,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
               {formatNumber(metrics.docsMissingCount, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-xs text-slate-500">
               {metrics.docsMissingCount > 0
                 ? lang === 'bn'
                   ? 'বাকি তালিকা দেখুন →'
@@ -1226,7 +1238,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-[#136F46]">
               {formatNumber(students.length, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
               {lang === 'bn'
                 ? `${formatNumber(classes.length, 'bn')}টি শ্রেণি · সব ক্লাস দেখুন →`
                 : `${classes.length} classes · view all →`}
@@ -1247,7 +1259,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
               {formatNumber(metrics.evaluatedCount, lang)}/{formatNumber(metrics.totalStudents, lang)}
             </p>
-            <p className="mt-1 text-[11px] text-teal-800 font-medium">
+            <p className="mt-1 text-xs text-teal-800 font-medium">
               {lang === 'bn' ? 'নম্বর এন্ট্রি ও মার্কশিট →' : 'Marks & Marksheets →'}
             </p>
           </button>
@@ -1269,7 +1281,7 @@ export function RoleDashboards({
                 <button
                   type="button"
                   onClick={() => setTeacherAllSchedule((v) => !v)}
-                  className="px-2.5 py-1 text-[11px] font-semibold text-teal-900 bg-teal-50 rounded-lg hover:bg-teal-100 cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-semibold text-teal-900 bg-teal-50 rounded-lg hover:bg-teal-100 cursor-pointer"
                 >
                   {teacherAllSchedule
                     ? lang === 'bn'
@@ -1290,7 +1302,7 @@ export function RoleDashboards({
             </div>
             {roleDayRoutines.length === 0 ? (
               <p className="p-6 text-xs text-slate-500 text-center">
-                {lang === 'bn' ? 'আজকের দিনে কোনো ক্লাস নির্ধারিত নেই।' : 'No periods scheduled today.'}
+                {closedToday ? closedTodayLabel : lang === 'bn' ? 'আজকের দিনে কোনো ক্লাস নির্ধারিত নেই।' : 'No periods scheduled today.'}
               </p>
             ) : (
               <div className="divide-y divide-slate-100">
@@ -1303,11 +1315,11 @@ export function RoleDashboards({
                           : ''}
                         {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
                       </p>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="text-xs text-slate-500 truncate">
                         {r.teacherName} {r.room ? `(${r.room})` : ''}
                       </p>
                     </div>
-                    <span className="font-mono-tabular text-[11px] font-semibold text-teal-900 shrink-0">
+                    <span className="font-mono-tabular text-xs font-semibold text-teal-900 shrink-0">
                       {r.startTime} – {r.endTime}
                     </span>
                   </div>
@@ -1357,10 +1369,10 @@ export function RoleDashboards({
             )}
             {roleFilteredNotices[0] && (
               <div className="px-5 py-3 border-t border-slate-100 bg-teal-50/50">
-                <p className="text-[11px] font-bold text-teal-950">
+                <p className="text-xs font-bold text-teal-950">
                   {lang === 'bn' ? 'সর্বশেষ নোটিশ:' : 'Latest Notice:'} {roleFilteredNotices[0].titleBn}
                 </p>
-                <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">
+                <p className="text-xs text-slate-600 line-clamp-2 mt-0.5">
                   {roleFilteredNotices[0].bodyBn}
                 </p>
               </div>
@@ -1396,7 +1408,7 @@ export function RoleDashboards({
                       ? `শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')}`
                       : `Session ${academicYear}`}
                   </span>
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                     {todayWeekday === 'fri'
                       ? lang === 'bn'
                         ? 'আজ শুক্রবার — সাপ্তাহিক ছুটি'
@@ -1527,7 +1539,7 @@ export function RoleDashboards({
                   <p className="text-xs font-bold text-slate-900">
                     {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
                   </p>
-                  <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                  <p className="text-xs text-slate-600 line-clamp-2">{n.bodyBn}</p>
                 </div>
               ))}
               {upcomingHolidays.slice(0, 3).map((h) => (
@@ -1535,7 +1547,7 @@ export function RoleDashboards({
                   <span className="font-medium text-slate-800 truncate">
                     {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}
                   </span>
-                  <span className="font-mono-tabular text-[11px] text-[#092C44] shrink-0">
+                  <span className="font-mono-tabular text-xs text-[#092C44] shrink-0">
                     {h.startDate}
                   </span>
                 </div>
@@ -1558,7 +1570,7 @@ export function RoleDashboards({
             </div>
             {roleDayRoutines.length === 0 ? (
               <p className="p-6 text-xs text-slate-500 text-center">
-                {lang === 'bn' ? 'আজকের রুটিন প্রদর্শনের জন্য নির্ধারিত নেই।' : 'No periods scheduled today.'}
+                {closedToday ? closedTodayLabel : lang === 'bn' ? 'আজকের রুটিন প্রদর্শনের জন্য নির্ধারিত নেই।' : 'No periods scheduled today.'}
               </p>
             ) : (
               <div className="divide-y divide-slate-100">
@@ -1570,7 +1582,7 @@ export function RoleDashboards({
                         {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId} ·{' '}
                         {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
                       </span>
-                      <span className="font-mono-tabular text-[11px] text-slate-600 shrink-0">
+                      <span className="font-mono-tabular text-xs text-slate-600 shrink-0">
                         {r.startTime} – {r.endTime}
                       </span>
                     </div>
@@ -1604,7 +1616,7 @@ export function RoleDashboards({
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#E5A913]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
                   {roleMeta.label} · {lang === 'bn' ? 'দৈনিক ক্যাশ ও অফিস কাউন্টার' : 'Daily Front Office'}
                 </p>
                 <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
@@ -1655,7 +1667,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#136F46]">
               ৳{formatNumber(metrics.todayCollectedTotal, lang)}
             </p>
-            <p className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+            <p className="mt-1.5 text-xs text-slate-500 tabular-nums">
               {lang === 'bn'
                 ? `আজ ${formatNumber(metrics.todayReceiptsCount, 'bn')}টি রসিদ কাটা হয়েছে`
                 : `${metrics.todayReceiptsCount} receipts today`}
@@ -1679,7 +1691,7 @@ export function RoleDashboards({
                 {lang === 'bn' ? 'জন' : 'due'}
               </span>
             </p>
-            <p className="mt-1.5 text-[11px] text-[#B45309] font-medium tabular-nums">
+            <p className="mt-1.5 text-xs text-[#B45309] font-medium tabular-nums">
               {lang === 'bn'
                 ? `আনুমানিক বকেয়া ৳${formatNumber(metrics.monthlyDue, 'bn')}`
                 : `Est. due ৳${metrics.monthlyDue}`}
@@ -1700,7 +1712,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold text-slate-900">
               {formatNumber(metrics.docsMissingCount, lang)}
             </p>
-            <p className="mt-1.5 text-[11px] text-slate-500">
+            <p className="mt-1.5 text-xs text-slate-500">
               {lang === 'bn' ? 'তাগাদা তালিকা দেখুন →' : 'Follow up missing docs →'}
             </p>
           </button>
@@ -1719,7 +1731,7 @@ export function RoleDashboards({
             <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold text-[#092C44]">
               {formatNumber(metrics.todayLogs.length, lang)}
             </p>
-            <p className="mt-1.5 text-[11px] text-slate-500">
+            <p className="mt-1.5 text-xs text-slate-500">
               {lang === 'bn' ? 'দৈনিক কার্যবিবরণী →' : 'Open Daily Register →'}
             </p>
           </button>
@@ -1787,7 +1799,7 @@ export function RoleDashboards({
                   >
                     <div className="min-w-0">
                       <p className="font-semibold text-slate-900 truncate">{student.nameBn}</p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-xs text-slate-500">
                         {classMap.get(student.classId)?.nameBn || student.classId} ·{' '}
                         {student.guardianPhone}
                       </p>
@@ -1807,10 +1819,10 @@ export function RoleDashboards({
             )}
             {roleFilteredNotices[0] && (
               <div className="px-5 py-3.5 border-t border-slate-100 bg-emerald-50/40">
-                <p className="text-[11px] font-bold text-[#136F46]">
+                <p className="text-xs font-bold text-[#136F46]">
                   {lang === 'bn' ? 'অফিস ঘোষণা:' : 'Notice:'} {roleFilteredNotices[0].titleBn}
                 </p>
-                <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">
+                <p className="text-xs text-slate-600 line-clamp-2 mt-0.5">
                   {roleFilteredNotices[0].bodyBn}
                 </p>
               </div>
@@ -1842,11 +1854,11 @@ export function RoleDashboards({
                       <p className="font-semibold text-slate-900 truncate">
                         {lang === 'bn' ? log.summaryBn : log.summaryEn || log.summaryBn}
                       </p>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="text-xs text-slate-500 truncate">
                         {log.studentName || log.actorEmail} · {log.hijriDateLabel}
                       </p>
                     </div>
-                    <span className="font-mono-tabular text-[11px] text-slate-500 shrink-0">
+                    <span className="font-mono-tabular text-xs text-slate-500 shrink-0">
                       {log.time24}
                     </span>
                   </div>
@@ -1911,7 +1923,7 @@ export function RoleDashboards({
               />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#E5A913]">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
                 {roleMeta.label} · {lang === 'bn' ? season.badgeBn : season.badgeEn}
               </p>
               <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug text-balance mt-0.5">
@@ -1962,7 +1974,7 @@ export function RoleDashboards({
           <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-[#092C44]">
             {formatNumber(metrics.totalStudents, lang)}
           </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 tabular-nums">
+          <p className="mt-1.5 text-xs sm:text-xs text-slate-500 tabular-nums">
             {lang === 'bn'
               ? `${formatNumber(sortedClasses.length, 'bn')}টি শ্রেণি · শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')}`
               : `${sortedClasses.length} classes · Session ${academicYear}`}
@@ -1983,7 +1995,7 @@ export function RoleDashboards({
           <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-[#136F46]">
             ৳{formatNumber(metrics.monthTotalAllFees, lang)}
           </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-[#136F46] font-medium tabular-nums">
+          <p className="mt-1.5 text-xs sm:text-xs text-[#136F46] font-medium tabular-nums">
             {lang === 'bn'
               ? `${formatNumber(metrics.monthReceiptsCount, 'bn')}টি রসিদ · পরিশোধিত ${formatNumber(metrics.monthlyPaidStudents, 'bn')} জন`
               : `${metrics.monthReceiptsCount} receipts · ${metrics.monthlyPaidStudents} paid`}
@@ -2007,7 +2019,7 @@ export function RoleDashboards({
               /{formatNumber(metrics.totalStudents, lang)}
             </span>
           </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 tabular-nums">
+          <p className="mt-1.5 text-xs sm:text-xs text-slate-500 tabular-nums">
             {metrics.evaluatedCount > 0
               ? lang === 'bn'
                 ? `উত্তীর্ণ ${formatNumber(metrics.passedCount, 'bn')} জন`
@@ -2032,7 +2044,7 @@ export function RoleDashboards({
           <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             {formatNumber(metrics.docsMissingCount, lang)}
           </p>
-          <p className="mt-1.5 text-[11px] sm:text-xs text-slate-500 truncate">
+          <p className="mt-1.5 text-xs sm:text-xs text-slate-500 truncate">
             {metrics.docsMissingCount > 0
               ? lang === 'bn'
                 ? 'জনের কাগজপত্র বাকি'
@@ -2059,7 +2071,7 @@ export function RoleDashboards({
             <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
               <div className="h-full bg-[#136F46] rounded-full transition-all" style={{ width: `${feePct}%` }} />
             </div>
-            <p className="text-[11px] text-slate-600 font-mono-tabular">
+            <p className="text-xs text-slate-600 font-mono-tabular">
               {lang === 'bn'
                 ? `আদায় ৳${formatNumber(metrics.monthlyCollected, 'bn')} / প্রত্যাশিত ৳${formatNumber(metrics.monthlyExpected, 'bn')}`
                 : `Collected ৳${metrics.monthlyCollected} / Target ৳${metrics.monthlyExpected}`}
@@ -2078,7 +2090,7 @@ export function RoleDashboards({
             <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
               <div className="h-full bg-[#092C44] rounded-full transition-all" style={{ width: `${resultPct}%` }} />
             </div>
-            <p className="text-[11px] text-slate-600 font-mono-tabular">
+            <p className="text-xs text-slate-600 font-mono-tabular">
               {lang === 'bn'
                 ? `মূল্যায়ন সম্পন্ন: ${formatNumber(metrics.evaluatedCount, 'bn')} / ${formatNumber(metrics.totalStudents, 'bn')} জন`
                 : `Evaluated: ${metrics.evaluatedCount} / ${metrics.totalStudents} students`}
@@ -2087,13 +2099,13 @@ export function RoleDashboards({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
             {lang === 'bn' ? 'অ্যাডমিন দ্রুত নিয়ন্ত্রণ' : 'Admin Command Actions'}
           </span>
           <button
             type="button"
             onClick={onOpenAndroidGuide}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#092C44] hover:underline cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
           >
             <Smartphone className="w-3.5 h-3.5 text-[#136F46]" />
             <span>{lang === 'bn' ? 'মোবাইল অ্যাপ ও GitHub সিঙ্ক' : 'Mobile APK & GitHub Sync'}</span>
@@ -2167,7 +2179,7 @@ export function RoleDashboards({
                   <CalendarDays className="w-4 h-4 text-[#136F46] shrink-0" />
                   <span>{lang === 'bn' ? 'আর্থিক, ছুটি ও নোটিশ সারসংক্ষেপ' : 'Tuition, Holidays & Notices'}</span>
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 mt-0.5">
                   {todayWeekday === 'fri'
                     ? lang === 'bn'
                       ? 'আজ শুক্রবার — সাপ্তাহিক ছুটি'
@@ -2192,7 +2204,7 @@ export function RoleDashboards({
 
             <div className="px-5 py-3.5 border-b border-slate-100 grid grid-cols-2 gap-3 text-xs bg-slate-50/50">
               <div>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   {lang === 'bn' ? `${currentMonthLabel} বেতন অগ্রগতি` : `${currentMonthLabel} Tuition`}
                 </p>
                 <p className="font-mono-tabular font-bold text-[#092C44] mt-0.5">
@@ -2203,7 +2215,7 @@ export function RoleDashboards({
                 </p>
               </div>
               <div>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   {lang === 'bn' ? 'আজকের নগদ আদায়' : "Today's Cash"}
                 </p>
                 <p className="font-mono-tabular font-bold text-[#136F46] mt-0.5">
@@ -2220,7 +2232,7 @@ export function RoleDashboards({
                   {lang === 'bn' ? 'আসন্ন ছুটি' : 'Upcoming Holidays'}
                 </h3>
                 {nextHolidayDays !== null && nextHolidayDays > 0 && (
-                  <span className="text-[11px] font-mono-tabular font-semibold text-[#136F46]">
+                  <span className="text-xs font-mono-tabular font-semibold text-[#136F46]">
                     {lang === 'bn'
                       ? `${formatNumber(nextHolidayDays, 'bn')} দিন পর`
                       : `In ${nextHolidayDays}d`}
@@ -2237,11 +2249,11 @@ export function RoleDashboards({
                     <div key={h.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-slate-800 truncate">
                         {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}{' '}
-                        <span className="text-[11px] text-slate-400">
+                        <span className="text-xs text-slate-400">
                           · {HOLIDAY_CATEGORY_LABELS[h.category][lang]}
                         </span>
                       </span>
-                      <span className="font-mono-tabular text-[11px] font-semibold text-[#092C44] shrink-0">
+                      <span className="font-mono-tabular text-xs font-semibold text-[#092C44] shrink-0">
                         {h.startDate}
                       </span>
                     </div>
@@ -2259,7 +2271,7 @@ export function RoleDashboards({
                 <button
                   type="button"
                   onClick={onOpenHolidaysTab}
-                  className="text-[11px] font-semibold text-[#092C44] hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
                 >
                   {lang === 'bn' ? 'নোটিশ বোর্ড →' : 'Notice Board →'}
                 </button>
@@ -2270,7 +2282,7 @@ export function RoleDashboards({
                     {n.isPinned ? '📌 ' : ''}
                     {lang === 'bn' ? n.titleBn : n.titleEn || n.titleBn}
                   </p>
-                  <p className="text-[11px] text-slate-600 line-clamp-2">{n.bodyBn}</p>
+                  <p className="text-xs text-slate-600 line-clamp-2">{n.bodyBn}</p>
                 </div>
               ))}
               {roleFilteredNotices.length === 0 && (
@@ -2290,7 +2302,7 @@ export function RoleDashboards({
                   <Clock className="w-4 h-4 text-[#136F46]" />
                   <span>{lang === 'bn' ? 'দৈনিক ক্লাস রুটিন' : 'Daily Class Schedule'}</span>
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                   {lang === 'bn'
                     ? `${formatNumber(dayTotalPeriodsCount, 'bn')}টি পিরিয়ড · ${formatNumber(dayActiveTeachersCount, 'bn')} জন শিক্ষক`
                     : `${dayTotalPeriodsCount} periods · ${dayActiveTeachersCount} teachers`}
@@ -2355,11 +2367,11 @@ export function RoleDashboards({
                             {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
                           </span>
                         </p>
-                        <p className="text-[11px] text-[#092C44] font-medium truncate">
+                        <p className="text-xs text-[#092C44] font-medium truncate">
                           {r.teacherName} {r.room ? `(${r.room})` : ''}
                         </p>
                       </div>
-                      <span className="font-mono-tabular text-[11px] font-semibold text-slate-600 shrink-0">
+                      <span className="font-mono-tabular text-xs font-semibold text-slate-600 shrink-0">
                         {r.startTime} – {r.endTime}
                       </span>
                     </div>
@@ -2423,7 +2435,7 @@ export function RoleDashboards({
                   <span className="text-xs font-bold text-[#092C44]">
                     {LEVEL_LABELS[lvl][lang]}
                   </span>
-                  <span className="text-[11px] font-mono-tabular text-slate-500">
+                  <span className="text-xs font-mono-tabular text-slate-500">
                     {formatNumber(lvlClasses.length, lang)}{' '}
                     {lang === 'bn' ? 'শ্রেণি' : 'classes'}
                   </span>
@@ -2466,7 +2478,7 @@ export function RoleDashboards({
                     <span className="font-semibold text-slate-800 group-hover:text-[#092C44] truncate">
                       {lang === 'bn' ? cls.nameBn : cls.nameEn}
                     </span>
-                    <span className="font-mono-tabular text-[11px] font-bold text-slate-700 shrink-0">
+                    <span className="font-mono-tabular text-xs font-bold text-slate-700 shrink-0">
                       {formatNumber(total, lang)} {lang === 'bn' ? 'জন' : ''}
                     </span>
                   </div>

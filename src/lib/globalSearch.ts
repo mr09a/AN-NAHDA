@@ -2,12 +2,14 @@ import type {
   AcademicClass,
   ActiveTab,
   LangMode,
+  HolidayEntry,
   NoticeEntry,
   RoutineEntry,
+  WeekdayKey,
   StudentAdmission,
 } from '../types/madrasa';
 
-export type GlobalSearchKind = 'student' | 'class' | 'routine' | 'notice';
+export type GlobalSearchKind = 'student' | 'class' | 'routine' | 'notice' | 'holiday';
 
 export interface GlobalSearchResult {
   id: string;
@@ -16,6 +18,7 @@ export interface GlobalSearchResult {
   subtitle: string;
   tab: ActiveTab;
   classId?: string;
+  dayOfWeek?: WeekdayKey;
 }
 
 export interface GlobalSearchData {
@@ -23,6 +26,7 @@ export interface GlobalSearchData {
   classes: AcademicClass[];
   routines: RoutineEntry[];
   notices: NoticeEntry[];
+  holidays?: HolidayEntry[];
   allowedTabs: ActiveTab[];
   lang: LangMode;
 }
@@ -48,6 +52,16 @@ function matches(query: string, values: unknown[]): boolean {
  * pass role-scoped arrays; this helper never fetches data and never includes
  * guardian phone/address/birth-registration fields in results or matching.
  */
+const DAY_LABELS: Record<string, { bn: string; en: string }> = {
+  sat: { bn: 'শনিবার', en: 'Saturday' },
+  sun: { bn: 'রবিবার', en: 'Sunday' },
+  mon: { bn: 'সোমবার', en: 'Monday' },
+  tue: { bn: 'মঙ্গলবার', en: 'Tuesday' },
+  wed: { bn: 'বুধবার', en: 'Wednesday' },
+  thu: { bn: 'বৃহস্পতিবার', en: 'Thursday' },
+  fri: { bn: 'শুক্রবার', en: 'Friday' },
+};
+
 export function searchWorkspace(
   rawQuery: string,
   data: GlobalSearchData,
@@ -124,9 +138,10 @@ export function searchWorkspace(
             data.lang === 'bn'
               ? `${routine.subjectBn} · ${cls?.nameBn || ''}`
               : `${routine.subjectEn} · ${cls?.nameEn || ''}`,
-          subtitle: `${routine.teacherName} · ${routine.startTime}–${routine.endTime}${routine.room ? ` · ${routine.room}` : ''}`,
+          subtitle: `${DAY_LABELS[routine.dayOfWeek]?.[data.lang] || routine.dayOfWeek} · ${routine.teacherName} · ${routine.startTime}–${routine.endTime}${routine.room ? ` · ${routine.room}` : ''}`,
           tab: 'routine',
           classId: routine.classId,
+          dayOfWeek: routine.dayOfWeek,
         });
       }
     }
@@ -140,6 +155,23 @@ export function searchWorkspace(
           kind: 'notice',
           title: data.lang === 'bn' ? notice.titleBn : notice.titleEn || notice.titleBn,
           subtitle: data.lang === 'bn' ? 'নোটিশ দেখুন' : 'View notice',
+          tab: 'holidays',
+        });
+      }
+    }
+  }
+
+  if (allowed.has('holidays')) {
+    for (const holiday of data.holidays || []) {
+      if (matches(query, [holiday.titleBn, holiday.titleEn, holiday.notes, 'ছুটি holiday'])) {
+        results.push({
+          id: `holiday:${holiday.id}`,
+          kind: 'holiday',
+          title: data.lang === 'bn' ? holiday.titleBn : holiday.titleEn || holiday.titleBn,
+          subtitle:
+            data.lang === 'bn'
+              ? `ছুটি · ${holiday.startDate}${holiday.endDate !== holiday.startDate ? ` – ${holiday.endDate}` : ''}`
+              : `Holiday · ${holiday.startDate}`,
           tab: 'holidays',
         });
       }

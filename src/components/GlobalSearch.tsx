@@ -11,6 +11,7 @@ const icons = {
   class: GraduationCap,
   routine: Calendar,
   notice: Bell,
+  holiday: Calendar,
 };
 
 export function GlobalSearch({ onSelect, ...data }: GlobalSearchProps) {
@@ -68,7 +69,7 @@ export function GlobalSearch({ onSelect, ...data }: GlobalSearchProps) {
           }
         }}
         placeholder={data.lang === 'bn' ? 'নাম, রোল, শ্রেণি, শিক্ষক বা নোটিশ খুঁজুন' : 'Search name, roll, class, teacher or notice'}
-        className="min-h-[48px] w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pl-11 pr-11 text-base text-slate-900 placeholder:text-slate-500 focus:border-[#136F46] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#136F46]/30"
+        className="min-h-[48px] w-full appearance-none rounded-xl [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden border border-slate-300 bg-slate-50 py-2.5 pl-11 pr-11 text-base text-slate-900 placeholder:text-slate-500 focus:border-[#136F46] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#136F46]/30"
       />
       {query && (
         <button

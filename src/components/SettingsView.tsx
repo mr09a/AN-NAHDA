@@ -979,7 +979,7 @@ export function SettingsView({
                       ? 'GitHub আপডেট ও মোবাইল অ্যাপ'
                       : 'GitHub Updates & Mobile App'}
                   </h2>
-                  <p className="text-[11px] text-slate-500 font-mono-tabular truncate">
+                  <p className="text-xs text-slate-500 font-mono-tabular truncate">
                     {lang === 'bn'
                       ? `বর্তমান ভার্সন: v${APP_VERSION}`
                       : `Current Version: v${APP_VERSION}`}
@@ -1010,7 +1010,7 @@ export function SettingsView({
                           type="button"
                           disabled={checkingUpdate}
                           onClick={() => void onCheckForUpdate()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#092C44] bg-white border border-slate-300 rounded hover:bg-slate-100 disabled:opacity-50 cursor-pointer shrink-0"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded hover:bg-slate-100 disabled:opacity-50 cursor-pointer shrink-0"
                         >
                           <RefreshCw
                             className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`}
@@ -1020,7 +1020,7 @@ export function SettingsView({
                       </div>
 
                       {!activeRepo && (
-                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-950 leading-relaxed">
+                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-950 leading-relaxed">
                           {lang === 'bn'
                             ? 'এই বিল্ডে অফিসিয়াল রিপো নির্ধারিত নেই, তাই অটো-আপডেট বন্ধ আছে। সেটিংস থেকে রিপো বসানো যাবে না; অ্যাপের বিল্ড সেটিংসে অফিসিয়াল রিপো দিয়ে আবার বিল্ড করতে হবে।'
                             : 'No official repository is set in this build, so auto-update is off. It cannot be set from Settings; rebuild with the official repository in the build config.'}
@@ -1054,7 +1054,7 @@ export function SettingsView({
 
                       {commitInfo && (
                         <div
-                          className={`rounded-lg p-2.5 border text-[11px] space-y-1.5 ${
+                          className={`rounded-lg p-2.5 border text-xs space-y-1.5 ${
                             commitInfo.hasNewerCommit
                               ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
                               : 'bg-white border-slate-200 text-slate-700'
@@ -1077,13 +1077,13 @@ export function SettingsView({
                               <button
                                 type="button"
                                 onClick={() => onMarkCommitSeen(commitInfo.sha)}
-                                className="text-[10px] font-bold text-[#136F46] underline cursor-pointer shrink-0"
+                                className="text-xs font-bold text-[#136F46] underline cursor-pointer shrink-0"
                               >
                                 {lang === 'bn' ? 'দেখা হয়েছে' : 'Mark Seen'}
                               </button>
                             )}
                           </div>
-                          <p className="text-[11px] opacity-90 truncate">{commitInfo.message}</p>
+                          <p className="text-xs opacity-90 truncate">{commitInfo.message}</p>
                         </div>
                       )}
 
@@ -1109,7 +1109,7 @@ export function SettingsView({
                           </a>
                         </div>
                       ) : releaseInfo ? (
-                        <div className="text-[11px] text-slate-600 flex items-center justify-between gap-2">
+                        <div className="text-xs text-slate-600 flex items-center justify-between gap-2">
                           <span>
                             {lang === 'bn'
                               ? `সর্বশেষ রিলিজ: v${releaseInfo.version}`
@@ -1144,7 +1144,7 @@ export function SettingsView({
                   )}
 
                   {activeRepo && (
-                    <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-2 text-[11px] text-amber-950">
+                    <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-2 text-xs text-amber-950">
                       <p className="font-bold">
                         {lang === 'bn'
                           ? 'GitHub Pages লাইভ ওয়েব ও Google লগইন সেটআপ:'
@@ -1165,7 +1165,7 @@ export function SettingsView({
                               // ignore
                             }
                           }}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#092C44] shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#092C44] shrink-0 cursor-pointer"
                         >
                           {copiedDomain ? (
                             <Check className="w-3 h-3 text-emerald-700" />
@@ -1209,7 +1209,7 @@ export function SettingsView({
               )}
             </div>
 
-            <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3.5 text-[11px] text-emerald-950 space-y-2.5">
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3.5 text-xs text-emerald-950 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-bold flex items-center gap-1.5 text-emerald-900">
                   <Shield className="w-4 h-4 text-[#136F46] shrink-0" />
@@ -1236,7 +1236,7 @@ export function SettingsView({
                       setRunningSelfCheck(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold text-white bg-[#136F46] rounded-md hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold text-white bg-[#136F46] rounded-md hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
                 >
                   <CheckCircle2 className={`w-3.5 h-3.5 ${runningSelfCheck ? 'animate-pulse' : ''}`} />
                   <span>
@@ -1251,7 +1251,7 @@ export function SettingsView({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
                 <div className="bg-white border border-emerald-200/80 rounded px-2.5 py-1.5">
                   <span className="text-slate-500">Package ID: </span>
                   <span className="font-mono-tabular font-semibold text-slate-900">{APP_ID}</span>
@@ -1273,7 +1273,7 @@ export function SettingsView({
               </div>
 
               {selfCheckReport && (
-                <div className="bg-white border border-emerald-200 rounded-lg p-2.5 space-y-1.5 text-[11px] text-slate-700">
+                <div className="bg-white border border-emerald-200 rounded-lg p-2.5 space-y-1.5 text-xs text-slate-700">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold">
                       {lang === 'bn' ? '১. অভিন্ন Package ID লক:' : '1. Unified Package ID Lock:'}
@@ -1357,7 +1357,7 @@ export function SettingsView({
                           : 'Notifications & Offline Storage Guard'}
                       </h2>
                       <span
-                        className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
+                        className={`text-xs font-bold px-2 py-0.5 rounded-md border ${
                           notificationPermission === 'granted' && storageHealth?.persisted
                             ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
                             : 'bg-amber-50 text-amber-800 border-amber-200'
@@ -1415,7 +1415,7 @@ export function SettingsView({
                     <span className="font-bold text-slate-900">
                       {lang === 'bn' ? 'সিস্টেম ও অফিস অ্যালার্ট' : 'Alert Categories'}
                     </span>
-                    <span className="text-[11px] font-semibold text-slate-500">
+                    <span className="text-xs font-semibold text-slate-500">
                       {notificationPermission === 'granted'
                         ? lang === 'bn'
                           ? 'ব্রাউজার অনুমতি: চালু'
@@ -1496,7 +1496,7 @@ export function SettingsView({
                       </span>
                     </span>
                     <span
-                      className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
+                      className={`text-xs font-bold px-2 py-0.5 rounded border ${
                         storageHealth?.persisted
                           ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
                           : 'bg-amber-50 text-amber-800 border-amber-200'
@@ -1513,7 +1513,7 @@ export function SettingsView({
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-600">
+                    <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-600">
                       <span>
                         {lang === 'bn' ? 'ব্যবহৃত:' : 'Used:'}{' '}
                         <strong className="text-slate-900">
@@ -1542,7 +1542,7 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                  <p className="text-xs text-slate-600 leading-relaxed">
                     {storageHealth?.isLowStorageWarning
                       ? lang === 'bn'
                         ? 'সতর্কতা: ডিভাইস স্টোরেজের ৭৫%-এর বেশি পূর্ণ হয়েছে। দয়া করে JSON ব্যাকআপ ডাউনলোড করে রাখুন।'
@@ -1656,7 +1656,7 @@ export function SettingsView({
                             ? 'সতর্কতা: এই ডিভাইসে এখনো কোনো পূর্ণ ব্যাকআপ ডাউনলোড হয়নি!'
                             : 'Warning: No full backup downloaded on this device yet!'}
                       </p>
-                      <p className="text-[11px] opacity-90">
+                      <p className="text-xs opacity-90">
                         {backupHealth?.isEmergencyDue
                           ? lang === 'bn'
                             ? 'সপ্তাহে অন্তত ১ বার ডাউনলোড করা পূর্ণ ব্যাকআপ আপনার পিসিতে বা ড্রাইভে নিরাপদ রাখুন।'
@@ -1671,7 +1671,7 @@ export function SettingsView({
                   {backupCounts && (
                     <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 border border-slate-200 rounded-xl p-3">
                       <div>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-xs text-slate-500">
                           {lang === 'bn' ? 'শিক্ষার্থী' : 'Students'}
                         </p>
                         <p className="text-sm font-bold font-mono-tabular text-[#092C44]">
@@ -1679,7 +1679,7 @@ export function SettingsView({
                         </p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-xs text-slate-500">
                           {lang === 'bn' ? 'বেতন রসিদ' : 'Receipts'}
                         </p>
                         <p className="text-sm font-bold font-mono-tabular text-[#136F46]">
@@ -1687,7 +1687,7 @@ export function SettingsView({
                         </p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-xs text-slate-500">
                           {lang === 'bn' ? 'পরীক্ষার রেজাল্ট' : 'Results'}
                         </p>
                         <p className="text-sm font-bold font-mono-tabular text-[#092C44]">
@@ -2509,14 +2509,14 @@ export function SettingsView({
                           onClick={() =>
                             void handleConfirmDelete(delKey, () => onDeleteDocType(docItem.id))
                           }
-                          className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                          className="px-2 py-1 text-xs font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
                         >
                           {deletingKey === delKey ? '...' : t.delete}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteKey(null)}
-                          className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                          className="px-2 py-1 text-xs text-slate-600 border border-slate-200 rounded cursor-pointer"
                         >
                           {t.cancel}
                         </button>
@@ -2697,14 +2697,14 @@ export function SettingsView({
                           onClick={() =>
                             void handleConfirmDelete(delKey, () => onDeleteClass(cls.id))
                           }
-                          className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                          className="px-2 py-1 text-xs font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
                         >
                           {deletingKey === delKey ? '...' : t.delete}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteKey(null)}
-                          className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                          className="px-2 py-1 text-xs text-slate-600 border border-slate-200 rounded cursor-pointer"
                         >
                           {t.cancel}
                         </button>
@@ -2888,14 +2888,14 @@ export function SettingsView({
                             onClick={() =>
                               void handleConfirmDelete(delKey, () => onDeleteSubject(s.id))
                             }
-                            className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                            className="px-2 py-1 text-xs font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
                           >
                             {deletingKey === delKey ? '...' : t.delete}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteKey(null)}
-                            className="px-2 py-1 text-[11px] text-slate-600 border border-slate-200 rounded cursor-pointer"
+                            className="px-2 py-1 text-xs text-slate-600 border border-slate-200 rounded cursor-pointer"
                           >
                             {t.cancel}
                           </button>
@@ -2969,7 +2969,7 @@ export function SettingsView({
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
+                <label className="block text-xs text-slate-500 mb-1">
                   {lang === 'bn' ? 'লিখিত নম্বর' : 'Written'}
                 </label>
                 <input
@@ -2982,7 +2982,7 @@ export function SettingsView({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">MCQ</label>
+                <label className="block text-xs text-slate-500 mb-1">MCQ</label>
                 <input
                   type="number"
                   min={0}
@@ -2993,7 +2993,7 @@ export function SettingsView({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
+                <label className="block text-xs text-slate-500 mb-1">
                   {lang === 'bn' ? 'মৌখিক/ব্যব.' : 'Oral/Prac.'}
                 </label>
                 <input
@@ -3006,7 +3006,7 @@ export function SettingsView({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
+                <label className="block text-xs text-slate-500 mb-1">
                   {lang === 'bn' ? 'পাস নম্বর' : 'Pass Marks'}
                 </label>
                 <input

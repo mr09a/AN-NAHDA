@@ -620,19 +620,19 @@ export function OverviewAndClassesView({
 
                           <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-center">
                             <div>
-                              <p className="text-[10px] text-slate-500">{t.previousStudents}</p>
+                              <p className="text-xs text-slate-500">{t.previousStudents}</p>
                               <p className="font-mono-tabular text-sm font-semibold text-slate-800 mt-0.5">
                                 {formatNumber(counts.previousCount, lang)}
                               </p>
                             </div>
                             <div>
-                              <p className="text-[10px] text-slate-500">{t.newAdmitted}</p>
+                              <p className="text-xs text-slate-500">{t.newAdmitted}</p>
                               <p className="font-mono-tabular text-sm font-semibold text-[#136F46] mt-0.5">
                                 {formatNumber(counts.newAdmittedCount, lang)}
                               </p>
                             </div>
                             <div>
-                              <p className="text-[10px] text-slate-500">{t.totalStudents}</p>
+                              <p className="text-xs text-slate-500">{t.totalStudents}</p>
                               <p className="font-mono-tabular text-sm font-bold text-[#092C44] mt-0.5">
                                 {formatNumber(counts.totalStudents, lang)}
                               </p>
@@ -681,7 +681,7 @@ export function OverviewAndClassesView({
                   <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-slate-100 text-[11px] font-semibold text-slate-500">
+                        <tr className="border-b border-slate-100 text-xs font-semibold text-slate-500">
                           <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
                           <th className="py-2.5 px-3 text-right">{t.previousStudents}</th>
                           <th className="py-2.5 px-3 text-right">{t.newAdmitted}</th>
@@ -778,7 +778,7 @@ export function OverviewAndClassesView({
                       ? 'দ্রুত পূর্ববর্তী শিক্ষার্থী এন্ট্রি (শুধু নাম আবশ্যক)'
                       : 'Fast Continuing Student Batch Entry (Name Only Required)'}
                   </h3>
-                  <p className="text-[11px] text-slate-300">
+                  <p className="text-xs text-slate-300">
                     {lang === 'bn'
                       ? 'শুধু শিক্ষার্থীর নাম ও রোল দিলেই সেভ হবে · পিতা-মাতা, মোবাইল ও ঠিকানা চাইলে ফাঁকা রাখুন (পরে নোটিফিকেশন থেকে পূরণ করতে পারবেন)।'
                       : 'Only name & roll required · Leave parents/phone/address blank if needed and complete later from Notifications.'}
@@ -797,7 +797,7 @@ export function OverviewAndClassesView({
             <form onSubmit={handleBatchSubmit} className="flex-1 flex flex-col overflow-hidden">
               <div className="px-5 py-3 border-b border-slate-200 bg-white flex flex-wrap items-end gap-3">
                 <div className="flex-1 min-w-[180px]">
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn' ? 'শ্রেণি নির্বাচন' : 'Select Class'}
                   </label>
                   <select
@@ -816,7 +816,7 @@ export function OverviewAndClassesView({
                 </div>
 
                 <div className="w-36">
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn' ? 'একসাথে সারি (১–২৫)' : 'Rows (1–25)'}
                   </label>
                   <input
@@ -842,7 +842,7 @@ export function OverviewAndClassesView({
                 {/* Fast Batch Speed Toolbar: 1-Click Common Address Fill */}
                 <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#092C44] shrink-0">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#092C44] shrink-0">
                       <MapPin className="w-3.5 h-3.5 text-[#136F46]" />
                       <span>{lang === 'bn' ? 'দ্রুত ঠিকানা পূরণ:' : 'Quick Address Fill:'}</span>
                     </div>
@@ -861,14 +861,14 @@ export function OverviewAndClassesView({
                       type="button"
                       onClick={() => handleApplyBatchCommonAddress(batchCommonAddress)}
                       disabled={!batchCommonAddress.trim()}
-                      className="min-h-[34px] px-3 py-1 text-[11px] font-bold text-[#092C44] bg-[#E5A913]/20 border border-[#E5A913]/50 rounded-lg hover:bg-[#E5A913]/30 disabled:opacity-50 cursor-pointer shrink-0"
+                      className="min-h-[34px] px-3 py-1 text-xs font-bold text-[#092C44] bg-[#E5A913]/20 border border-[#E5A913]/50 rounded-lg hover:bg-[#E5A913]/30 disabled:opacity-50 cursor-pointer shrink-0"
                     >
                       {lang === 'bn' ? 'খালি সব সারিতে বসান' : 'Apply to Empty Rows'}
                     </button>
                   </div>
                   {recentAddresses.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-semibold text-slate-500">
+                      <span className="text-xs font-semibold text-slate-500">
                         {lang === 'bn' ? '১-ট্যাপে বসান:' : '1-Tap:'}
                       </span>
                       {recentAddresses.map((addr) => (
@@ -876,7 +876,7 @@ export function OverviewAndClassesView({
                           key={addr}
                           type="button"
                           onClick={() => handleApplyBatchCommonAddress(addr)}
-                          className="px-2 py-0.5 text-[10px] font-semibold text-[#092C44] bg-slate-100 hover:bg-[#092C44]/10 border border-slate-200 rounded-md cursor-pointer truncate max-w-[200px]"
+                          className="px-2 py-0.5 text-xs font-semibold text-[#092C44] bg-slate-100 hover:bg-[#092C44]/10 border border-slate-200 rounded-md cursor-pointer truncate max-w-[200px]"
                         >
                           {addr}
                         </button>
@@ -902,7 +902,7 @@ export function OverviewAndClassesView({
                         <span className="text-xs font-bold text-[#092C44]">
                           #{formatNumber(idx + 1, lang)}
                         </span>
-                        <label className="text-[11px] font-semibold text-slate-600">
+                        <label className="text-xs font-semibold text-slate-600">
                           {lang === 'bn' ? 'রোল নং:' : 'Roll:'}
                         </label>
                         <input
@@ -934,7 +934,7 @@ export function OverviewAndClassesView({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">
                           {lang === 'bn' ? 'শিক্ষার্থীর নাম *' : 'Student Name *'}
                         </label>
                         <input
@@ -948,7 +948,7 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                        <label className="block text-xs font-semibold text-slate-500 mb-1">
                           {lang === 'bn' ? 'পিতার নাম (ঐচ্ছিক)' : 'Father Name (Optional)'}
                         </label>
                         <input
@@ -971,7 +971,7 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                        <label className="block text-xs font-semibold text-slate-500 mb-1">
                           {lang === 'bn' ? 'মাতার নাম (ঐচ্ছিক)' : 'Mother Name (Optional)'}
                         </label>
                         <input
@@ -984,7 +984,7 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                        <label className="block text-xs font-semibold text-slate-500 mb-1">
                           {lang === 'bn' ? 'জন্ম তারিখ (ঐচ্ছিক)' : 'Date of Birth (Optional)'}
                         </label>
                         <input
@@ -996,7 +996,7 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                        <label className="block text-xs font-semibold text-slate-500 mb-1">
                           {lang === 'bn' ? 'অভিভাবকের নাম (ঐচ্ছিক)' : 'Guardian Name (Optional)'}
                         </label>
                         <input
@@ -1009,7 +1009,7 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                        <label className="block text-xs font-semibold text-slate-500 mb-1">
                           {lang === 'bn' ? 'সম্পর্ক (ঐচ্ছিক)' : 'Relation (Optional)'}
                         </label>
                         <select
@@ -1028,7 +1028,7 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                        <label className="block text-xs font-semibold text-slate-500 mb-1">
                           {lang === 'bn' ? 'মোবাইল নম্বর (ঐচ্ছিক)' : 'Mobile Phone (Optional)'}
                         </label>
                         <input
@@ -1041,7 +1041,7 @@ export function OverviewAndClassesView({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                        <label className="block text-xs font-semibold text-slate-500 mb-1">
                           {lang === 'bn' ? 'পূর্ণ ঠিকানা (ঐচ্ছিক)' : 'Address (Optional)'}
                         </label>
                         <input
@@ -1104,7 +1104,7 @@ export function OverviewAndClassesView({
                       ? 'বার্ষিক শ্রেণি প্রোমোশন উইজার্ড (১ ক্লিকে পরবর্তী শ্রেণিতে উত্তীর্ণ)'
                       : 'Year-End Class Promotion Wizard (1-Click Roll & Class Upgrade)'}
                   </h3>
-                  <p className="text-[11px] text-slate-200 truncate">
+                  <p className="text-xs text-slate-200 truncate">
                     {lang === 'bn'
                       ? 'পরীক্ষার রেজাল্ট ও মেধাক্রম অনুযায়ী পাশ করা শিক্ষার্থীদের নতুন রোলসহ পরবর্তী শ্রেণিতে স্থানান্তর করুন'
                       : 'Promote passed students with sequential rolls based on exam merit or previous roll'}
@@ -1130,7 +1130,7 @@ export function OverviewAndClassesView({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F6F8FA] border border-slate-200 rounded-xl p-3.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn' ? 'বর্তমান শ্রেণি (যেখান থেকে প্রোমোশন হবে)' : 'From Class'}
                   </label>
                   <select
@@ -1148,7 +1148,7 @@ export function OverviewAndClassesView({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn' ? 'উত্তীর্ণ শ্রেণি (যে শ্রেণিতে যাবে)' : 'Promote To Class'}
                   </label>
                   <select
@@ -1184,14 +1184,14 @@ export function OverviewAndClassesView({
                   <button
                     type="button"
                     onClick={() => setPromoRows((prev) => renumberSelectedPromoRows(prev, 'merit'))}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-[#092C44] bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                    className="px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
                   >
                     {lang === 'bn' ? 'মেধাক্রম অনুযায়ী রোল' : 'Sort by Merit'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setPromoRows((prev) => renumberSelectedPromoRows(prev, 'roll'))}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                    className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
                   >
                     {lang === 'bn' ? 'পূর্বের রোল অনুযায়ী' : 'Sort by Old Roll'}
                   </button>
@@ -1208,7 +1208,7 @@ export function OverviewAndClassesView({
                 <div className="border border-slate-200 rounded-xl overflow-hidden">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                         <th className="py-2.5 pl-3 pr-2 w-10">
                           <input
                             type="checkbox"
@@ -1258,14 +1258,14 @@ export function OverviewAndClassesView({
                           </td>
                           <td className="py-2.5 px-2">
                             <p className="font-semibold text-slate-900">{row.student.nameBn}</p>
-                            <p className="text-[10px] text-slate-500">
+                            <p className="text-xs text-slate-500">
                               {row.student.fatherName || row.student.guardianName}
                             </p>
                           </td>
                           <td className="py-2.5 px-2">
                             {row.result ? (
                               <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold ${
                                   row.result.passed
                                     ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
                                     : 'bg-red-50 text-red-700 border border-red-200'
@@ -1275,7 +1275,7 @@ export function OverviewAndClassesView({
                                 {formatNumber(row.result.totalObtained, lang)})
                               </span>
                             ) : (
-                              <span className="text-[10px] text-slate-400">
+                              <span className="text-xs text-slate-400">
                                 {lang === 'bn' ? 'রেজাল্ট এন্ট্রি নেই' : 'No exam entry'}
                               </span>
                             )}

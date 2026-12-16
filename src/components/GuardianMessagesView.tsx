@@ -120,6 +120,12 @@ export function GuardianMessagesView({
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | GuardianMessageType>('all');
   const [openId, setOpenId] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    action: () => void | Promise<void>;
+  } | null>(null);
 
   const effectiveClassId = sendableClasses.some((c) => c.id === classId)
     ? classId
@@ -176,15 +182,20 @@ export function GuardianMessagesView({
     [isOfficeSender, sendableStudents, feePayments, messages, todayDateKey, duesClassId]
   );
 
-  const handleDuesReminder = async () => {
+  const handleDuesReminder = () => {
     if (!duesPlan || duesPlan.recipients.length === 0 || duesSending) return;
     const skipped = duesPlan.alreadyRemindedToday.length;
-    const ok = window.confirm(
-      bn
+    setConfirmDialog({
+      message: bn
         ? `${formatNumber(duesPlan.recipients.length, 'bn')} জন শিক্ষার্থীর অভিভাবককে বকেয়া মনে করানো বার্তা পাঠানো হবে।${skipped > 0 ? ` আজকে ইতিমধ্যে পাঠানো ${formatNumber(skipped, 'bn')} জনকে আবার পাঠানো হবে না।` : ''} পাঠাবেন?`
-        : `Send dues reminders to ${duesPlan.recipients.length} guardian(s)?${skipped > 0 ? ` ${skipped} already reminded today will be skipped.` : ''}`
-    );
-    if (!ok) return;
+        : `Send dues reminders to ${duesPlan.recipients.length} guardian(s)?${skipped > 0 ? ` ${skipped} already reminded today will be skipped.` : ''}`,
+      confirmLabel: bn ? 'হ্যাঁ, পাঠান' : 'Yes, send',
+      action: () => void sendDuesReminder(),
+    });
+  };
+
+  const sendDuesReminder = async () => {
+    if (!duesPlan || duesPlan.recipients.length === 0 || duesSending) return;
     setDuesSending(true);
     setError(null);
     try {
@@ -252,14 +263,19 @@ export function GuardianMessagesView({
     [reads]
   );
 
-  const handleSend = async () => {
+  const handleSend = () => {
     if (recipients.length === 0 || sending) return;
-    const ok = window.confirm(
-      bn
+    setConfirmDialog({
+      message: bn
         ? `${formatNumber(recipients.length, 'bn')} জন শিক্ষার্থীর অভিভাবককে বার্তা পাঠানো হবে। পাঠাবেন?`
-        : `Send this message to ${recipients.length} student guardian(s)?`
-    );
-    if (!ok) return;
+        : `Send this message to ${recipients.length} student guardian(s)?`,
+      confirmLabel: bn ? 'হ্যাঁ, পাঠান' : 'Yes, send',
+      action: () => void sendMessage(),
+    });
+  };
+
+  const sendMessage = async () => {
+    if (recipients.length === 0 || sending) return;
     setSending(true);
     setError(null);
     try {
@@ -309,12 +325,31 @@ export function GuardianMessagesView({
 
   return (
     <div className="space-y-6">
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={bn ? 'নিশ্চিত করুন' : 'Confirm'}>
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 space-y-5 shadow-xl">
+            <p className="text-base leading-relaxed text-slate-900">{confirmDialog.message}</p>
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setConfirmDialog(null)} className="min-h-[52px] flex-1 px-4 py-3 text-base font-bold text-slate-800 bg-slate-100 rounded-xl cursor-pointer">
+                {bn ? 'না, বাতিল' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { const a = confirmDialog.action; setConfirmDialog(null); void a(); }}
+                className={`min-h-[52px] flex-1 px-4 py-3 text-base font-bold text-white rounded-xl cursor-pointer ${confirmDialog.danger ? 'bg-red-700' : 'bg-[#136F46]'}`}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <section className="bg-white border border-slate-200 rounded-xl p-5">
         <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
           <Mail className="w-4 h-4 text-[#092C44]" />
           <span>{bn ? 'অভিভাবক বার্তা' : 'Guardian Messages'}</span>
           {unreadCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-red-600 rounded-full px-2 py-0.5">
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-white bg-red-600 rounded-full px-2 py-0.5">
               <BellRing className="w-3 h-3" />
               {bn
                 ? `${formatNumber(unreadCount, 'bn')}টি নতুন`
@@ -588,7 +623,7 @@ export function GuardianMessagesView({
                     key={key}
                     type="button"
                     onClick={() => setTypeFilter(key)}
-                    className={`min-h-[34px] px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                    className={`min-h-[34px] px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
                       typeFilter === key
                         ? 'bg-[#092C44] text-white border-[#092C44]'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -607,7 +642,7 @@ export function GuardianMessagesView({
               <button
                 type="button"
                 onClick={() => void markAllRead()}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer"
               >
                 <CheckCheck className="w-3.5 h-3.5" />
                 {bn ? 'সব পড়া হয়েছে' : 'Mark all read'}
@@ -642,7 +677,7 @@ export function GuardianMessagesView({
                           <MailOpen className="w-4 h-4 text-slate-400 shrink-0" />
                         )}
                         <span
-                          className={`text-[11px] font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[message.type]}`}
+                          className={`text-xs font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[message.type]}`}
                         >
                           {guardianMessageTypeLabel(message.type, lang)}
                         </span>
@@ -655,7 +690,7 @@ export function GuardianMessagesView({
                           <span className="w-2 h-2 rounded-full bg-red-600 shrink-0" aria-label={bn ? 'নতুন' : 'Unread'} />
                         )}
                       </span>
-                      <span className="block text-[11px] text-slate-500 mt-1 pl-6">
+                      <span className="block text-xs text-slate-500 mt-1 pl-6">
                         {studentName(message.studentId)}
                         {studentName(message.studentId) ? ' · ' : ''}
                         {className(message.classId)} · {messageDateLabel(message, lang)} ·{' '}
@@ -691,7 +726,7 @@ export function GuardianMessagesView({
                       <div className="min-w-0">
                         <p className="flex flex-wrap items-center gap-2">
                           <span
-                            className={`text-[11px] font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[first.type]}`}
+                            className={`text-xs font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[first.type]}`}
                           >
                             {guardianMessageTypeLabel(first.type, lang)}
                           </span>
@@ -699,7 +734,7 @@ export function GuardianMessagesView({
                             {first.titleBn}
                           </span>
                         </p>
-                        <p className="text-[11px] text-slate-500 mt-1">
+                        <p className="text-xs text-slate-500 mt-1">
                           {messageDateLabel(first, lang)} · {first.senderName} ·{' '}
                           {bn
                             ? `${formatNumber(batch.length, 'bn')} জনকে পাঠানো`
@@ -720,21 +755,22 @@ export function GuardianMessagesView({
                         <button
                           type="button"
                           aria-label={bn ? 'বার্তা মুছুন' : 'Delete message'}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                bn
-                                  ? 'এই বার্তার সব কপি মুছে ফেলা হবে?'
-                                  : 'Delete all copies of this message?'
-                              )
-                            ) {
-                              void (async () => {
-                                for (const m of batch) await onDelete(m);
-                              })().catch(() =>
-                                onNotify?.(bn ? 'মোছা যায়নি' : 'Could not delete')
-                              );
-                            }
-                          }}
+                          onClick={() =>
+                            setConfirmDialog({
+                              message: bn
+                                ? 'এই বার্তার সব কপি মুছে ফেলা হবে?'
+                                : 'Delete all copies of this message?',
+                              confirmLabel: bn ? 'হ্যাঁ, মুছুন' : 'Yes, delete',
+                              danger: true,
+                              action: async () => {
+                                try {
+                                  for (const m of batch) await onDelete(m);
+                                } catch {
+                                  onNotify?.(bn ? 'মোছা যায়নি' : 'Could not delete');
+                                }
+                              },
+                            })
+                          }
                           className="p-2 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-4 h-4" />
