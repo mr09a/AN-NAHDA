@@ -62,7 +62,6 @@ jobs:
 
       - name: Restore release keystore from Secrets (fail closed)
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
           ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
           ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
@@ -70,7 +69,6 @@ jobs:
         run: |
           set -euo pipefail
           missing=""
-          [ -n "$KEYSTORE_BASE64" ] || missing="$missing ANDROID_RELEASE_KEYSTORE_BASE64"
           [ -n "$ANDROID_RELEASE_KEYSTORE_PASSWORD" ] || missing="$missing ANDROID_RELEASE_KEYSTORE_PASSWORD"
           [ -n "$ANDROID_RELEASE_KEY_ALIAS" ] || missing="$missing ANDROID_RELEASE_KEY_ALIAS"
           [ -n "$ANDROID_RELEASE_KEY_PASSWORD" ] || missing="$missing ANDROID_RELEASE_KEY_PASSWORD"
@@ -82,7 +80,7 @@ jobs:
           fi
 
           KEYSTORE_PATH="$RUNNER_TEMP/annahda-release.keystore"
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -base64 -in android/release-keystore.enc -out "$KEYSTORE_PATH" -pass env:ANDROID_RELEASE_KEYSTORE_PASSWORD
           chmod 600 "$KEYSTORE_PATH"
           echo "ANDROID_RELEASE_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
