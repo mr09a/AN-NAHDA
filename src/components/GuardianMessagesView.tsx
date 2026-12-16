@@ -1,0 +1,634 @@
+import { useMemo, useState } from 'react';
+import { BellRing, CheckCheck, Mail, MailOpen, Send, Trash2 } from 'lucide-react';
+import {
+  GUARDIAN_MESSAGE_TYPES,
+  guardianMessageTypeLabel,
+  resolveGuardianMessageRecipients,
+  sortGuardianMessages,
+  unreadGuardianMessageCount,
+} from '../lib/guardianMessages';
+import { formatNumber } from '../lib/i18n';
+import type {
+  AcademicClass,
+  ExamResult,
+  FeePayment,
+  GuardianMessage,
+  GuardianMessagePayload,
+  GuardianMessageRead,
+  GuardianMessageType,
+  LangMode,
+  StaffRole,
+  StudentAdmission,
+} from '../types/madrasa';
+
+interface GuardianMessagesViewProps {
+  lang: LangMode;
+  classes: AcademicClass[];
+  /** Role-scoped: office = all students, teacher = basic roster, guardian = linked children. */
+  students: StudentAdmission[];
+  feePayments: FeePayment[];
+  examResults: ExamResult[];
+  messages: GuardianMessage[];
+  reads: GuardianMessageRead[];
+  currentUid: string;
+  /** Null for guardians (inbox only). */
+  senderRole: StaffRole | null;
+  /** Teacher edit scope; null means office (all classes). */
+  assignedClassIds: string[] | null;
+  isAdmin: boolean;
+  isGuardian: boolean;
+  onSend: (recipients: GuardianMessagePayload[]) => Promise<void>;
+  onMarkRead: (message: GuardianMessage) => Promise<void>;
+  onDelete: (message: GuardianMessage) => Promise<void>;
+  onNotify?: (msg: string) => void;
+}
+
+type Scope = 'all' | 'class' | 'student';
+
+const TYPE_BADGE: Record<GuardianMessageType, string> = {
+  notice: 'bg-sky-50 text-sky-700 border-sky-200',
+  dues: 'bg-red-50 text-red-700 border-red-200',
+  result: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  general: 'bg-slate-50 text-slate-700 border-slate-200',
+};
+
+function messageDateLabel(message: GuardianMessage, lang: LangMode): string {
+  const ts = message.createdAt as { toDate?: () => Date } | null | undefined;
+  const date = typeof ts?.toDate === 'function' ? ts.toDate() : null;
+  if (date) {
+    return date.toLocaleDateString(lang === 'bn' ? 'bn-BD' : 'en-GB', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+  }
+  return message.dateKey || '';
+}
+
+export function GuardianMessagesView({
+  lang,
+  classes,
+  students,
+  feePayments,
+  examResults,
+  messages,
+  reads,
+  currentUid,
+  senderRole,
+  assignedClassIds,
+  isAdmin,
+  isGuardian,
+  onSend,
+  onMarkRead,
+  onDelete,
+  onNotify,
+}: GuardianMessagesViewProps) {
+  const bn = lang === 'bn';
+  const sortedClasses = useMemo(
+    () => [...classes].sort((a, b) => a.order - b.order),
+    [classes]
+  );
+  const sendableClasses = useMemo(
+    () =>
+      assignedClassIds
+        ? sortedClasses.filter((c) => assignedClassIds.includes(c.id))
+        : sortedClasses,
+    [sortedClasses, assignedClassIds]
+  );
+  const sendableStudents = useMemo(
+    () =>
+      students
+        .filter(
+          (s) =>
+            s.enrollmentStatus !== 'archived' &&
+            s.enrollmentStatus !== 'dropped' &&
+            s.enrollmentStatus !== 'transferred' &&
+            (!assignedClassIds || assignedClassIds.includes(s.classId))
+        )
+        .sort((a, b) => (a.classRoll ?? 9999) - (b.classRoll ?? 9999)),
+    [students, assignedClassIds]
+  );
+
+  const [scope, setScope] = useState<Scope>('all');
+  const [classId, setClassId] = useState<string>(sendableClasses[0]?.id || '');
+  const [studentId, setStudentId] = useState<string>('');
+  const [type, setType] = useState<GuardianMessageType>('notice');
+  const [titleBn, setTitleBn] = useState('');
+  const [bodyBn, setBodyBn] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [typeFilter, setTypeFilter] = useState<'all' | GuardianMessageType>('all');
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const effectiveClassId = sendableClasses.some((c) => c.id === classId)
+    ? classId
+    : sendableClasses[0]?.id || '';
+  const classStudents = useMemo(
+    () => sendableStudents.filter((s) => s.classId === effectiveClassId),
+    [sendableStudents, effectiveClassId]
+  );
+  const effectiveStudentId = classStudents.some((s) => s.id === studentId)
+    ? studentId
+    : classStudents[0]?.id || '';
+
+  const scopedStudents = useMemo(() => {
+    if (scope === 'all') return sendableStudents;
+    if (scope === 'class') return classStudents;
+    return classStudents.filter((s) => s.id === effectiveStudentId);
+  }, [scope, sendableStudents, classStudents, effectiveStudentId]);
+
+  const recipients = useMemo(
+    () =>
+      senderRole
+        ? resolveGuardianMessageRecipients({
+            type,
+            students: scopedStudents,
+            feePayments,
+            examResults,
+            titleBn,
+            bodyBn,
+            personalize: false,
+          })
+        : [],
+    [senderRole, type, scopedStudents, feePayments, examResults, titleBn, bodyBn]
+  );
+
+  const sortedMessages = useMemo(() => sortGuardianMessages(messages), [messages]);
+  const visibleMessages = useMemo(
+    () =>
+      typeFilter === 'all'
+        ? sortedMessages
+        : sortedMessages.filter((m) => m.type === typeFilter),
+    [sortedMessages, typeFilter]
+  );
+  const readIds = useMemo(
+    () =>
+      new Set(
+        reads.filter((r) => r.guardianUid === currentUid).map((r) => r.messageId)
+      ),
+    [reads, currentUid]
+  );
+  const unreadCount = isGuardian
+    ? unreadGuardianMessageCount(messages, reads, currentUid)
+    : 0;
+  const studentName = (id: string) =>
+    students.find((s) => s.id === id)?.nameBn || '';
+  const className = (id: string) => {
+    const cls = classes.find((c) => c.id === id);
+    return cls ? (bn ? cls.nameBn : cls.nameEn) : id;
+  };
+
+  // Staff sent list grouped by send batch.
+  const sentBatches = useMemo(() => {
+    if (isGuardian) return [];
+    const byBatch = new Map<string, GuardianMessage[]>();
+    for (const message of sortedMessages) {
+      const rows = byBatch.get(message.batchId) || [];
+      rows.push(message);
+      byBatch.set(message.batchId, rows);
+    }
+    return Array.from(byBatch.values());
+  }, [isGuardian, sortedMessages]);
+  const readMessageIds = useMemo(
+    () => new Set(reads.map((r) => r.messageId)),
+    [reads]
+  );
+
+  const handleSend = async () => {
+    if (recipients.length === 0 || sending) return;
+    const ok = window.confirm(
+      bn
+        ? `${formatNumber(recipients.length, 'bn')} জন শিক্ষার্থীর অভিভাবককে বার্তা পাঠানো হবে। পাঠাবেন?`
+        : `Send this message to ${recipients.length} student guardian(s)?`
+    );
+    if (!ok) return;
+    setSending(true);
+    setError(null);
+    try {
+      await onSend(
+        recipients.map((r) => ({
+          studentId: r.student.id,
+          classId: r.student.classId,
+          type,
+          titleBn: r.titleBn,
+          bodyBn: r.bodyBn,
+        }))
+      );
+      setTitleBn('');
+      setBodyBn('');
+      onNotify?.(
+        bn
+          ? `${formatNumber(recipients.length, 'bn')} জন অভিভাবককে বার্তা পাঠানো হয়েছে`
+          : `Message sent to ${recipients.length} guardian(s)`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : bn
+            ? 'বার্তা পাঠানো যায়নি'
+            : 'Could not send the message'
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const openMessage = (message: GuardianMessage) => {
+    setOpenId((prev) => (prev === message.id ? null : message.id));
+    if (isGuardian && !readIds.has(message.id)) {
+      void onMarkRead(message).catch(() => undefined);
+    }
+  };
+
+  const markAllRead = async () => {
+    for (const message of sortedMessages) {
+      if (!readIds.has(message.id)) {
+        await onMarkRead(message).catch(() => undefined);
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="bg-white border border-slate-200 rounded-xl p-5">
+        <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
+          <Mail className="w-4 h-4 text-[#092C44]" />
+          <span>{bn ? 'অভিভাবক বার্তা' : 'Guardian Messages'}</span>
+          {unreadCount > 0 && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-red-600 rounded-full px-2 py-0.5">
+              <BellRing className="w-3 h-3" />
+              {bn
+                ? `${formatNumber(unreadCount, 'bn')}টি নতুন`
+                : `${unreadCount} unread`}
+            </span>
+          )}
+        </h2>
+        <p className="text-xs text-slate-500 mt-1">
+          {isGuardian
+            ? bn
+              ? 'আপনার সন্তানের বিষয়ে মাদ্রাসা থেকে পাঠানো বার্তা এখানে দেখুন।'
+              : 'Messages from the madrasa about your child appear here.'
+            : bn
+              ? 'সব অভিভাবক, একটি শ্রেণি বা একজন শিক্ষার্থীর অভিভাবককে অ্যাপের ভেতরে বার্তা পাঠান।'
+              : 'Send an in-app message to all guardians, one class, or one student guardian.'}
+        </p>
+      </section>
+
+      {senderRole && (
+        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Send className="w-4 h-4 text-[#092C44]" />
+            <span>{bn ? 'নতুন বার্তা পাঠান' : 'Send a new message'}</span>
+          </h3>
+
+          <div className="flex flex-wrap gap-2" role="group" aria-label={bn ? 'কাকে পাঠাবেন' : 'Recipients'}>
+            {(
+              [
+                ['all', assignedClassIds ? (bn ? 'আমার শ্রেণির সবাই' : 'My classes') : bn ? 'সব অভিভাবক' : 'All guardians'],
+                ['class', bn ? 'একটি শ্রেণি' : 'One class'],
+                ['student', bn ? 'একজন শিক্ষার্থী' : 'One student'],
+              ] as Array<[Scope, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setScope(key)}
+                className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                  scope === key
+                    ? 'bg-[#092C44] text-white border-[#092C44]'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {scope !== 'all' && (
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+                <span>{bn ? 'শ্রেণি' : 'Class'}</span>
+                <select
+                  value={effectiveClassId}
+                  onChange={(e) => setClassId(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  {sendableClasses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {bn ? c.nameBn : c.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {scope === 'student' && (
+                <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+                  <span>{bn ? 'শিক্ষার্থী' : 'Student'}</span>
+                  <select
+                    value={effectiveStudentId}
+                    onChange={(e) => setStudentId(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg"
+                  >
+                    {classStudents.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nameBn}
+                        {s.classRoll ? ` · ${bn ? 'রোল' : 'Roll'} ${formatNumber(s.classRoll, lang)}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2" role="group" aria-label={bn ? 'বার্তার ধরন' : 'Message type'}>
+            {GUARDIAN_MESSAGE_TYPES.filter(
+              (t) => senderRole !== 'teacher' || t.key !== 'dues'
+            ).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setType(t.key)}
+                className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                  type === t.key
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {bn ? t.bn : t.en}
+              </button>
+            ))}
+          </div>
+
+          {(type === 'dues' || type === 'result') && (
+            <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+              {type === 'dues'
+                ? bn
+                  ? 'বকেয়া আছে এমন শিক্ষার্থীদের কাছেই যাবে; প্রত্যেকের বার্তায় শুধু তার নিজের বকেয়ার পরিমাণ থাকবে।'
+                  : 'Only students with recorded dues receive it, each with only their own amount.'
+                : bn
+                  ? 'প্রকাশিত ফলাফল আছে এমন শিক্ষার্থীদের কাছেই যাবে; প্রত্যেকের বার্তায় শুধু তার নিজের ফলাফল থাকবে।'
+                  : 'Only students with a published result receive it, each with only their own result.'}
+            </p>
+          )}
+
+          <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+            <span>{bn ? 'শিরোনাম' : 'Title'}{type === 'dues' || type === 'result' ? (bn ? ' (খালি রাখলে স্বয়ংক্রিয়)' : ' (optional)') : ''}</span>
+            <input
+              value={titleBn}
+              onChange={(e) => setTitleBn(e.target.value)}
+              maxLength={160}
+              placeholder={bn ? 'যেমন: আগামীকাল মাদ্রাসা বন্ধ' : 'e.g. Madrasa closed tomorrow'}
+              className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg"
+            />
+          </label>
+
+          {type !== 'dues' && type !== 'result' && (
+            <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+              <span>{bn ? 'বার্তা' : 'Message'}</span>
+              <textarea
+                value={bodyBn}
+                onChange={(e) => setBodyBn(e.target.value)}
+                maxLength={1000}
+                rows={4}
+                placeholder={
+                  bn
+                    ? 'আসসালামু আলাইকুম। অনুগ্রহ করে...'
+                    : 'Assalamu alaikum. Please...'
+                }
+                className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg"
+              />
+            </label>
+          )}
+
+          {recipients[0] && (
+            <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">
+              <p className="font-bold text-slate-800">
+                {bn ? 'নমুনা বার্তা:' : 'Preview:'} {recipients[0].titleBn}
+              </p>
+              <p className="text-slate-600 whitespace-pre-wrap">{recipients[0].bodyBn}</p>
+            </div>
+          )}
+
+          {error && (
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={sending || recipients.length === 0}
+            onClick={() => void handleSend()}
+            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-50 cursor-pointer"
+          >
+            <Send className="w-4 h-4" />
+            <span>
+              {sending
+                ? bn
+                  ? 'পাঠানো হচ্ছে...'
+                  : 'Sending...'
+                : bn
+                  ? `পাঠান (${formatNumber(recipients.length, 'bn')} জন)`
+                  : `Send (${recipients.length})`}
+            </span>
+          </button>
+          {recipients.length === 0 && (
+            <p className="text-xs text-amber-700">
+              {type === 'dues'
+                ? bn
+                  ? 'নির্বাচিত শিক্ষার্থীদের কারো রেকর্ডে বকেয়া নেই।'
+                  : 'No recorded dues for the selected students.'
+                : type === 'result'
+                  ? bn
+                    ? 'নির্বাচিত শিক্ষার্থীদের কারো প্রকাশিত ফলাফল নেই। আগে ফলাফল প্রকাশ করুন।'
+                    : 'No published result for the selected students yet.'
+                  : bn
+                    ? 'পাঠানোর মতো শিক্ষার্থী পাওয়া যায়নি।'
+                    : 'No students to send to.'}
+            </p>
+          )}
+        </section>
+      )}
+
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-display text-sm font-bold text-slate-900">
+            {isGuardian
+              ? bn
+                ? 'আমার বার্তা'
+                : 'My messages'
+              : bn
+                ? 'পাঠানো বার্তা'
+                : 'Sent messages'}
+          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {(['all', ...GUARDIAN_MESSAGE_TYPES.map((t) => t.key)] as const).map(
+                (key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTypeFilter(key)}
+                    className={`min-h-[34px] px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                      typeFilter === key
+                        ? 'bg-[#092C44] text-white border-[#092C44]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {key === 'all'
+                      ? bn
+                        ? 'সব'
+                        : 'All'
+                      : guardianMessageTypeLabel(key, lang)}
+                  </button>
+                )
+              )}
+            </div>
+            {isGuardian && unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void markAllRead()}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer"
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                {bn ? 'সব পড়া হয়েছে' : 'Mark all read'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {isGuardian ? (
+          visibleMessages.length === 0 ? (
+            <p className="p-8 text-center text-xs text-slate-500">
+              {bn ? 'এখনো কোনো বার্তা আসেনি।' : 'No messages yet.'}
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {visibleMessages.map((message) => {
+                const unread = !readIds.has(message.id);
+                const open = openId === message.id;
+                return (
+                  <li key={message.id}>
+                    <button
+                      type="button"
+                      onClick={() => openMessage(message)}
+                      className={`w-full text-left px-5 py-3.5 cursor-pointer hover:bg-slate-50 ${
+                        unread ? 'bg-sky-50/60' : ''
+                      }`}
+                    >
+                      <span className="flex flex-wrap items-center gap-2">
+                        {unread ? (
+                          <Mail className="w-4 h-4 text-sky-700 shrink-0" />
+                        ) : (
+                          <MailOpen className="w-4 h-4 text-slate-400 shrink-0" />
+                        )}
+                        <span
+                          className={`text-[11px] font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[message.type]}`}
+                        >
+                          {guardianMessageTypeLabel(message.type, lang)}
+                        </span>
+                        <span
+                          className={`text-sm ${unread ? 'font-bold text-slate-900' : 'font-medium text-slate-700'}`}
+                        >
+                          {message.titleBn}
+                        </span>
+                        {unread && (
+                          <span className="w-2 h-2 rounded-full bg-red-600 shrink-0" aria-label={bn ? 'নতুন' : 'Unread'} />
+                        )}
+                      </span>
+                      <span className="block text-[11px] text-slate-500 mt-1 pl-6">
+                        {studentName(message.studentId)}
+                        {studentName(message.studentId) ? ' · ' : ''}
+                        {className(message.classId)} · {messageDateLabel(message, lang)} ·{' '}
+                        {message.senderName}
+                      </span>
+                      {open && (
+                        <span className="block text-sm text-slate-700 whitespace-pre-wrap mt-2 pl-6">
+                          {message.bodyBn}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : sentBatches.length === 0 ? (
+          <p className="p-8 text-center text-xs text-slate-500">
+            {bn ? 'এখনো কোনো বার্তা পাঠানো হয়নি।' : 'No messages sent yet.'}
+          </p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {sentBatches
+              .filter(
+                (batch) => typeFilter === 'all' || batch[0]?.type === typeFilter
+              )
+              .map((batch) => {
+                const first = batch[0];
+                const readCount = batch.filter((m) => readMessageIds.has(m.id)).length;
+                return (
+                  <li key={first.batchId} className="px-5 py-3.5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`text-[11px] font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[first.type]}`}
+                          >
+                            {guardianMessageTypeLabel(first.type, lang)}
+                          </span>
+                          <span className="text-sm font-semibold text-slate-900">
+                            {first.titleBn}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          {messageDateLabel(first, lang)} · {first.senderName} ·{' '}
+                          {bn
+                            ? `${formatNumber(batch.length, 'bn')} জনকে পাঠানো`
+                            : `Sent to ${batch.length}`}
+                          {!assignedClassIds &&
+                            (bn
+                              ? ` · পড়েছেন ${formatNumber(readCount, 'bn')} জন`
+                              : ` · Read by ${readCount}`)}
+                          {batch.length === 1 && studentName(first.studentId)
+                            ? ` · ${studentName(first.studentId)} (${className(first.classId)})`
+                            : ''}
+                        </p>
+                        <p className="text-xs text-slate-600 whitespace-pre-wrap mt-1.5">
+                          {first.bodyBn}
+                        </p>
+                      </div>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          aria-label={bn ? 'বার্তা মুছুন' : 'Delete message'}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                bn
+                                  ? 'এই বার্তার সব কপি মুছে ফেলা হবে?'
+                                  : 'Delete all copies of this message?'
+                              )
+                            ) {
+                              void (async () => {
+                                for (const m of batch) await onDelete(m);
+                              })().catch(() =>
+                                onNotify?.(bn ? 'মোছা যায়নি' : 'Could not delete')
+                              );
+                            }
+                          }}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -176,13 +176,22 @@ android {
         applicationId = "com.annahda.madrasa.portal"
         minSdk = 24
         targetSdk = 34
-        versionCode = (System.getenv("APK_VERSION_CODE")?.toIntOrNull() ?: ${Math.floor(Date.now() / 10000)})
+        versionCode = (System.getenv("APK_VERSION_CODE")?.toIntOrNull() ?: ${200000000 + Math.floor(Date.now() / 100000)})
         versionName = "1.0.\${System.getenv("GITHUB_RUN_NUMBER") ?: "1"}"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("ANDROID_RELEASE_KEYSTORE_PATH") ?: "release.keystore")
+            storePassword = System.getenv("ANDROID_RELEASE_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ANDROID_RELEASE_KEY_ALIAS")
+            keyPassword = System.getenv("ANDROID_RELEASE_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -384,69 +393,41 @@ on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
-  schedule:
-    - cron: '0 3 */4 * *'
+
+permissions:
+  contents: read
 
 jobs:
-  keepalive-keystore:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Restore Keystore Cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: annahda-debug-keystore-v3-keepalive-\${{ github.run_id }}
-          restore-keys: |
-            annahda-debug-keystore-v3-
-
-      - name: Check Keystore
-        run: |
-          if [ -f ~/.android/debug.keystore ]; then echo "FOUND_KEYSTORE=true" >> \$GITHUB_ENV; fi
-
-      - name: Save Keystore Cache
-        if: env.FOUND_KEYSTORE == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: annahda-debug-keystore-v3-\${{ github.run_id }}
-
   build-apk:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-
-      - name: Compute Monotonic Android VersionCode
-        run: echo "APK_VERSION_CODE=\$((\$(date +%s) / 10))" >> \$GITHUB_ENV
-
-      - name: Restore & Persist Android Debug Keystore
-        uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: annahda-debug-keystore-v3-\${{ github.run_id }}
-          restore-keys: |
-            annahda-debug-keystore-v3-
+          fetch-depth: 0
 
-      - name: Ensure Consistent Signing Keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      - name: Compute monotonic version
         run: |
-          mkdir -p ~/.android
-          if [ -n "\$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "\$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
-          elif [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkeypair -v \\
-              -keystore ~/.android/debug.keystore \\
-              -storepass android \\
-              -alias androiddebugkey \\
-              -keypass android \\
-              -keyalg RSA \\
-              -keysize 2048 \\
-              -validity 10950 \\
-              -dname "CN=An-Nahda Madrasa,O=An-Nahda,C=BD"
-          fi
+          COUNT=$(git rev-list --count HEAD)
+          echo "APK_VERSION_CODE=$((200000000 + COUNT))" >> "$GITHUB_ENV"
+          echo "GITHUB_RUN_NUMBER=$COUNT" >> "$GITHUB_ENV"
+
+      - name: Restore permanent release keystore (fail closed)
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: \${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: \${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: \${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: \${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          ANDROID_RELEASE_CERT_SHA256: \${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: |
+          KEYSTORE_BASE64="\${ANDROID_RELEASE_KEYSTORE_BASE64:-\$ANDROID_KEYSTORE_BASE64}"
+          for value in "\$KEYSTORE_BASE64" "\$ANDROID_RELEASE_KEYSTORE_PASSWORD" "\$ANDROID_RELEASE_KEY_ALIAS" "\$ANDROID_RELEASE_KEY_PASSWORD" "\$ANDROID_RELEASE_CERT_SHA256"; do
+            if [ -z "\$value" ]; then echo "ERROR: permanent signing secret/variable missing; refusing to generate a new key"; exit 1; fi
+          done
+          printf '%s' "\$KEYSTORE_BASE64" | base64 -d > "\$RUNNER_TEMP/release.keystore"
+          chmod 600 "\$RUNNER_TEMP/release.keystore"
+          echo "ANDROID_RELEASE_KEYSTORE_PATH=\$RUNNER_TEMP/release.keystore" >> "\$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -457,8 +438,8 @@ jobs:
       - name: Setup Android SDK 34
         run: |
           SDK_DIR="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=\$SDK_DIR" >> \$GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=\$SDK_DIR" >> \$GITHUB_ENV
+          echo "ANDROID_HOME=\$SDK_DIR" >> "\$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=\$SDK_DIR" >> "\$GITHUB_ENV"
           echo "sdk.dir=\$SDK_DIR" > local.properties
           SDKMGR="\$(find "\$SDK_DIR/cmdline-tools" -name sdkmanager -type f | head -n 1)"
           (yes || true) | "\$SDKMGR" --licenses >/dev/null 2>&1 || true
@@ -469,19 +450,37 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build signed release APK
+        env:
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: \${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: \${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: \${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
 
-      - name: Verify APK Update Compatibility
+      - name: Verify package and permanent signing certificate
+        env:
+          ANDROID_RELEASE_CERT_SHA256: \${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
         run: |
+          APK=app/build/outputs/apk/release/app-release.apk
           SDK_DIR="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          "\$SDK_DIR/build-tools/34.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+          BADGING="\$("\$SDK_DIR/build-tools/34.0.0/aapt2" dump badging "\$APK")"
+          echo "\$BADGING" | head -n 1
+          echo "\$BADGING" | grep -q "name='com.annahda.madrasa.portal'" || { echo "ERROR: package ID changed"; exit 1; }
+          CERT_INFO="\$("\$SDK_DIR/build-tools/34.0.0/apksigner" verify --print-certs "\$APK")"
+          echo "\$CERT_INFO"
+          ACTUAL=\$(echo "\$CERT_INFO" | grep -m1 "SHA-256 digest:" | sed 's/.*SHA-256 digest:[[:space:]]*//' | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')
+          EXPECTED=\$(echo "\$ANDROID_RELEASE_CERT_SHA256" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')
+          if [ -z "\$ACTUAL" ] || [ "\$ACTUAL" != "\$EXPECTED" ]; then echo "ERROR: signing certificate mismatch"; exit 1; fi
 
-      - name: Upload Downloadable APK
+      - name: Upload downloadable APK
         uses: actions/upload-artifact@v4
         with:
           name: An-Nahda-Madrasa-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "\$RUNNER_TEMP/release.keystore"
 `,
     },
     {
@@ -495,8 +494,8 @@ Option 1 (100% Free Cloud APK Build via GitHub — No PC or Android Studio Neede
 1. Create a free repository on GitHub (github.com).
 2. Upload all files from this extracted folder (including the ".github" folder).
 3. Go to the "Actions" tab on GitHub -> click the running workflow -> after ~2 minutes,
-   download "An-Nahda-Madrasa-APK" containing "app-debug.apk"!
-4. Install "app-debug.apk" on any Android phone. All data syncs live online with Firebase.
+   add the permanent signing secrets/variable first, then download "An-Nahda-Madrasa-APK" containing "app-release.apk"!
+4. Install "app-release.apk" on any Android phone. All data syncs live online with Firebase.
 
 Option 2 (Android Studio on PC):
 1. Open this folder in Android Studio.

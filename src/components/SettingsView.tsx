@@ -1612,7 +1612,7 @@ export function SettingsView({
                   <p className="text-sm text-emerald-950 leading-relaxed">
                     <strong>{lang === 'bn' ? 'শিক্ষকদের নিরাপদ তালিকা ও বছরভিত্তিক ইতিহাস: ' : 'Teacher-safe student directory: '}</strong>
                     {lang === 'bn'
-                      ? 'সব শিক্ষক সব শ্রেণির মৌলিক শিক্ষার্থী তালিকা দেখতে পারবেন, কিন্তু অভিভাবকের মোবাইল, ঠিকানা বা জন্ম নিবন্ধন দেখতে পারবেন না। পুরোনো শিক্ষার্থীদের জন্য একবার এই তালিকা ও ইতিহাস তৈরি/হালনাগাদ করুন; বারবার চালালেও duplicate ইতিহাস হবে না।'
+                      ? 'সব শিক্ষক সব শ্রেণির মৌলিক শিক্ষার্থী তালিকা দেখতে পারবেন, কিন্তু অভিভাবকের মোবাইল, ঠিকানা বা জন্ম নিবন্ধন দেখতে পারবেন না। পুরোনো শিক্ষার্থীদের জন্য একবার এই তালিকা, ইতিহাস ও অভিভাবকের মোবাইল+রোল login তৈরি/হালনাগাদ করুন; বারবার চালালেও duplicate হবে না।'
                       : 'Teachers can view the basic roster for every class without guardian phone, address, or birth-registration details. Run this once for existing students.'}
                   </p>
                   <button

@@ -1,9 +1,15 @@
 const env: Record<string, string | undefined> =
   ((import.meta as unknown as { env?: Record<string, string | undefined> }).env) || {};
 
+// Permanent Android package ID — must never change (see docs/ANDROID_APK_RELEASE.md).
 export const APP_ID = env.VITE_APP_ID || 'com.annahda.madrasa.portal';
 export const APP_VERSION = env.VITE_APP_VERSION || '1.0.0';
 export const BUILD_NUMBER = Number(env.VITE_BUILD_NUMBER || '0') || 0;
+// Android versionCode baked into this build (0 for web/PWA builds).
+export const VERSION_CODE = Number(env.VITE_VERSION_CODE || '0') || 0;
+// Fallback update source so the APK can always check for a newer release,
+// even if build metadata/remembered repo is missing.
+export const DEFAULT_GITHUB_REPO = 'mr09a/AN-NAHDA';
 export const BUILD_EPOCH = Number(env.VITE_BUILD_EPOCH || '0') || 0;
 export const BUILD_DATE = env.VITE_BUILD_DATE || '';
 export const BUILT_GITHUB_REPO = env.VITE_GITHUB_REPO || '';
@@ -13,9 +19,15 @@ export const BUILT_CERT_SHA256 = env.VITE_APK_CERT_SHA256 || '';
 export function isNativeAndroidApp(): boolean {
   if (typeof window === 'undefined') return false;
   const cap = (window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean };
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      getPlatform?: () => string;
+    };
   }).Capacitor;
-  return Boolean(cap?.isNativePlatform?.());
+  if (!cap?.isNativePlatform?.()) return false;
+  // APK update prompts are Android-only; never show them on web/PWA/iOS.
+  const platform = cap.getPlatform?.();
+  return !platform || platform === 'android';
 }
 
 export function isRunningInsideBundledApk(): boolean {
@@ -85,6 +97,25 @@ export function parseVersionBuildNumber(tagOrVersion: string): number {
   return match ? parseInt(match[1], 10) : 0;
 }
 
+/** Numeric dotted-version comparison: -1, 0 or 1 (a vs b). "1.0.9" < "1.0.12". */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.trim().replace(/^v/i, '').split('.');
+  const pb = b.trim().replace(/^v/i, '').split('.');
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const na = parseInt(pa[i] ?? '0', 10) || 0;
+    const nb = parseInt(pb[i] ?? '0', 10) || 0;
+    if (na !== nb) return na > nb ? 1 : -1;
+  }
+  return 0;
+}
+
+/** Release notes publish "Version Code: `200000027`"; read it back for comparison. */
+export function parseReleaseVersionCode(releaseBody: string): number {
+  const match = (releaseBody || '').match(/Version Code:\s*`?(\d+)`?/i);
+  return match ? parseInt(match[1], 10) || 0 : 0;
+}
+
 const REMEMBERED_GITHUB_REPO_KEY = 'annahda_github_repo_v1';
 const SEEN_COMMIT_SHA_KEY = 'annahda_seen_commit_sha_v1';
 
@@ -113,6 +144,7 @@ export interface GithubReleaseInfo {
   tagName: string;
   version: string;
   buildNumber: number;
+  versionCode: number;
   apkDownloadUrl: string;
   releasePageUrl: string;
   publishedAt: string;
@@ -201,32 +233,34 @@ export function evaluateGithubReleaseNewer(
     version: string;
     remoteBuild: number;
     publishedEpoch: number;
+    remoteVersionCode?: number;
   },
   local: {
     localVersion: string;
     localBuildNumber: number;
     localBuildEpoch: number;
+    localVersionCode?: number;
   }
 ): boolean {
-  // Primary authoritative check: sequential GitHub Actions run_number
-  if (local.localBuildNumber > 0 && remote.remoteBuild > 0) {
-    if (remote.remoteBuild > local.localBuildNumber) return true;
-    // Allow 15+ min margin only if workflow run numbers were ever reset across a fork/new repo
-    return (
-      local.localBuildEpoch > 0 &&
-      remote.publishedEpoch > 0 &&
-      remote.publishedEpoch > local.localBuildEpoch + 900_000
-    );
-  }
+  // 1) Authoritative: Android versionCode. A release is an update only when
+  //    its versionCode is strictly higher — Android itself refuses anything
+  //    else, so never prompt for an equal/older release (e.g. a re-published
+  //    or rolled-back release with a newer publish date).
+  const remoteCode = remote.remoteVersionCode || 0;
+  const localCode = local.localVersionCode || 0;
+  if (remoteCode > 0 && localCode > 0) return remoteCode > localCode;
 
-  if (remote.remoteBuild > 0 && remote.version !== local.localVersion) {
-    return true;
-  }
+  // 2) Fallback (older releases without a published versionCode, or builds
+  //    without baked metadata): numeric version comparison. versionName is
+  //    1.0.<commit-count>, so this is monotonic with versionCode.
+  const cmp = compareVersions(remote.version, local.localVersion);
+  if (cmp !== 0) return cmp > 0;
 
+  // 3) Same version string: only a strictly higher build number counts.
   return (
-    local.localBuildEpoch > 0 &&
-    remote.publishedEpoch > 0 &&
-    remote.publishedEpoch > local.localBuildEpoch + 900_000
+    remote.remoteBuild > 0 &&
+    local.localBuildNumber > 0 &&
+    remote.remoteBuild > local.localBuildNumber
   );
 }
 
@@ -311,27 +345,34 @@ export async function checkGithubLatestRelease(
     const tagName = (data.tag_name || '').trim();
     if (!tagName) return null;
     const remoteBuild = parseVersionBuildNumber(tagName);
-    const apkAsset = (data.assets || []).find((a) =>
-      (a.name || '').toLowerCase().endsWith('.apk')
-    );
+    const assets = data.assets || [];
+    const apkAsset =
+      assets.find((a) => a.name === 'An-Nahda-Madrasa.apk') ||
+      assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
     const apkDownloadUrl =
       apkAsset?.browser_download_url || getGithubLatestApkUrl(clean);
     const version = tagName.replace(/^v/i, '');
     const publishedEpoch = data.published_at ? Date.parse(data.published_at) : 0;
+    const remoteVersionCode = parseReleaseVersionCode(data.body || '');
 
-    const hasNewerBuild = evaluateGithubReleaseNewer(
-      { version, remoteBuild, publishedEpoch },
-      {
-        localVersion: APP_VERSION,
-        localBuildNumber: BUILD_NUMBER,
-        localBuildEpoch: BUILD_EPOCH,
-      }
-    );
+    // Only prompt when the release actually carries an installable APK.
+    const hasNewerBuild =
+      Boolean(apkAsset) &&
+      evaluateGithubReleaseNewer(
+        { version, remoteBuild, publishedEpoch, remoteVersionCode },
+        {
+          localVersion: APP_VERSION,
+          localBuildNumber: BUILD_NUMBER,
+          localBuildEpoch: BUILD_EPOCH,
+          localVersionCode: VERSION_CODE,
+        }
+      );
 
     return {
       tagName,
       version,
       buildNumber: remoteBuild,
+      versionCode: remoteVersionCode,
       apkDownloadUrl,
       releasePageUrl: data.html_url || `https://github.com/${clean}/releases/latest`,
       publishedAt: data.published_at || '',

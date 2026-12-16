@@ -108,11 +108,11 @@ check('guardian link: deterministic id, pending-only self request, staff approva
 check('guardian data access requires approved link', () => {
   has("get('status', '') == 'approved'");
   const students = block('match /students/{studentId}');
-  assert.ok(students.includes('guardianLinkedTo(workspaceId, studentId)'));
+  assert.ok(students.includes('guardianCanAccess(workspaceId, studentId)'));
   const fees = block('match /feePayments/{paymentId}');
-  assert.ok(fees.includes("guardianLinkedTo(workspaceId, existing().get('studentId', ''))"));
+  assert.ok(fees.includes("guardianCanAccess(workspaceId, existing().get('studentId', ''))"));
   const results = block('match /examResults/{resultId}');
-  assert.ok(results.includes("guardianLinkedTo(workspaceId, existing().get('studentId', ''))"));
+  assert.ok(results.includes("guardianCanAccess(workspaceId, existing().get('studentId', ''))"));
 });
 
 check('teacher policy: read all academic data, edit assigned only, no fees', () => {
@@ -165,7 +165,7 @@ check('students: staff create/update, soft archive only', () => {
 check('enrollment history: immutable, teacher/guardian scoped, admin archive/restore', () => {
   const history = block('match /enrollmentHistory/{historyId}');
   assert.ok(history.includes('isAnyMember(workspaceId)'));
-  assert.ok(history.includes("guardianLinkedTo(workspaceId, existing().get('studentId', ''))"));
+  assert.ok(history.includes("guardianCanAccess(workspaceId, existing().get('studentId', ''))"));
   assert.ok(history.includes('incoming().changedByUid == authUid()'));
   assert.ok(history.includes("incoming().eventType in ['archived', 'restored']"));
   assert.ok(history.includes('isAdmin(workspaceId)'));
@@ -205,6 +205,8 @@ check('private collections are not publicly readable', () => {
     'match /members/{memberId}',
     'match /guardians/{guardianId}',
     'match /guardianLinks/{linkId}',
+    'match /guardianMessages/{messageId}',
+    'match /guardianMessageReads/{receiptId}',
   ]) {
     const b = block(header);
     assert.ok(
@@ -220,6 +222,7 @@ check('schema validators retained for existing collections', () => {
     'isValidEnrollmentHistory', 'isValidMember', 'isValidGuardian', 'isValidGuardianLink', 'isValidExamSubject',
     'isValidExamResult', 'isValidFeePayment', 'isValidDailyLog',
     'isValidRoutineEntry', 'isValidHolidayEntry', 'isValidNoticeEntry',
+    'isValidGuardianMessage', 'isValidGuardianMessageRead',
   ]) {
     has(`function ${fn}(data)`);
   }
@@ -247,6 +250,44 @@ check('member invites: admin-created, verified invitee claim only', () => {
 check('workspace document is not public', () => {
   assert.ok(!code.includes('allow get: if isValidId(workspaceId);'));
   has('isOwnerEmailClaimant(workspaceId));');
+});
+
+check('guardian messages: per-student isolation, teacher scope, no dues for teachers', () => {
+  const messages = block('match /guardianMessages/{messageId}');
+  assert.ok(messages.includes("guardianCanAccess(workspaceId, existing().get('studentId', ''))"));
+  assert.ok(messages.includes("guardianCanAccess(workspaceId, resource.data.get('studentId', ''))"));
+  assert.ok(messages.includes('incoming().senderUid == authUid()'));
+  assert.ok(messages.includes("incoming().type != 'dues'"));
+  assert.ok(messages.includes('teacherAssignedTo(workspaceId, incoming().classId)'));
+  assert.ok(messages.includes('studentInClass(workspaceId, incoming().studentId, incoming().classId)'));
+  assert.ok(/allow update: if false;/.test(messages));
+  assert.ok(/allow delete:[^;]*isAdmin\(workspaceId\)/.test(messages));
+  const reads = block('match /guardianMessageReads/{receiptId}');
+  assert.ok(reads.includes("receiptId == incoming().messageId + '_' + authUid()"));
+  assert.ok(reads.includes('guardianCanAccess(workspaceId, incoming().studentId)'));
+  assert.ok(/allow update: if false;/.test(reads));
+});
+
+check('report cards: term-scoped id, guardian published-only', () => {
+  const results = block('match /examResults/{resultId}');
+  assert.ok(results.includes("existing().get('published', false) == true"));
+  assert.ok(results.includes("resource.data.get('published', false) == true"));
+  assert.ok(results.includes('examResultIdMatches(resultId, incoming())'));
+  has("data.get('term', 'annual')");
+  has("data.term in ['first', 'second', 'annual']");
+});
+
+check('guardian mobile+roll: hash access doc, session subset, staff write only', () => {
+  const access = block('match /guardianAccess/{accessId}');
+  assert.ok(access.includes('isStaff(workspaceId)'));
+  assert.ok(access.includes('isValidGuardianAccess(incoming())'));
+  assert.ok(/allow list:[^;]*isStaff\(workspaceId\)/.test(access));
+  const sessions = block('match /guardianSessions/{sessionUid}');
+  assert.ok(sessions.includes('sessionUid == authUid()'));
+  assert.ok(sessions.includes('isValidGuardianSession(incoming())'));
+  assert.ok(sessions.includes('.difference('));
+  has('guardianSessionLinkedTo(workspaceId, studentId)');
+  has('hasGuardianSession(workspaceId)');
 });
 
 console.log(`\n${passed} static rules checks passed.`);

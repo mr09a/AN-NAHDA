@@ -19,10 +19,22 @@ import {
   getGradeFromPercentage,
 } from '../lib/curriculum';
 import { formatNumber } from '../lib/i18n';
+import {
+  EXAM_TERMS,
+  averagePercent,
+  examTermLabel,
+  examTitleFor,
+  isLegacyExamResult,
+  isPublishedResult,
+  meritRanks,
+  normalizeExamYear,
+  resultTerm,
+} from '../lib/reportCard';
 import type {
   AcademicClass,
   ExamResult,
   ExamSubject,
+  ExamTerm,
   LangMode,
   StudentAdmission,
   SubjectMarkEntry,
@@ -48,6 +60,18 @@ interface ExamResultsViewProps {
   ) => Promise<void>;
   onOpenSubjectSettings: () => void;
   onNotify?: (msg: string) => void;
+  /** Publish/unpublish the selected class+term results (stamps merit). */
+  onPublishResults?: (input: {
+    classId: string;
+    classNameBn: string;
+    examYear: string;
+    term: ExamTerm;
+    results: ExamResult[];
+    published: boolean;
+  }) => Promise<void>;
+  /** Office-only one-tap migration of pre-term (legacy) results. */
+  canBackfillLegacy?: boolean;
+  onBackfillLegacy?: () => Promise<void>;
 }
 
 export function ExamResultsView({
@@ -67,6 +91,9 @@ export function ExamResultsView({
   onSaveResult,
   onOpenSubjectSettings,
   onNotify,
+  onPublishResults,
+  canBackfillLegacy = false,
+  onBackfillLegacy,
 }: ExamResultsViewProps) {
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
@@ -86,6 +113,12 @@ export function ExamResultsView({
       visibleClasses[0]?.id ||
       'class-6'
   );
+  const [selectedTerm, setSelectedTerm] = useState<ExamTerm>('annual');
+  const [selectedYear, setSelectedYear] = useState<string>(() =>
+    normalizeExamYear(academicYear || '2026')
+  );
+  const [publishing, setPublishing] = useState(false);
+  const [backfilling, setBackfilling] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -106,6 +139,7 @@ export function ExamResultsView({
   // Printable Marksheet Modal State
   const [marksheetStudent, setMarksheetStudent] = useState<StudentAdmission | null>(null);
   const tabulationRef = useRef<HTMLElement | null>(null);
+  const meritRef = useRef<HTMLElement | null>(null);
   const marksheetSheetRef = useRef<HTMLDivElement | null>(null);
 
   useBackLayer(Boolean(editingStudent), 'exam-marks-modal', () => setEditingStudent(null));
@@ -113,9 +147,20 @@ export function ExamResultsView({
     setMarksheetStudent(null)
   );
 
-  const examYear = academicYear || '2026';
+  const examYear = selectedYear;
   const examTitle =
-    lang === 'bn' ? `বার্ষিক পরীক্ষা ${formatNumber(examYear, 'bn')}` : `Annual Exam ${examYear}`;
+    lang === 'bn'
+      ? `${examTermLabel(selectedTerm, 'bn')} পরীক্ষা ${formatNumber(examYear, 'bn')}`
+      : `${examTermLabel(selectedTerm, 'en')} Exam ${examYear}`;
+  const yearOptions = useMemo(() => {
+    const years = new Set<string>([normalizeExamYear(academicYear || '2026')]);
+    for (const r of examResults) years.add(normalizeExamYear(r.examYear));
+    return Array.from(years).sort().reverse();
+  }, [academicYear, examResults]);
+  const legacyCount = useMemo(
+    () => examResults.filter(isLegacyExamResult).length,
+    [examResults]
+  );
 
   const classObj = visibleClasses.find((c) => c.id === selectedClassId);
   const canEditSelectedClass =
@@ -140,25 +185,36 @@ export function ExamResultsView({
   const resultsByStudentId = useMemo(() => {
     const map = new Map<string, ExamResult>();
     for (const r of examResults) {
-      if (r.classId === selectedClassId && r.examYear === examYear) {
+      if (
+        r.classId === selectedClassId &&
+        normalizeExamYear(r.examYear) === examYear &&
+        resultTerm(r) === selectedTerm
+      ) {
         map.set(r.studentId, r);
       }
     }
     return map;
-  }, [examResults, selectedClassId, examYear]);
+  }, [examResults, selectedClassId, examYear, selectedTerm]);
 
-  // Merit Position Calculation (passed first, then GPA desc, then totalObtained desc)
-  const meritRankByStudentId = useMemo(() => {
-    const ranked = Array.from(resultsByStudentId.values())
-      .filter((r) => r.passed)
-      .sort((a, b) => {
-        if (b.gpa !== a.gpa) return b.gpa - a.gpa;
-        return b.totalObtained - a.totalObtained;
-      });
-    const map = new Map<string, number>();
-    ranked.forEach((r, idx) => map.set(r.studentId, idx + 1));
-    return map;
-  }, [resultsByStudentId]);
+  // Merit ranks (passed only, GPA then total, shared ranks on ties).
+  // Guardians receive only their child's document, so for them the merit
+  // stamped at publish time is the only trustworthy rank.
+  const meritRankByStudentId = useMemo(
+    () => meritRanks(Array.from(resultsByStudentId.values())),
+    [resultsByStudentId]
+  );
+  const meritFor = (studentId: string, res?: ExamResult): number | undefined => {
+    if (typeof res?.meritPosition === 'number' && res.meritPosition > 0) {
+      return res.meritPosition;
+    }
+    return readOnlyGuardian ? undefined : meritRankByStudentId.get(studentId);
+  };
+  const publishedCount = useMemo(
+    () => Array.from(resultsByStudentId.values()).filter(isPublishedResult).length,
+    [resultsByStudentId]
+  );
+  const allPublished =
+    resultsByStudentId.size > 0 && publishedCount === resultsByStudentId.size;
 
   const classSummary = useMemo(() => {
     const results = Array.from(resultsByStudentId.values());
@@ -214,10 +270,16 @@ export function ExamResultsView({
     setSavingMarks(true);
     setActionError(null);
     try {
+      const existingResult = resultsByStudentId.get(editingStudent.id);
       await onSaveResult(
         {
           examYear,
-          examTitle: `বার্ষিক পরীক্ষা ${examYear}`,
+          term: selectedTerm,
+          examTitle: examTitleFor(selectedTerm, examYear),
+          // Editing keeps the current publish state; new marks start
+          // unpublished so guardians never see half-entered results.
+          published: existingResult ? isPublishedResult(existingResult) : false,
+          meritPosition: existingResult?.meritPosition ?? null,
           studentId: editingStudent.id,
           classId: selectedClassId,
           marksBySubject: marksDraft,
@@ -258,8 +320,8 @@ export function ExamResultsView({
               <Award className="w-4 h-4 text-[#092C44]" />
               <span>
                 {lang === 'bn'
-                  ? `বার্ষিক পরীক্ষা ${formatNumber(examYear, 'bn')} — বোর্ড ভিত্তিক রেজাল্ট ও মার্কশিট`
-                  : `Annual Exam ${examYear} — BMEB Results & Marksheets`}
+                  ? `${examTitle} — রিপোর্ট কার্ড ও মেধাতালিকা`
+                  : `${examTitle} — Report Cards & Merit List`}
               </span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -270,6 +332,30 @@ export function ExamResultsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={examYear}
+              onChange={(e) => setSelectedYear(e.target.value)}
+              aria-label={lang === 'bn' ? 'শিক্ষাবর্ষ' : 'Academic year'}
+              className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+            >
+              {yearOptions.map((year) => (
+                <option key={year} value={year}>
+                  {lang === 'bn' ? formatNumber(year, 'bn') : year}
+                </option>
+              ))}
+            </select>
+            <select
+              value={selectedTerm}
+              onChange={(e) => setSelectedTerm(e.target.value as ExamTerm)}
+              aria-label={lang === 'bn' ? 'পরীক্ষার ধরন' : 'Exam term'}
+              className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+            >
+              {EXAM_TERMS.map((term) => (
+                <option key={term.key} value={term.key}>
+                  {lang === 'bn' ? `${term.bn} পরীক্ষা` : `${term.en} Exam`}
+                </option>
+              ))}
+            </select>
             <select
               value={selectedClassId}
               onChange={(e) => setSelectedClassId(e.target.value)}
@@ -349,6 +435,123 @@ export function ExamResultsView({
             </p>
           </div>
         </div>
+
+        {!readOnlyGuardian && canEditSelectedClass && onPublishResults && resultsByStudentId.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+            <p className="text-xs text-emerald-900">
+              {allPublished
+                ? lang === 'bn'
+                  ? 'এই শ্রেণির ফলাফল প্রকাশিত — অভিভাবকরা নিজের সন্তানের রিপোর্ট কার্ড দেখতে পাচ্ছেন।'
+                  : 'Published — guardians can see their own child report card.'
+                : lang === 'bn'
+                  ? `প্রকাশিত ${formatNumber(publishedCount, 'bn')}/${formatNumber(resultsByStudentId.size, 'bn')} জন। প্রকাশ করলে অভিভাবকরা নিজের সন্তানের রিপোর্ট কার্ড ও মেধাক্রম দেখতে পাবেন।`
+                  : `Published ${publishedCount}/${resultsByStudentId.size}. Publishing lets guardians see their own child report card and merit.`}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={publishing}
+                onClick={async () => {
+                  setPublishing(true);
+                  setActionError(null);
+                  try {
+                    await onPublishResults({
+                      classId: selectedClassId,
+                      classNameBn: classObj?.nameBn || selectedClassId,
+                      examYear,
+                      term: selectedTerm,
+                      results: Array.from(resultsByStudentId.values()),
+                      published: true,
+                    });
+                    onNotify?.(
+                      lang === 'bn' ? 'ফলাফল প্রকাশিত হয়েছে' : 'Results published'
+                    );
+                  } catch (err) {
+                    setActionError(
+                      err instanceof Error ? err.message : 'প্রকাশ করা যায়নি'
+                    );
+                  } finally {
+                    setPublishing(false);
+                  }
+                }}
+                className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+              >
+                {publishing
+                  ? lang === 'bn' ? 'প্রকাশ হচ্ছে...' : 'Publishing...'
+                  : lang === 'bn' ? 'ফলাফল প্রকাশ করুন' : 'Publish results'}
+              </button>
+              {publishedCount > 0 && (
+                <button
+                  type="button"
+                  disabled={publishing}
+                  onClick={async () => {
+                    setPublishing(true);
+                    try {
+                      await onPublishResults({
+                        classId: selectedClassId,
+                        classNameBn: classObj?.nameBn || selectedClassId,
+                        examYear,
+                        term: selectedTerm,
+                        results: Array.from(resultsByStudentId.values()),
+                        published: false,
+                      });
+                      onNotify?.(
+                        lang === 'bn' ? 'ফলাফল অপ্রকাশিত করা হয়েছে' : 'Results unpublished'
+                      );
+                    } catch (err) {
+                      setActionError(
+                        err instanceof Error ? err.message : 'করা যায়নি'
+                      );
+                    } finally {
+                      setPublishing(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'অপ্রকাশিত করুন' : 'Unpublish'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {canBackfillLegacy && onBackfillLegacy && legacyCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-50 border border-amber-200 rounded-lg p-3">
+            <p className="text-xs text-amber-900">
+              {lang === 'bn'
+                ? `পুরনো পদ্ধতির ${formatNumber(legacyCount, 'bn')}টি রেজাল্ট আছে। একবার আপডেট করলে অভিভাবকরা সেগুলো আবার দেখতে পাবেন; পুরনো তথ্য মুছবে না।`
+                : `${legacyCount} legacy result(s) found. Update once so guardians can see them again; nothing is deleted.`}
+            </p>
+            <button
+              type="button"
+              disabled={backfilling}
+              onClick={async () => {
+                setBackfilling(true);
+                setActionError(null);
+                try {
+                  await onBackfillLegacy();
+                  onNotify?.(
+                    lang === 'bn' ? 'পুরনো রেজাল্ট আপডেট হয়েছে' : 'Legacy results updated'
+                  );
+                } catch (err) {
+                  setActionError(err instanceof Error ? err.message : 'আপডেট করা যায়নি');
+                } finally {
+                  setBackfilling(false);
+                }
+              }}
+              className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-amber-700 rounded-lg hover:bg-amber-800 disabled:opacity-60 cursor-pointer"
+            >
+              {backfilling
+                ? lang === 'bn' ? 'আপডেট হচ্ছে...' : 'Updating...'
+                : lang === 'bn' ? 'পুরনো রেজাল্ট আপডেট করুন' : 'Update legacy results'}
+            </button>
+          </div>
+        )}
+        {actionError && (
+          <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
+            {actionError}
+          </p>
+        )}
       </section>
 
       {/* If No Board Subjects Seeded for Class Yet */}
@@ -408,8 +611,8 @@ export function ExamResultsView({
             <p className="mt-4 text-xs text-amber-700 font-medium">
               {readOnlyGuardian
                 ? lang === 'bn'
-                  ? 'এই শ্রেণির বার্ষিক পরীক্ষার ফলাফল এখনো প্রকাশিত হয়নি।'
-                  : 'Exam results for this class have not been published yet.'
+                  ? 'এই পরীক্ষার ফলাফল এখনো প্রকাশিত হয়নি।'
+                  : 'Results for this exam have not been published yet.'
                 : lang === 'bn'
                   ? 'বিষয় লোড করার জন্য অ্যাডমিন বা মডারেটরকে অনুরোধ করুন।'
                   : 'Please ask an Admin or Moderator to load subjects for this class.'}
@@ -467,8 +670,9 @@ export function ExamResultsView({
                     <th className="py-3 pl-5 pr-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
                     <th className="py-3 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}</th>
                     <th className="py-3 px-3 text-right">{lang === 'bn' ? 'প্রাপ্ত নম্বর' : 'Marks'}</th>
+                    <th className="py-3 px-3 text-right">{lang === 'bn' ? 'গড়' : 'Average'}</th>
                     <th className="py-3 px-3 text-right">GPA</th>
-                    <th className="py-3 px-3 text-center">{lang === 'bn' ? 'গ্রেড' : 'Grade'}</th>
+                    <th className="py-3 px-3 text-center">{lang === 'bn' ? 'গ্রেড / ফলাফল' : 'Grade / Result'}</th>
                     <th className="py-3 px-3 text-center">{lang === 'bn' ? 'মেধাক্রম' : 'Merit'}</th>
                     <th className="no-print py-3 pl-3 pr-5 text-right">{lang === 'bn' ? 'কার্যক্রম' : 'Actions'}</th>
                   </tr>
@@ -476,7 +680,7 @@ export function ExamResultsView({
                 <tbody className="divide-y divide-slate-100">
                   {classStudents.map((stu) => {
                     const res = resultsByStudentId.get(stu.id);
-                    const merit = meritRankByStudentId.get(stu.id);
+                    const merit = meritFor(stu.id, res);
                     return (
                       <tr key={stu.id} className="hover:bg-slate-50/70">
                         <td className="py-3 pl-5 pr-3 font-mono-tabular font-bold text-[#092C44]">
@@ -501,6 +705,9 @@ export function ExamResultsView({
                             ? `${formatNumber(res.totalObtained, lang)} / ${formatNumber(res.totalFullMarks, lang)}`
                             : '—'}
                         </td>
+                        <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-slate-800">
+                          {res ? `${formatNumber(averagePercent(res), lang)}%` : '—'}
+                        </td>
                         <td className="py-3 px-3 text-right font-mono-tabular font-bold text-slate-900">
                           {res ? res.gpa.toFixed(2) : '—'}
                         </td>
@@ -512,6 +719,11 @@ export function ExamResultsView({
                               }
                             >
                               {res.letterGrade}
+                              <span className="block text-[10px] font-semibold">
+                                {res.passed
+                                  ? lang === 'bn' ? 'উত্তীর্ণ' : 'Passed'
+                                  : lang === 'bn' ? 'অনুত্তীর্ণ' : 'Failed'}
+                              </span>
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -547,7 +759,7 @@ export function ExamResultsView({
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
                               >
                                 <FileSpreadsheet className="w-3 h-3" />
-                                <span>{lang === 'bn' ? 'মার্কশিট' : 'Marksheet'}</span>
+                                <span>{lang === 'bn' ? 'রিপোর্ট কার্ড' : 'Report Card'}</span>
                               </button>
                             )}
                           </div>
@@ -558,6 +770,101 @@ export function ExamResultsView({
                 </tbody>
               </table>
             </div>
+          )}
+        </section>
+      )}
+
+      {/* Merit list (staff/teacher; guardians see merit on the report card) */}
+      {!readOnlyGuardian && classSubjects.length > 0 && resultsByStudentId.size > 0 && (
+        <section
+          ref={meritRef}
+          className="bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container"
+        >
+          <div className="hidden print-only p-4 border-b border-slate-300 text-center">
+            <h1 className="text-lg font-bold">{madrasaNameBn}</h1>
+            <p className="text-xs">
+              {examTitle} — {classObj?.nameBn} · মেধাতালিকা ({todayCal.gregorian.fullBn})
+            </p>
+          </div>
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              {lang === 'bn'
+                ? `${classObj?.nameBn} — মেধাতালিকা (${examTitle})`
+                : `${classObj?.nameEn} — Merit List (${examTitle})`}
+            </h3>
+            <button
+              type="button"
+              onClick={() =>
+                triggerSmartPrint({
+                  targetElement: meritRef.current,
+                  title: `${madrasaNameBn} - ${examTitle} - মেধাতালিকা - ${classObj?.nameBn || ''}`,
+                  lang,
+                  onNotify,
+                })
+              }
+              className="no-print inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'মেধাতালিকা প্রিন্ট' : 'Print Merit List'}</span>
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                  <th className="py-3 pl-5 pr-3">{lang === 'bn' ? 'মেধাক্রম' : 'Merit'}</th>
+                  <th className="py-3 px-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
+                  <th className="py-3 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student'}</th>
+                  <th className="py-3 px-3 text-right">{lang === 'bn' ? 'মোট নম্বর' : 'Total'}</th>
+                  <th className="py-3 px-3 text-right">{lang === 'bn' ? 'গড়' : 'Average'}</th>
+                  <th className="py-3 px-3 text-right">GPA</th>
+                  <th className="py-3 px-3 pr-5 text-center">{lang === 'bn' ? 'গ্রেড' : 'Grade'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {classStudents
+                  .map((stu) => ({ stu, res: resultsByStudentId.get(stu.id) }))
+                  .filter((row) => row.res?.passed)
+                  .sort(
+                    (a, b) =>
+                      (meritFor(a.stu.id, a.res) ?? 9999) -
+                      (meritFor(b.stu.id, b.res) ?? 9999)
+                  )
+                  .map(({ stu, res }) => (
+                    <tr key={stu.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 pl-5 pr-3 font-mono-tabular font-bold text-[#092C44]">
+                        #{formatNumber(meritFor(stu.id, res) ?? '-', lang)}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular">
+                        {formatNumber(stu.classRoll ?? '-', lang)}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-900">
+                        {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular font-semibold">
+                        {formatNumber(res!.totalObtained, lang)} /{' '}
+                        {formatNumber(res!.totalFullMarks, lang)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular">
+                        {formatNumber(averagePercent(res!), lang)}%
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular font-bold">
+                        {res!.gpa.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 pr-5 text-center font-mono-tabular font-bold text-emerald-700">
+                        {res!.letterGrade}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+          {classSummary.failed > 0 && (
+            <p className="px-6 py-3 text-[11px] text-red-700 border-t border-slate-100">
+              {lang === 'bn'
+                ? `অনুত্তীর্ণ: ${formatNumber(classSummary.failed, 'bn')} জন (মেধাতালিকায় নেই)`
+                : `Failed: ${classSummary.failed} (not in merit list)`}
+            </p>
           )}
         </section>
       )}
@@ -777,7 +1084,7 @@ export function ExamResultsView({
                   <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
                 </button>
                 <span className="text-xs font-semibold text-slate-700 truncate">
-                  {lang === 'bn' ? 'অফিসিয়াল নম্বরপত্র' : 'Official Academic Transcript'}
+                  {lang === 'bn' ? 'রিপোর্ট কার্ড' : 'Report Card'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -835,7 +1142,7 @@ export function ExamResultsView({
                 </h2>
                 <p className="text-xs text-slate-600">{madrasaNameEn}</p>
                 <p className="mt-2 text-sm font-bold text-slate-900 underline underline-offset-4">
-                  {examTitle} — নম্বরপত্র (Academic Transcript)
+                  {examTitle} — রিপোর্ট কার্ড (Report Card)
                 </p>
                 <p className="text-[11px] text-slate-500 mt-1">
                   {todayCal.gregorian.fullBn} · {todayCal.hijri.fullBn}
@@ -883,24 +1190,12 @@ export function ExamResultsView({
                   <span className="text-slate-500">ভর্তি নং ও মেধাক্রম: </span>
                   <span className="font-mono-tabular font-semibold text-[#092C44]">
                     {marksheetStudent.admissionNo} ·{' '}
-                    {meritRankByStudentId.get(marksheetStudent.id)
+                    {meritFor(marksheetStudent.id, marksheetResult)
                       ? `মেধাক্রম #${formatNumber(
-                          meritRankByStudentId.get(marksheetStudent.id)!,
+                          meritFor(marksheetStudent.id, marksheetResult)!,
                           'bn'
                         )}`
                       : '—'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500">অভিভাবকের মোবাইল: </span>
-                  <span className="font-mono-tabular font-semibold text-slate-800">
-                    {marksheetStudent.guardianPhone}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500">ঠিকানা: </span>
-                  <span className="text-slate-800">
-                    {marksheetStudent.address || '—'}
                   </span>
                 </div>
               </div>
@@ -957,7 +1252,16 @@ export function ExamResultsView({
                   {formatNumber(marksheetResult.totalObtained, 'bn')} /{' '}
                   {formatNumber(marksheetResult.totalFullMarks, 'bn')}
                 </span>
+                <span>
+                  গড় নম্বর: {formatNumber(averagePercent(marksheetResult), 'bn')}%
+                </span>
                 <span>চূড়ান্ত জিপিএ (GPA): {marksheetResult.gpa.toFixed(2)}</span>
+                <span>
+                  মেধাক্রম:{' '}
+                  {meritFor(marksheetStudent.id, marksheetResult)
+                    ? `#${formatNumber(meritFor(marksheetStudent.id, marksheetResult)!, 'bn')}`
+                    : '—'}
+                </span>
                 <span
                   className={
                     marksheetResult.passed ? 'text-emerald-700' : 'text-red-700'

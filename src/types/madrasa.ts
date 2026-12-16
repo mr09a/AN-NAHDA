@@ -49,6 +49,11 @@ export type HolidayCategory = 'govt' | 'islamic' | 'madrasa' | 'exam';
 
 export type NoticeAudience = 'all' | 'teachers' | 'guardians';
 
+/** Exam term within an academic year. Legacy results without a term are annual. */
+export type ExamTerm = 'first' | 'second' | 'annual';
+
+export type GuardianMessageType = 'notice' | 'dues' | 'result' | 'general';
+
 export type ActiveTab =
   | 'overview'
   | 'routine'
@@ -59,6 +64,7 @@ export type ActiveTab =
   | 'missing_docs'
   | 'fees'
   | 'results'
+  | 'messages'
   | 'settings';
 
 export const FIELD_LIMITS = {
@@ -194,6 +200,27 @@ export interface GuardianLink {
   /** Approving admin/staff UID; null unless status is 'approved'. */
   approvedBy: string | null;
   approvedAt: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+/** Mobile+roll guardian access at guardianAccess/{sha256(phone|roll)}. */
+export interface GuardianAccessRecord {
+  id: string;
+  studentIds: string[];
+  students: Array<{ studentId: string; nameBn: string; nameEn: string; classId: string; classRoll: number }>;
+  status: 'active';
+  updatedByUid: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+/** Anonymous guardian session bound to one guardianAccess document. */
+export interface GuardianSession {
+  id: string;
+  uid: string;
+  accessId: string;
+  studentIds: string[];
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -405,17 +432,73 @@ export interface SubjectMarkEntry {
 export interface ExamResult {
   id: string;
   examYear: string;
+  /** Missing on legacy records; treated as 'annual' (the only old exam). */
+  term?: ExamTerm;
   examTitle: string;
   studentId: string;
   classId: string;
   marksBySubject: Record<string, SubjectMarkEntry>;
   totalObtained: number;
   totalFullMarks: number;
+  /** totalObtained / totalFullMarks as a percentage, stored on save/publish. */
+  averagePercent?: number;
   gpa: number;
   letterGrade: LetterGrade;
   passed: boolean;
+  /**
+   * Guardians may read a result only when published === true (enforced in
+   * Firestore Rules). Legacy records have no flag; the one-tap backfill
+   * copies them to the term-scoped id with published: true because they
+   * were already guardian-visible before this field existed.
+   */
+  published?: boolean;
+  publishedAt?: Timestamp | null;
+  /** Class merit position stamped at publish time; null when not ranked. */
+  meritPosition?: number | null;
   updatedBy: string;
   updatedAt: Timestamp | null;
+}
+
+/**
+ * One guardian message document per recipient student at
+ * guardianMessages/{messageId}. Fan-out (instead of one broadcast doc) is
+ * what lets Firestore Rules prove a guardian may read only their linked
+ * child's copy, and lets dues/result bodies carry that child's own figures
+ * without exposing them to anyone else. Messages are immutable; read state
+ * lives in GuardianMessageRead receipts so several guardians of one child
+ * each track their own unread state.
+ */
+export interface GuardianMessage {
+  id: string;
+  studentId: string;
+  classId: string;
+  type: GuardianMessageType;
+  titleBn: string;
+  bodyBn: string;
+  /** Groups the per-student copies created by one send action. */
+  batchId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: StaffRole;
+  dateKey: string; // YYYY-MM-DD
+  createdAt: Timestamp | null;
+}
+
+export interface GuardianMessagePayload {
+  studentId: string;
+  classId: string;
+  type: GuardianMessageType;
+  titleBn: string;
+  bodyBn: string;
+}
+
+/** Read receipt at guardianMessageReads/{messageId}_{guardianUid}. */
+export interface GuardianMessageRead {
+  id: string;
+  messageId: string;
+  studentId: string;
+  guardianUid: string;
+  readAt: Timestamp | null;
 }
 
 export interface DailyLog {
@@ -433,6 +516,7 @@ export interface DailyLog {
     | 'routine'
     | 'holiday'
     | 'notice'
+    | 'message'
     | 'settings';
   classId: string;
   studentId: string;

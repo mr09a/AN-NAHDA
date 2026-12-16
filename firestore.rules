@@ -33,6 +33,14 @@ rules_version = '2';
 // studentDirectory collection prevents sensitive student fields leaking.
 // List queries must include a limit (<= 500); guardian queries remain scoped
 // to linked students.
+// Guardian messages are one document per recipient student
+// (guardianMessages/{id} with studentId/classId/type/titleBn/bodyBn/
+// batchId/senderUid/senderName/senderRole/dateKey/createdAt) so a guardian
+// can read only their linked child's copy; read receipts live in
+// guardianMessageReads/{messageId}_{guardianUid}. Exam results carry a
+// term (first|second|annual) in both the document and its deterministic
+// id (${examYear}_${term}_${studentId}); guardians may read a result only
+// when published == true.
 // ============================================================================
 
 service cloud.firestore {
@@ -181,6 +189,54 @@ service cloud.firestore {
     }
 
 
+
+    // ---- guardian mobile+roll sessions -------------------------------------
+    // guardianAccess/{sha256(phone|roll)} holds only studentIds + basic
+    // labels (never the phone). An anonymous guardian who knows the
+    // mobile + roll binds guardianSessions/{uid} to that access doc;
+    // Rules then scope reads to its studentIds. No PIN/OTP/email.
+    function guardianSessionPath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/guardianSessions/$(authUid());
+    }
+
+    function hasGuardianSession(workspaceId) {
+      return isSignedIn()
+        && exists(guardianSessionPath(workspaceId))
+        && get(guardianSessionPath(workspaceId)).data.get('uid', '') == authUid()
+        && get(guardianSessionPath(workspaceId)).data.get('studentIds', []).size() > 0
+        && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianAccess/$(get(guardianSessionPath(workspaceId)).data.get('accessId', '')))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianAccess/$(get(guardianSessionPath(workspaceId)).data.get('accessId', ''))).data.get('status', '') == 'active';
+    }
+
+    function guardianSessionLinkedTo(workspaceId, studentId) {
+      return hasGuardianSession(workspaceId)
+        && studentId is string
+        && studentId in get(guardianSessionPath(workspaceId)).data.get('studentIds', [])
+        && studentId in get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianAccess/$(get(guardianSessionPath(workspaceId)).data.get('accessId', ''))).data.get('studentIds', []);
+    }
+
+    function guardianCanAccess(workspaceId, studentId) {
+      return guardianLinkedTo(workspaceId, studentId)
+        || guardianSessionLinkedTo(workspaceId, studentId);
+    }
+
+    function isValidGuardianAccess(data) {
+      return data.keys().hasAll(['studentIds', 'students', 'status', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['studentIds', 'students', 'status', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.studentIds is list && data.studentIds.size() >= 1 && data.studentIds.size() <= 30
+        && data.students is list && data.students.size() == data.studentIds.size()
+        && data.status == 'active'
+        && isValidId(data.updatedByUid);
+    }
+
+    function isValidGuardianSession(data) {
+      return data.keys().hasAll(['uid', 'accessId', 'studentIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'accessId', 'studentIds', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.accessId is string && data.accessId.size() == 64
+        && data.accessId.matches('^[a-f0-9]+$')
+        && data.studentIds is list && data.studentIds.size() >= 1 && data.studentIds.size() <= 30;
+    }
 
     // Denormalized classId on a result must match the student's real class,
     // so a teacher cannot write another class's student by spoofing classId.
@@ -383,20 +439,63 @@ service cloud.firestore {
           'totalObtained', 'totalFullMarks', 'gpa', 'letterGrade', 'passed', 'updatedBy', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'examYear', 'examTitle', 'studentId', 'classId', 'marksBySubject',
-          'totalObtained', 'totalFullMarks', 'gpa', 'letterGrade', 'passed', 'updatedBy', 'updatedAt'
+          'examYear', 'term', 'examTitle', 'studentId', 'classId', 'marksBySubject',
+          'totalObtained', 'totalFullMarks', 'averagePercent', 'gpa', 'letterGrade',
+          'passed', 'published', 'publishedAt', 'meritPosition', 'updatedBy', 'updatedAt'
         ])
         && data.examYear is string && data.examYear.size() >= 4 && data.examYear.size() <= 20
+        && (!('term' in data) || data.term in ['first', 'second', 'annual'])
         && data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 120
         && isValidId(data.studentId)
         && isValidId(data.classId)
         && data.marksBySubject is map
-        && data.totalObtained is number
-        && data.totalFullMarks is number
-        && data.gpa is number
+        && data.totalObtained is number && data.totalObtained >= 0 && data.totalObtained <= 5000
+        && data.totalFullMarks is number && data.totalFullMarks >= 0 && data.totalFullMarks <= 5000
+        && data.get('averagePercent', 0) is number
+        && data.gpa is number && data.gpa >= 0 && data.gpa <= 5
         && data.letterGrade in ['A+', 'A', 'A-', 'B', 'C', 'D', 'F']
         && data.passed is bool
+        && data.get('published', false) is bool
+        && (data.get('meritPosition', null) == null || data.meritPosition is number)
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    // Deterministic result id prevents one term overwriting another and
+    // duplicate results for the same student/year/term. The legacy
+    // ${examYear}_${studentId} id is accepted only for annual results.
+    function examResultIdMatches(resultId, data) {
+      return resultId == data.examYear + '_' + data.get('term', 'annual') + '_' + data.studentId
+        || ((data.get('term', 'annual') == 'annual')
+            && resultId == data.examYear + '_' + data.studentId);
+    }
+
+    function isValidGuardianMessage(data) {
+      return data.keys().hasAll([
+          'studentId', 'classId', 'type', 'titleBn', 'bodyBn', 'batchId',
+          'senderUid', 'senderName', 'senderRole', 'dateKey', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'studentId', 'classId', 'type', 'titleBn', 'bodyBn', 'batchId',
+          'senderUid', 'senderName', 'senderRole', 'dateKey', 'createdAt'
+        ])
+        && isValidId(data.studentId)
+        && isValidId(data.classId)
+        && data.type in ['notice', 'dues', 'result', 'general']
+        && data.titleBn is string && data.titleBn.size() >= 1 && data.titleBn.size() <= 160
+        && data.bodyBn is string && data.bodyBn.size() >= 1 && data.bodyBn.size() <= 1000
+        && isValidId(data.batchId)
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.senderRole in ['admin', 'moderator', 'teacher']
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20;
+    }
+
+    function isValidGuardianMessageRead(data) {
+      return data.keys().hasAll(['messageId', 'studentId', 'guardianUid', 'readAt'])
+        && data.keys().hasOnly(['messageId', 'studentId', 'guardianUid', 'readAt'])
+        && isValidId(data.messageId)
+        && isValidId(data.studentId)
+        && isValidId(data.guardianUid);
     }
 
     function isValidFeePayment(data) {
@@ -445,7 +544,7 @@ service cloud.firestore {
         && data.hijriDateLabel is string && data.hijriDateLabel.size() >= 1 && data.hijriDateLabel.size() <= 100
         && data.weekdayBn is string && data.weekdayBn.size() >= 1 && data.weekdayBn.size() <= 40
         && data.weekdayAr is string && data.weekdayAr.size() >= 1 && data.weekdayAr.size() <= 40
-        && data.actionType in ['admission', 'document', 'exam', 'fee', 'routine', 'holiday', 'notice', 'settings']
+        && data.actionType in ['admission', 'document', 'exam', 'fee', 'routine', 'holiday', 'notice', 'message', 'settings']
         && data.classId is string && data.classId.size() <= 64
         && data.studentId is string && data.studentId.size() <= 128
         && data.studentName is string && data.studentName.size() <= 120
@@ -592,7 +691,7 @@ service cloud.firestore {
       // guardians and the verified ownerEmail claimant may read it.
       allow get: if isValidId(workspaceId)
         && isSignedIn()
-        && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId)
+        && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId)
             || isOwnerEmailClaimant(workspaceId));
       allow list: if isValidId(workspaceId) && listLimitOk() && isAdmin(workspaceId);
 
@@ -818,6 +917,41 @@ service cloud.firestore {
         allow delete: if isValidId(workspaceId) && isAdmin(workspaceId);
       }
 
+      // ---- guardian mobile+roll access -------------------------------------
+      match /guardianAccess/{accessId} {
+        // Get by exact hash id only (knowledge of mobile+roll). No list
+        // for guardians; staff list for rebuild/diff. Staff write only.
+        allow get: if isValidId(workspaceId) && isSignedIn()
+          && accessId.size() == 64 && accessId.matches('^[a-f0-9]+$');
+        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isStaff(workspaceId)
+          && accessId.size() == 64 && accessId.matches('^[a-f0-9]+$')
+          && isValidGuardianAccess(incoming())
+          && incoming().updatedByUid == authUid()
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isStaff(workspaceId);
+      }
+
+      match /guardianSessions/{sessionUid} {
+        allow get: if isValidId(workspaceId) && isSignedIn()
+          && (isStaff(workspaceId) || sessionUid == authUid());
+        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
+        // Own session only, bound to an existing active access doc, and
+        // studentIds must be a subset of that access doc (name filter).
+        allow create, update: if isValidId(workspaceId) && isSignedIn()
+          && sessionUid == authUid()
+          && isValidGuardianSession(incoming())
+          && incoming().uid == authUid()
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianAccess/$(incoming().accessId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianAccess/$(incoming().accessId)).data.get('status', '') == 'active'
+          && incoming().studentIds.toSet().difference(
+               get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianAccess/$(incoming().accessId)).data.get('studentIds', []).toSet()
+             ).size() == 0;
+        allow delete: if isValidId(workspaceId) && isSignedIn()
+          && (isAdmin(workspaceId) || sessionUid == authUid());
+      }
+
       // ---- classes (public fee structure) -----------------------------------
       match /classes/{classId} {
         allow get: if isValidId(workspaceId) && isValidId(classId);
@@ -833,9 +967,9 @@ service cloud.firestore {
       // ---- document types (private) -----------------------------------------
       match /documentTypes/{docId} {
         allow get: if isValidId(workspaceId) && isValidId(docId)
-          && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId));
+          && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId));
         allow list: if isValidId(workspaceId) && listLimitOk()
-          && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId));
+          && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId));
         allow create, update: if isValidId(workspaceId) && isValidId(docId)
           && isStaff(workspaceId)
           && isValidDocumentType(incoming())
@@ -849,7 +983,7 @@ service cloud.firestore {
         // Teachers use studentDirectory below. Guardian access is per linked
         // student (get, or list by doc ids).
         allow get: if isValidId(workspaceId) && isValidId(studentId)
-          && (isStaff(workspaceId) || guardianLinkedTo(workspaceId, studentId));
+          && (isStaff(workspaceId) || guardianCanAccess(workspaceId, studentId));
         allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
         allow create: if isValidId(workspaceId) && isValidId(studentId)
           && isStaff(workspaceId)
@@ -889,10 +1023,10 @@ service cloud.firestore {
       match /enrollmentHistory/{historyId} {
         allow get: if isValidId(workspaceId) && isValidId(historyId)
           && (isAnyMember(workspaceId)
-              || guardianLinkedTo(workspaceId, existing().get('studentId', '')));
+              || guardianCanAccess(workspaceId, existing().get('studentId', '')));
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (isAnyMember(workspaceId)
-              || guardianLinkedTo(workspaceId, resource.data.get('studentId', '')));
+              || guardianCanAccess(workspaceId, resource.data.get('studentId', '')));
         allow create: if isValidId(workspaceId) && isValidId(historyId)
           && isStaff(workspaceId)
           && isValidEnrollmentHistory(incoming())
@@ -909,9 +1043,9 @@ service cloud.firestore {
       // ---- exam subjects ------------------------------------------------------
       match /examSubjects/{subjectId} {
         allow get: if isValidId(workspaceId) && isValidId(subjectId)
-          && (isStaff(workspaceId) || isTeacher(workspaceId) || isActiveGuardian(workspaceId));
+          && (isStaff(workspaceId) || isTeacher(workspaceId) || isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId));
         allow list: if isValidId(workspaceId) && listLimitOk()
-          && (isStaff(workspaceId) || isTeacher(workspaceId) || isActiveGuardian(workspaceId));
+          && (isStaff(workspaceId) || isTeacher(workspaceId) || isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId));
         // Staff manage; teacher may create/update subjects for assigned
         // classes only (cannot move a subject into/out of scope).
         allow create: if isValidId(workspaceId) && isValidId(subjectId)
@@ -930,30 +1064,38 @@ service cloud.firestore {
           && isAdmin(workspaceId);
       }
 
-      // ---- exam results (private; classId present in existing schema) --------
+      // ---- exam results / report cards (private) ---------------------------
+      // Staff and teachers (broad academic read) see every result; a
+      // guardian sees only their linked child's PUBLISHED report. Guardian
+      // list queries must therefore filter studentId == child AND
+      // published == true. Teachers edit only assigned classes.
       match /examResults/{resultId} {
         allow get: if isValidId(workspaceId) && isValidId(resultId)
           && (
             isStaff(workspaceId)
             || isTeacher(workspaceId)
-            || guardianLinkedTo(workspaceId, existing().get('studentId', ''))
+            || (guardianCanAccess(workspaceId, existing().get('studentId', ''))
+                && existing().get('published', false) == true)
           );
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             isStaff(workspaceId)
             || isTeacher(workspaceId)
-            || guardianLinkedTo(workspaceId, resource.data.get('studentId', ''))
+            || (guardianCanAccess(workspaceId, resource.data.get('studentId', ''))
+                && resource.data.get('published', false) == true)
           );
         allow create: if isValidId(workspaceId) && isValidId(resultId)
-          && isValidExamResult(incoming())
           && incoming().updatedAt == request.time
+          && examResultIdMatches(resultId, incoming())
+          && isValidExamResult(incoming())
           && (isStaff(workspaceId)
               || (teacherAssignedTo(workspaceId, incoming().classId)
                   && studentInClass(workspaceId, incoming().studentId, incoming().classId)));
         allow update: if isValidId(workspaceId) && isValidId(resultId)
-          && isValidExamResult(incoming())
-          && incoming().studentId == existing().studentId
           && incoming().updatedAt == request.time
+          && incoming().studentId == existing().studentId
+          && examResultIdMatches(resultId, incoming())
+          && isValidExamResult(incoming())
           && (
             isStaff(workspaceId)
             || (teacherAssignedTo(workspaceId, existing().get('classId', ''))
@@ -971,12 +1113,12 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(paymentId)
           && (
             isStaff(workspaceId)
-            || guardianLinkedTo(workspaceId, existing().get('studentId', ''))
+            || guardianCanAccess(workspaceId, existing().get('studentId', ''))
           );
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             isStaff(workspaceId)
-            || guardianLinkedTo(workspaceId, resource.data.get('studentId', ''))
+            || guardianCanAccess(workspaceId, resource.data.get('studentId', ''))
           );
         allow create: if isValidId(workspaceId) && isValidId(paymentId)
           && isValidFeePayment(incoming())
@@ -1081,14 +1223,14 @@ service cloud.firestore {
             existing().get('audience', '') == 'all'
             || isStaff(workspaceId)
             || isTeacher(workspaceId)
-            || (existing().get('audience', '') == 'guardians' && isActiveGuardian(workspaceId))
+            || (existing().get('audience', '') == 'guardians' && (isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId)))
           );
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             resource.data.get('audience', '') == 'all'
             || isStaff(workspaceId)
             || isTeacher(workspaceId)
-            || (resource.data.get('audience', '') == 'guardians' && isActiveGuardian(workspaceId))
+            || (resource.data.get('audience', '') == 'guardians' && (isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId)))
           );
         allow create: if isValidId(workspaceId) && isValidId(noticeId)
           && isStaff(workspaceId)
@@ -1101,6 +1243,69 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(workspaceId) && isValidId(noticeId)
+          && isAdmin(workspaceId);
+      }
+
+      // ---- guardian messages (one doc per recipient student) ---------------
+      // Office (admin/moderator) may message any student; a teacher only
+      // students in assigned classes and never with type 'dues' (teachers
+      // have no fee access). A guardian reads only copies addressed to a
+      // linked child. Suspended members/guardians fail the role helpers.
+      match /guardianMessages/{messageId} {
+        allow get: if isValidId(workspaceId) && isValidId(messageId)
+          && (
+            isStaff(workspaceId)
+            || (isTeacher(workspaceId) && existing().get('senderUid', '') == authUid())
+            || guardianCanAccess(workspaceId, existing().get('studentId', ''))
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            isStaff(workspaceId)
+            || (isTeacher(workspaceId) && resource.data.get('senderUid', '') == authUid())
+            || guardianCanAccess(workspaceId, resource.data.get('studentId', ''))
+          );
+        allow create: if isValidId(workspaceId) && isValidId(messageId)
+          && isValidGuardianMessage(incoming())
+          && incoming().senderUid == authUid()
+          && incoming().createdAt == request.time
+          && studentInClass(workspaceId, incoming().studentId, incoming().classId)
+          && (
+            (isAdmin(workspaceId) && incoming().senderRole == 'admin')
+            || (isModerator(workspaceId) && incoming().senderRole == 'moderator')
+            || (isTeacher(workspaceId) && incoming().senderRole == 'teacher'
+                && incoming().type != 'dues'
+                && teacherAssignedTo(workspaceId, incoming().classId))
+          );
+        // Immutable once sent; admin may delete a mistaken copy.
+        allow update: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(messageId)
+          && isAdmin(workspaceId);
+      }
+
+      // ---- guardian message read receipts -----------------------------------
+      match /guardianMessageReads/{receiptId} {
+        allow get: if isValidId(workspaceId) && isValidId(receiptId)
+          && (
+            isStaff(workspaceId)
+            || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
+                && existing().get('guardianUid', '') == authUid())
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            isStaff(workspaceId)
+            || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
+                && resource.data.get('guardianUid', '') == authUid())
+          );
+        allow create: if isValidId(workspaceId) && isValidId(receiptId)
+          && isValidGuardianMessageRead(incoming())
+          && incoming().guardianUid == authUid()
+          && receiptId == incoming().messageId + '_' + authUid()
+          && incoming().readAt == request.time
+          && guardianCanAccess(workspaceId, incoming().studentId)
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianMessages/$(incoming().messageId))
+          && get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianMessages/$(incoming().messageId)).data.get('studentId', '') == incoming().studentId;
+        allow update: if false;
+        allow delete: if isValidId(workspaceId) && isValidId(receiptId)
           && isAdmin(workspaceId);
       }
     }

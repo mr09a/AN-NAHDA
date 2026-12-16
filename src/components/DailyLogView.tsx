@@ -77,6 +77,7 @@ export function DailyLogView({
     routine: { bn: 'ক্লাস রুটিন ও শিক্ষক', en: 'Class Routine' },
     holiday: { bn: 'সরকারি / মাদ্রাসা ছুটি', en: 'Holiday Calendar' },
     notice: { bn: 'অফিসিয়াল নোটিশ', en: 'Official Notice' },
+    message: { bn: 'অভিভাবক বার্তা', en: 'Guardian Message' },
     settings: { bn: 'সেটিংস', en: 'Settings' },
   };
 

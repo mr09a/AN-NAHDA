@@ -1,142 +1,58 @@
 name: Build An-Nahda Android APK
 
+# Every merge to main builds + publishes a signed release APK.
+# Signing identity is permanent: package com.annahda.madrasa.portal and ONE
+# release keystore held only in GitHub Actions Secrets (never in git, never
+# in the Actions cache, never a debug key). If any secret/variable below is
+# missing or the fingerprint does not match, this workflow FAILS and nothing
+# is published. Setup: docs/ANDROID_APK_RELEASE.md
+#
+# Required secrets:
+#   ANDROID_RELEASE_KEYSTORE_BASE64    base64 of the release .keystore file
+#                                      (legacy name ANDROID_KEYSTORE_BASE64
+#                                      is also accepted for the keystore)
+#   ANDROID_RELEASE_KEYSTORE_PASSWORD  keystore password
+#   ANDROID_RELEASE_KEY_ALIAS          key alias inside the keystore
+#   ANDROID_RELEASE_KEY_PASSWORD       key password
+# Required variable (public fingerprint, not a secret):
+#   ANDROID_RELEASE_CERT_SHA256        SHA-256 of the signing certificate
+
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
-  schedule:
-    # Refresh the signing keystore cache every 4 days so GitHub's 7-day cache TTL never expires
-    - cron: '0 3 */4 * *'
+    branches: [main]
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-apk-main
+  cancel-in-progress: false
+
 jobs:
-  # Keeps ~/.android/debug.keystore alive in GitHub Actions cache even during quiet weeks
-  keepalive-keystore:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Restore Keystore Cache
-        uses: actions/cache/restore@v4
-        id: restore-ks
-        with:
-          path: ~/.android/debug.keystore
-          key: annahda-debug-keystore-v3-keepalive-${{ github.run_id }}
-          restore-keys: |
-            annahda-debug-keystore-v3-
-
-      - name: Refresh Keystore Cache TTL
-        if: steps.restore-ks.outputs.cache-hit != 'true' && hashFiles('~/.android/debug.keystore') != '' || true
-        run: |
-          if [ -f ~/.android/debug.keystore ]; then
-            echo "FOUND_KEYSTORE=true" >> $GITHUB_ENV
-            keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256|Valid" || true
-          else
-            echo "FOUND_KEYSTORE=false" >> $GITHUB_ENV
-          fi
-
-      - name: Save Refreshed Keystore Cache
-        if: env.FOUND_KEYSTORE == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: annahda-debug-keystore-v3-${{ github.run_id }}
-
   build-apk:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout repository (full history for deterministic version)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Install project dependencies
-        run: npm install --legacy-peer-deps
-
-      - name: Compute Monotonic Android VersionCode
+      - name: Compute deterministic monotonic version
         run: |
-          # Increments every 10s (~179.7M in 2026), strictly higher than prior /60 builds, valid until year 2635 (< 2.1B)
-          APK_VERSION_CODE=$(($(date +%s) / 10))
-          echo "APK_VERSION_CODE=$APK_VERSION_CODE" >> $GITHUB_ENV
-          echo "Computed monotonic versionCode: $APK_VERSION_CODE"
+          set -euo pipefail
+          COMMIT_COUNT="$(git rev-list --count HEAD)"
+          node scripts/android-release.mjs version "$COMMIT_COUNT" >> "$GITHUB_ENV"
+          echo "APK_COMMIT_EPOCH_MS=$(( $(git show -s --format=%ct HEAD) * 1000 ))" >> "$GITHUB_ENV"
+          node scripts/android-release.mjs version "$COMMIT_COUNT"
 
-      - name: Restore & Persist Android Debug Keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: annahda-debug-keystore-v3-${{ github.run_id }}
-          restore-keys: |
-            annahda-debug-keystore-v3-
-
-      - name: Ensure Consistent Signing Keystore & Fingerprint
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          mkdir -p ~/.android
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
-            echo "Keystore source: Permanent ANDROID_KEYSTORE_BASE64 secret"
-          elif [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore ~/.android/debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10950 \
-              -dname "CN=An-Nahda Madrasa,O=An-Nahda,C=BD"
-            echo "Keystore source: Newly generated 30-year keystore (cached for future runs)"
-          else
-            echo "Keystore source: Restored persistent keystore from cache"
-          fi
-          CERT_SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA256:" | sed 's/.*SHA256:\s*//' | tr -d '[:space:]')
-          echo "EXPECTED_CERT_SHA256=$CERT_SHA256" >> $GITHUB_ENV
-          echo "Keystore SHA-256: $CERT_SHA256"
-
-      - name: Build web app with version metadata
-        run: |
-          export VITE_APP_VERSION="1.0.${{ github.run_number }}"
-          export VITE_BUILD_NUMBER="${{ github.run_number }}"
-          export VITE_BUILD_EPOCH="$(date +%s000)"
-          export VITE_GITHUB_REPO="${{ github.repository }}"
-          export VITE_BUILD_DATE="$(date -u +'%Y-%m-%d %H:%M UTC')"
-          export VITE_GIT_SHA="${{ github.sha }}"
-          export VITE_APP_ID="com.annahda.madrasa.portal"
-          export VITE_APK_CERT_SHA256="$EXPECTED_CERT_SHA256"
-          npm run build
-
-      - name: Setup Capacitor 6 for Android
-        run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6
-          node -e "require('fs').writeFileSync('capacitor.config.json', JSON.stringify({ appId: 'com.annahda.madrasa.portal', appName: 'An-Nahda Madrasa', webDir: 'dist', server: { androidScheme: 'https', hostname: 'localhost', allowNavigation: ['accounts.google.com', '*.google.com', '*.googleapis.com', '*.gstatic.com', '*.github.io', 'github.com', 'objects.githubusercontent.com', 'articulate-script-4g33w.firebaseapp.com', '*.firebaseapp.com'] }, android: { overrideUserAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36' } }, null, 2))"
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
-          npx cap sync android
-          node -e "
-            const fs = require('fs');
-            const p = 'android/app/build.gradle';
-            let g = fs.readFileSync(p, 'utf8');
-            if (!/versionCode\s+\d+/.test(g)) throw new Error('versionCode not found in build.gradle');
-            g = g.replace(/versionCode\s+\d+/, 'versionCode ' + process.env.APK_VERSION_CODE);
-            g = g.replace(/versionName\s+\"[^\"]*\"/, 'versionName \"1.0.${{ github.run_number }}\"');
-            fs.writeFileSync(p, g);
-          "
-
-      - name: Apply Madrasa App Icon (Zero AI Studio / Default Icons)
-        run: |
-          rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
-          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-            mkdir -p "android/app/src/main/res/${dir}"
-            cp public/pwa-512x512.png "android/app/src/main/res/${dir}/ic_launcher.png"
-            cp public/pwa-512x512.png "android/app/src/main/res/${dir}/ic_launcher_round.png"
-          done
+      - name: Verify permanent package ID in Capacitor config
+        run: node scripts/android-release.mjs check-config capacitor.config.json
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -144,65 +60,164 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Restore release keystore from Secrets (fail closed)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing ANDROID_RELEASE_KEYSTORE_BASE64"
+          [ -n "$ANDROID_RELEASE_KEYSTORE_PASSWORD" ] || missing="$missing ANDROID_RELEASE_KEYSTORE_PASSWORD"
+          [ -n "$ANDROID_RELEASE_KEY_ALIAS" ] || missing="$missing ANDROID_RELEASE_KEY_ALIAS"
+          [ -n "$ANDROID_RELEASE_KEY_PASSWORD" ] || missing="$missing ANDROID_RELEASE_KEY_PASSWORD"
+          [ -n "$EXPECTED_CERT_SHA256" ] || missing="$missing ANDROID_RELEASE_CERT_SHA256(variable)"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required Android signing configuration:$missing"
+            echo "Refusing to build with a debug/cache key. Follow docs/ANDROID_APK_RELEASE.md to create the permanent release keystore and set the secrets/variable, then re-run."
+            exit 1
+          fi
+
+          KEYSTORE_PATH="$RUNNER_TEMP/annahda-release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "ANDROID_RELEASE_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+          # Prove alias + passwords actually open the keystore, and that its
+          # certificate is the expected permanent one. Only the public
+          # fingerprint is printed; secret values never are.
+          CERT_LINE="$(keytool -list -v -keystore "$KEYSTORE_PATH" \
+            -storepass "$ANDROID_RELEASE_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_RELEASE_KEY_ALIAS" | grep -m1 'SHA256:')"
+          ACTUAL_CERT_SHA256="$(printf '%s' "$CERT_LINE" | sed 's/.*SHA256:[[:space:]]*//')"
+          node scripts/android-release.mjs check-fingerprint "$ACTUAL_CERT_SHA256" "$EXPECTED_CERT_SHA256"
+          echo "APK_CERT_SHA256=$(printf '%s' "$ACTUAL_CERT_SHA256" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')" >> "$GITHUB_ENV"
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Setup Bun (unit tests)
+        uses: oven-sh/setup-bun@v2
+
+      - name: Run unit tests and type check
+        run: |
+          set -euo pipefail
+          npm run test:unit
+          npm run lint
+
+      - name: Build web app with version metadata
+        run: |
+          set -euo pipefail
+          export VITE_APP_VERSION="$APK_VERSION_NAME"
+          export VITE_BUILD_NUMBER="$APK_BUILD_NUMBER"
+          export VITE_VERSION_CODE="$APK_VERSION_CODE"
+          export VITE_BUILD_EPOCH="$APK_COMMIT_EPOCH_MS"
+          export VITE_GITHUB_REPO="${{ github.repository }}"
+          export VITE_BUILD_DATE="$(git show -s --format=%cs HEAD)"
+          export VITE_GIT_SHA="${{ github.sha }}"
+          export VITE_APP_ID="com.annahda.madrasa.portal"
+          export VITE_APK_CERT_SHA256="$APK_CERT_SHA256"
+          npm run build
+
+      - name: Setup Capacitor 6 for Android
+        run: |
+          set -euo pipefail
+          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          node scripts/android-release.mjs patch-gradle android/app/build.gradle "$APK_VERSION_CODE" "$APK_VERSION_NAME"
+          grep -q 'applicationId "com.annahda.madrasa.portal"' android/app/build.gradle
+          ! grep -q 'debug.keystore' android/app/build.gradle
+
+      - name: Apply Madrasa App Icon
+        run: |
+          set -euo pipefail
+          rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "android/app/src/main/res/${dir}"
+            cp public/pwa-512x512.png "android/app/src/main/res/${dir}/ic_launcher.png"
+            cp public/pwa-512x512.png "android/app/src/main/res/${dir}/ic_launcher_round.png"
+          done
+
       - name: Setup Android SDK 34
         run: |
+          set -euo pipefail
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           echo "sdk.dir=$SDK_DIR" > android/local.properties
           SDKMGR="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f | head -n 1)"
           (yes || true) | "$SDKMGR" --licenses >/dev/null 2>&1 || true
           "$SDKMGR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Build Debug APK
+      - name: Build signed release APK
         working-directory: android
+        env:
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare & Verify APK Update Compatibility
+      - name: Verify APK package, version and signing fingerprint
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk An-Nahda-Madrasa.apk
+          set -euo pipefail
+          cp android/app/build/outputs/apk/release/app-release.apk An-Nahda-Madrasa.apk
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           AAPT2="$SDK_DIR/build-tools/34.0.0/aapt2"
           APKSIGNER="$SDK_DIR/build-tools/34.0.0/apksigner"
 
-          BADGING="$("$AAPT2" dump badging An-Nahda-Madrasa.apk)"
-          echo "$BADGING" | head -n 3
-          echo "$BADGING" | grep -q "name='com.annahda.madrasa.portal'" || { echo "ERROR: Unexpected package ID"; exit 1; }
-          echo "$BADGING" | grep -q "versionCode='$APK_VERSION_CODE'" || { echo "ERROR: versionCode mismatch"; exit 1; }
-          if echo "$BADGING" | grep -q "testOnly"; then
-            echo "ERROR: APK marked testOnly"; exit 1;
-          fi
+          "$AAPT2" dump badging An-Nahda-Madrasa.apk > badging.txt
+          head -n 1 badging.txt
+          node scripts/android-release.mjs verify-badging "$APK_VERSION_CODE" "$APK_VERSION_NAME" < badging.txt
 
-          CERT_INFO="$("$APKSIGNER" verify --print-certs An-Nahda-Madrasa.apk)"
+          CERT_INFO="$("$APKSIGNER" verify --verbose --print-certs An-Nahda-Madrasa.apk)"
           echo "$CERT_INFO"
-          ACTUAL_SHA256=$(echo "$CERT_INFO" | grep -m1 "SHA-256 digest:" | sed 's/.*SHA-256 digest:\s*//' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
-          EXPECTED_CLEAN=$(echo "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:lower:]' '[:upper:]')
-          if [ -n "$EXPECTED_CLEAN" ] && [ "$ACTUAL_SHA256" != "$EXPECTED_CLEAN" ]; then
-            echo "ERROR: Signing certificate mismatch! Expected $EXPECTED_CLEAN got $ACTUAL_SHA256"
-            exit 1
-          fi
-          echo "APK_VERIFIED_SHA256=$ACTUAL_SHA256" >> $GITHUB_ENV
-          echo "Verified APK update compatibility: package=com.annahda.madrasa.portal versionCode=$APK_VERSION_CODE sha256=$ACTUAL_SHA256"
+          ACTUAL_SHA256="$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA-256 digest:[[:space:]]*//p' | sed -n '1p')"
+          node scripts/android-release.mjs check-fingerprint "$ACTUAL_SHA256" "$EXPECTED_CERT_SHA256"
+
+          {
+            echo "### Android APK verified"
+            echo "- Package ID: `com.annahda.madrasa.portal`"
+            echo "- Version: `$APK_VERSION_NAME` (versionCode `$APK_VERSION_CODE`)"
+            echo "- Signing SHA-256: `$APK_CERT_SHA256`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Downloadable APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: An-Nahda-Madrasa-APK
           path: An-Nahda-Madrasa.apk
+          if-no-files-found: error
 
-      - name: Publish Direct APK Release (In-App Auto-Update)
+      - name: Publish APK Release (in-app update source)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
-        continue-on-error: true
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: An-Nahda Madrasa v1.0.${{ github.run_number }}
+          tag_name: ${{ env.APK_RELEASE_TAG }}
+          name: An-Nahda Madrasa v${{ env.APK_VERSION_NAME }}
           body: |
-            আন-নাহদা গ্লোবাল মডেল মাদ্রাসা — সর্বশেষ অ্যান্ড্রয়েড অ্যাপ (Build #${{ github.run_number }})।
+            আন-নাহদা গ্লোবাল মডেল মাদ্রাসা — সর্বশেষ অ্যান্ড্রয়েড অ্যাপ (v${{ env.APK_VERSION_NAME }})।
+            অ্যাপের ভেতরে আপডেটের নোটিশ এলে বাটনে চাপ দিয়ে এই APK ডাউনলোড করে ইনস্টল করুন; আগের অ্যাপ মুছতে হবে না।
             - Package ID: `com.annahda.madrasa.portal`
+            - Version: `${{ env.APK_VERSION_NAME }}`
             - Version Code: `${{ env.APK_VERSION_CODE }}`
-            - Signing SHA-256: `${{ env.APK_VERIFIED_SHA256 }}`
+            - Signing SHA-256: `${{ env.APK_CERT_SHA256 }}`
+            - Commit: `${{ github.sha }}`
             সরাসরি ডাউনলোড: https://github.com/${{ github.repository }}/releases/latest/download/An-Nahda-Madrasa.apk
           files: An-Nahda-Madrasa.apk
+          fail_on_unmatched_files: true
           make_latest: true
+
+      - name: Remove keystore from runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/annahda-release.keystore"
