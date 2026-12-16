@@ -279,6 +279,8 @@ export interface AcademicClass {
   previousCount?: number;
   monthlyFee?: number;
   admissionFee?: number;
+  sessionFee?: number;
+  developmentFee?: number;
   examFee?: number;
   updatedAt: Timestamp | null;
 }

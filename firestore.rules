@@ -273,7 +273,7 @@ service cloud.firestore {
       return data.keys().hasAll(['nameBn', 'nameEn', 'level', 'order', 'targetSeats', 'updatedAt'])
         && data.keys().hasOnly([
           'nameBn', 'nameEn', 'level', 'order', 'targetSeats', 'previousCount',
-          'monthlyFee', 'admissionFee', 'examFee', 'updatedAt'
+          'monthlyFee', 'admissionFee', 'sessionFee', 'developmentFee', 'examFee', 'updatedAt'
         ])
         && data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 80
         && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 80
@@ -283,6 +283,8 @@ service cloud.firestore {
         && (!('previousCount' in data) || (data.previousCount is number && data.previousCount >= 0 && data.previousCount <= 1000))
         && (!('monthlyFee' in data) || (data.monthlyFee is number && data.monthlyFee >= 0 && data.monthlyFee <= 200000))
         && (!('admissionFee' in data) || (data.admissionFee is number && data.admissionFee >= 0 && data.admissionFee <= 200000))
+        && (!('sessionFee' in data) || (data.sessionFee is number && data.sessionFee >= 0 && data.sessionFee <= 200000))
+        && (!('developmentFee' in data) || (data.developmentFee is number && data.developmentFee >= 0 && data.developmentFee <= 200000))
         && (!('examFee' in data) || (data.examFee is number && data.examFee >= 0 && data.examFee <= 200000));
     }
 

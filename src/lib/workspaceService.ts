@@ -335,6 +335,8 @@ export async function bootstrapDefaultWorkspace(
       previousCount: cls.previousCount,
       monthlyFee: cls.monthlyFee,
       admissionFee: cls.admissionFee,
+      sessionFee: cls.sessionFee,
+      developmentFee: cls.developmentFee,
       examFee: cls.examFee,
       updatedAt: serverTimestamp(),
     });
@@ -1742,6 +1744,8 @@ export async function updateClassFeeStructure(
   fees: {
     monthlyFee: number;
     admissionFee: number;
+    sessionFee: number;
+    developmentFee: number;
     examFee: number;
   }
 ): Promise<void> {
@@ -1753,6 +1757,8 @@ export async function updateClassFeeStructure(
     await updateDoc(doc(db, 'workspaces', workspaceId, 'classes', classId), {
       monthlyFee: clampFee(fees.monthlyFee),
       admissionFee: clampFee(fees.admissionFee),
+      sessionFee: clampFee(fees.sessionFee),
+      developmentFee: clampFee(fees.developmentFee),
       examFee: clampFee(fees.examFee),
       updatedAt: serverTimestamp(),
     });

@@ -37,6 +37,7 @@ import {
   resolveSiblingFeePlan,
 } from '../lib/i18n';
 import { exportFeePaymentsCsv } from '../lib/workspaceService';
+import { PosterFeeStructureSection } from './MadrasaInfoSections';
 import { feeEntryLabelBn, summarizeFeeLedger } from '../lib/feeLedger';
 import type {
   AcademicClass,
@@ -74,7 +75,7 @@ interface FeesViewProps {
   ) => Promise<void>;
   onUpdateClassFees: (
     classId: string,
-    fees: { monthlyFee: number; admissionFee: number; examFee: number }
+    fees: { monthlyFee: number; admissionFee: number; sessionFee: number; developmentFee: number; examFee: number }
   ) => Promise<void>;
   onOpenAdminLogin: () => void;
   onPromptUnlock: () => void;
@@ -138,6 +139,8 @@ export function FeesView({
   const [editingClassId, setEditingClassId] = useState<string | null>(null);
   const [monthlyDraft, setMonthlyDraft] = useState<string>('');
   const [admissionDraft, setAdmissionDraft] = useState<string>('');
+  const [sessionDraft, setSessionDraft] = useState<string>('');
+  const [developmentDraft, setDevelopmentDraft] = useState<string>('');
   const [examDraft, setExamDraft] = useState<string>('');
   const [savingStructure, setSavingStructure] = useState<boolean>(false);
 
@@ -453,6 +456,8 @@ export function FeesView({
       await onUpdateClassFees(cls.id, {
         monthlyFee: Math.max(0, parseInt(monthlyDraft, 10) || 0),
         admissionFee: Math.max(0, parseInt(admissionDraft, 10) || 0),
+        sessionFee: Math.max(0, parseInt(sessionDraft, 10) || 0),
+        developmentFee: Math.max(0, parseInt(developmentDraft, 10) || 0),
         examFee: Math.max(0, parseInt(examDraft, 10) || 0),
       });
       setEditingClassId(null);
@@ -534,6 +539,8 @@ export function FeesView({
           </div>
         )}
       </section>
+
+      <PosterFeeStructureSection classes={sortedClasses} lang={lang} />
 
       {actionError && (
         <div className="flex items-center justify-between gap-3 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-xs">
@@ -876,7 +883,7 @@ export function FeesView({
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2 text-center font-mono-tabular text-xs">
+                        <div className="grid grid-cols-2 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2 text-center font-mono-tabular text-xs">
                           <div>
                             <p className="text-xs font-sans text-slate-500">
                               {lang === 'bn' ? 'নির্ধারিত' : 'Fee'}
@@ -1173,6 +1180,8 @@ export function FeesView({
                                   setEditingClassId(cls.id);
                                   setMonthlyDraft(String(rates.monthlyFee));
                                   setAdmissionDraft(String(rates.admissionFee));
+                                  setSessionDraft(String(rates.sessionFee));
+                                  setDevelopmentDraft(String(rates.developmentFee));
                                   setExamDraft(String(rates.examFee));
                                 }}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -1185,7 +1194,7 @@ export function FeesView({
 
                           {isEditing ? (
                             <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
-                              <div className="grid grid-cols-3 gap-2">
+                              <div className="grid grid-cols-2 gap-2">
                                 <div>
                                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                                     {lang === 'bn' ? 'মাসিক বেতন (৳)' : 'Monthly (৳)'}
@@ -1207,6 +1216,30 @@ export function FeesView({
                                     min={0}
                                     value={admissionDraft}
                                     onChange={(e) => setAdmissionDraft(e.target.value)}
+                                    className="w-full px-2 py-1.5 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                    {lang === 'bn' ? 'সেশন ফি (৳)' : 'Session (৳)'}
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={sessionDraft}
+                                    onChange={(e) => setSessionDraft(e.target.value)}
+                                    className="w-full px-2 py-1.5 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                    {lang === 'bn' ? 'উন্নয়ন ফি (৳)' : 'Development (৳)'}
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={developmentDraft}
+                                    onChange={(e) => setDevelopmentDraft(e.target.value)}
                                     className="w-full px-2 py-1.5 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg"
                                   />
                                 </div>
@@ -1253,10 +1286,26 @@ export function FeesView({
                               </div>
                               <div>
                                 <p className="text-xs font-sans text-slate-500">
-                                  {lang === 'bn' ? 'ভর্তি / সেশন' : 'Admission'}
+                                  {lang === 'bn' ? 'ভর্তি ফি' : 'Admission'}
                                 </p>
                                 <p className="font-bold text-slate-900 mt-0.5">
                                   ৳{formatNumber(rates.admissionFee, lang)}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-xs font-sans text-slate-500">
+                                  {lang === 'bn' ? 'সেশন ফি' : 'Session Fee'}
+                                </p>
+                                <p className="font-bold text-slate-900 mt-0.5">
+                                  ৳{formatNumber(rates.sessionFee, lang)}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-xs font-sans text-slate-500">
+                                  {lang === 'bn' ? 'উন্নয়ন ফি' : 'Development Fee'}
+                                </p>
+                                <p className="font-bold text-slate-900 mt-0.5">
+                                  ৳{formatNumber(rates.developmentFee, lang)}
                                 </p>
                               </div>
                               <div>
@@ -1284,7 +1333,13 @@ export function FeesView({
                             {lang === 'bn' ? 'মাসিক বেতন (৳)' : 'Monthly Tuition (৳)'}
                           </th>
                           <th className="py-2.5 px-3 text-right">
-                            {lang === 'bn' ? 'ভর্তি / সেশন ফি (৳)' : 'Admission / Session (৳)'}
+                            {lang === 'bn' ? 'ভর্তি ফি (৳)' : 'Admission (৳)'}
+                          </th>
+                          <th className="py-2.5 px-3 text-right">
+                            {lang === 'bn' ? 'সেশন ফি (৳)' : 'Session (৳)'}
+                          </th>
+                          <th className="py-2.5 px-3 text-right">
+                            {lang === 'bn' ? 'উন্নয়ন ফি (৳)' : 'Development (৳)'}
                           </th>
                           <th className="py-2.5 px-3 text-right">
                             {lang === 'bn' ? 'পরীক্ষা ফি (৳)' : 'Exam Fee (৳)'}
@@ -1340,6 +1395,36 @@ export function FeesView({
                                   <input
                                     type="number"
                                     min={0}
+                                    value={sessionDraft}
+                                    onChange={(e) => setSessionDraft(e.target.value)}
+                                    className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
+                                  />
+                                ) : (
+                                  <span className="font-semibold text-slate-800">
+                                    ৳{formatNumber(rates.sessionFee, lang)}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono-tabular">
+                                {isEditing ? (
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={developmentDraft}
+                                    onChange={(e) => setDevelopmentDraft(e.target.value)}
+                                    className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
+                                  />
+                                ) : (
+                                  <span className="font-semibold text-slate-800">
+                                    ৳{formatNumber(rates.developmentFee, lang)}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono-tabular">
+                                {isEditing ? (
+                                  <input
+                                    type="number"
+                                    min={0}
                                     value={examDraft}
                                     onChange={(e) => setExamDraft(e.target.value)}
                                     className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
@@ -1377,6 +1462,8 @@ export function FeesView({
                                         setEditingClassId(cls.id);
                                         setMonthlyDraft(String(rates.monthlyFee));
                                         setAdmissionDraft(String(rates.admissionFee));
+                                        setSessionDraft(String(rates.sessionFee));
+                                        setDevelopmentDraft(String(rates.developmentFee));
                                         setExamDraft(String(rates.examFee));
                                       }}
                                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-100 cursor-pointer"
