@@ -536,15 +536,35 @@ service cloud.firestore {
           'reason', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'entryType', 'kind', 'category', 'amount', 'dateKey', 'method',
-          'notes', 'recordedByUid', 'recordedByName', 'originalEntryId',
-          'reason', 'createdAt'
+          'entryType', 'kind', 'category', 'categoryLabelBn', 'amount',
+          'dateKey', 'method', 'notes', 'recordedByUid', 'recordedByName',
+          'originalEntryId', 'reason', 'createdAt'
         ])
         && data.entryType in ['entry', 'void']
         && data.kind in ['income', 'expense']
+        && data.category is string
+        && data.category.size() >= 1 && data.category.size() <= 128
+        && data.get('categoryLabelBn', '') is string
+        && data.get('categoryLabelBn', '').size() <= 80
         && (
-          (data.kind == 'income' && data.category in ['donation', 'zakat', 'other_income'])
-          || (data.kind == 'expense' && data.category in ['salary', 'utilities', 'food', 'maintenance', 'books', 'other_expense'])
+          // Current heads chosen by the madrasa.
+          (data.kind == 'income' && data.category in [
+            'tuition', 'admission_fee', 'annual_exam_fee', 'term_exam_fee',
+            'weekly_exam_fee', 'other_income'
+          ])
+          || (data.kind == 'expense' && data.category in [
+            'teacher_salary', 'staff_salary', 'electricity', 'internet',
+            'rent', 'maintenance', 'furniture', 'books_stationery', 'exam',
+            'event'
+          ])
+          // Office-added heads: custom:{accountCategories id} + label.
+          || (data.category.matches('custom:[A-Za-z0-9_-]+')
+            && data.get('categoryLabelBn', '').size() >= 1)
+          // Legacy heads: old entries may still be voided, never offered.
+          || (data.entryType == 'void' && data.kind == 'income'
+            && data.category in ['donation', 'zakat'])
+          || (data.entryType == 'void' && data.kind == 'expense'
+            && data.category in ['salary', 'utilities', 'food', 'books', 'other_expense'])
         )
         && data.amount is number && data.amount > 0 && data.amount <= 10000000
         && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
@@ -1223,6 +1243,24 @@ service cloud.firestore {
               && get(/databases/$(database)/documents/workspaces/$(workspaceId)/accountEntries/$(incoming().originalEntryId)).data.get('kind', '') == incoming().kind
               && get(/databases/$(database)/documents/workspaces/$(workspaceId)/accountEntries/$(incoming().originalEntryId)).data.get('amount', 0) == incoming().amount)
           );
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // ---- office-added income/expense heads (office only) ------------------
+      match /accountCategories/{categoryId} {
+        allow get: if isValidId(workspaceId) && isValidId(categoryId)
+          && isStaff(workspaceId);
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && isStaff(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(categoryId)
+          && isStaff(workspaceId)
+          && incoming().keys().hasOnly(['kind', 'nameBn', 'createdByUid', 'createdAt'])
+          && incoming().kind in ['income', 'expense']
+          && incoming().nameBn is string
+          && incoming().nameBn.size() >= 1 && incoming().nameBn.size() <= 80
+          && incoming().createdByUid == authUid()
+          && incoming().createdAt == request.time;
         allow update: if false;
         allow delete: if false;
       }

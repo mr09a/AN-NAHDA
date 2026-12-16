@@ -300,7 +300,15 @@ check('accounts: office-only immutable income/expense, admin void', () => {
   assert.ok(accounts.includes('isAdmin(workspaceId)'));
   assert.ok(/allow update: if false;/.test(accounts));
   assert.ok(/allow delete: if false;/.test(accounts));
-  has("data.category in ['donation', 'zakat', 'other_income']");
+  has("'tuition', 'admission_fee', 'annual_exam_fee'");
+  has("'teacher_salary', 'staff_salary', 'electricity'");
+  assert.ok(!rules.includes("'donation', 'zakat', 'other_income'"));
+  const categories = block('match /accountCategories/{categoryId}');
+  assert.ok(/allow get:[^;]*isStaff\(workspaceId\)/.test(categories));
+  assert.ok(/allow list:[^;]*isStaff\(workspaceId\)/.test(categories));
+  assert.ok(categories.includes('incoming().createdByUid == authUid()'));
+  assert.ok(/allow update: if false;/.test(categories));
+  assert.ok(/allow delete: if false;/.test(categories));
 });
 
 console.log(`\n${passed} static rules checks passed.`);
