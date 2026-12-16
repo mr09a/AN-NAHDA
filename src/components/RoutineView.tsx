@@ -111,6 +111,8 @@ export function RoutineView({
   const [formRoom, setFormRoom] = useState<string>('কক্ষ-১০১');
   const [saving, setSaving] = useState(false);
   const [weeklyMatrixOpen, setWeeklyMatrixOpen] = useState(false);
+  const [printMode, setPrintMode] = useState<'class' | 'teacher' | 'all'>('class');
+  const [printTeacher, setPrintTeacher] = useState<string>('');
   const routineTableRef = useRef<HTMLElement | null>(null);
   const matrixSheetRef = useRef<HTMLDivElement | null>(null);
 
@@ -175,18 +177,113 @@ export function RoutineView({
     [routines, selectedClassId]
   );
 
-  const weeklyMatrixData = useMemo(() => {
+  const buildMatrix = (slots: RoutineEntry[]) => {
     const workDays = WEEKDAY_OPTIONS.filter((w) => !w.isWeekend);
-    const classSlots = routines.filter((r) => r.classId === selectedClassId);
     const periodSet = new Set<number>();
-    const map = new Map<string, RoutineEntry>();
-    for (const s of classSlots) {
-      periodSet.add(s.periodOrder);
-      map.set(`${s.dayOfWeek}_${s.periodOrder}`, s);
+    const map = new Map<string, RoutineEntry[]>();
+    for (const slot of slots) {
+      periodSet.add(slot.periodOrder);
+      const key = `${slot.dayOfWeek}_${slot.periodOrder}`;
+      map.set(key, [...(map.get(key) || []), slot]);
     }
-    const periods = Array.from(periodSet).sort((a, b) => a - b);
-    return { workDays, periods, map };
-  }, [routines, selectedClassId]);
+    return { workDays, periods: Array.from(periodSet).sort((a, b) => a - b), map };
+  };
+
+  const effectivePrintTeacher =
+    printTeacher || teacherList[0]?.name || '';
+  const printTitle =
+    printMode === 'teacher'
+      ? `Teacher_Routine_${effectivePrintTeacher || 'teacher'}`
+      : printMode === 'all'
+        ? 'All_Classes_Weekly_Routine'
+        : `Weekly_Routine_${classMap.get(selectedClassId)?.nameBn || selectedClassId}`;
+
+  const renderMatrixTable = (
+    slots: RoutineEntry[],
+    variant: 'class' | 'teacher'
+  ) => {
+    const data = buildMatrix(slots);
+    if (data.periods.length === 0) {
+      return (
+        <div className="py-8 text-center text-slate-500">
+          {lang === 'bn'
+            ? 'এখানে এখনো কোনো পিরিয়ড যোগ করা হয়নি।'
+            : 'No routine periods added yet.'}
+        </div>
+      );
+    }
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse border border-slate-300 text-[11px]">
+          <thead>
+            <tr className="bg-slate-100 border-b border-slate-300 text-[#092C44] font-bold">
+              <th className="py-2.5 px-2.5 border-r border-slate-300 text-center w-16">
+                {lang === 'bn' ? 'পিরিয়ড' : 'Period'}
+              </th>
+              {data.workDays.map((d) => (
+                <th
+                  key={d.key}
+                  className="py-2.5 px-2.5 border-r border-slate-300 last:border-r-0 text-center"
+                >
+                  {lang === 'bn' ? d.bn : d.en}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-300">
+            {data.periods.map((periodNum) => (
+              <tr key={periodNum}>
+                <td className="py-2.5 px-2 border-r border-slate-300 bg-slate-50 text-center font-mono-tabular font-bold text-[#092C44]">
+                  {formatNumber(periodNum, lang)}
+                </td>
+                {data.workDays.map((d) => {
+                  const cellSlots = data.map.get(`${d.key}_${periodNum}`) || [];
+                  return (
+                    <td
+                      key={d.key}
+                      className="py-2 px-2.5 border-r border-slate-300 last:border-r-0 align-top min-w-[115px]"
+                    >
+                      {cellSlots.length ? (
+                        <div className="space-y-1.5">
+                          {cellSlots.map((slot) => (
+                            <div key={slot.id} className="space-y-0.5">
+                              <p className="font-bold text-slate-900">
+                                {lang === 'bn'
+                                  ? slot.subjectBn
+                                  : slot.subjectEn || slot.subjectBn}
+                              </p>
+                              <p className="text-[10px] font-medium text-[#136F46]">
+                                {variant === 'teacher'
+                                  ? (() => {
+                                      const cls = classMap.get(slot.classId);
+                                      return cls
+                                        ? lang === 'bn'
+                                          ? cls.nameBn
+                                          : cls.nameEn
+                                        : slot.classId;
+                                    })()
+                                  : slot.teacherName}
+                              </p>
+                              <p className="text-[10px] font-mono-tabular text-slate-500">
+                                {slot.startTime}–{slot.endTime}
+                                {slot.room ? ` · ${slot.room}` : ''}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
 
   const conflictMap = useMemo(() => buildRoutineConflictMap(routines), [routines]);
 
@@ -400,11 +497,27 @@ export function RoutineView({
           <div className="no-print flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setWeeklyMatrixOpen(true)}
+              onClick={() => { setPrintMode('class'); setWeeklyMatrixOpen(true); }}
               className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'সাপ্তাহিক ছক' : 'Weekly Grid'}</span>
+              <span>{lang === 'bn' ? 'শ্রেণির রুটিন ছাপান' : 'Print Class Routine'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPrintMode('teacher'); setWeeklyMatrixOpen(true); }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'শিক্ষকের রুটিন ছাপান' : 'Print Teacher Routine'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPrintMode('all'); setWeeklyMatrixOpen(true); }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'সব ক্লাস ছাপান' : 'Print All Classes'}</span>
             </button>
             <button
               type="button"
@@ -1373,8 +1486,12 @@ export function RoutineView({
                 </button>
                 <span className="text-xs font-bold text-[#092C44] truncate">
                   {lang === 'bn'
-                    ? 'সাপ্তাহিক ক্লাস রুটিন ছক'
-                    : 'Weekly Timetable Matrix'}
+                    ? printMode === 'teacher'
+                      ? 'শিক্ষকের সাপ্তাহিক রুটিন ছাপান'
+                      : printMode === 'all'
+                        ? 'সব ক্লাসের সাপ্তাহিক রুটিন ছাপান'
+                        : 'শ্রেণির সাপ্তাহিক রুটিন ছাপান'
+                    : 'Weekly Routine Print'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1383,7 +1500,7 @@ export function RoutineView({
                   onClick={() =>
                     exportPrintableHtmlFile(
                       matrixSheetRef.current,
-                      `Weekly_Routine_${selectedClass?.nameBn || selectedClassId}`,
+                      `Weekly_Routine_${classMap.get(selectedClassId)?.nameBn || selectedClassId}`,
                       lang,
                       onNotify
                     )
@@ -1398,7 +1515,7 @@ export function RoutineView({
                   onClick={() =>
                     triggerSmartPrint({
                       targetElement: matrixSheetRef.current,
-                      title: `Weekly_Routine_${selectedClass?.nameBn || selectedClassId}`,
+                      title: `Weekly_Routine_${classMap.get(selectedClassId)?.nameBn || selectedClassId}`,
                       lang,
                       onNotify,
                     })
@@ -1435,92 +1552,88 @@ export function RoutineView({
                       {madrasaName}
                     </h2>
                     <p className="text-xs font-semibold text-[#136F46]">
-                      {selectedClass
-                        ? lang === 'bn'
-                          ? `${selectedClass.nameBn} — সাপ্তাহিক ক্লাস রুটিন (শনি–বৃহঃ)`
-                          : `${selectedClass.nameEn} — Weekly Timetable (Sat–Thu)`
-                        : lang === 'bn'
-                          ? 'সাপ্তাহিক ক্লাস রুটিন'
-                          : 'Weekly Timetable'}
+                      {lang === 'bn'
+                        ? printMode === 'teacher'
+                          ? `${effectivePrintTeacher} — শিক্ষকের সাপ্তাহিক রুটিন (শনি–বৃহঃ)`
+                          : printMode === 'all'
+                            ? 'সব ক্লাসের সাপ্তাহিক রুটিন (শনি–বৃহঃ)'
+                            : `${selectedClass?.nameBn || ''} — সাপ্তাহিক ক্লাস রুটিন (শনি–বৃহঃ)`
+                        : 'Weekly Routine (Sat–Thu)'}
                     </p>
                   </div>
                 </div>
-                <div className="no-print">
-                  <select
-                    value={selectedClassId}
-                    onChange={(e) => setSelectedClassId(e.target.value)}
-                    className="min-h-[36px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
-                  >
-                    {sortedClasses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {lang === 'bn' ? c.nameBn : c.nameEn}
-                      </option>
-                    ))}
-                  </select>
+                <div className="no-print flex flex-wrap items-center gap-2">
+                  {(['class', 'teacher', 'all'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setPrintMode(mode)}
+                      className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${printMode === mode ? 'bg-[#092C44] text-white border-[#092C44]' : 'bg-white text-slate-700 border-slate-200'}`}
+                    >
+                      {lang === 'bn'
+                        ? mode === 'class'
+                          ? 'শ্রেণি'
+                          : mode === 'teacher'
+                            ? 'শিক্ষক'
+                            : 'সব ক্লাস'
+                        : mode}
+                    </button>
+                  ))}
+                  {printMode === 'class' && (
+                    <select
+                      value={selectedClassId}
+                      onChange={(e) => setSelectedClassId(e.target.value)}
+                      className="min-h-[36px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                      {sortedClasses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {lang === 'bn' ? c.nameBn : c.nameEn}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {printMode === 'teacher' && (
+                    <select
+                      value={effectivePrintTeacher}
+                      onChange={(e) => setPrintTeacher(e.target.value)}
+                      className="min-h-[36px] px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                      {teacherList.map((t) => (
+                        <option key={t.name} value={t.name}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 
-              {weeklyMatrixData.periods.length === 0 ? (
-                <div className="py-10 text-center text-slate-500">
-                  {lang === 'bn'
-                    ? 'এই শ্রেণিতে এখনো কোনো পিরিয়ড যোগ করা হয়নি।'
-                    : 'No routine periods added for this class yet.'}
+              {printMode === 'all' ? (
+                <div className="space-y-8">
+                  {sortedClasses.map((cls) => (
+                    <div key={cls.id} className="space-y-2" style={{ breakInside: 'avoid' }}>
+                      <h3 className="text-sm font-bold text-[#092C44]">
+                        {lang === 'bn' ? cls.nameBn : cls.nameEn}
+                      </h3>
+                      {renderMatrixTable(
+                        routines.filter((r) => r.classId === cls.id),
+                        'class'
+                      )}
+                    </div>
+                  ))}
                 </div>
+              ) : printMode === 'teacher' ? (
+                renderMatrixTable(
+                  routines.filter(
+                    (r) => r.teacherName.trim() === effectivePrintTeacher
+                  ),
+                  'teacher'
+                )
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse border border-slate-300 text-[11px]">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-300 text-[#092C44] font-bold">
-                        <th className="py-2.5 px-2.5 border-r border-slate-300 text-center w-16">
-                          {lang === 'bn' ? 'পিরিয়ড' : 'Period'}
-                        </th>
-                        {weeklyMatrixData.workDays.map((d) => (
-                          <th
-                            key={d.key}
-                            className="py-2.5 px-2.5 border-r border-slate-300 last:border-r-0 text-center"
-                          >
-                            {lang === 'bn' ? d.bn : d.en}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-300">
-                      {weeklyMatrixData.periods.map((periodNum) => (
-                        <tr key={periodNum}>
-                          <td className="py-2.5 px-2 border-r border-slate-300 bg-slate-50 text-center font-mono-tabular font-bold text-[#092C44]">
-                            {formatNumber(periodNum, lang)}
-                          </td>
-                          {weeklyMatrixData.workDays.map((d) => {
-                            const slot = weeklyMatrixData.map.get(`${d.key}_${periodNum}`);
-                            return (
-                              <td
-                                key={d.key}
-                                className="py-2 px-2.5 border-r border-slate-300 last:border-r-0 align-top min-w-[115px]"
-                              >
-                                {slot ? (
-                                  <div className="space-y-0.5">
-                                    <p className="font-bold text-slate-900">
-                                      {lang === 'bn' ? slot.subjectBn : slot.subjectEn || slot.subjectBn}
-                                    </p>
-                                    <p className="text-[10px] font-medium text-[#136F46]">
-                                      {slot.teacherName}
-                                    </p>
-                                    <p className="text-[10px] font-mono-tabular text-slate-500">
-                                      {slot.startTime}–{slot.endTime}
-                                      {slot.room ? ` · ${slot.room}` : ''}
-                                    </p>
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-300">—</span>
-                                )}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                renderMatrixTable(
+                  routines.filter((r) => r.classId === selectedClassId),
+                  'class'
+                )
               )}
 
               <div className="pt-8 flex items-center justify-between gap-6 text-[11px] text-slate-600">
