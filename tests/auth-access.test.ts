@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildStudentDirectoryEntry,
+  canPublishResults,
   guardianLinkId,
   resolveAccessFromRecords,
   sanitizeMemberRecord,
@@ -80,11 +81,34 @@ describe('UID access resolution', () => {
       guardian: null,
       guardianLinks: [],
     });
-    expect(access.portalRole).toBe('class_teacher');
+    expect(access.portalRole).toBe('subject_teacher');
+    expect(canPublishResults(access)).toBe(false);
     expect(access.assignedClassIds).toEqual(['class-5']);
     expect(teacherCanReadAllAcademicData(access)).toBe(true);
     expect(teacherCanEditClass(access, 'class-5')).toBe(true);
     expect(teacherCanEditClass(access, 'class-6')).toBe(false);
+  });
+
+  test('class teacher publishes results; accountant cannot', () => {
+    const classTeacher = resolveAccessFromRecords({
+      uid: 'uid-1',
+      member: member({ role: 'class_teacher' }),
+      guardian: null,
+      guardianLinks: [],
+    });
+    expect(classTeacher.portalRole).toBe('class_teacher');
+    expect(classTeacher.assignedClassIds).toEqual(['class-5']);
+    expect(teacherCanReadAllAcademicData(classTeacher)).toBe(true);
+    expect(canPublishResults(classTeacher)).toBe(true);
+    const accountant = resolveAccessFromRecords({
+      uid: 'uid-1',
+      member: member({ role: 'moderator', assignedClassIds: [] }),
+      guardian: null,
+      guardianLinks: [],
+    });
+    expect(accountant.portalRole).toBe('moderator');
+    expect(canPublishResults(accountant)).toBe(false);
+    expect(teacherCanReadAllAcademicData(accountant)).toBe(false);
   });
 
   test('suspended teacher cannot read or edit academic data', () => {

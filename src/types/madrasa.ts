@@ -29,7 +29,9 @@ export type EnrollmentEventType =
   | 'archived'
   | 'restored';
 
-export type StaffRole = 'admin' | 'moderator' | 'teacher';
+// 'moderator' is the legacy stored value for the অর্থনৈতিক ব্যবস্থাপক
+// (accountant) role; kept so existing members keep working.
+export type StaffRole = 'admin' | 'moderator' | 'class_teacher' | 'teacher';
 
 export type ActivePortalRole =
   | 'admin'
@@ -227,7 +229,13 @@ export interface GuardianSession {
   updatedAt: Timestamp | null;
 }
 
-export type AccessKind = 'admin' | 'moderator' | 'teacher' | 'guardian' | 'none';
+export type AccessKind =
+  | 'admin'
+  | 'moderator'
+  | 'class_teacher'
+  | 'teacher'
+  | 'guardian'
+  | 'none';
 
 export type AccessStatus = 'active' | 'pending' | 'suspended' | 'none';
 

@@ -66,7 +66,7 @@ check('braces are balanced', () => {
 });
 
 check('role helpers are uid/member-doc based with status check', () => {
-  has("memberData(workspaceId).get('status', 'suspended') == 'active'");
+  has("data.get('status', 'suspended') == 'active'");
   has("memberRole(workspaceId) == 'admin'");
   has("memberRole(workspaceId) == 'moderator'");
   has("memberRole(workspaceId) == 'teacher'");

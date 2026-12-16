@@ -69,6 +69,7 @@ const emails = {
   admin: 'admin@demo.invalid',
   moderator: 'moderator@demo.invalid',
   teacher: 'teacher@demo.invalid',
+  classTeacher: 'class-teacher@demo.invalid',
   suspendedTeacher: 'suspended-teacher@demo.invalid',
   guardian: 'guardian@demo.invalid',
   pendingGuardian: 'pending-guardian@demo.invalid',
@@ -175,6 +176,7 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
   await put(`workspaces/${ws}/members/${uids.admin}`, member(uids.admin, emails.admin, 'admin'));
   await put(`workspaces/${ws}/members/${uids.moderator}`, member(uids.moderator, emails.moderator, 'moderator'));
   await put(`workspaces/${ws}/members/${uids.teacher}`, member(uids.teacher, emails.teacher, 'teacher', ['class-5']));
+  await put(`workspaces/${ws}/members/${uids.classTeacher}`, member(uids.classTeacher, emails.classTeacher, 'class_teacher', ['class-5']));
   await put(`workspaces/${ws}/members/${uids.suspendedTeacher}`,
     member(uids.suspendedTeacher, emails.suspendedTeacher, 'teacher', ['class-5'], 'suspended'));
   await put(`workspaces/${ws}/guardians/${uids.guardian}`, guardian(uids.guardian, emails.guardian));
@@ -296,6 +298,7 @@ const viewer = testEnv.unauthenticatedContext().firestore();
 const admin = ctx('admin');
 const moderator = ctx('moderator');
 const teacher = ctx('teacher');
+const classTeacher = ctx('classTeacher');
 const suspendedTeacher = ctx('suspendedTeacher');
 const guardianDb = ctx('guardian');
 const pendingGuardianDb = ctx('pendingGuardian');
@@ -666,10 +669,15 @@ try {
     deleteDoc(doc(admin, path('guardianMessages/msg-mod-dues'))));
 
   // Report cards: term-scoped ids and guardian published-only access.
-  await allow('teacher creates first-term result without touching annual',
+  await deny('subject teacher cannot create already-published result',
     setDoc(doc(teacher, path('examResults/2026_first_student-1')), {
       ...result('student-1', 'class-5', 85, { term: 'first', published: true }),
       updatedAt: serverTimestamp(), publishedAt: serverTimestamp(),
+    }));
+  await allow('teacher creates first-term result without touching annual',
+    setDoc(doc(teacher, path('examResults/2026_first_student-1')), {
+      ...result('student-1', 'class-5', 85, { term: 'first', published: false, publishedAt: null }),
+      updatedAt: serverTimestamp(),
     }));
   await allow('annual result still exists after first-term entry',
     getDoc(doc(teacher, path('examResults/2026_annual_student-1'))));
@@ -678,8 +686,15 @@ try {
       ...result('student-1', 'class-5', 85, { term: 'first' }),
       updatedAt: serverTimestamp(),
     }));
-  await allow('moderator saves unpublished second-term result',
+  await deny('accountant cannot save exam result',
     setDoc(doc(moderator, path('examResults/2026_second_student-1')), {
+      ...result('student-1', 'class-5', 88, {
+        term: 'second', published: false, publishedAt: null, meritPosition: null,
+      }),
+      updatedAt: serverTimestamp(),
+    }));
+  await allow('teacher saves unpublished second-term result',
+    setDoc(doc(teacher, path('examResults/2026_second_student-1')), {
       ...result('student-1', 'class-5', 88, {
         term: 'second', published: false, publishedAt: null, meritPosition: null,
       }),
@@ -689,17 +704,24 @@ try {
     getDoc(doc(guardianDb, path('examResults/2026_second_student-1'))));
   await deny('guardian cannot read legacy result before backfill',
     getDoc(doc(guardianDb, path('examResults/2026_student-1'))));
-  await allow('staff can read legacy result for backfill',
+  await deny('accountant cannot read exam result',
     getDoc(doc(moderator, path('examResults/2026_student-1'))));
+  await allow('admin can read legacy result for backfill',
+    getDoc(doc(admin, path('examResults/2026_student-1'))));
   await allow('guardian lists published reports for linked child',
     list(guardianDb, 'examResults',
       where('studentId', '==', 'student-1'), where('published', '==', true)));
   await deny('guardian unscoped-by-published result list is denied',
     list(guardianDb, 'examResults', where('studentId', '==', 'student-1')));
-  await allow('teacher publishes assigned-class report with merit',
+  await deny('subject teacher cannot publish report',
     updateDoc(doc(teacher, path('examResults/2026_second_student-1')), {
       published: true, publishedAt: serverTimestamp(), meritPosition: 3,
       updatedBy: uids.teacher, updatedAt: serverTimestamp(),
+    }));
+  await allow('class teacher publishes own-class report with merit',
+    updateDoc(doc(classTeacher, path('examResults/2026_second_student-1')), {
+      published: true, publishedAt: serverTimestamp(), meritPosition: 3,
+      updatedBy: uids.classTeacher, updatedAt: serverTimestamp(),
     }));
   await allow('guardian reads report after publish',
     getDoc(doc(guardianDb, path('examResults/2026_second_student-1'))));

@@ -276,8 +276,9 @@ export const LEVEL_LABELS: Record<ClassLevel, { bn: string; en: string }> = {
 
 export const ROLE_LABELS: Record<StaffRole, { bn: string; en: string }> = {
   admin: { bn: 'অ্যাডমিন', en: 'Admin' },
-  moderator: { bn: 'মডারেটর', en: 'Moderator' },
-  teacher: { bn: 'শ্রেণি শিক্ষক', en: 'Class Teacher' },
+  moderator: { bn: 'অর্থনৈতিক ব্যবস্থাপক', en: 'Accountant' },
+  class_teacher: { bn: 'শ্রেণী শিক্ষক', en: 'Class Teacher' },
+  teacher: { bn: 'শিক্ষক', en: 'Teacher' },
 };
 
 export function getClassFeeRates(cls: AcademicClass | undefined): {
@@ -367,7 +368,7 @@ export const UI_TEXT = {
     signInTitle: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
     signInSubtitle: 'সারা বছরের পাঠদান, বেতন রসিদ, রুটিন, ছুটি এবং বার্ষিক পরীক্ষার ফলাফল ব্যবস্থাপনা',
     signInBtn: 'Google দিয়ে প্রবেশ করুন',
-    signInHelp: 'অ্যাডমিন, মডারেটর, শিক্ষক অথবা অভিভাবক হিসেবে আপনার ড্যাশবোর্ডে প্রবেশ করুন।',
+    signInHelp: 'অ্যাডমিন, অ্যাকাউন্ট্যান্ট, শিক্ষক অথবা অভিভাবক হিসেবে আপনার ড্যাশবোর্ডে প্রবেশ করুন।',
     totalStudents: 'মোট শিক্ষার্থী',
     newAdmissionVsTarget: 'চলতি সেশনে ভর্তি',
     docsComplete: 'কাগজপত্র সম্পূর্ণ',
@@ -410,8 +411,8 @@ export const UI_TEXT = {
     incompleteCount: 'কাগজ বাকি',
     addNewDoc: 'নতুন ডকুমেন্ট যোগ করুন',
     addNewClass: 'নতুন শ্রেণি যোগ করুন',
-    staffAccessTitle: 'অ্যাডমিন, মডারেটর ও শিক্ষক রোল ব্যবস্থাপনা',
-    staffAccessDesc: 'অ্যাডমিন, মডারেটর, বিষয় শিক্ষক (রুটিন ও রেজাল্ট) অথবা নির্দিষ্ট শ্রেণির জন্য শ্রেণি শিক্ষক নির্ধারণ করুন।',
+    staffAccessTitle: 'ভূমিকা ও দায়িত্ব ব্যবস্থাপনা',
+    staffAccessDesc: 'Admin, অর্থনৈতিক ব্যবস্থাপক, শ্রেণী শিক্ষক ও শিক্ষক নির্ধারণ করুন।',
     setupWorkspace: 'মাদ্রাসা পোর্টাল প্রস্তুত হচ্ছে...',
   },
   en: {
@@ -433,7 +434,7 @@ export const UI_TEXT = {
     signInTitle: 'An-Nahda Global Model Madrasa',
     signInSubtitle: 'Year-round academics, monthly tuition receipts, class routine, holidays, and exam results',
     signInBtn: 'Sign in with Google',
-    signInHelp: 'Sign in as Admin, Moderator, Teacher, or Guardian to open your tailored dashboard.',
+    signInHelp: 'Sign in as Admin, Accountant, Teacher, or Guardian to open your tailored dashboard.',
     totalStudents: 'Total Students',
     newAdmissionVsTarget: 'New Admissions',
     docsComplete: 'Docs Complete',
@@ -476,8 +477,8 @@ export const UI_TEXT = {
     incompleteCount: 'Docs Pending',
     addNewDoc: 'Add New Document Type',
     addNewClass: 'Add Custom Class',
-    staffAccessTitle: 'Admin, Moderator & Teacher Roles',
-    staffAccessDesc: 'Configure Admins, Moderators, Subject Teachers, or Homeroom Class Teachers.',
+    staffAccessTitle: 'Roles & Responsibilities',
+    staffAccessDesc: 'Configure Admin, Accountant, Class Teacher and Teacher roles.',
     setupWorkspace: 'Opening madrasa portal...',
   },
 } as const;
@@ -563,21 +564,21 @@ export function getPortalRoleMeta(
     case 'moderator':
       return lang === 'bn'
         ? {
-            label: 'মডারেটর ও অফিস ডেস্ক',
-            shortLabel: 'মডারেটর',
-            description: 'দৈনিক ফি আদায়, শিক্ষার্থী তথ্য, রুটিন ও নোটিশ পরিচালনা',
+            label: 'অর্থনৈতিক ব্যবস্থাপক (অ্যাকাউন্ট্যান্ট)',
+            shortLabel: 'অ্যাকাউন্ট্যান্ট',
+            description: 'সমস্ত হিসাব-নিকাশ: ফি আদায়, বকেয়া, আয়-ব্যয়, রসিদ ও মাসিক রিপোর্ট',
           }
         : {
-            label: 'Moderator & Office Desk',
-            shortLabel: 'Moderator',
-            description: 'Daily fee receipts, student desk, routines, and notices',
+            label: 'Accountant Desk',
+            shortLabel: 'Accountant',
+            description: 'All accounts: fee collection, dues, income-expense, receipts, monthly report',
           };
     case 'class_teacher':
       return lang === 'bn'
         ? {
-            label: 'শ্রেণি শিক্ষক প্যানেল',
-            shortLabel: 'শ্রেণি শিক্ষক',
-            description: 'দায়িত্বপ্রাপ্ত শ্রেণির শিক্ষার্থী, কাগজপত্র, বেতন ও ফলাফল তদারকি',
+            label: 'শ্রেণী শিক্ষক প্যানেল',
+            shortLabel: 'শ্রেণী শিক্ষক',
+            description: 'নিজের শ্রেণির শিক্ষার্থী ও বার্তা, সবার রুটিন, রেজাল্ট যাচাই করে প্রকাশ',
           }
         : {
             label: 'Class Teacher Desk',
@@ -589,7 +590,7 @@ export function getPortalRoleMeta(
         ? {
             label: 'শিক্ষক প্যানেল',
             shortLabel: 'শিক্ষক',
-            description: 'নিজস্ব পাঠদান রুটিন, পরীক্ষার নম্বর এন্ট্রি ও একাডেমিক নোটিশ',
+            description: 'সবার রুটিন ও শ্রেণি দেখা, নিজের বিষয়ের নম্বর দেওয়া',
           }
         : {
             label: 'Teacher Portal',
@@ -611,8 +612,8 @@ export function getPortalRoleMeta(
     default:
       return lang === 'bn'
         ? {
-            label: 'সাধারণ তথ্য পোর্টাল',
-            shortLabel: 'দর্শক',
+            label: 'সাধারণ ব্যবহারকারী',
+            shortLabel: 'সাধারণ',
             description: 'মাদ্রাসার ছুটির ক্যালেন্ডার, রুটিন ও সরকারি ঘোষণা দেখুন',
           }
         : {

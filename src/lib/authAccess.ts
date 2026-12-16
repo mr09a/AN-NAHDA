@@ -138,7 +138,14 @@ function asTimestamp(value: unknown): Timestamp | null {
 }
 
 function asStaffRole(value: unknown): StaffRole {
-  return value === 'admin' || value === 'moderator' ? value : 'teacher';
+  return value === 'admin' || value === 'moderator' || value === 'class_teacher'
+    ? value
+    : 'teacher';
+}
+
+/** Roles that carry assigned classes (class teacher + subject teacher). */
+export function roleHasAssignedClasses(role: StaffRole): boolean {
+  return role === 'teacher' || role === 'class_teacher';
 }
 
 function asMemberStatus(value: unknown): MemberStatus {
@@ -187,7 +194,7 @@ export function sanitizeMemberRecord(id: string, raw: unknown): WorkspaceMember 
     email: normalizeEmail(asString(r.email, 160)),
     displayName: asString(r.displayName, 120),
     role,
-    assignedClassIds: role === 'teacher' ? asStringArray(r.assignedClassIds) : [],
+    assignedClassIds: roleHasAssignedClasses(role) ? asStringArray(r.assignedClassIds) : [],
     status: asMemberStatus(r.status),
     createdAt: asTimestamp(r.createdAt),
     updatedAt: asTimestamp(r.updatedAt),
@@ -209,7 +216,7 @@ export function sanitizeMemberInviteRecord(id: string, raw: unknown): MemberInvi
     email: normalizeEmail(asString(r.email, 160)),
     displayName: asString(r.displayName, 120),
     role,
-    assignedClassIds: role === 'teacher' ? asStringArray(r.assignedClassIds) : [],
+    assignedClassIds: roleHasAssignedClasses(role) ? asStringArray(r.assignedClassIds) : [],
     status,
     invitedByUid: asString(r.invitedByUid, 128),
     claimedByUid: asString(r.claimedByUid, 128) || undefined,
@@ -317,11 +324,11 @@ export function resolveAccessFromRecords(
           ? 'admin'
           : role === 'moderator'
             ? 'moderator'
-            : assignedClassIds.length > 0
+            : role === 'class_teacher'
               ? 'class_teacher'
               : 'subject_teacher',
       status: 'active',
-      assignedClassIds: role === 'teacher' ? [...assignedClassIds] : [],
+      assignedClassIds: roleHasAssignedClasses(role) ? [...assignedClassIds] : [],
       isAdmin: role === 'admin',
       isStaff: true,
     };
@@ -495,7 +502,18 @@ export function studentDirectoryToAdmission(
 
 /** Active teachers read academic data for all classes. */
 export function teacherCanReadAllAcademicData(access: AccessProfile): boolean {
-  return access.kind === 'teacher' && access.status === 'active';
+  return (
+    (access.kind === 'teacher' || access.kind === 'class_teacher') &&
+    access.status === 'active'
+  );
+}
+
+/** Only Admin and the class teacher may publish/unpublish results. */
+export function canPublishResults(access: AccessProfile): boolean {
+  return (
+    access.status === 'active' &&
+    (access.kind === 'admin' || access.kind === 'class_teacher')
+  );
 }
 
 /** Teacher edit scope remains limited to assigned classes. */

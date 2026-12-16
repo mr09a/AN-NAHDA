@@ -251,7 +251,7 @@ export function sanitizeBackupDocType(raw: unknown) {
 export function sanitizeBackupMember(raw: unknown) {
   const r = sanitizePlainRecord(raw);
   const role: StaffRole =
-    r.role === 'admin' || r.role === 'moderator' || r.role === 'teacher'
+    r.role === 'admin' || r.role === 'moderator' || r.role === 'teacher' || r.role === 'class_teacher'
       ? r.role
       : 'teacher';
   return {
