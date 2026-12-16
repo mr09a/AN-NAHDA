@@ -341,6 +341,14 @@ export function SettingsView({
   const [memberStatus, setMemberStatus] = useState<MemberStatus>('active');
   const [memberClassIds, setMemberClassIds] = useState<string[]>([]);
   const [savingMember, setSavingMember] = useState(false);
+  const [showMemberForm, setShowMemberForm] = useState(false);
+  const [editingMemberEmail, setEditingMemberEmail] = useState<string | null>(null);
+  const [inviteSuccess, setInviteSuccess] = useState<{
+    email: string;
+    name: string;
+    role: StaffRole;
+  } | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
   const [guardianActionId, setGuardianActionId] = useState<string | null>(null);
   const [confirmRevokeLinkId, setConfirmRevokeLinkId] = useState<string | null>(null);
 
@@ -414,7 +422,7 @@ export function SettingsView({
     },
     {
       id: 'roles',
-      label: lang === 'bn' ? 'অ্যাডমিন, মডারেটর ও টিচার' : 'Staff Roles',
+      label: lang === 'bn' ? 'Admin / শিক্ষক যোগ' : 'Add Admin / Teacher',
       icon: Shield,
       visible: canAdmin,
     },
@@ -456,6 +464,73 @@ export function SettingsView({
     setMemberUid(auth.uid || '');
     setMemberStatus(auth.status === 'suspended' ? 'suspended' : 'active');
     setMemberClassIds(m.assignedClassIds || []);
+    setEditingMemberEmail(m.email.toLowerCase());
+    setInviteSuccess(null);
+    setShowMemberForm(true);
+    window.setTimeout(() => {
+      document
+        .getElementById('member-invite-form')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
+
+  const resetMemberForm = () => {
+    setMemberEmail('');
+    setMemberName('');
+    setMemberRole('teacher');
+    setMemberUid('');
+    setMemberStatus('active');
+    setMemberClassIds([]);
+    setEditingMemberEmail(null);
+  };
+
+  const inviteMessageFor = (email: string, name: string, role: StaffRole) => {
+    const roleBn =
+      role === 'admin' ? 'অ্যাডমিন' : role === 'moderator' ? 'অফিস' : 'শিক্ষক';
+    const appUrl =
+      typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
+    return lang === 'bn'
+      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}। আন-নাহদা গ্লোবাল মডেল মাদ্রাসার অ্যাপে আপনাকে ${roleBn} হিসেবে যোগ করা হয়েছে।\n\nঅ্যাপ: ${appUrl}\nএই ইমেইল (${email}) দিয়ে Google অথবা ইমেইল-পাসওয়ার্ডে লগইন করলেই আপনার প্যানেল চালু হবে।`
+      : `Assalamu alaikum${name ? ` ${name}` : ''}. You have been added as ${role} in the An-Nahda Global Model Madrasa app.\n\nApp: ${appUrl}\nSign in with this email (${email}) using Google or email-password and your panel will activate.`;
+  };
+
+  const copyInviteMessage = async () => {
+    if (!inviteSuccess) return;
+    const text = inviteMessageFor(inviteSuccess.email, inviteSuccess.name, inviteSuccess.role);
+    try {
+      await navigator.clipboard.writeText(text);
+      setInviteCopied(true);
+    } catch {
+      setActionError(
+        lang === 'bn'
+          ? 'কপি করা যায়নি। নিচের বার্তাটি নিজে কপি করে পাঠান।'
+          : 'Copy failed. Please copy the message below manually.'
+      );
+    }
+  };
+
+  const toggleMemberStatus = async (m: WorkspaceMember) => {
+    const auth = m as WorkspaceMember & { uid?: string; status?: MemberStatus };
+    setActionError(null);
+    try {
+      await onSaveMember({
+        email: m.email.toLowerCase(),
+        displayName: m.displayName || '',
+        role: m.role,
+        assignedClassIds: m.assignedClassIds || [],
+        ...(auth.uid ? { uid: auth.uid } : {}),
+        status: auth.status === 'suspended' ? 'active' : 'suspended',
+        inviteState: auth.uid ? 'linked' : 'pending',
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'অবস্থা বদলানো যায়নি'
+            : 'Failed to change status'
+      );
+    }
   };
 
   const runGuardianLinkAction = async (
@@ -478,11 +553,24 @@ export function SettingsView({
 
   const handleSaveMemberSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!memberEmail.trim().includes('@')) {
+    const cleanEmail = memberEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
       setActionError(
         lang === 'bn'
-          ? 'সঠিক ইমেইল ঠিকানা লিখুন। এই ইমেইল দিয়েই তিনি নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্টে ঢুকবেন।'
-          : 'Please enter a valid email. They will sign in with their own Google / email-password account.'
+          ? 'ইমেইলটা ঠিক মনে হচ্ছে না। যেমন: name@gmail.com — এই ইমেইল দিয়েই তিনি লগইন করবেন, তাই বানান মিলিয়ে লিখুন।'
+          : 'That email looks incorrect (e.g. name@gmail.com). They will sign in with it, so please check the spelling.'
+      );
+      return;
+    }
+    if (
+      cleanEmail !== editingMemberEmail &&
+      (cleanEmail === workspace.ownerEmail.toLowerCase() ||
+        members.some((m) => m.email.toLowerCase() === cleanEmail))
+    ) {
+      setActionError(
+        lang === 'bn'
+          ? 'এই ইমেইল আগেই যোগ করা আছে। নিচের তালিকা থেকে তাঁর নামের পাশে “বদলান” চাপ দিয়ে দায়িত্ব বদলাতে পারবেন।'
+          : 'This email is already added. Use Edit next to their name in the list below to change their role.'
       );
       return;
     }
@@ -499,7 +587,7 @@ export function SettingsView({
     setActionError(null);
     try {
       await onSaveMember({
-        email: memberEmail.trim().toLowerCase(),
+        email: cleanEmail,
         displayName: memberName.trim(),
         role: memberRole,
         assignedClassIds: memberClassIds,
@@ -507,12 +595,14 @@ export function SettingsView({
         status: memberStatus,
         inviteState: cleanUid ? 'linked' : 'pending',
       });
-      setMemberEmail('');
-      setMemberName('');
-      setMemberRole('teacher');
-      setMemberUid('');
-      setMemberStatus('active');
-      setMemberClassIds([]);
+      setInviteSuccess({
+        email: cleanEmail,
+        name: memberName.trim(),
+        role: memberRole,
+      });
+      setInviteCopied(false);
+      resetMemberForm();
+      setShowMemberForm(false);
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -1892,182 +1982,77 @@ export function SettingsView({
             </p>
           </div>
 
-          <div className="divide-y divide-slate-100">
-            <div className="py-3.5 flex flex-wrap items-center justify-between gap-2 text-sm">
-              <div>
-                <p className="font-semibold text-slate-900 break-all">{workspace.ownerEmail}</p>
-                <p className="text-slate-600 mt-0.5">
-                  {lang === 'bn' ? 'প্রধান অ্যাডমিন (ওয়ার্কস্পেস মালিক)' : 'Primary Admin (Owner)'}
-                </p>
-              </div>
-              <span className="font-semibold text-[#092C44]">{ROLE_LABELS.admin[lang]}</span>
+          <button
+            type="button"
+            onClick={() => {
+              resetMemberForm();
+              setInviteSuccess(null);
+              setShowMemberForm((v) => !v);
+            }}
+            className="w-full min-h-[60px] inline-flex items-center justify-center gap-2 px-6 py-3.5 text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A] cursor-pointer"
+          >
+            <UserPlus className="w-6 h-6" />
+            <span>
+              {lang === 'bn'
+                ? '➕ নতুন Admin / শিক্ষক যোগ করুন'
+                : '➕ Add New Admin / Teacher'}
+            </span>
+          </button>
+
+          {inviteSuccess && (
+            <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-4 sm:p-5 space-y-3">
+              <p className="text-base sm:text-lg font-bold text-emerald-900 leading-relaxed">
+                ✅ {inviteSuccess.name || inviteSuccess.email}{' '}
+                {lang === 'bn' ? 'যোগ করা হয়েছে!' : 'has been added!'}
+              </p>
+              <p className="text-sm sm:text-base text-emerald-900 leading-relaxed">
+                {lang === 'bn'
+                  ? `তিনি এই ইমেইল (${inviteSuccess.email}) দিয়ে Google বা ইমেইল-পাসওয়ার্ডে লগইন করলেই প্যানেল চালু হবে। নিচের বার্তাটি কপি করে তাঁকে পাঠিয়ে দিন।`
+                  : `When they sign in with this email (${inviteSuccess.email}) via Google or email-password, their panel will activate. Copy and send them the message below.`}
+              </p>
+              <pre className="whitespace-pre-wrap break-words bg-white border border-emerald-200 rounded-lg p-3.5 text-sm text-slate-800 leading-relaxed">
+                {inviteMessageFor(inviteSuccess.email, inviteSuccess.name, inviteSuccess.role)}
+              </pre>
+              <button
+                type="button"
+                onClick={() => void copyInviteMessage()}
+                className="min-h-[52px] inline-flex items-center gap-2 px-6 py-3 text-base font-bold text-white bg-[#136F46] rounded-lg cursor-pointer"
+              >
+                <Copy className="w-5 h-5" />
+                <span>
+                  {inviteCopied
+                    ? lang === 'bn'
+                      ? 'কপি হয়েছে ✓'
+                      : 'Copied ✓'
+                    : lang === 'bn'
+                      ? 'আমন্ত্রণ বার্তা কপি করুন'
+                      : 'Copy Invite Message'}
+                </span>
+              </button>
             </div>
+          )}
 
-            {members.map((m) => {
-              const delKey = `member:${m.id}`;
-              const isConfirming = confirmDeleteKey === delKey;
-              const auth = m as WorkspaceMember & {
-                uid?: string;
-                status?: MemberStatus;
-                inviteState?: MemberInviteState;
-              };
-              const isPendingMember =
-                (auth.status as string | undefined) === 'pending' ||
-                auth.inviteState === 'pending' ||
-                !auth.uid;
-              const isLinked = !isPendingMember;
-              const isSuspended = auth.status === 'suspended';
-              return (
-                <div
-                  key={m.id}
-                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 break-all">
-                      {m.displayName || m.email}{' '}
-                      <span className="font-normal text-slate-500">({m.email})</span>
-                    </p>
-                    <p className="text-slate-600 mt-1 flex flex-wrap items-center gap-1.5 leading-relaxed">
-                      <span>
-                        {m.role === 'teacher'
-                          ? m.assignedClassIds.length === 0
-                            ? lang === 'bn'
-                              ? 'বিষয় শিক্ষক'
-                              : 'Subject Teacher'
-                            : lang === 'bn'
-                              ? 'শ্রেণি শিক্ষক'
-                              : 'Class Teacher'
-                          : ROLE_LABELS[m.role][lang]}
-                      </span>
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold ${
-                          isLinked
-                            ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
-                            : 'text-amber-900 bg-amber-50 border-amber-200'
-                        }`}
-                      >
-                        {isLinked
-                          ? lang === 'bn'
-                            ? 'অ্যাকাউন্ট যুক্ত (UID আছে)'
-                            : 'Account linked (UID)'
-                          : lang === 'bn'
-                            ? 'আমন্ত্রণ বাকি (invite pending)'
-                            : 'Invite pending'}
-                      </span>
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold ${
-                          isSuspended
-                            ? 'text-red-800 bg-red-50 border-red-200'
-                            : 'text-slate-700 bg-slate-50 border-slate-200'
-                        }`}
-                      >
-                        {isSuspended
-                          ? lang === 'bn'
-                            ? 'বন্ধ (suspended)'
-                            : 'Suspended'
-                          : isPendingMember
-                            ? lang === 'bn'
-                              ? 'অপেক্ষমাণ (pending)'
-                              : 'Pending'
-                            : lang === 'bn'
-                              ? 'চালু (active)'
-                              : 'Active'}
-                      </span>
-                      {m.assignedClassIds.length > 0 && (
-                        <span>
-                          ·{' '}
-                          {m.assignedClassIds
-                            .map((cid) => {
-                              const c = sortedClasses.find((x) => x.id === cid);
-                              return c ? (lang === 'bn' ? c.nameBn : c.nameEn) : cid;
-                            })
-                            .join(', ')}
-                        </span>
-                      )}
-                    </p>
-                  </div>
-
-                  {m.email.toLowerCase() !== workspace.ownerEmail.toLowerCase() && (
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleEditMember(m)}
-                        className="min-h-[48px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                        <span>{t.edit}</span>
-                      </button>
-                      {isConfirming ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={deletingKey === delKey}
-                            onClick={() =>
-                              void handleConfirmDelete(delKey, () =>
-                                onRemoveMember(m.id, m.email)
-                              )
-                            }
-                            className="min-h-[48px] px-4 py-2 text-sm font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 cursor-pointer"
-                          >
-                            {deletingKey === delKey
-                              ? '...'
-                              : lang === 'bn'
-                                ? 'হ্যাঁ, সরিয়ে দিন'
-                                : 'Yes, remove'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteKey(null)}
-                            className="min-h-[48px] px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
-                          >
-                            {t.cancel}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteKey(delKey)}
-                          className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center text-slate-500 hover:text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
-                          title={lang === 'bn' ? 'অপসারণ' : 'Remove'}
-                          aria-label={lang === 'bn' ? 'অপসারণ' : 'Remove'}
-                        >
-                          <Trash2 className="w-5 h-5" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
+          {showMemberForm && (
           <form
+            id="member-invite-form"
             onSubmit={handleSaveMemberSubmit}
             className="bg-slate-50 border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
           >
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                {lang === 'bn'
-                  ? 'নতুন শিক্ষক / স্টাফের আমন্ত্রণ অথবা দায়িত্ব বদলান'
-                  : 'Invite Staff or Change Their Role'}
+                {editingMemberEmail
+                  ? lang === 'bn'
+                    ? 'দায়িত্ব বদলান'
+                    : 'Change Role'
+                  : lang === 'bn'
+                    ? 'নতুন Admin / অফিস / শিক্ষক যোগ করুন'
+                    : 'Add New Admin / Office / Teacher'}
               </h3>
-              <div className="text-sm text-slate-700 mt-2 space-y-1.5 leading-relaxed">
-                <p>
-                  {lang === 'bn'
-                    ? '১) ইমেইল, নাম, দায়িত্ব ও শ্রেণি দিয়ে সংরক্ষণ করুন। UID না জানলে ঘরটি ফাঁকা রাখুন—তাহলে এটি “আমন্ত্রণ বাকি” থাকবে।'
-                    : '1) Save email, name, role and classes. Leave UID blank if unknown — it stays as a pending invite.'}
-                </p>
-                <p>
-                  {lang === 'bn'
-                    ? '২) ওই ব্যক্তি নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট খুলে প্রথমবার ঢুকলে তাঁর UID মিলিয়ে অ্যাকাউন্ট যুক্ত হবে। UID আগে থেকে জানা থাকলে এখানে বসিয়ে সরাসরি যুক্ত করতে পারেন।'
-                    : '2) When they first sign in with their own Google / email-password account, their UID is matched and linked. If you already know the UID, enter it to link directly.'}
-                </p>
-                <p className="font-semibold text-amber-900">
-                  {lang === 'bn'
-                    ? 'কারো পাসওয়ার্ড চাইবেন না, এখানে বসাবেনও না। দায়িত্ব বন্ধ করতে হলে অবস্থা “বন্ধ (suspended)” করে দিন।'
-                    : 'Never ask for or enter anyone\u2019s password. To stop access, set status to Suspended.'}
-                </p>
-              </div>
+              <p className="text-sm sm:text-base text-slate-700 mt-2 leading-relaxed">
+                {lang === 'bn'
+                  ? 'শুধু ইমেইল আর দায়িত্ব বাছাই করুন। তিনি এই ইমেইল দিয়ে Google বা ইমেইল-পাসওয়ার্ডে লগইন করলেই প্যানেল চালু হবে। কারো পাসওয়ার্ড চাইবেন না।'
+                  : 'Just enter the email and pick a role. When they sign in with this email (Google or email-password), their panel activates. Never ask for their password.'}
+              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2097,27 +2082,44 @@ export function SettingsView({
                   className="w-full min-h-[52px] px-3.5 py-2.5 text-base bg-white border border-slate-300 rounded-lg"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                  {lang === 'bn' ? 'দায়িত্ব / রোল' : 'Role'}
+                  {lang === 'bn' ? 'তিনি কী হবেন?' : 'What will they be?'}
                 </label>
-                <select
-                  value={memberRole}
-                  onChange={(e) => setMemberRole(e.target.value as StaffRole)}
-                  className="w-full min-h-[52px] px-3.5 py-2.5 text-base font-semibold bg-white border border-slate-300 rounded-lg"
-                >
-                  <option value="teacher">
-                    {lang === 'bn' ? 'শিক্ষক / শ্রেণি শিক্ষক' : 'Teacher / Class Teacher'}
-                  </option>
-                  <option value="moderator">
-                    {ROLE_LABELS.moderator[lang]} (
-                    {lang === 'bn' ? 'অফিসের কাজ' : 'Office work'})
-                  </option>
-                  <option value="admin">
-                    {ROLE_LABELS.admin[lang]} ({lang === 'bn' ? 'পূর্ণ নিয়ন্ত্রণ' : 'Full control'})
-                  </option>
-                </select>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'admin', bn: '👑 Admin', en: '👑 Admin', subBn: 'সব নিয়ন্ত্রণ', subEn: 'Full control' },
+                      { id: 'moderator', bn: '🏢 অফিস', en: '🏢 Office', subBn: 'অফিসের কাজ', subEn: 'Office work' },
+                      { id: 'teacher', bn: '🎓 শিক্ষক', en: '🎓 Teacher', subBn: 'ক্লাস ও রেজাল্ট', subEn: 'Class & results' },
+                    ] as const
+                  ).map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      aria-pressed={memberRole === r.id}
+                      onClick={() => setMemberRole(r.id)}
+                      className={`min-h-[64px] px-2 py-2.5 rounded-xl border-2 cursor-pointer ${
+                        memberRole === r.id
+                          ? 'bg-[#092C44] text-white border-[#092C44]'
+                          : 'bg-white text-slate-800 border-slate-300'
+                      }`}
+                    >
+                      <span className="block text-base font-bold">
+                        {lang === 'bn' ? r.bn : r.en}
+                      </span>
+                      <span className="block text-xs mt-0.5 opacity-80">
+                        {lang === 'bn' ? r.subBn : r.subEn}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
+              <details className="sm:col-span-2">
+                <summary className="min-h-[48px] flex items-center text-sm font-semibold text-slate-600 cursor-pointer">
+                  {lang === 'bn' ? 'আরো অপশন (সাধারণত লাগে না)' : 'More options (usually not needed)'}
+                </summary>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
               <div>
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                   {lang === 'bn' ? 'অবস্থা' : 'Status'}
@@ -2127,7 +2129,7 @@ export function SettingsView({
                   onChange={(e) => setMemberStatus(e.target.value as MemberStatus)}
                   className="w-full min-h-[52px] px-3.5 py-2.5 text-base font-semibold bg-white border border-slate-300 rounded-lg"
                 >
-                  <option value="active">{lang === 'bn' ? 'চালু (active)' : 'Active'}</option>
+                  <option value="active">{lang === 'bn' ? '🟢 চালু' : 'Active'}</option>
                   <option value="suspended">
                     {lang === 'bn' ? 'বন্ধ (suspended) — ঢুকতে পারবেন না' : 'Suspended — cannot access'}
                   </option>
@@ -2162,8 +2164,11 @@ export function SettingsView({
                       : 'Saving without a UID keeps a pending invite, linked by UID after their first sign-in.'}
                 </p>
               </div>
+                </div>
+              </details>
             </div>
 
+            {memberRole === 'teacher' && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm sm:text-base font-semibold text-slate-800 leading-relaxed">
@@ -2217,6 +2222,8 @@ export function SettingsView({
               </div>
             </div>
 
+            )}
+
             {memberStatus === 'suspended' && (
               <p className="bg-red-50 border border-red-200 rounded-lg p-3.5 text-sm text-red-900 leading-relaxed">
                 {lang === 'bn'
@@ -2225,7 +2232,17 @@ export function SettingsView({
               </p>
             )}
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  resetMemberForm();
+                  setShowMemberForm(false);
+                }}
+                className="min-h-[52px] px-5 py-3 text-base font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+              >
+                {t.cancel}
+              </button>
               <button
                 type="submit"
                 disabled={savingMember}
@@ -2235,17 +2252,195 @@ export function SettingsView({
                 <span>
                   {savingMember
                     ? '...'
-                    : memberUid.trim()
+                    : editingMemberEmail
                       ? lang === 'bn'
-                        ? 'UID যুক্ত করে সংরক্ষণ করুন'
-                        : 'Link UID & Save'
+                        ? 'বদল সংরক্ষণ করুন'
+                        : 'Save Changes'
                       : lang === 'bn'
-                        ? 'আমন্ত্রণ সংরক্ষণ করুন'
-                        : 'Save Invite'}
+                        ? 'যোগ করুন'
+                        : 'Add'}
                 </span>
               </button>
             </div>
           </form>
+
+          )}
+
+          <div className="divide-y divide-slate-100">
+            <div className="py-3.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div>
+                <p className="font-semibold text-slate-900 break-all">{workspace.ownerEmail}</p>
+                <p className="text-slate-600 mt-0.5">
+                  {lang === 'bn' ? 'প্রধান অ্যাডমিন (ওয়ার্কস্পেস মালিক)' : 'Primary Admin (Owner)'}
+                </p>
+              </div>
+              <span className="font-semibold text-[#092C44]">{ROLE_LABELS.admin[lang]}</span>
+            </div>
+
+            {[...members]
+              .sort((a, b) => {
+                const pa = !(a as WorkspaceMember & { uid?: string }).uid ? 0 : 1;
+                const pb = !(b as WorkspaceMember & { uid?: string }).uid ? 0 : 1;
+                return pa - pb;
+              })
+              .map((m) => {
+              const delKey = `member:${m.id}`;
+              const isConfirming = confirmDeleteKey === delKey;
+              const auth = m as WorkspaceMember & {
+                uid?: string;
+                status?: MemberStatus;
+                inviteState?: MemberInviteState;
+              };
+              const isPendingMember =
+                (auth.status as string | undefined) === 'pending' ||
+                auth.inviteState === 'pending' ||
+                !auth.uid;
+              const isLinked = !isPendingMember;
+              const isSuspended = auth.status === 'suspended';
+              return (
+                <div
+                  key={m.id}
+                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-900 break-all">
+                      {m.displayName || m.email}{' '}
+                      <span className="font-normal text-slate-500">({m.email})</span>
+                    </p>
+                    <p className="text-slate-600 mt-1 flex flex-wrap items-center gap-1.5 leading-relaxed">
+                      <span>
+                        {m.role === 'teacher'
+                          ? m.assignedClassIds.length === 0
+                            ? lang === 'bn'
+                              ? 'বিষয় শিক্ষক'
+                              : 'Subject Teacher'
+                            : lang === 'bn'
+                              ? 'শ্রেণি শিক্ষক'
+                              : 'Class Teacher'
+                          : ROLE_LABELS[m.role][lang]}
+                      </span>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold ${
+                          isLinked
+                            ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                            : 'text-amber-900 bg-amber-50 border-amber-200'
+                        }`}
+                      >
+                        {isLinked
+                          ? lang === 'bn'
+                            ? '✅ চালু আছে'
+                            : 'Account linked (UID)'
+                          : lang === 'bn'
+                            ? '⏳ লগইনের অপেক্ষায়'
+                            : 'Invite pending'}
+                      </span>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold ${
+                          isSuspended
+                            ? 'text-red-800 bg-red-50 border-red-200'
+                            : 'text-slate-700 bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        {isSuspended
+                          ? lang === 'bn'
+                            ? '🔴 বন্ধ'
+                            : 'Suspended'
+                          : isPendingMember
+                            ? lang === 'bn'
+                              ? '⏳ অপেক্ষমাণ'
+                              : 'Pending'
+                            : lang === 'bn'
+                              ? '🟢 চালু'
+                              : 'Active'}
+                      </span>
+                      {m.assignedClassIds.length > 0 && (
+                        <span>
+                          ·{' '}
+                          {m.assignedClassIds
+                            .map((cid) => {
+                              const c = sortedClasses.find((x) => x.id === cid);
+                              return c ? (lang === 'bn' ? c.nameBn : c.nameEn) : cid;
+                            })
+                            .join(', ')}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+
+                  {m.email.toLowerCase() !== workspace.ownerEmail.toLowerCase() && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleEditMember(m)}
+                        className="min-h-[48px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                        <span>{lang === 'bn' ? 'বদলান' : 'Edit'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void toggleMemberStatus(m)}
+                        className={`min-h-[48px] px-4 py-2 text-sm font-semibold border rounded-lg cursor-pointer ${
+                          isSuspended
+                            ? 'text-emerald-800 border-emerald-300 hover:bg-emerald-50'
+                            : 'text-red-700 border-red-300 hover:bg-red-50'
+                        }`}
+                      >
+                        {isSuspended
+                          ? lang === 'bn'
+                            ? 'চালু করুন'
+                            : 'Activate'
+                          : lang === 'bn'
+                            ? 'বন্ধ করুন'
+                            : 'Suspend'}
+                      </button>
+                      {isConfirming ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={deletingKey === delKey}
+                            onClick={() =>
+                              void handleConfirmDelete(delKey, () =>
+                                onRemoveMember(m.id, m.email)
+                              )
+                            }
+                            className="min-h-[48px] px-4 py-2 text-sm font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 cursor-pointer"
+                          >
+                            {deletingKey === delKey
+                              ? '...'
+                              : isPendingMember
+                                ? lang === 'bn'
+                                  ? 'হ্যাঁ, আমন্ত্রণ বাতিল'
+                                  : 'Yes, cancel invite'
+                                : lang === 'bn'
+                                  ? 'হ্যাঁ, সরিয়ে দিন'
+                                  : 'Yes, remove'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKey(null)}
+                            className="min-h-[48px] px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                          >
+                            {t.cancel}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(delKey)}
+                          className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center text-slate-500 hover:text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
+                          title={lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                          aria-label={lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                        >
+                          <Trash2 className="w-5 h-5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
 
           {/* Guardian account approval */}
           <div className="border border-emerald-200 bg-emerald-50/50 rounded-xl p-4 sm:p-5 space-y-4">
