@@ -161,6 +161,7 @@ export function tabFromHash(hash: string): ActiveTab | null {
     'missing_docs',
     'fees',
     'accounts',
+    'reports',
     'results',
     'messages',
     'settings',

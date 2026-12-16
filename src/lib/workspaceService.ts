@@ -92,6 +92,7 @@ import {
   FIELD_LIMITS,
   type AcademicClass,
   type AccountEntry,
+  type AccountEntryKind,
   type AccountEntryPayload,
   type ClassLevel,
   type DailyLog,
@@ -3137,6 +3138,7 @@ export async function saveAccountEntry(
       entryType: 'entry',
       kind: payload.kind,
       category: payload.category,
+      categoryLabelBn: sanitizeText(payload.categoryLabelBn || '', 80),
       amount,
       dateKey: sanitizeText(payload.dateKey, 20) || cal.dateKey,
       method: payload.method,
@@ -3191,6 +3193,7 @@ export async function voidAccountEntry(
       entryType: 'void',
       kind: original.kind,
       category: original.category,
+      categoryLabelBn: sanitizeText(original.categoryLabelBn || '', 80),
       amount: Math.round(Number(original.amount) || 0),
       dateKey: cal.dateKey,
       method: original.method,
@@ -3218,6 +3221,32 @@ export async function voidAccountEntry(
       createdAt: serverTimestamp(),
     });
     await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+/** Add an office-defined income/expense head, saved for future entries. */
+export async function saveAccountCategory(
+  workspaceId: string,
+  actor: { uid: string },
+  kind: AccountEntryKind,
+  nameBn: string
+): Promise<string> {
+  const cleanName = sanitizeText(nameBn.replace(/\s+/g, ' ').trim(), 80);
+  if (!cleanName) throw new Error('খাতের নাম লিখুন।');
+  if (!actor.uid) throw new Error('খাত যোগ করতে সাইন-ইন প্রয়োজন।');
+  const id = generateCleanId('acctcat');
+  const path = `workspaces/${workspaceId}/accountCategories/${id}`;
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'accountCategories', id), {
+      kind,
+      nameBn: cleanName,
+      createdByUid: actor.uid,
+      createdAt: serverTimestamp(),
+    });
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);

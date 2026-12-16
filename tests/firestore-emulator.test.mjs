@@ -716,12 +716,13 @@ try {
 
   // Madrasa income & expense: office only, immutable, admin void.
   const accountEntry = (uid, extra = {}) => ({
-    entryType: 'entry', kind: 'income', category: 'zakat', amount: 5000,
-    dateKey: '2026-12-16', method: 'bkash', notes: 'যাকাত',
+    entryType: 'entry', kind: 'income', category: 'tuition', categoryLabelBn: 'বেতন',
+    amount: 5000,
+    dateKey: '2026-12-16', method: 'bkash', notes: 'বেতন',
     recordedByUid: uid, recordedByName: 'Office', originalEntryId: '',
     reason: '', createdAt: serverTimestamp(), ...extra,
   });
-  await allow('moderator records zakat income',
+  await allow('moderator records tuition income',
     setDoc(doc(moderator, path('accountEntries/acct-test-1')), accountEntry(uids.moderator)));
   await allow('admin lists account entries', list(admin, 'accountEntries'));
   await deny('teacher cannot read account entries',
@@ -735,7 +736,29 @@ try {
     setDoc(doc(moderator, path('accountEntries/acct-test-3')), accountEntry(uids.admin)));
   await deny('income cannot use expense category',
     setDoc(doc(moderator, path('accountEntries/acct-test-4')),
-      accountEntry(uids.moderator, { category: 'salary' })));
+      accountEntry(uids.moderator, { category: 'teacher_salary' })));
+  await deny('removed donation head cannot be recorded',
+    setDoc(doc(moderator, path('accountEntries/acct-test-5')),
+      accountEntry(uids.moderator, { category: 'donation' })));
+  const customCategory = (uid, extra = {}) => ({
+    kind: 'income', nameBn: 'ক্যান্টিন', createdByUid: uid,
+    createdAt: serverTimestamp(), ...extra,
+  });
+  await allow('moderator adds own income head',
+    setDoc(doc(moderator, path('accountCategories/acctcat-1')), customCategory(uids.moderator)));
+  await allow('admin lists custom heads', list(admin, 'accountCategories'));
+  await deny('teacher cannot read custom heads',
+    getDoc(doc(teacher, path('accountCategories/acctcat-1'))));
+  await deny('guardian cannot add custom head',
+    setDoc(doc(guardianDb, path('accountCategories/acctcat-2')), customCategory(uids.guardian)));
+  await deny('custom head creator cannot be forged',
+    setDoc(doc(moderator, path('accountCategories/acctcat-3')), customCategory(uids.admin)));
+  await allow('moderator records entry under custom head',
+    setDoc(doc(moderator, path('accountEntries/acct-custom-1')),
+      accountEntry(uids.moderator, { category: 'custom:acctcat-1', categoryLabelBn: 'ক্যান্টিন' })));
+  await deny('custom head entry needs label',
+    setDoc(doc(moderator, path('accountEntries/acct-custom-2')),
+      accountEntry(uids.moderator, { category: 'custom:acctcat-1', categoryLabelBn: '' })));
   await deny('moderator cannot void account entry',
     setDoc(doc(moderator, path('accountEntries/acct-void-mod')),
       accountEntry(uids.moderator, {

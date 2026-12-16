@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { summarizeAccounts, voidedAccountEntryIds } from '../src/lib/accounts';
+import {
+  ACCOUNT_CATEGORIES,
+  accountCategoriesFor,
+  accountCategoryLabel,
+  isDuplicateCategoryName,
+  summarizeAccounts,
+  voidedAccountEntryIds,
+} from '../src/lib/accounts';
 import { duesReminderPlan } from '../src/lib/guardianMessages';
 import type {
   AccountEntry,
@@ -13,7 +20,7 @@ const entry = (extra: Partial<AccountEntry>): AccountEntry =>
     id: 'acct-1',
     entryType: 'entry',
     kind: 'income',
-    category: 'donation',
+    category: 'tuition',
     amount: 1000,
     dateKey: '2026-12-05',
     method: 'cash',
@@ -25,20 +32,44 @@ const entry = (extra: Partial<AccountEntry>): AccountEntry =>
   }) as AccountEntry;
 
 describe('madrasa income & expense', () => {
-  test('donation and zakat stay separate; monthly balance reconciles', () => {
+  test('madrasa heads stay separate; monthly balance reconciles', () => {
     const rows = [
       entry({}),
-      entry({ id: 'acct-2', category: 'zakat', amount: 500 }),
+      entry({ id: 'acct-2', category: 'admission_fee', amount: 500 }),
       entry({ id: 'acct-3', category: 'other_income', amount: 200 }),
-      entry({ id: 'acct-4', kind: 'expense', category: 'salary', amount: 700 }),
-      entry({ id: 'acct-5', kind: 'expense', category: 'food', amount: 100, dateKey: '2026-11-02' }),
+      entry({ id: 'acct-4', kind: 'expense', category: 'teacher_salary', amount: 700 }),
+      entry({ id: 'acct-5', kind: 'expense', category: 'electricity', amount: 100, dateKey: '2026-11-02' }),
     ];
     const dec = summarizeAccounts(rows, '2026-12');
     expect(dec.income).toBe(1700);
     expect(dec.expense).toBe(700);
     expect(dec.balance).toBe(1000);
-    expect(dec.byCategory.donation).toBe(1000);
-    expect(dec.byCategory.zakat).toBe(500);
+    expect(dec.byCategory.tuition).toBe(1000);
+    expect(dec.byCategory.admission_fee).toBe(500);
+  });
+
+  test('removed heads are not offered; legacy entries still label', () => {
+    const offered = ACCOUNT_CATEGORIES.map((c) => c.bn).join(' ');
+    for (const removed of ['দান', 'যাকাত', 'সদকা', 'ওয়াকফ', 'সরকারি', 'বই বিক্রি', 'পানি']) {
+      expect(offered).not.toContain(removed);
+    }
+    expect(accountCategoriesFor('income').map((c) => c.key)).toEqual([
+      'tuition', 'admission_fee', 'annual_exam_fee', 'term_exam_fee',
+      'weekly_exam_fee', 'other_income',
+    ]);
+    expect(accountCategoryLabel('donation', 'bn')).toContain('পুরোনো খাত');
+    expect(accountCategoryLabel('custom:abc', 'bn', 'মসজিদ ফান্ড')).toBe('মসজিদ ফান্ড');
+  });
+
+  test('office-added heads appear and duplicates are rejected', () => {
+    const custom = [
+      { id: 'c1', kind: 'income' as const, nameBn: 'ক্যান্টিন', createdByUid: 'u1', createdAt: null },
+    ];
+    const options = accountCategoriesFor('income', custom);
+    expect(options[options.length - 1]).toMatchObject({ key: 'custom:c1', bn: 'ক্যান্টিন' });
+    expect(isDuplicateCategoryName('ক্যান্টিন', 'income', custom)).toBe(true);
+    expect(isDuplicateCategoryName('বেতন', 'income', custom)).toBe(true);
+    expect(isDuplicateCategoryName('নতুন খাত', 'income', custom)).toBe(false);
   });
 
   test('void cancels its original exactly', () => {

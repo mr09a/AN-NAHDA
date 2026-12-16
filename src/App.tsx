@@ -23,6 +23,7 @@ import {
   Database,
   Download,
   Eye,
+  FileText,
   FileWarning,
   GraduationCap,
   HardDrive,
@@ -51,6 +52,7 @@ import type { SettingsSection } from './components/SettingsView';
 const DailyLogView = lazy(() => import('./components/DailyLogView').then((m) => ({ default: m.DailyLogView })));
 const ExamResultsView = lazy(() => import('./components/ExamResultsView').then((m) => ({ default: m.ExamResultsView })));
 const AccountsView = lazy(() => import('./components/AccountsView').then((m) => ({ default: m.AccountsView })));
+const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
 const FeesView = lazy(() => import('./components/FeesView').then((m) => ({ default: m.FeesView })));
 const GuardianMessagesView = lazy(() => import('./components/GuardianMessagesView').then((m) => ({ default: m.GuardianMessagesView })));
 const HolidaysAndNoticesView = lazy(() => import('./components/HolidaysAndNoticesView').then((m) => ({ default: m.HolidaysAndNoticesView })));
@@ -130,6 +132,7 @@ import {
   publishExamResults,
   sendGuardianMessages,
   saveAccountEntry,
+  saveAccountCategory,
   voidAccountEntry,
   backfillStudentDirectory,
   bootstrapDefaultWorkspace,
@@ -191,6 +194,7 @@ import type {
   DocumentType,
   ExamResult,
   ExamSubject,
+  AccountCustomCategory,
   AccountEntry,
   FeePayment,
   GuardianLink,
@@ -256,6 +260,7 @@ export default function App() {
   const [examResults, setExamResults] = useState<ExamResult[]>([]);
   const [feePayments, setFeePayments] = useState<FeePayment[]>([]);
   const [accountEntries, setAccountEntries] = useState<AccountEntry[]>([]);
+  const [accountCategories, setAccountCategories] = useState<AccountCustomCategory[]>([]);
   const [routines, setRoutines] = useState<RoutineEntry[]>([]);
   const [holidays, setHolidays] = useState<HolidayEntry[]>([]);
   const [notices, setNotices] = useState<NoticeEntry[]>([]);
@@ -567,7 +572,7 @@ export default function App() {
 
     if (!authUser || kind === 'none') {
       setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setGuardians([]); setGuardianLinks([]);
-      setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setDailyLogs([]);
+      setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
       setGuardianMessages([]); setGuardianMessageReads([]);
       setDataLoading(false);
       return () => unsubs.forEach((u) => u());
@@ -586,6 +591,7 @@ export default function App() {
       listen<GuardianMessageRead>(query(col('guardianMessageReads'), limit(500)), 'guardianMessageReads', setGuardianMessageReads);
       listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc'), limit(500)), 'feePayments', setFeePayments);
       listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc'), limit(500)), 'accountEntries', setAccountEntries);
+      listen<AccountCustomCategory>(query(col('accountCategories'), limit(200)), 'accountCategories', setAccountCategories);
       listen<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc'), limit(300)), 'dailyLogs', setDailyLogs);
       listen<GuardianProfile>(query(col('guardians'), limit(500)), 'guardians', setGuardians);
       listen<GuardianLink>(query(col('guardianLinks'), limit(500)), 'guardianLinks', setGuardianLinks);
@@ -599,7 +605,7 @@ export default function App() {
       // comes only from the teacher-safe studentDirectory (basic roster),
       // never from full students records or feePayments. Assigned classes
       // remain the edit scope for subjects/results in the UI and Rules.
-      setFeePayments([]); setAccountEntries([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]);
+      setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]);
       setGuardianMessageReads([]);
       if (authUser) {
         listen<GuardianMessage>(
@@ -637,7 +643,7 @@ export default function App() {
         (rows) => setExamResults(dedupeExamResults(rows))
       );
     } else if (kind === 'guardian') {
-      setMembers([]); setAccountEntries([]); setDailyLogs([]);
+      setMembers([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
       setGuardians(access?.guardian ? [access.guardian] : []);
       setGuardianLinks(access?.guardianLinks || []);
       if (approvedStudentIds.length > 0) {
@@ -1342,6 +1348,7 @@ export default function App() {
           'holidays',
           'fees',
           'accounts',
+          'reports',
           'daily_log',
           'classes',
           'students',
@@ -1355,6 +1362,7 @@ export default function App() {
           'overview',
           'fees',
           'accounts',
+          'reports',
           'daily_log',
           'students',
           'missing_docs',
@@ -1661,6 +1669,7 @@ export default function App() {
     { id: 'holidays', label: t.navHolidays, icon: CalendarDays, count: holidays.length > 0 ? holidays.length : undefined },
     { id: 'fees', label: portalRole === 'guardian' ? (lang === 'bn' ? 'বেতন ও রসিদ' : 'Fees & Receipts') : t.navFees, icon: Banknote },
     { id: 'accounts', label: lang === 'bn' ? 'আয়-ব্যয়' : 'Income & Expense', icon: Scale },
+    { id: 'reports', label: lang === 'bn' ? 'রসিদ ও রিপোর্ট' : 'Receipts & Report', icon: FileText },
     { id: 'daily_log', label: t.navDailyLog, icon: Clock },
     { id: 'classes', label: t.navClasses, icon: GraduationCap },
     {
@@ -2977,7 +2986,13 @@ export default function App() {
             <AccountsView
               lang={lang}
               entries={accountEntries}
+              customCategories={accountCategories}
               isAdmin={canAdmin}
+              onAddCategory={async (kind, nameBn) => {
+                if (!authUser) throw new Error('লগইন করুন');
+                if (!verifyUnlockOrPrompt('আয়-ব্যয়ের খাত যোগ')) throw new Error('অনুমতি নেই।');
+                await saveAccountCategory(workspace.id, { uid: authUser.uid }, kind, nameBn);
+              }}
               onSave={async (payload) => {
                 if (!authUser) throw new Error('লগইন করুন');
                 if (!verifyUnlockOrPrompt('মাদ্রাসার আয়-ব্যয়')) throw new Error('অনুমতি নেই।');
@@ -3007,6 +3022,18 @@ export default function App() {
                   reason
                 );
               }}
+              onNotify={showToast}
+            />
+          ) : activeTab === 'reports' ? (
+            <ReportsView
+              lang={lang}
+              madrasaNameBn={workspace.madrasaNameBn}
+              madrasaNameEn={workspace.madrasaNameEn}
+              academicYear={workspace.academicYear}
+              classes={classes}
+              students={students}
+              feePayments={feePayments}
+              accountEntries={accountEntries}
               onNotify={showToast}
             />
           ) : activeTab === 'results' ? (

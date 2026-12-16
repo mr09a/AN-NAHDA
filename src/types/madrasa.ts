@@ -64,6 +64,7 @@ export type ActiveTab =
   | 'missing_docs'
   | 'fees'
   | 'accounts'
+  | 'reports'
   | 'results'
   | 'messages'
   | 'settings';
@@ -670,16 +671,46 @@ export interface NoticeEntryPayload {
 
 // ---------- Madrasa income & expense (আয়-ব্যয়) ----------
 export type AccountEntryKind = 'income' | 'expense';
+/**
+ * Built-in income/expense heads chosen by the madrasa. Legacy heads
+ * (donation/zakat/salary/utilities/food/books/other_expense) stay in the
+ * type only so old entries keep displaying and can still be voided; the
+ * UI no longer offers them. Office-added heads use `custom:{id}` keys.
+ */
 export type AccountCategory =
+  | 'tuition'
+  | 'admission_fee'
+  | 'annual_exam_fee'
+  | 'term_exam_fee'
+  | 'weekly_exam_fee'
+  | 'other_income'
+  | 'teacher_salary'
+  | 'staff_salary'
+  | 'electricity'
+  | 'internet'
+  | 'rent'
+  | 'maintenance'
+  | 'furniture'
+  | 'books_stationery'
+  | 'exam'
+  | 'event'
   | 'donation'
   | 'zakat'
-  | 'other_income'
   | 'salary'
   | 'utilities'
   | 'food'
-  | 'maintenance'
   | 'books'
-  | 'other_expense';
+  | 'other_expense'
+  | (string & {});
+
+/** Office-added income/expense head at accountCategories/{id}. */
+export interface AccountCustomCategory {
+  id: string;
+  kind: AccountEntryKind;
+  nameBn: string;
+  createdByUid: string;
+  createdAt: Timestamp | null;
+}
 
 /**
  * One immutable income/expense record at accountEntries/{id}. Mistakes are
@@ -692,6 +723,8 @@ export interface AccountEntry {
   entryType: 'entry' | 'void';
   kind: AccountEntryKind;
   category: AccountCategory;
+  /** Snapshot label so custom/legacy heads always display correctly. */
+  categoryLabelBn?: string;
   amount: number;
   dateKey: string; // YYYY-MM-DD
   method: PaymentMethod;
@@ -706,6 +739,7 @@ export interface AccountEntry {
 export interface AccountEntryPayload {
   kind: AccountEntryKind;
   category: AccountCategory;
+  categoryLabelBn?: string;
   amount: number;
   dateKey: string;
   method: PaymentMethod;

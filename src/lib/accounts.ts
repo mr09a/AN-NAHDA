@@ -1,5 +1,6 @@
 import type {
   AccountCategory,
+  AccountCustomCategory,
   AccountEntry,
   AccountEntryKind,
   LangMode,
@@ -8,35 +9,88 @@ import type {
 
 /**
  * Madrasa income & expense (আয়-ব্যয়) helpers. Pure functions only.
- * Donation (দান) and zakat (যাকাত) are separate income heads so their
- * totals never mix with general income. Void entries cancel their
- * original in every total; originals stay visible for audit.
+ * Heads are exactly the ones the madrasa uses; office staff may add
+ * their own heads (custom:{id}). Void entries cancel their original in
+ * every total; originals stay visible for audit. Legacy heads are only
+ * labelled for old entries — never offered for new ones.
  */
 
-export const ACCOUNT_CATEGORIES: Array<{
+export interface AccountCategoryOption {
   key: AccountCategory;
   kind: AccountEntryKind;
   bn: string;
   en: string;
-}> = [
-  { key: 'donation', kind: 'income', bn: 'দান', en: 'Donation' },
-  { key: 'zakat', kind: 'income', bn: 'যাকাত', en: 'Zakat' },
-  { key: 'other_income', kind: 'income', bn: 'অন্য আয়', en: 'Other income' },
-  { key: 'salary', kind: 'expense', bn: 'বেতন-ভাতা', en: 'Salary & allowance' },
-  { key: 'utilities', kind: 'expense', bn: 'বিদ্যুৎ, পানি ও গ্যাস', en: 'Utilities' },
-  { key: 'food', kind: 'expense', bn: 'খাবার ও বাজার', en: 'Food & groceries' },
-  { key: 'maintenance', kind: 'expense', bn: 'মেরামত ও রক্ষণাবেক্ষণ', en: 'Maintenance' },
-  { key: 'books', kind: 'expense', bn: 'বই ও শিক্ষা উপকরণ', en: 'Books & materials' },
-  { key: 'other_expense', kind: 'expense', bn: 'অন্য ব্যয়', en: 'Other expense' },
-];
-
-export function accountCategoryLabel(category: AccountCategory, lang: LangMode): string {
-  const meta = ACCOUNT_CATEGORIES.find((c) => c.key === category);
-  return meta ? (lang === 'bn' ? meta.bn : meta.en) : category;
 }
 
-export function accountCategoriesFor(kind: AccountEntryKind) {
-  return ACCOUNT_CATEGORIES.filter((c) => c.kind === kind);
+export const ACCOUNT_CATEGORIES: AccountCategoryOption[] = [
+  { key: 'tuition', kind: 'income', bn: 'বেতন', en: 'Tuition' },
+  { key: 'admission_fee', kind: 'income', bn: 'ভর্তি ফি', en: 'Admission fee' },
+  { key: 'annual_exam_fee', kind: 'income', bn: 'বার্ষিক পরীক্ষা ফি', en: 'Annual exam fee' },
+  { key: 'term_exam_fee', kind: 'income', bn: 'সাময়িক পরীক্ষা ফি', en: 'Term exam fee' },
+  { key: 'weekly_exam_fee', kind: 'income', bn: 'সাপ্তাহিক পরীক্ষা ফি', en: 'Weekly exam fee' },
+  { key: 'other_income', kind: 'income', bn: 'অন্য আয়', en: 'Other income' },
+  { key: 'teacher_salary', kind: 'expense', bn: 'শিক্ষক বেতন', en: 'Teacher salary' },
+  { key: 'staff_salary', kind: 'expense', bn: 'কর্মচারী বেতন', en: 'Staff salary' },
+  { key: 'electricity', kind: 'expense', bn: 'বিদ্যুৎ বিল', en: 'Electricity bill' },
+  { key: 'internet', kind: 'expense', bn: 'ইন্টারনেট', en: 'Internet' },
+  { key: 'rent', kind: 'expense', bn: 'ভাড়া', en: 'Rent' },
+  { key: 'maintenance', kind: 'expense', bn: 'মেরামত', en: 'Maintenance' },
+  { key: 'furniture', kind: 'expense', bn: 'আসবাব', en: 'Furniture' },
+  { key: 'books_stationery', kind: 'expense', bn: 'বই-খাতা', en: 'Books & stationery' },
+  { key: 'exam', kind: 'expense', bn: 'পরীক্ষা', en: 'Exam' },
+  { key: 'event', kind: 'expense', bn: 'অনুষ্ঠান', en: 'Event' },
+];
+
+/** Removed heads: label old entries only, never offer for new entries. */
+const LEGACY_CATEGORY_LABELS: Record<string, { bn: string; en: string }> = {
+  donation: { bn: 'দান (পুরোনো খাত)', en: 'Donation (old head)' },
+  zakat: { bn: 'যাকাত (পুরোনো খাত)', en: 'Zakat (old head)' },
+  salary: { bn: 'বেতন-ভাতা (পুরোনো খাত)', en: 'Salary (old head)' },
+  utilities: { bn: 'বিদ্যুৎ, পানি ও গ্যাস (পুরোনো খাত)', en: 'Utilities (old head)' },
+  food: { bn: 'খাবার ও বাজার (পুরোনো খাত)', en: 'Food (old head)' },
+  books: { bn: 'বই ও শিক্ষা উপকরণ (পুরোনো খাত)', en: 'Books (old head)' },
+  other_expense: { bn: 'অন্য ব্যয় (পুরোনো খাত)', en: 'Other expense (old head)' },
+};
+
+export function accountCategoryLabel(
+  category: AccountCategory,
+  lang: LangMode,
+  snapshotLabelBn?: string
+): string {
+  const meta = ACCOUNT_CATEGORIES.find((c) => c.key === category);
+  if (meta) return lang === 'bn' ? meta.bn : meta.en;
+  if (snapshotLabelBn && snapshotLabelBn.trim()) return snapshotLabelBn.trim();
+  const legacy = LEGACY_CATEGORY_LABELS[category];
+  if (legacy) return lang === 'bn' ? legacy.bn : legacy.en;
+  return category;
+}
+
+export function accountCategoriesFor(
+  kind: AccountEntryKind,
+  custom: AccountCustomCategory[] = []
+): AccountCategoryOption[] {
+  const builtIn = ACCOUNT_CATEGORIES.filter((c) => c.kind === kind);
+  const own = custom
+    .filter((c) => c.kind === kind && c.nameBn.trim())
+    .map((c) => ({ key: `custom:${c.id}`, kind, bn: c.nameBn.trim(), en: c.nameBn.trim() }));
+  return [...builtIn, ...own];
+}
+
+/** Clean a user-typed head name; empty result means invalid. */
+export function cleanCustomCategoryName(name: string): string {
+  return name.replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+export function isDuplicateCategoryName(
+  name: string,
+  kind: AccountEntryKind,
+  custom: AccountCustomCategory[]
+): boolean {
+  const clean = cleanCustomCategoryName(name).toLowerCase();
+  if (!clean) return true;
+  return accountCategoriesFor(kind, custom).some(
+    (c) => c.bn.toLowerCase() === clean || c.en.toLowerCase() === clean
+  );
 }
 
 export const ACCOUNT_METHODS: Array<{ key: PaymentMethod; bn: string; en: string }> = [

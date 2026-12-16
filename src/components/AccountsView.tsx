@@ -5,6 +5,8 @@ import {
   accountCategoriesFor,
   accountCategoryLabel,
   accountMethodLabel,
+  cleanCustomCategoryName,
+  isDuplicateCategoryName,
   sortAccountEntries,
   summarizeAccounts,
   voidedAccountEntryIds,
@@ -12,6 +14,7 @@ import {
 import { formatNumber } from '../lib/i18n';
 import type {
   AccountCategory,
+  AccountCustomCategory,
   AccountEntry,
   AccountEntryKind,
   AccountEntryPayload,
@@ -22,9 +25,11 @@ import type {
 interface AccountsViewProps {
   lang: LangMode;
   entries: AccountEntry[];
+  customCategories: AccountCustomCategory[];
   isAdmin: boolean;
   onSave: (payload: AccountEntryPayload) => Promise<void>;
   onVoid: (entry: AccountEntry, reason: string) => Promise<void>;
+  onAddCategory: (kind: AccountEntryKind, nameBn: string) => Promise<void>;
   onNotify?: (msg: string) => void;
 }
 
@@ -34,16 +39,18 @@ const todayKey = () => {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 };
 
-export function AccountsView({ lang, entries, isAdmin, onSave, onVoid, onNotify }: AccountsViewProps) {
+export function AccountsView({ lang, entries, customCategories, isAdmin, onSave, onVoid, onAddCategory, onNotify }: AccountsViewProps) {
   const bn = lang === 'bn';
   const [month, setMonth] = useState(todayKey().slice(0, 7));
   const [kind, setKind] = useState<AccountEntryKind>('income');
-  const [category, setCategory] = useState<AccountCategory>('donation');
+  const [category, setCategory] = useState<AccountCategory>('tuition');
   const [amount, setAmount] = useState('');
   const [dateKey, setDateKey] = useState(todayKey());
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const summary = useMemo(() => summarizeAccounts(entries, month), [entries, month]);
@@ -54,9 +61,34 @@ export function AccountsView({ lang, entries, isAdmin, onSave, onVoid, onNotify 
   );
   const money = (value: number) => `৳${formatNumber(Math.round(value), lang)}`;
 
+  const categories = accountCategoriesFor(kind, customCategories);
+
   const chooseKind = (next: AccountEntryKind) => {
     setKind(next);
-    setCategory(accountCategoriesFor(next)[0].key);
+    setCategory(accountCategoriesFor(next, customCategories)[0].key);
+  };
+
+  const handleAddCategory = async () => {
+    const name = cleanCustomCategoryName(newCategoryName);
+    if (!name) {
+      setError(bn ? 'খাতের নাম লিখুন।' : 'Enter a head name.');
+      return;
+    }
+    if (isDuplicateCategoryName(name, kind, customCategories)) {
+      setError(bn ? 'এই খাত আগেই আছে।' : 'This head already exists.');
+      return;
+    }
+    setAddingCategory(true);
+    setError(null);
+    try {
+      await onAddCategory(kind, name);
+      setNewCategoryName('');
+      onNotify?.(bn ? 'নতুন খাত যোগ হয়েছে' : 'Head added');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : bn ? 'খাত যোগ করা যায়নি' : 'Could not add head');
+    } finally {
+      setAddingCategory(false);
+    }
   };
 
   const handleSave = async () => {
@@ -68,7 +100,15 @@ export function AccountsView({ lang, entries, isAdmin, onSave, onVoid, onNotify 
     setSaving(true);
     setError(null);
     try {
-      await onSave({ kind, category, amount: value, dateKey, method, notes });
+      await onSave({
+        kind,
+        category,
+        categoryLabelBn: categories.find((c) => c.key === category)?.bn || accountCategoryLabel(category, 'bn'),
+        amount: value,
+        dateKey,
+        method,
+        notes,
+      });
       setAmount('');
       setNotes('');
       onNotify?.(bn ? 'হিসাব সংরক্ষণ হয়েছে' : 'Entry saved');
@@ -104,8 +144,8 @@ export function AccountsView({ lang, entries, isAdmin, onSave, onVoid, onNotify 
         </h2>
         <p className="text-sm text-slate-500 mt-1">
           {bn
-            ? 'দান, যাকাত ও অন্য আয় আলাদা খাতে লিখুন। ভুল হলে মুছবেন না — বাতিল করুন, হিসাব মিলবে।'
-            : 'Record donation, zakat and other income separately. Void mistakes instead of deleting.'}
+            ? 'বেতন, ভর্তি ফি, পরীক্ষা ফি ও ব্যয় আলাদা খাতে লিখুন। নিজের মতো খাতও যোগ করা যাবে। ভুল হলে মুছবেন না — বাতিল করুন।'
+            : 'Record tuition, admission and exam fees and expenses by head. You can add your own heads. Void mistakes instead of deleting.'}
         </p>
         <label className="text-sm font-semibold text-slate-700 space-y-1 block mt-4 max-w-xs">
           <span>{bn ? 'মাস বেছে নিন' : 'Month'}</span>
@@ -123,9 +163,8 @@ export function AccountsView({ lang, entries, isAdmin, onSave, onVoid, onNotify 
             </p>
             <p className="text-2xl font-bold text-emerald-900 mt-1">{money(summary.income)}</p>
             <p className="text-sm text-emerald-800 mt-1">
-              {bn ? 'দান' : 'Donation'} {money(summary.byCategory.donation || 0)} ·{' '}
-              {bn ? 'যাকাত' : 'Zakat'} {money(summary.byCategory.zakat || 0)} ·{' '}
-              {bn ? 'অন্য আয়' : 'Other'} {money(summary.byCategory.other_income || 0)}
+              {bn ? 'বেতন' : 'Tuition'} {money(summary.byCategory.tuition || 0)} ·{' '}
+              {bn ? 'ভর্তি ফি' : 'Admission'} {money(summary.byCategory.admission_fee || 0)}
             </p>
           </div>
           <div className="rounded-xl border border-red-200 bg-red-50 p-4">
@@ -180,7 +219,7 @@ export function AccountsView({ lang, entries, isAdmin, onSave, onVoid, onNotify 
               onChange={(e) => setCategory(e.target.value as AccountCategory)}
               className={inputClass}
             >
-              {accountCategoriesFor(kind).map((c) => (
+              {categories.map((c) => (
                 <option key={c.key} value={c.key}>
                   {bn ? c.bn : c.en}
                 </option>
@@ -222,6 +261,36 @@ export function AccountsView({ lang, entries, isAdmin, onSave, onVoid, onNotify 
             </select>
           </label>
         </div>
+        <div className="rounded-xl border border-dashed border-slate-300 p-3 space-y-2">
+          <p className="text-sm font-semibold text-slate-700">
+            {kind === 'income'
+              ? bn ? 'আয়ের খাত যোগ করুন' : 'Add an income head'
+              : bn ? 'ব্যয়ের খাত যোগ করুন' : 'Add an expense head'}
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              maxLength={80}
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder={bn ? 'নতুন খাতের নাম লিখুন' : 'New head name'}
+              className={inputClass}
+            />
+            <button
+              type="button"
+              disabled={addingCategory}
+              onClick={() => void handleAddCategory()}
+              className="min-h-[48px] shrink-0 px-4 py-2 text-base font-bold rounded-lg bg-emerald-700 text-white cursor-pointer disabled:opacity-60"
+            >
+              {addingCategory ? (bn ? 'যোগ হচ্ছে…' : 'Adding…') : bn ? 'যোগ করুন' : 'Add'}
+            </button>
+          </div>
+          <p className="text-sm text-slate-500">
+            {bn
+              ? 'যোগ করা খাত সংরক্ষিত থাকবে, পরের বার তালিকায় পাবেন।'
+              : 'Added heads are saved and appear in the list next time.'}
+          </p>
+        </div>
         <label className="text-sm font-semibold text-slate-700 space-y-1 block">
           <span>{bn ? 'নোট (কার কাছ থেকে / কিসের জন্য)' : 'Note'}</span>
           <input
@@ -260,7 +329,7 @@ export function AccountsView({ lang, entries, isAdmin, onSave, onVoid, onNotify 
                 <li key={entry.id} className="py-3 flex items-start justify-between gap-3">
                   <div className={isVoid || isVoided ? 'opacity-60' : ''}>
                     <p className="text-base font-semibold text-slate-900">
-                      {accountCategoryLabel(entry.category, lang)}
+                      {accountCategoryLabel(entry.category, lang, entry.categoryLabelBn)}
                       {isVoid && (
                         <span className="ml-2 text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">
                           {bn ? 'বাতিল রেকর্ড' : 'Void'}
