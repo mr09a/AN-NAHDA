@@ -290,4 +290,17 @@ check('guardian mobile+roll: hash access doc, session subset, staff write only',
   has('hasGuardianSession(workspaceId)');
 });
 
+check('accounts: office-only immutable income/expense, admin void', () => {
+  const accounts = block('match /accountEntries/{entryId}');
+  assert.ok(accounts.includes('isValidAccountEntry(incoming())'));
+  assert.ok(accounts.includes('incoming().recordedByUid == authUid()'));
+  assert.ok(/allow get:[^;]*isStaff\(workspaceId\)/.test(accounts));
+  assert.ok(/allow list:[^;]*isStaff\(workspaceId\)/.test(accounts));
+  assert.ok(accounts.includes("incoming().entryType == 'void'"));
+  assert.ok(accounts.includes('isAdmin(workspaceId)'));
+  assert.ok(/allow update: if false;/.test(accounts));
+  assert.ok(/allow delete: if false;/.test(accounts));
+  has("data.category in ['donation', 'zakat', 'other_income']");
+});
+
 console.log(`\n${passed} static rules checks passed.`);

@@ -63,6 +63,7 @@ export type ActiveTab =
   | 'students'
   | 'missing_docs'
   | 'fees'
+  | 'accounts'
   | 'results'
   | 'messages'
   | 'settings';
@@ -517,6 +518,7 @@ export interface DailyLog {
     | 'holiday'
     | 'notice'
     | 'message'
+    | 'accounts'
     | 'settings';
   classId: string;
   studentId: string;
@@ -664,4 +666,48 @@ export interface NoticeEntryPayload {
   audience: NoticeAudience;
   dateKey: string;
   isPinned: boolean;
+}
+
+// ---------- Madrasa income & expense (আয়-ব্যয়) ----------
+export type AccountEntryKind = 'income' | 'expense';
+export type AccountCategory =
+  | 'donation'
+  | 'zakat'
+  | 'other_income'
+  | 'salary'
+  | 'utilities'
+  | 'food'
+  | 'maintenance'
+  | 'books'
+  | 'other_expense';
+
+/**
+ * One immutable income/expense record at accountEntries/{id}. Mistakes are
+ * corrected with a separate void entry (entryType 'void', originalEntryId
+ * pointing back) — never by editing or deleting, so the monthly balance
+ * always reconciles with the audit log.
+ */
+export interface AccountEntry {
+  id: string;
+  entryType: 'entry' | 'void';
+  kind: AccountEntryKind;
+  category: AccountCategory;
+  amount: number;
+  dateKey: string; // YYYY-MM-DD
+  method: PaymentMethod;
+  notes: string;
+  recordedByUid: string;
+  recordedByName: string;
+  originalEntryId?: string;
+  reason?: string;
+  createdAt: Timestamp | null;
+}
+
+export interface AccountEntryPayload {
+  kind: AccountEntryKind;
+  category: AccountCategory;
+  amount: number;
+  dateKey: string;
+  method: PaymentMethod;
+  notes: string;
 }

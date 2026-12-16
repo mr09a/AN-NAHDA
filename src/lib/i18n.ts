@@ -783,7 +783,7 @@ export const DEFAULT_ALIA_ROUTINE_TEMPLATE: Array<{
   { dayOfWeek: 'tue', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'তথ্য ও যোগাযোগ প্রযুক্তি', subjectEn: 'ICT', teacherName: 'মোঃ কামরুল হাসান', room: 'কক্ষ-১০১' },
   { dayOfWeek: 'tue', periodOrder: 5, startTime: '12:00', endTime: '12:45', subjectBn: 'ইংরেজি', subjectEn: 'English', teacherName: 'মোঃ নাজমুল হাসান', room: 'কক্ষ-১০১' },
   // Wednesday
-  { dayOfWeek: 'wed', periodOrder: 1, startTime: '08:30', endTime: '09:15', subjectBn: 'কুরআন মাজিদ ও হিফজ', subjectEn: 'Quran & Hifz', teacherName: 'মাওলানা আবুল কালাম', room: 'কক্ষ-১০১' },
+  { dayOfWeek: 'wed', periodOrder: 1, startTime: '08:30', endTime: '09:15', subjectBn: 'কুরআন মাজিদ', subjectEn: 'Quran Majid', teacherName: 'মাওলানা আবুল কালাম', room: 'কক্ষ-১০১' },
   { dayOfWeek: 'wed', periodOrder: 2, startTime: '09:15', endTime: '10:00', subjectBn: 'আরবি কথোপকথন', subjectEn: 'Arabic Conversation', teacherName: 'মুফতি রাশেদুল ইসলাম', room: 'কক্ষ-১০১' },
   { dayOfWeek: 'wed', periodOrder: 3, startTime: '10:00', endTime: '10:45', subjectBn: 'সাধারণ বিজ্ঞান', subjectEn: 'General Science', teacherName: 'মোঃ কামরুল হাসান', room: 'কক্ষ-১০১' },
   { dayOfWeek: 'wed', periodOrder: 4, startTime: '11:15', endTime: '12:00', subjectBn: 'বাংলা', subjectEn: 'Bangla', teacherName: 'মোঃ সাইফুল ইসলাম', room: 'কক্ষ-১০১' },

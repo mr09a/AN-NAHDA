@@ -91,6 +91,8 @@ import {
 import {
   FIELD_LIMITS,
   type AcademicClass,
+  type AccountEntry,
+  type AccountEntryPayload,
   type ClassLevel,
   type DailyLog,
   type EnrollmentEventType,
@@ -3107,6 +3109,119 @@ export async function deleteGuardianMessage(
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'guardianMessages', messageId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+
+// ---------- Madrasa income & expense (আয়-ব্যয়) ----------
+
+/**
+ * Save one immutable income/expense entry plus its audit daily-log in the
+ * same batch. Corrections use voidAccountEntry, never edit/delete.
+ */
+export async function saveAccountEntry(
+  workspaceId: string,
+  actor: { uid: string; name: string; email: string },
+  hijriOffsetDays: number,
+  payload: AccountEntryPayload
+): Promise<string> {
+  const amount = Math.round(Number(payload.amount) || 0);
+  if (amount <= 0 || amount > 10000000) throw new Error('সঠিক টাকার পরিমাণ লিখুন।');
+  if (!actor.uid) throw new Error('হিসাব লিখতে সাইন-ইন প্রয়োজন।');
+  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
+  const id = generateCleanId('acct');
+  const path = `workspaces/${workspaceId}/accountEntries/${id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'workspaces', workspaceId, 'accountEntries', id), {
+      entryType: 'entry',
+      kind: payload.kind,
+      category: payload.category,
+      amount,
+      dateKey: sanitizeText(payload.dateKey, 20) || cal.dateKey,
+      method: payload.method,
+      notes: sanitizeText(payload.notes, 300),
+      recordedByUid: actor.uid,
+      recordedByName: sanitizeText(actor.name, 120),
+      originalEntryId: '',
+      reason: '',
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'workspaces', workspaceId, 'dailyLogs', `acct_${id}`), {
+      dateKey: cal.dateKey,
+      time24: cal.time24,
+      hijriDateLabel: cal.hijri.fullBn,
+      weekdayBn: cal.gregorian.weekdayBn,
+      weekdayAr: cal.hijri.weekdayArBn,
+      actionType: 'accounts',
+      classId: '',
+      studentId: '',
+      studentName: '',
+      summaryBn: `মাদ্রাসার ${payload.kind === 'income' ? 'আয়' : 'ব্যয়'} লেখা হয়েছে ৳${amount} (${sanitizeText(payload.notes, 80)})`,
+      summaryEn: `Madrasa ${payload.kind} recorded BDT ${amount}`,
+      actorEmail: sanitizeText((actor.email || actor.name).toLowerCase(), 160),
+      actorUid: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+/** Admin void of an account entry: a cancelling record, never a delete. */
+export async function voidAccountEntry(
+  workspaceId: string,
+  actor: { uid: string; name: string; email: string },
+  hijriOffsetDays: number,
+  original: AccountEntry,
+  reason: string
+): Promise<string> {
+  const cleanReason = sanitizeText(reason, 300);
+  if (cleanReason.length < 3) throw new Error('বাতিলের কারণ লিখুন।');
+  if (original.entryType === 'void') throw new Error('বাতিল রেকর্ড আবার বাতিল করা যায় না।');
+  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
+  const id = generateCleanId('acct-void');
+  const path = `workspaces/${workspaceId}/accountEntries/${id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'workspaces', workspaceId, 'accountEntries', id), {
+      entryType: 'void',
+      kind: original.kind,
+      category: original.category,
+      amount: Math.round(Number(original.amount) || 0),
+      dateKey: cal.dateKey,
+      method: original.method,
+      notes: sanitizeText(original.notes || '', 300),
+      recordedByUid: actor.uid,
+      recordedByName: sanitizeText(actor.name, 120),
+      originalEntryId: original.id,
+      reason: cleanReason,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'workspaces', workspaceId, 'dailyLogs', `acct_${id}`), {
+      dateKey: cal.dateKey,
+      time24: cal.time24,
+      hijriDateLabel: cal.hijri.fullBn,
+      weekdayBn: cal.gregorian.weekdayBn,
+      weekdayAr: cal.hijri.weekdayArBn,
+      actionType: 'accounts',
+      classId: '',
+      studentId: '',
+      studentName: '',
+      summaryBn: `আয়-ব্যয়ের রেকর্ড বাতিল করা হয়েছে ৳${Math.round(Number(original.amount) || 0)} — কারণ: ${cleanReason}`,
+      summaryEn: `Account entry voided BDT ${Math.round(Number(original.amount) || 0)}`,
+      actorEmail: sanitizeText((actor.email || actor.name).toLowerCase(), 160),
+      actorUid: actor.uid,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+    throw error;
   }
 }
 

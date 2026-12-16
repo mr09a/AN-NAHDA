@@ -210,3 +210,56 @@ export function unreadGuardianMessageCount(
   );
   return messages.filter((m) => !readIds.has(m.id)).length;
 }
+
+export interface DuesReminderPlan {
+  /** Students with dues who have NOT been reminded today. */
+  recipients: GuardianMessageRecipient[];
+  /** Students with dues already reminded today (skipped to avoid duplicates). */
+  alreadyRemindedToday: StudentAdmission[];
+  totalDues: number;
+}
+
+/**
+ * One-click dues reminder plan for office: every student (or one class)
+ * with recorded dues gets their own personalised message, except students
+ * already sent a dues message today — those are reported separately so
+ * the office sees exactly who was skipped and why.
+ */
+export function duesReminderPlan(input: {
+  students: StudentAdmission[];
+  feePayments: FeePayment[];
+  messages: GuardianMessage[];
+  dateKey: string;
+  classId?: string;
+}): DuesReminderPlan {
+  const remindedToday = new Set(
+    input.messages
+      .filter((m) => m.type === 'dues' && m.dateKey === input.dateKey)
+      .map((m) => m.studentId)
+  );
+  const scoped = input.classId
+    ? input.students.filter((s) => s.classId === input.classId)
+    : input.students;
+  const recipients: GuardianMessageRecipient[] = [];
+  const alreadyRemindedToday: StudentAdmission[] = [];
+  let totalDues = 0;
+  for (const student of scoped) {
+    if (
+      student.enrollmentStatus === 'archived' ||
+      student.enrollmentStatus === 'dropped' ||
+      student.enrollmentStatus === 'transferred'
+    ) {
+      continue;
+    }
+    const duesTotal = studentDuesTotal(student.id, input.feePayments);
+    if (duesTotal <= 0) continue;
+    totalDues += duesTotal;
+    if (remindedToday.has(student.id)) {
+      alreadyRemindedToday.push(student);
+      continue;
+    }
+    const template = guardianMessageTemplate('dues', student, { duesTotal });
+    recipients.push({ student, titleBn: template.titleBn, bodyBn: template.bodyBn });
+  }
+  return { recipients, alreadyRemindedToday, totalDues };
+}
