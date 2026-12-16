@@ -874,7 +874,7 @@ export function SettingsView({
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
           <p className="text-amber-900 font-medium leading-relaxed">
             {lang === 'bn'
-              ? 'আপনি মডারেটর হিসেবে আছেন। নতুন অ্যাডমিন/শিক্ষক যোগ করা বা দায়িত্ব বদলাতে অ্যাডমিনের নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট লাগবে।'
+              ? 'আপনি অর্থনৈতিক ব্যবস্থাপক হিসেবে আছেন। নতুন অ্যাডমিন/শিক্ষক যোগ করা বা দায়িত্ব বদলাতে অ্যাডমিনের নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট লাগবে।'
               : 'Staff role management requires an admin signed in with their own Google / email-password account.'}
           </p>
           {onOpenAdminLogin && (
@@ -1972,8 +1972,8 @@ export function SettingsView({
           <div className="pb-4 border-b border-slate-200">
             <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
               {lang === 'bn'
-                ? 'অ্যাডমিন, মডারেটর ও শিক্ষকের দায়িত্ব'
-                : 'Admin, Moderator & Teacher Roles'}
+                ? 'সবার দায়িত্ব ও ভূমিকা'
+                : 'Roles & Responsibilities'}
             </h2>
             <p className="text-sm sm:text-base text-slate-600 mt-1.5 leading-relaxed">
               {lang === 'bn'
@@ -2086,12 +2086,13 @@ export function SettingsView({
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                   {lang === 'bn' ? 'তিনি কী হবেন?' : 'What will they be?'}
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      { id: 'admin', bn: '👑 Admin', en: '👑 Admin', subBn: 'সব নিয়ন্ত্রণ', subEn: 'Full control' },
-                      { id: 'moderator', bn: '🏢 অফিস', en: '🏢 Office', subBn: 'অফিসের কাজ', subEn: 'Office work' },
-                      { id: 'teacher', bn: '🎓 শিক্ষক', en: '🎓 Teacher', subBn: 'ক্লাস ও রেজাল্ট', subEn: 'Class & results' },
+                      { id: 'admin', bn: '👑 Admin', en: '👑 Admin', subBn: 'সবকিছু নিয়ন্ত্রণ', subEn: 'Full control' },
+                      { id: 'moderator', bn: '🧮 অর্থনৈতিক ব্যবস্থাপক', en: '🧮 Accountant', subBn: 'সমস্ত হিসাব-নিকাশ', subEn: 'All accounts' },
+                      { id: 'class_teacher', bn: '🏫 শ্রেণী শিক্ষক', en: '🏫 Class Teacher', subBn: 'নিজের শ্রেণি, রেজাল্ট প্রকাশ', subEn: 'Own class, publish results' },
+                      { id: 'teacher', bn: '🎓 শিক্ষক', en: '🎓 Teacher', subBn: 'বিষয়ের নম্বর দেবেন', subEn: 'Subject marks' },
                     ] as const
                   ).map((r) => (
                     <button
@@ -2168,22 +2169,18 @@ export function SettingsView({
               </details>
             </div>
 
-            {memberRole === 'teacher' && (
+            {(memberRole === 'teacher' || memberRole === 'class_teacher') && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm sm:text-base font-semibold text-slate-800 leading-relaxed">
                   {lang === 'bn' ? 'দায়িত্বপ্রাপ্ত শ্রেণি বাছাই করুন' : 'Assigned Classes'}
-                  {memberRole === 'teacher' && memberClassIds.length === 0
+                  {memberRole === 'class_teacher'
                     ? lang === 'bn'
-                      ? ' — কোনো শ্রেণি না দিলে বিষয় শিক্ষক (রুটিন ও নম্বর এন্ট্রি)'
-                      : ' — none selected = Subject Teacher'
-                    : memberRole === 'teacher'
-                      ? lang === 'bn'
-                        ? ' — শ্রেণি শিক্ষক হিসেবে এই শ্রেণিগুলো দেখবেন'
-                        : ' — homeroom classes'
-                      : lang === 'bn'
-                        ? ' — প্রয়োজন হলে নির্দিষ্ট শ্রেণি দিন'
-                        : ' — select specific classes if needed'}
+                      ? ' — এই শ্রেণির দায়িত্ব তাঁর, রেজাল্ট তিনিই প্রকাশ করবেন'
+                      : ' — his/her class; publishes its results'
+                    : lang === 'bn'
+                      ? ' — যে শ্রেণিতে বিষয় পড়ান, সেগুলো বাছুন'
+                      : ' — classes where they teach their subject'}
                 </p>
                 {memberClassIds.length > 0 && (
                   <button
@@ -2309,15 +2306,7 @@ export function SettingsView({
                     </p>
                     <p className="text-slate-600 mt-1 flex flex-wrap items-center gap-1.5 leading-relaxed">
                       <span>
-                        {m.role === 'teacher'
-                          ? m.assignedClassIds.length === 0
-                            ? lang === 'bn'
-                              ? 'বিষয় শিক্ষক'
-                              : 'Subject Teacher'
-                            : lang === 'bn'
-                              ? 'শ্রেণি শিক্ষক'
-                              : 'Class Teacher'
-                          : ROLE_LABELS[m.role][lang]}
+{ROLE_LABELS[m.role][lang]}
                       </span>
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-bold ${

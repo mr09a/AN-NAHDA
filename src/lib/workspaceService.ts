@@ -556,7 +556,9 @@ async function writeMemberRecord(
       sanitizeText(payload.displayName || '', 120) || email.split('@')[0],
     role: payload.role,
     assignedClassIds:
-      payload.role === 'teacher' ? payload.assignedClassIds.slice(0, 20) : [],
+      (payload.role === 'teacher' || payload.role === 'class_teacher')
+      ? payload.assignedClassIds.slice(0, 20)
+      : [],
     status: payload.status ?? existing?.status ?? 'active',
     createdAt: existing?.createdAt ?? null,
     updatedAt: existing?.updatedAt ?? null,
@@ -853,7 +855,9 @@ export async function inviteWorkspaceMember(
       sanitizeText(payload.displayName || '', 120) || email.split('@')[0],
     role: payload.role,
     assignedClassIds:
-      payload.role === 'teacher' ? payload.assignedClassIds.slice(0, 20) : [],
+      (payload.role === 'teacher' || payload.role === 'class_teacher')
+      ? payload.assignedClassIds.slice(0, 20)
+      : [],
     status: 'pending',
     invitedByUid: actorUid,
     claimedAt: null,
@@ -3047,7 +3051,7 @@ export async function backfillExamResultTerms(
  */
 export async function sendGuardianMessages(
   workspaceId: string,
-  actor: { uid: string; name: string; email: string; role: 'admin' | 'moderator' | 'teacher' },
+  actor: { uid: string; name: string; email: string; role: StaffRole },
   hijriOffsetDays: number,
   recipients: GuardianMessagePayload[]
 ): Promise<number> {

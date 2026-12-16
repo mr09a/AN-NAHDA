@@ -578,7 +578,8 @@ export default function App() {
     };
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
     const kind = access?.kind || 'none';
-    const isStaff = kind === 'admin' || kind === 'moderator' || kind === 'teacher';
+    const isStaff =
+      kind === 'admin' || kind === 'moderator' || kind === 'teacher' || kind === 'class_teacher';
     const isOffice = kind === 'admin' || kind === 'moderator';
     const assigned = access?.assignedClassIds || [];
     const approvedStudentIds = access?.studentIds || [];
@@ -615,7 +616,12 @@ export default function App() {
       listen<StudentAdmission>(query(col('students')), 'students', setStudents);
       listen<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory);
       listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc')), 'examSubjects', setExamSubjects);
-      listen<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)));
+      // Accountant (moderator) never loads exam results.
+      if (kind === 'admin') {
+        listen<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)));
+      } else {
+        setExamResults([]);
+      }
       listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc')), 'guardianMessages', setGuardianMessages);
       listen<GuardianMessageRead>(query(col('guardianMessageReads')), 'guardianMessageReads', setGuardianMessageReads);
       listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments);
@@ -629,7 +635,7 @@ export default function App() {
       } else {
         setMembers(access?.member ? [access.member] : []);
       }
-    } else if (kind === 'teacher') {
+    } else if (kind === 'teacher' || kind === 'class_teacher') {
       // Active teachers read academic data for ALL classes. Student data
       // comes only from the teacher-safe studentDirectory (basic roster),
       // never from full students records or feePayments. Assigned classes
@@ -892,15 +898,16 @@ export default function App() {
       return { ...base, portalRole: 'admin' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'admin' as StaffRole, canAdmin: true, canManageSubjects: true };
     }
     if (kind === 'moderator') {
-      return { ...base, portalRole: 'moderator' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'moderator' as StaffRole, canAdmin: false, canManageSubjects: true };
+      // অর্থনৈতিক ব্যবস্থাপক (অ্যাকাউন্ট্যান্ট): accounts only, no subjects/results.
+      return { ...base, portalRole: 'moderator' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'moderator' as StaffRole, canAdmin: false, canManageSubjects: false };
     }
-    if (kind === 'teacher') {
+    if (kind === 'teacher' || kind === 'class_teacher') {
       const assigned = access?.assignedClassIds || [];
       return {
         ...base,
-        portalRole: (assigned.length > 0 ? 'class_teacher' : 'subject_teacher') as ActivePortalRole,
+        portalRole: (kind === 'class_teacher' ? 'class_teacher' : 'subject_teacher') as ActivePortalRole,
         isEditorUnlocked: true,
-        currentUserRole: 'teacher' as StaffRole,
+        currentUserRole: kind as StaffRole,
         editableClassIds: assigned,
         canAdmin: false,
         canManageSubjects: false,
@@ -1387,18 +1394,18 @@ export default function App() {
           'settings',
         ];
       case 'moderator':
+        // অ্যাকাউন্ট্যান্ট: হিসাব + শিক্ষার্থী; রেজাল্ট নয়।
         return [
           'overview',
           'fees',
           'accounts',
           'reports',
-          'daily_log',
           'students',
           'missing_docs',
           'classes',
+          'daily_log',
           'routine',
           'holidays',
-          'results',
           'messages',
         ];
       case 'class_teacher':
@@ -2705,11 +2712,11 @@ export default function App() {
                     {(
                       [
                         { id: 'admin', bn: 'অ্যাডমিন', en: 'Admin' },
-                        { id: 'moderator', bn: 'মডারেটর', en: 'Moderator' },
-                        { id: 'class_teacher', bn: 'শ্রেণি শিক্ষক', en: 'Class Teacher' },
-                        { id: 'subject_teacher', bn: 'বিষয় শিক্ষক', en: 'Subject Teacher' },
+                        { id: 'moderator', bn: 'অ্যাকাউন্ট্যান্ট', en: 'Accountant' },
+                        { id: 'class_teacher', bn: 'শ্রেণী শিক্ষক', en: 'Class Teacher' },
+                        { id: 'subject_teacher', bn: 'শিক্ষক', en: 'Teacher' },
                         { id: 'guardian', bn: 'অভিভাবক', en: 'Guardian' },
-                        { id: 'viewer', bn: 'দর্শক', en: 'Viewer' },
+                        { id: 'viewer', bn: 'সাধারণ', en: 'General' },
                       ] as Array<{ id: ActivePortalRole; bn: string; en: string }>
                     ).map((opt) => {
                       const active = displayRole === opt.id;
@@ -2748,6 +2755,7 @@ export default function App() {
               enrollmentHistory={enrollmentHistory}
               guardianStudents={guardianStudents}
               feePayments={feePayments}
+              accountEntries={accountEntries}
               examResults={examResults}
               dailyLogs={dailyLogs}
               routines={routines}
@@ -2797,6 +2805,9 @@ export default function App() {
               onPromoteStudents={handlePromoteStudents}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
               onOpenFeesTab={() => navigateTo('fees')}
+              onOpenAccountsTab={() => navigateTo('accounts')}
+              onOpenReportsTab={() => navigateTo('reports')}
+              onOpenMessagesTab={() => navigateTo('messages')}
               onOpenSettingsTab={() => navigateTo('settings', { settingsSec: 'general' })}
               onOpenLoginModal={(tab) => openUnlockModal(tab || 'guardian')}
             />
@@ -3086,7 +3097,8 @@ export default function App() {
                   : examResults
               }
               editableClassIds={editableClassIds}
-              canManageSubjects={canAdminOrMod}
+              canManageSubjects={canAdmin}
+              canPublish={portalRole === 'admin' || portalRole === 'class_teacher'}
               readOnlyGuardian={portalRole === 'guardian'}
               lang={lang}
               onSeedBoardSubjects={async (classId) => {
@@ -3125,7 +3137,7 @@ export default function App() {
                   input
                 );
               }}
-              canBackfillLegacy={isOfficeManager}
+              canBackfillLegacy={portalRole === 'admin'}
               onBackfillLegacy={async () => {
                 if (!verifyUnlockOrPrompt('পুরনো রেজাল্ট আপডেট')) return;
                 await backfillExamResultTerms(
@@ -3151,9 +3163,11 @@ export default function App() {
                   ? 'admin'
                   : portalRole === 'moderator'
                     ? 'moderator'
-                    : portalRole === 'class_teacher' || portalRole === 'subject_teacher'
-                      ? 'teacher'
-                      : null
+                    : portalRole === 'class_teacher'
+                      ? 'class_teacher'
+                      : portalRole === 'subject_teacher'
+                        ? 'teacher'
+                        : null
               }
               assignedClassIds={
                 portalRole === 'class_teacher' || portalRole === 'subject_teacher'
@@ -3164,12 +3178,14 @@ export default function App() {
               isGuardian={portalRole === 'guardian'}
               onSend={async (recipients) => {
                 if (!authUser) throw new Error('লগইন করুন');
-                const role =
+                const role: StaffRole =
                   portalRole === 'admin'
                     ? 'admin'
                     : portalRole === 'moderator'
                       ? 'moderator'
-                      : 'teacher';
+                      : portalRole === 'class_teacher'
+                        ? 'class_teacher'
+                        : 'teacher';
                 await sendGuardianMessages(
                   workspace.id,
                   {

@@ -51,6 +51,8 @@ interface ExamResultsViewProps {
   examResults: ExamResult[];
   editableClassIds: string[] | null;
   canManageSubjects: boolean;
+  /** Only Admin / class teacher may publish; subject teachers enter marks. */
+  canPublish?: boolean;
   readOnlyGuardian?: boolean;
   lang: LangMode;
   onSeedBoardSubjects: (classId: string) => Promise<void>;
@@ -85,6 +87,7 @@ export function ExamResultsView({
   examResults,
   editableClassIds,
   canManageSubjects,
+  canPublish = false,
   readOnlyGuardian = false,
   lang,
   onSeedBoardSubjects,
@@ -436,7 +439,7 @@ export function ExamResultsView({
           </div>
         </div>
 
-        {!readOnlyGuardian && canEditSelectedClass && onPublishResults && resultsByStudentId.size > 0 && (
+        {!readOnlyGuardian && canPublish && canEditSelectedClass && onPublishResults && resultsByStudentId.size > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
             <p className="text-xs text-emerald-900">
               {allPublished
@@ -614,8 +617,8 @@ export function ExamResultsView({
                   ? 'এই পরীক্ষার ফলাফল এখনো প্রকাশিত হয়নি।'
                   : 'Results for this exam have not been published yet.'
                 : lang === 'bn'
-                  ? 'বিষয় লোড করার জন্য অ্যাডমিন বা মডারেটরকে অনুরোধ করুন।'
-                  : 'Please ask an Admin or Moderator to load subjects for this class.'}
+                  ? 'বিষয় লোড করার জন্য অ্যাডমিনকে অনুরোধ করুন।'
+                  : 'Please ask an Admin to load subjects for this class.'}
             </p>
           )}
         </section>

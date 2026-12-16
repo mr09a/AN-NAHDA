@@ -23,6 +23,7 @@ import {
 import type { BatchExistingStudentInput } from '../lib/workspaceService';
 import type {
   AcademicClass,
+  AccountEntry,
   ActivePortalRole,
   ClassLevel,
   DailyLog,
@@ -57,6 +58,7 @@ interface OverviewAndClassesViewProps {
   guardianStudents?: StudentAdmission[];
   enrollmentHistory?: StudentEnrollmentHistory[];
   feePayments?: FeePayment[];
+  accountEntries?: AccountEntry[];
   examResults?: ExamResult[];
   dailyLogs: DailyLog[];
   routines: RoutineEntry[];
@@ -89,6 +91,9 @@ interface OverviewAndClassesViewProps {
   ) => Promise<number>;
   onOpenAndroidGuide: () => void;
   onOpenFeesTab: () => void;
+  onOpenAccountsTab?: () => void;
+  onOpenReportsTab?: () => void;
+  onOpenMessagesTab?: () => void;
   onOpenSettingsTab: () => void;
   onOpenLoginModal: (tab?: 'admin_pin' | 'staff_pin' | 'google' | 'guardian') => void;
 }
@@ -151,6 +156,7 @@ export function OverviewAndClassesView({
   guardianStudents = [],
   enrollmentHistory = [],
   feePayments = [],
+  accountEntries = [],
   examResults = [],
   dailyLogs,
   routines,
@@ -172,6 +178,9 @@ export function OverviewAndClassesView({
   onPromoteStudents,
   onOpenAndroidGuide,
   onOpenFeesTab,
+  onOpenAccountsTab,
+  onOpenReportsTab,
+  onOpenMessagesTab,
   onOpenSettingsTab,
   onOpenLoginModal,
 }: OverviewAndClassesViewProps) {
@@ -490,6 +499,7 @@ export function OverviewAndClassesView({
           guardianStudents={guardianStudents}
           enrollmentHistory={enrollmentHistory}
           feePayments={feePayments}
+          accountEntries={accountEntries}
           examResults={examResults}
           dailyLogs={dailyLogs}
           routines={routines}
@@ -506,6 +516,9 @@ export function OverviewAndClassesView({
           onOpenHolidaysTab={onOpenHolidaysTab}
           onOpenResultsTab={onOpenResultsTab}
           onOpenFeesTab={onOpenFeesTab}
+          onOpenAccountsTab={onOpenAccountsTab}
+          onOpenReportsTab={onOpenReportsTab}
+          onOpenMessagesTab={onOpenMessagesTab}
           onOpenSettingsTab={onOpenSettingsTab}
           onQuickAddStudent={onQuickAddStudent}
           onOpenBatchPrevModal={() => openBatchModalForClass()}
