@@ -23,6 +23,7 @@ import {
   getApplicableDocs,
   getNextClassRoll,
   GUARDIAN_RELATION_OPTIONS,
+  isActiveStudent,
   resolveSiblingFeePlan,
   toLatinDigits,
   UI_TEXT,
@@ -223,7 +224,7 @@ export function StudentModal({
     const draftStudent: StudentAdmission = {
       id: draftId,
       admissionNo: admissionNo || 'DRAFT',
-      classRoll: Math.max(1, parseInt(classRoll, 10) || 1),
+      classRoll: Math.max(1, parseInt(toLatinDigits(classRoll), 10) || 1),
       studentType,
       nameBn: nameBn || (lang === 'bn' ? 'বর্তমান শিক্ষার্থী' : 'Current Student'),
       nameEn: nameEn || 'Current Student',
@@ -276,11 +277,12 @@ export function StudentModal({
   ]);
 
   const manualSiblingCandidates = useMemo(() => {
-    const q = siblingSearch.trim().toLowerCase();
+    const q = toLatinDigits(siblingSearch).trim().toLowerCase();
     if (!q) return [];
     const linkedIds = new Set((draftSiblingResolution?.siblings || []).map((s) => s.id));
     return allStudents
       .filter((s) => {
+        if (!isActiveStudent(s)) return false;
         if (studentToEdit && s.id === studentToEdit.id) return false;
         if (linkedIds.has(s.id)) return false;
         const hay = `${s.nameBn} ${s.nameEn} ${s.fatherName || ''} ${s.guardianName} ${s.guardianPhone} ${s.classRoll ?? ''}`.toLowerCase();
@@ -292,13 +294,15 @@ export function StudentModal({
   const applicableDocs = getApplicableDocs(docTypes, classId);
   const status = computeDocStatus(submittedDocIds, applicableDocs, studentType);
   const selectedClassObj = classes.find((c) => c.id === classId);
-  const parsedRollNum = Math.max(1, parseInt(classRoll, 10) || 0);
+  const parsedRollNum = Math.max(1, parseInt(toLatinDigits(classRoll), 10) || 0);
 
   const duplicateRollStudent = useMemo(() => {
     if (!classId || parsedRollNum <= 0) return null;
+    if (studentToEdit && !isActiveStudent(studentToEdit)) return null;
     return (
       allStudents.find(
         (s) =>
+          isActiveStudent(s) &&
           s.classId === classId &&
           s.classRoll === parsedRollNum &&
           (!studentToEdit || s.id !== studentToEdit.id)
@@ -309,7 +313,7 @@ export function StudentModal({
   const nextAvailableRoll = useMemo(() => {
     if (!classId) return 1;
     const cls = classes.find((c) => c.id === classId);
-    const inClass = allStudents.filter((s) => s.classId === classId);
+    const inClass = allStudents.filter((s) => isActiveStudent(s) && s.classId === classId);
     if (studentType === 'new') return getNextClassRoll(cls, inClass);
     const used = new Set(inClass.map((s) => s.classRoll || 0));
     let candidate = 1;
@@ -364,7 +368,7 @@ export function StudentModal({
     setQuickSavedNotice(null);
     setMissingAttempted(true);
 
-    const parsedRoll = Math.max(1, parseInt(classRoll, 10) || 1);
+    const parsedRoll = Math.max(1, parseInt(toLatinDigits(classRoll), 10) || 1);
     if (!admissionNo.trim() || !nameBn.trim() || !classId) {
       setError(
         lang === 'bn'
@@ -647,10 +651,9 @@ export function StudentModal({
                   {t.classRoll} *
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
                   required
-                  min={1}
-                  max={5000}
                   value={classRoll}
                   onChange={(e) => setClassRoll(e.target.value)}
                   className={`w-full min-h-[40px] px-3 py-2 text-sm font-mono-tabular font-bold bg-white border rounded-lg focus:outline-none ${

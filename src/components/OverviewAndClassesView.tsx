@@ -20,6 +20,7 @@ import {
   toLatinDigits,
   UI_TEXT,
 } from '../lib/i18n';
+import { normalizeExamYear, resultTerm } from '../lib/reportCard';
 import type { BatchExistingStudentInput } from '../lib/workspaceService';
 import type {
   AcademicClass,
@@ -243,12 +244,19 @@ export function OverviewAndClassesView({
     fromId: string,
     sortBy: 'merit' | 'roll' = 'merit'
   ) => {
-    const classStudents = students.filter((s) => s.classId === fromId);
+    const inactiveStatuses = new Set(['archived', 'dropped', 'transferred', 'graduated']);
+    const classStudents = students.filter(
+      (s) =>
+        s.classId === fromId &&
+        (!s.enrollmentStatus || !inactiveStatuses.has(s.enrollmentStatus))
+    );
+    const cleanAcademicYear = normalizeExamYear(academicYear);
     const resultByStudent = new Map<string, ExamResult>();
     for (const r of examResults) {
       if (r.classId !== fromId) continue;
+      if (resultTerm(r) !== 'annual') continue;
       const existing = resultByStudent.get(r.studentId);
-      if (!existing || r.examYear === academicYear) {
+      if (!existing || normalizeExamYear(r.examYear) === cleanAcademicYear) {
         resultByStudent.set(r.studentId, r);
       }
     }
@@ -383,7 +391,10 @@ export function OverviewAndClassesView({
   }, [batchModalOpen]);
 
   const handlePrepareBatchRows = () => {
-    const count = Math.max(1, Math.min(25, parseInt(batchCountInput, 10) || 3));
+    const count = Math.max(
+      1,
+      Math.min(25, parseInt(toLatinDigits(batchCountInput), 10) || 3)
+    );
     setBatchCountInput(String(count));
     setBatchRows(buildRowsForClass(batchClassId, count));
     setBatchError(null);
@@ -391,7 +402,10 @@ export function OverviewAndClassesView({
 
   const handleBatchClassChange = (newClassId: string) => {
     setBatchClassId(newClassId);
-    const count = Math.max(1, Math.min(25, parseInt(batchCountInput, 10) || 3));
+    const count = Math.max(
+      1,
+      Math.min(25, parseInt(toLatinDigits(batchCountInput), 10) || 3)
+    );
     setBatchRows(buildRowsForClass(newClassId, count));
     setBatchError(null);
   };
@@ -844,9 +858,9 @@ export function OverviewAndClassesView({
                     {lang === 'bn' ? 'একসাথে সারি (১–২৫)' : 'Rows (1–25)'}
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    max={25}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={2}
                     value={batchCountInput}
                     onChange={(e) => setBatchCountInput(e.target.value)}
                     className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
@@ -930,14 +944,17 @@ export function OverviewAndClassesView({
                           {lang === 'bn' ? 'রোল নং:' : 'Roll:'}
                         </label>
                         <input
-                          type="number"
-                          min={1}
-                          max={5000}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
                           required
                           value={row.classRoll}
                           onChange={(e) =>
                             updateBatchRow(idx, {
-                              classRoll: Math.max(1, parseInt(e.target.value, 10) || 1),
+                              classRoll: Math.max(
+                                1,
+                                parseInt(toLatinDigits(e.target.value), 10) || 1
+                              ),
                             })
                           }
                           className="w-20 px-2 py-1 text-xs font-mono-tabular bg-slate-50 border border-slate-300 rounded-md"

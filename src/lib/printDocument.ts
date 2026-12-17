@@ -28,7 +28,7 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
   clone.querySelectorAll('.no-print').forEach((el) => el.remove());
   stripUnsafeDomNodes(clone);
 
-  // Collect inline styles & verified linked stylesheets so Tailwind utility classes render crisply
+  // Collect inline styles, accessible CSSOM rules (for Tailwind v4 external chunks), & verified linked stylesheets
   const styleTags = Array.from(
     document.querySelectorAll('style, link[rel="stylesheet"]')
   )
@@ -36,7 +36,20 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
       if (node.tagName === 'LINK') {
         const link = node as HTMLLinkElement;
         const safeHref = sanitizeStylesheetUrl(link.href || '');
-        return safeHref ? `<link rel="stylesheet" href="${escapeHtml(safeHref)}" />` : '';
+        let inlinedRules = '';
+        try {
+          const sheet = link.sheet;
+          if (sheet && sheet.cssRules) {
+            inlinedRules = Array.from(sheet.cssRules)
+              .map((rule) => rule.cssText)
+              .join('\n')
+              .replace(/<\/style/gi, '<\\/style');
+          }
+        } catch {
+          // Cross-origin stylesheet (e.g. Google Fonts); keep safe <link> tag fallback
+        }
+        const linkTag = safeHref ? `<link rel="stylesheet" href="${escapeHtml(safeHref)}" />` : '';
+        return inlinedRules ? `${linkTag}\n<style>${inlinedRules}</style>` : linkTag;
       }
       const cssText = (node.textContent || '').replace(/<\/style/gi, '<\\/style');
       return `<style>${cssText}</style>`;
@@ -202,6 +215,21 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
     }
   }
 
+  const activeEl = targetElement || null;
+  const cleanupPrintMarker = () => {
+    document.body.classList.remove('has-active-print-target');
+    if (activeEl) activeEl.removeAttribute('data-print-active');
+  };
+
+  if (activeEl) {
+    document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
+      el.removeAttribute('data-print-active');
+    });
+    activeEl.setAttribute('data-print-active', 'true');
+    document.body.classList.add('has-active-print-target');
+    window.addEventListener('afterprint', cleanupPrintMarker, { once: true });
+  }
+
   let beforePrintFired = false;
   const onBeforePrint = () => {
     beforePrintFired = true;
@@ -213,6 +241,7 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
     window.print();
   } catch {
     window.removeEventListener('beforeprint', onBeforePrint);
+    cleanupPrintMarker();
     exportPrintableHtmlFile(targetElement || null, title, lang, onNotify);
     return;
   }
@@ -223,7 +252,11 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
   setTimeout(() => {
     window.removeEventListener('beforeprint', onBeforePrint);
     if (!beforePrintFired && elapsed < 120) {
+      cleanupPrintMarker();
       exportPrintableHtmlFile(targetElement || null, title, lang, onNotify);
+    } else if (!beforePrintFired) {
+      cleanupPrintMarker();
     }
   }, 450);
+  setTimeout(cleanupPrintMarker, 3000);
 }

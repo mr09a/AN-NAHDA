@@ -43,7 +43,7 @@ export type ActivePortalRole =
 
 export type LetterGrade = 'A+' | 'A' | 'A-' | 'B' | 'C' | 'D' | 'F';
 
-export type FeeType = 'monthly' | 'exam' | 'admission';
+export type FeeType = 'monthly' | 'exam' | 'admission' | 'session' | 'development';
 
 export type WeekdayKey = 'sat' | 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri';
 

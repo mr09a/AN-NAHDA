@@ -962,6 +962,12 @@ export function normalizeNameForSiblingMatch(raw?: string): string {
   return clean;
 }
 
+export function isActiveStudent(
+  student: Pick<StudentAdmission, 'enrollmentStatus'>
+): boolean {
+  return !student.enrollmentStatus || student.enrollmentStatus === 'active';
+}
+
 export function resolveSiblingFeePlan(
   students: StudentAdmission[],
   classes: AcademicClass[]
@@ -973,10 +979,29 @@ export function resolveSiblingFeePlan(
   const groups: SiblingFamilyGroup[] = [];
   if (students.length === 0) return { byStudentId, groups };
 
+  const activeStudents: StudentAdmission[] = [];
+  for (const stu of students) {
+    if (isActiveStudent(stu)) {
+      activeStudents.push(stu);
+    } else {
+      const explicitHalf = stu.siblingFeeRole === 'half';
+      byStudentId.set(stu.id, {
+        groupId: `solo-${stu.id}`,
+        isLinked: false,
+        matchReason: 'solo',
+        feeFactor: explicitHalf ? 0.5 : 1,
+        effectiveRole: explicitHalf ? 'half' : 'full',
+        fullPayerId: stu.id,
+        siblings: [stu],
+      });
+    }
+  }
+  if (activeStudents.length === 0) return { byStudentId, groups };
+
   const classOrderMap = new Map(classes.map((c) => [c.id, c.order]));
 
-  // Union-Find parent array
-  const parent = students.map((_, idx) => idx);
+  // Union-Find parent array over active students only
+  const parent = activeStudents.map((_, idx) => idx);
   const find = (x: number): number => {
     let root = x;
     while (parent[root] !== root) root = parent[root];
@@ -1002,7 +1027,7 @@ export function resolveSiblingFeePlan(
   const phoneLinkedPairs = new Set<number>();
   const fatherLinkedPairs = new Set<number>();
 
-  students.forEach((stu, idx) => {
+  activeStudents.forEach((stu, idx) => {
     const gid = (stu.siblingGroupId || '').trim();
     const isOptOutSolo = gid.startsWith('solo-') || gid === 'none';
 
@@ -1052,7 +1077,7 @@ export function resolveSiblingFeePlan(
   });
 
   const componentMap = new Map<number, number[]>();
-  students.forEach((_, idx) => {
+  activeStudents.forEach((_, idx) => {
     const root = find(idx);
     const arr = componentMap.get(root) || [];
     arr.push(idx);
@@ -1061,7 +1086,7 @@ export function resolveSiblingFeePlan(
 
   componentMap.forEach((memberIndices) => {
     const members = memberIndices
-      .map((i) => students[i])
+      .map((i) => activeStudents[i])
       .sort((a, b) => {
         const orderA = classOrderMap.get(a.classId) ?? 0;
         const orderB = classOrderMap.get(b.classId) ?? 0;

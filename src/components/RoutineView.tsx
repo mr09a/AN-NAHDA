@@ -43,6 +43,7 @@ interface RoutineViewProps {
   routines: RoutineEntry[];
   members: WorkspaceMember[];
   canEdit: boolean;
+  canDelete?: boolean;
   editableClassIds: string[] | null;
   defaultClassId?: string;
   defaultDay?: WeekdayKey;
@@ -64,6 +65,7 @@ export function RoutineView({
   routines,
   members,
   canEdit,
+  canDelete,
   editableClassIds,
   defaultClassId,
   defaultDay,
@@ -75,6 +77,7 @@ export function RoutineView({
   onPromptUnlock,
   onNotify,
 }: RoutineViewProps) {
+  const effectiveCanDelete = canDelete ?? canEdit;
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
     [classes]
@@ -880,7 +883,7 @@ export function RoutineView({
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
-                            {isConfirming ? (
+                            {effectiveCanDelete && (isConfirming ? (
                               <button
                                 type="button"
                                 disabled={deletingId === entry.id}
@@ -897,7 +900,7 @@ export function RoutineView({
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
-                            )}
+                            ))}
                           </div>
                         )}
                       </div>
@@ -997,7 +1000,7 @@ export function RoutineView({
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
-                              {isConfirming ? (
+                              {effectiveCanDelete && (isConfirming ? (
                                 <span className="inline-flex items-center gap-1">
                                   <button
                                     type="button"
@@ -1028,7 +1031,7 @@ export function RoutineView({
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
-                              )}
+                              ))}
                             </div>
                           ) : (
                             <span className="text-xs text-slate-400">—</span>

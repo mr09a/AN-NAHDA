@@ -237,7 +237,7 @@
       "properties": {
         "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "feeType": { "type": "string", "enum": ["monthly", "exam", "admission"] },
+        "feeType": { "type": "string", "enum": ["monthly", "exam", "admission", "session", "development"] },
         "periodKey": { "type": "string", "minLength": 1, "maxLength": 64 },
         "periodLabelBn": { "type": "string", "minLength": 1, "maxLength": 120 },
         "periodLabelEn": { "type": "string", "minLength": 1, "maxLength": 120 },

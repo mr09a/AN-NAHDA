@@ -37,6 +37,7 @@ interface HolidaysAndNoticesViewProps {
   holidays: HolidayEntry[];
   notices: NoticeEntry[];
   canEdit: boolean;
+  canDelete?: boolean;
   portalRole?: ActivePortalRole;
   lang: LangMode;
   onSaveHoliday: (
@@ -66,6 +67,7 @@ export function HolidaysAndNoticesView({
   holidays,
   notices,
   canEdit,
+  canDelete,
   portalRole = 'viewer',
   lang,
   onSaveHoliday,
@@ -76,6 +78,7 @@ export function HolidaysAndNoticesView({
   onPromptUnlock,
   onNotify,
 }: HolidaysAndNoticesViewProps) {
+  const effectiveCanDelete = canDelete ?? canEdit;
   const todayKey = toLocalDateKey(new Date());
   const [subTab, setSubTab] = useState<'holidays' | 'notices'>('holidays');
   const [categoryFilter, setCategoryFilter] = useState<HolidayCategory | 'all'>('all');
@@ -618,7 +621,7 @@ export function HolidaysAndNoticesView({
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
-                        {isConfirming ? (
+                        {effectiveCanDelete && (isConfirming ? (
                           <span className="inline-flex items-center gap-1">
                             <button
                               type="button"
@@ -651,7 +654,7 @@ export function HolidaysAndNoticesView({
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
-                        )}
+                        ))}
                       </div>
                     )}
                   </div>
@@ -731,7 +734,7 @@ export function HolidaysAndNoticesView({
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
-                        {isConfirming ? (
+                        {effectiveCanDelete && (isConfirming ? (
                           <span className="inline-flex items-center gap-1">
                             <button
                               type="button"
@@ -764,7 +767,7 @@ export function HolidaysAndNoticesView({
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
-                        )}
+                        ))}
                       </div>
                     )}
                   </div>
