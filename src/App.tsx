@@ -2752,7 +2752,7 @@ export default function App() {
                     ? lang === 'bn' ? '⏳ যাচাই হচ্ছে…' : '⏳ Checking…'
                     : lang === 'bn' ? '🔄 আবার যাচাই করুন' : '🔄 Recheck access'}
                 </button>
-                {!authUser.isAnonymous && !authUser.emailVerified && (
+                {!authUser.isAnonymous && !authUser.emailVerified && !authUser.providerData?.some((prov) => prov.providerId === 'google.com') && (
                   <>
                     <button
                       type="button"
@@ -2994,8 +2994,8 @@ export default function App() {
               holidays={holidays}
               notices={notices}
               hijriOffsetDays={hijriOffsetDays}
-              canEditClasses={canManageStudents}
-              editableClassIds={studentEntryClassIds}
+              canEditClasses={['admin', 'moderator', 'subject_teacher', 'class_teacher'].includes(displayRole)}
+              editableClassIds={displayRole === 'guardian' || displayRole === 'viewer' ? [] : studentEntryClassIds}
               lang={lang}
               onSelectClassForStudents={(classId, onlyMissing, missingDocId) => {
                 navigateTo(onlyMissing ? 'missing_docs' : 'students', {
@@ -3046,29 +3046,8 @@ export default function App() {
               pendingGuardianLinkCount={guardianLinks.filter((l) => l.status === 'pending').length}
               onOpenLoginModal={(tab) => openUnlockModal(tab || 'guardian')}
             />
-              {activeTab === 'overview' && (
-                <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mt-5 rounded-2xl border border-slate-200 bg-white p-4">
-                  <h2 className="text-base font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>
-                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(portalRole === 'subject_teacher' || portalRole === 'class_teacher'
-                      ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
-                          .map((id) => navItems.find((item) => item.id === id))
-                          .filter((item): item is NonNullable<typeof item> => Boolean(item))
-                      : navItems.filter((item) => item.id !== 'overview').slice(0, 4)
-                    ).map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button key={item.id} type="button" onClick={() => navigateTo(item.id)} className="flex min-h-[52px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm sm:text-base font-bold text-slate-800 hover:bg-emerald-50 cursor-pointer">
-                          <Icon className="h-5 w-5 shrink-0 text-[#136F46]" aria-hidden="true" />
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
               {canAdmin && activeTab === 'overview' && (
-                <div className="no-print mt-4 bg-white border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="no-print mt-4 bg-amber-50/60 border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2 text-xs text-slate-700">
                     <Eye className="w-4 h-4 text-[#092C44] shrink-0" />
                     <span className="font-bold text-[#092C44]">
@@ -3110,7 +3089,37 @@ export default function App() {
                       );
                     })}
                   </div>
+                  {isPreviewingOtherRole && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewRole(null)}
+                      className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
+                    >
+                      {lang === 'bn' ? '↩ অ্যাডমিনে ফিরুন' : '↩ Back to Admin'}
+                    </button>
+                  )}
                 </div>
+              )}
+              {activeTab === 'overview' && !isPreviewingOtherRole && (
+                <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mt-5 rounded-2xl border border-slate-200 bg-white p-4">
+                  <h2 className="text-base font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {(portalRole === 'subject_teacher' || portalRole === 'class_teacher'
+                      ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
+                          .map((id) => navItems.find((item) => item.id === id))
+                          .filter((item): item is NonNullable<typeof item> => Boolean(item))
+                      : navItems.filter((item) => item.id !== 'overview').slice(0, 4)
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button key={item.id} type="button" onClick={() => navigateTo(item.id)} className="flex min-h-[52px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm sm:text-base font-bold text-slate-800 hover:bg-emerald-50 cursor-pointer">
+                          <Icon className="h-5 w-5 shrink-0 text-[#136F46]" aria-hidden="true" />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
               )}
             </>
           ) : activeTab === 'routine' ? (

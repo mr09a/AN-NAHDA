@@ -437,9 +437,12 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'role', 'assignedClassIds',
-          'status', 'createdAt', 'updatedAt'
+          'status', 'createdAt', 'updatedAt',
+          'claimedFromUid', 'claimedFromWorkspaceId'
         ])
         && isValidId(data.uid)
+        && (!('claimedFromUid' in data) || isValidId(data.claimedFromUid))
+        && (!('claimedFromWorkspaceId' in data) || isValidId(data.claimedFromWorkspaceId))
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() <= 120
         && data.role in ['admin', 'moderator', 'class_teacher', 'teacher']
@@ -800,6 +803,33 @@ service cloud.firestore {
         );
     }
 
+    // Same-person identity claim: Google sign-in can arrive with a
+    // different Auth UID than the email/password account the member
+    // record was created under (804/806 admins). A VERIFIED email may
+    // create members/{ownUid} copying role/classes EXACTLY from an
+    // existing ACTIVE member record with the same email in this
+    // workspace or the duplicate legacy workspace. The source document
+    // is named by claimedFromUid/claimedFromWorkspaceId so Rules can
+    // verify it by path; email alone grants nothing, the role can
+    // never change or grow, and a suspended source claims nothing.
+    function claimableEmailMember(workspaceId, data) {
+      let srcWsRaw = data.get('claimedFromWorkspaceId', '');
+      let srcWs = (srcWsRaw == workspaceId || srcWsRaw == 'madrasa-Nw3LEqQaNWc0cX8V')
+        ? srcWsRaw : workspaceId;
+      let srcUidRaw = data.get('claimedFromUid', '');
+      let srcUid = isValidId(srcUidRaw) ? srcUidRaw : 'none';
+      let srcPath = /databases/$(database)/documents/workspaces/$(srcWs)/members/$(srcUid);
+      let src = exists(srcPath) ? get(srcPath).data : {};
+      return emailVerified()
+        && data.email == authEmail()
+        && data.status == 'active'
+        && srcUid != authUid()
+        && src.get('email', '') == data.email
+        && src.get('status', 'active') == 'active'
+        && src.get('role', '') == data.role
+        && src.get('assignedClassIds', []) == data.assignedClassIds;
+    }
+
     // ---- workspace ---------------------------------------------------------
     match /workspaces/{workspaceId} {
       // Private: owner/staff fields must not be public. Public screens use a
@@ -840,8 +870,13 @@ service cloud.firestore {
       match /members/{memberId} {
         allow get: if isValidId(workspaceId) && isValidId(memberId)
           && isSignedIn()
-          && (isAdmin(workspaceId) || memberId == authUid());
-        allow list: if isValidId(workspaceId) && listLimitOk() && isAdmin(workspaceId);
+          && (isAdmin(workspaceId) || memberId == authUid()
+              || (emailVerified() && existing().get('email', '') == authEmail()));
+        // Admin lists all; a verified user may query ONLY records whose
+        // email is their own verified email (identity claim lookup).
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isAdmin(workspaceId)
+              || (emailVerified() && existing().get('email', '') == authEmail()));
 
         // Admin creates members; bootstrap: workspace owner (or verified
         // ownerEmail claimant on a legacy workspace) creates ONLY their own
@@ -862,6 +897,10 @@ service cloud.firestore {
             || (
               memberId == authUid()
               && claimableLegacyMember(workspaceId, incoming())
+            )
+            || (
+              memberId == authUid()
+              && claimableEmailMember(workspaceId, incoming())
             )
             || (
               memberId == authUid()

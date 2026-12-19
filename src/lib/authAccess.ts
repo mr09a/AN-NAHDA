@@ -228,6 +228,12 @@ export interface OwnMemberRepairPlan {
 const VALID_MEMBER_KEYS = [
   'uid', 'email', 'displayName', 'role', 'assignedClassIds',
   'status', 'createdAt', 'updatedAt',
+  'claimedFromUid', 'claimedFromWorkspaceId',
+];
+
+const REQUIRED_MEMBER_KEYS = [
+  'uid', 'email', 'displayName', 'role', 'assignedClassIds',
+  'status', 'createdAt', 'updatedAt',
 ];
 
 /**
@@ -266,7 +272,7 @@ export function ownMemberRepairPlan(
       !Array.isArray(r.assignedClassIds) ||
       typeof r.displayName !== 'string' ||
       !asTimestamp(r.createdAt) ||
-      keys.length !== VALID_MEMBER_KEYS.length ||
+      REQUIRED_MEMBER_KEYS.some((k) => !(k in r)) ||
       keys.some((k) => !VALID_MEMBER_KEYS.includes(k)));
   return { role, status, assignedClassIds, displayName, needsWrite };
 }
@@ -274,6 +280,59 @@ export function ownMemberRepairPlan(
 /** True when a member record is a pre-Phase-1 email-keyed document. */
 export function isLegacyEmailMemberRecord(member: WorkspaceMember): boolean {
   return member.id !== member.uid || member.id === emailToInviteId(member.email);
+}
+
+export interface EmailClaimSource {
+  workspaceId: string;
+  sourceUid: string;
+  role: StaffRole;
+  assignedClassIds: string[];
+  displayName: string;
+}
+
+/**
+ * Picks the existing member record a verified-email identity may claim
+ * when Google sign-in arrives under a DIFFERENT Auth UID than the
+ * email/password account the record was created for (the 804/806 admin
+ * case). Rules re-verify the named source document, so this only
+ * chooses; it never grants. Safety: exact verified-email match only,
+ * the source must be active with a valid stored role, and if ANY
+ * same-email record is suspended the claim is blocked entirely (a
+ * suspended staff member cannot re-enter through another identity).
+ * Candidates are tried in caller order (own workspace first).
+ */
+export function selectEmailClaimSource(
+  candidates: Array<{ workspaceId: string; id: string; raw: unknown }>,
+  input: { uid: string; email: string; displayName?: string | null }
+): EmailClaimSource | null {
+  const email = normalizeEmail(input.email);
+  if (!email) return null;
+  let chosen: EmailClaimSource | null = null;
+  for (const cand of candidates) {
+    if (cand.id === input.uid) continue;
+    const r = asRecord(cand.raw);
+    if (normalizeEmail(asString(r.email, 160)) !== email) continue;
+    if (r.status === 'suspended') return null;
+    if (chosen) continue;
+    const roleValid =
+      r.role === 'admin' || r.role === 'moderator' ||
+      r.role === 'class_teacher' || r.role === 'teacher';
+    if (!roleValid) continue;
+    const plan = ownMemberRepairPlan(cand.raw, {
+      uid: input.uid,
+      email,
+      displayName: input.displayName,
+    });
+    if (!plan || plan.status !== 'active') continue;
+    chosen = {
+      workspaceId: cand.workspaceId,
+      sourceUid: cand.id,
+      role: plan.role,
+      assignedClassIds: plan.assignedClassIds,
+      displayName: plan.displayName,
+    };
+  }
+  return chosen;
 }
 
 export function sanitizeMemberInviteRecord(id: string, raw: unknown): MemberInvite {
