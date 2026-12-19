@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
 import { GlobalSearch } from './components/GlobalSearch';
+import { LiveHeaderClock } from './components/LiveHeaderClock';
 import { tabFromHash } from './lib/globalSearch';
 import { dedupeExamResults } from './lib/reportCard';
 import { unreadGuardianMessageCount } from './lib/guardianMessages';
@@ -145,10 +146,11 @@ import {
   bootstrapDefaultWorkspace,
   bootstrapFirstAdmin,
   cacheWorkspace,
+  approveStaffAccessRequest,
   claimLegacyWorkspaceOwnership,
   claimWorkspaceMemberInvite,
   createStaffAccountWithMember,
-  repairOwnMemberRecord,
+  rejectStaffAccessRequest,
   reverseFeePayment,
   deleteHolidayEntry,
   deleteNoticeEntry,
@@ -173,6 +175,7 @@ import {
   revokeGuardianLinkById,
   rebuildGuardianAccess,
   signInGuardianWithPhoneRoll,
+  submitStaffAccessRequest,
   saveAcademicClass,
   saveBatchExistingStudents,
   saveDocumentType,
@@ -216,6 +219,7 @@ import type {
   MemberInvite,
   NoticeEntry,
   RoutineEntry,
+  StaffAccessRequest,
   StaffRole,
   StudentAdmission,
   StudentDirectoryEntry,
@@ -236,15 +240,26 @@ export default function App() {
   });
 
   const [now, setNow] = useState<Date>(() => new Date());
-  const [workspace, setWorkspace] = useState<Workspace | null>(() => getCachedWorkspace());
-  const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(() => !getCachedWorkspace());
-  const [bootSplashDone, setBootSplashDone] = useState<boolean>(() => Boolean(getCachedWorkspace()));
+  const [workspace, setWorkspace] = useState<Workspace | null>(
+    () =>
+      getCachedWorkspace() || {
+        id: 'madrasa-annahda-global',
+        madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
+        madrasaNameEn: 'An-Nahda Global Model Madrasa',
+        academicYear: String(new Date().getFullYear()),
+        hijriOffsetDays: 0,
+        ownerId: '',
+        ownerEmail: '',
+        staffEmails: [],
+        createdAt: null,
+        updatedAt: null,
+      }
+  );
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   // Firebase Auth is the only identity source. Role/access is resolved from
   // members/{uid} or approved guardianLinks; browser storage never grants a role.
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
   const [access, setAccess] = useState<AccessProfile | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -264,6 +279,9 @@ export default function App() {
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
   const [verificationBusy, setVerificationBusy] = useState(false);
   const [verificationMsg, setVerificationMsg] = useState<string | null>(null);
+  const [requestRoleChoice, setRequestRoleChoice] = useState<StaffRole>('teacher');
+  const [requestSentMsg, setRequestSentMsg] = useState<string | null>(null);
+  const [requestBusy, setRequestBusy] = useState(false);
 
   const [classes, setClasses] = useState<AcademicClass[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
@@ -271,6 +289,7 @@ export default function App() {
   const [enrollmentHistory, setEnrollmentHistory] = useState<StudentEnrollmentHistory[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [memberInvites, setMemberInvites] = useState<MemberInvite[]>([]);
+  const [accessRequests, setAccessRequests] = useState<StaffAccessRequest[]>([]);
   const [guardians, setGuardians] = useState<GuardianProfile[]>([]);
   const [guardianLinks, setGuardianLinks] = useState<GuardianLink[]>([]);
   const [examSubjects, setExamSubjects] = useState<ExamSubject[]>([]);
@@ -362,17 +381,11 @@ export default function App() {
     throw fatalError;
   }
 
-  // Live 24-hour clock ticker & smooth brand opening splash gate
+  // Live 24-hour clock ticker
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
   }, []);
-
-  useEffect(() => {
-    if (bootSplashDone) return;
-    const splashTimer = setTimeout(() => setBootSplashDone(true), 550);
-    return () => clearTimeout(splashTimer);
-  }, [bootSplashDone]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -391,60 +404,29 @@ export default function App() {
     });
   };
 
-  // 1. Initialize default workspace on mount (instant when cached, silent background verify)
+  // 1. Refresh live workspace metadata silently in the background once signed in.
+  // Never block the initial screen or login flow on a Firestore read over slow mobile data.
   useEffect(() => {
-    if (workspaceInitStarted.current) return;
+    if (!authUser) return;
+    if (workspaceInitStarted.current && workspace?.ownerId) return;
     workspaceInitStarted.current = true;
 
     let cancelled = false;
-    const hasCached = Boolean(getCachedWorkspace());
-    if (!hasCached) {
-      setWorkspaceLoading(true);
-    }
-
-    (async () => {
+    void (async () => {
       try {
         const ws = await getDefaultWorkspace();
-        if (!cancelled) {
-          setWorkspace(
-            ws || {
-              id: 'madrasa-annahda-global',
-              madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
-              madrasaNameEn: 'An-Nahda Global Model Madrasa',
-              academicYear: String(new Date().getFullYear()),
-              hijriOffsetDays: 0,
-              ownerId: '',
-              ownerEmail: '',
-              staffEmails: [],
-              createdAt: null,
-              updatedAt: null,
-            }
-          );
+        if (!cancelled && ws) {
+          setWorkspace(ws);
         }
       } catch {
-        if (!cancelled && !hasCached) {
-          setWorkspace({
-            id: 'madrasa-annahda-global',
-            madrasaNameBn: 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা',
-            madrasaNameEn: 'An-Nahda Global Model Madrasa',
-            academicYear: String(new Date().getFullYear()),
-            hijriOffsetDays: 0,
-            ownerId: '',
-            ownerEmail: '',
-            staffEmails: [],
-            createdAt: null,
-            updatedAt: null,
-          });
-        }
-      } finally {
-        if (!cancelled) setWorkspaceLoading(false);
+        // Keep cached/default shell silently when offline or restricted.
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authUser, access?.kind, workspace?.ownerId]);
 
   // Detect completed OTA / GitHub update across reloads
   useEffect(() => {
@@ -467,7 +449,6 @@ export default function App() {
     const unsub = subscribeAuthState((user) => {
       if (!active) return;
       setAuthUser(user);
-      setAuthLoading(false);
       if (!user) {
         setAccess(null);
         setAccessError(null);
@@ -488,43 +469,72 @@ export default function App() {
     void (async () => {
       try {
         let ws = workspace;
-        try {
-          const claimed = await claimLegacyWorkspaceOwnership(ws.id, authUser);
-          if (claimed) {
-            ws = claimed;
-            if (active) setWorkspace(ws);
-          }
-        } catch {
-          // Not the verified legacy owner, or the claim is unavailable;
-          // normal invite/member access resolution continues below.
-        }
-        if (!ws.ownerId) {
-          try {
-            ws = await bootstrapDefaultWorkspace(authUser);
-            if (active) setWorkspace(ws);
-          } catch {
-            // Existing workspace may simply not be readable yet; access
-            // resolution below will surface a clear pending state.
-          }
-        }
-        // Repair a malformed own member record / claim a legacy
-        // email-keyed or duplicate-workspace staff record before
-        // resolving access, so panel role and Rules permission agree.
-        await repairOwnMemberRecord(ws.id, authUser).catch(() => null);
-        let claimErrorMsg: string | null = null;
-        await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
-          claimErrorMsg = err instanceof Error ? err.message : null;
-          return null;
-        });
-        if (ws.ownerId && ws.ownerId === authUser.uid) {
+        let resolved = await resolveWorkspaceAccess(ws.id, authUser);
+
+        // Fast path: already-active staff/guardian skips ownership claims,
+        // invite transactions, and redundant owner writes on every load.
+        const isAlreadyActiveOwnerAdmin =
+          ws.ownerId && ws.ownerId === authUser.uid && resolved.kind === 'admin';
+        const needsOwnerBootstrap =
+          !authUser.isAnonymous &&
+          Boolean(ws.ownerId) &&
+          ws.ownerId === authUser.uid &&
+          resolved.kind !== 'admin';
+
+        const isSuspended =
+          resolved.status === 'suspended' ||
+          resolved.reason === 'member_suspended' ||
+          resolved.reason === 'guardian_suspended';
+
+        if (needsOwnerBootstrap) {
           await bootstrapFirstAdmin(ws.id, authUser).catch(() => null);
-        }
-        const resolved = await resolveWorkspaceAccess(ws.id, authUser);
-        if (active) {
-          setAccess(resolved);
-          if (resolved.kind === 'none' && claimErrorMsg) {
+          resolved = await resolveWorkspaceAccess(ws.id, authUser);
+        } else if (resolved.kind === 'none' && !isSuspended && !authUser.isAnonymous && !isAlreadyActiveOwnerAdmin) {
+          let changed = false;
+          const userEmail = (authUser.email || '').trim().toLowerCase();
+          const wsOwnerEmail = (ws.ownerEmail || '').trim().toLowerCase();
+
+          if (!ws.ownerId) {
+            try {
+              ws = await bootstrapDefaultWorkspace(authUser);
+              if (active) setWorkspace(ws);
+              changed = true;
+            } catch {
+              // Existing workspace may simply not be readable yet.
+            }
+          }
+
+          if (authUser.emailVerified && (!ws.ownerId || (wsOwnerEmail && wsOwnerEmail === userEmail))) {
+            try {
+              const claimed = await claimLegacyWorkspaceOwnership(ws.id, authUser);
+              if (claimed) {
+                ws = claimed;
+                if (active) setWorkspace(ws);
+                changed = true;
+              }
+            } catch {
+              // Not the verified legacy owner; continue with invite claim below.
+            }
+          }
+
+          let claimErrorMsg: string | null = null;
+          if (authUser.emailVerified) {
+            const claimedMember = await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
+              claimErrorMsg = err instanceof Error ? err.message : null;
+              return null;
+            });
+            if (claimedMember) changed = true;
+          }
+
+          if (changed) {
+            resolved = await resolveWorkspaceAccess(ws.id, authUser);
+          } else if (claimErrorMsg && active) {
             setAccessError(claimErrorMsg);
           }
+        }
+
+        if (active) {
+          setAccess(resolved);
         }
       } catch (err) {
         if (active) {
@@ -545,7 +555,7 @@ export default function App() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace?.id, workspace?.ownerId, authUser?.uid, accessRefreshNonce]);
+  }, [workspace?.id, authUser?.uid, authUser?.emailVerified, accessRefreshNonce]);
 
   // 2. Role-scoped Firestore listeners. Public data loads for everyone;
   // private collections load only for the resolved UID access profile.
@@ -627,7 +637,7 @@ export default function App() {
     );
 
     if (!authUser || kind === 'none') {
-      setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setMemberInvites([]); setGuardians([]); setGuardianLinks([]);
+      setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setMemberInvites([]); setAccessRequests([]); setGuardians([]); setGuardianLinks([]);
       setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
       setGuardianMessages([]); setGuardianMessageReads([]);
       setDataLoading(false);
@@ -659,16 +669,18 @@ export default function App() {
       if (kind === 'admin') {
         listen<WorkspaceMember>(query(col('members')), 'members', setMembers);
         listen<MemberInvite>(query(col('memberInvites')), 'memberInvites', setMemberInvites);
+        listen<StaffAccessRequest>(query(col('accessRequests')), 'accessRequests', setAccessRequests);
       } else {
         setMembers(access?.member ? [access.member] : []);
         setMemberInvites([]);
+        setAccessRequests([]);
       }
     } else if (kind === 'teacher' || kind === 'class_teacher') {
       // Active teachers read academic data for ALL classes. Student data
       // comes only from the teacher-safe studentDirectory (basic roster),
       // never from full students records or feePayments. Assigned classes
       // remain the edit scope for subjects/results in the UI and Rules.
-      setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]); setMemberInvites([]);
+      setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]); setMemberInvites([]); setAccessRequests([]);
       setGuardianMessageReads([]);
       if (authUser) {
         listen<GuardianMessage>(
@@ -706,7 +718,7 @@ export default function App() {
         (rows) => setExamResults(dedupeExamResults(rows))
       );
     } else if (kind === 'guardian') {
-      setMembers([]); setMemberInvites([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
+      setMembers([]); setMemberInvites([]); setAccessRequests([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
       setGuardians(access?.guardian ? [access.guardian] : []);
       setGuardianLinks(access?.guardianLinks || []);
       if (approvedStudentIds.length > 0) {
@@ -1491,36 +1503,8 @@ export default function App() {
 
   const t = UI_TEXT[lang];
 
-  if (workspaceLoading || !workspace || !bootSplashDone) {
-    return (
-      <div className="min-h-[100dvh] bg-[#F6F8FA] flex flex-col items-center justify-center p-6 text-center relative overflow-hidden">
-        <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
-        <div className="relative w-28 h-28 flex items-center justify-center mb-5 animate-crest-fade-up">
-          <div className="absolute inset-0 rounded-full border-2 border-[#E5A913]/25" />
-          <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-[#E5A913] border-r-[#136F46] animate-crest-orbit" />
-          <div className="w-20 h-20 rounded-2xl bg-white border border-slate-200 shadow-sm p-2.5 flex items-center justify-center">
-            <img
-              src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
-              alt="An-Nahda Madrasa"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain"
-            />
-          </div>
-        </div>
-        <p className="text-xs font-semibold text-[#136F46] tracking-wide mb-1 animate-crest-fade-up">
-          {lang === 'bn' ? 'বিসমিল্লাহির রাহমানির রাহিম' : 'Bismillahir Rahmanir Rahim'}
-        </p>
-        <h2 className="font-display text-lg font-bold text-[#092C44] animate-crest-fade-up">
-          {lang === 'bn' ? 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা' : 'An-Nahda Global Model Madrasa'}
-        </h2>
-        <p className="text-xs text-slate-500 mt-1 animate-crest-fade-up">
-          {lang === 'bn' ? 'ডিজিটাল অফিস পোর্টাল চালু হচ্ছে...' : 'Opening Digital Office Portal...'}
-        </p>
-        <div className="w-44 h-1 bg-[#092C44]/10 rounded-full overflow-hidden mt-4">
-          <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] animate-crest-sweep" />
-        </div>
-      </div>
-    );
+  if (!workspace) {
+    return null;
   }
 
   const madrasaTitle =
@@ -1549,11 +1533,22 @@ export default function App() {
           loginPassword,
           loginName.trim()
         );
-        void user;
+        // Automatically submit a pending staff access request so Admin sees
+        // this account immediately in Settings for 1-tap approval (no email
+        // verification deadlock or UID copying required).
+        await submitStaffAccessRequest(workspace.id, user, {
+          displayName: loginName.trim(),
+          requestedRole: requestRoleChoice,
+        }).catch(() => undefined);
+        setRequestSentMsg(
+          lang === 'bn'
+            ? 'আপনার অনুমোদনের অনুরোধ অ্যাডমিনের কাছে স্বয়ংক্রিয়ভাবে পাঠানো হয়েছে।'
+            : 'Your approval request has been sent to the admin automatically.'
+        );
         setAccessRefreshNonce((n) => n + 1);
         finishLogin(
-          'স্টাফ অ্যাকাউন্ট তৈরি হয়েছে। ইমেইল যাচাই লিংক পাঠানো হয়েছে — অ্যাডমিন অনুমতি দিলে বা আমন্ত্রণ থাকলে আপনার পর্দা খুলবে।',
-          'Staff account created and verification email sent. Your dashboard will open once admin approves or invite is claimed.'
+          'অ্যাকাউন্ট তৈরি হয়েছে এবং অ্যাডমিনের কাছে অনুরোধ পাঠানো হয়েছে। অ্যাডমিন ১ ক্লিকে অনুমোদন দিলেই আপনার পর্দা খুলবে।',
+          'Account created and approval request sent to the admin. Your dashboard opens as soon as they approve.'
         );
       } else {
         await signInWithEmailPassword(loginEmail.trim(), loginPassword);
@@ -1791,7 +1786,15 @@ export default function App() {
       icon: Mail,
       count: unreadMessageCount > 0 ? unreadMessageCount : undefined,
     },
-    { id: 'settings', label: t.navSettings, icon: Settings },
+    {
+      id: 'settings',
+      label: t.navSettings,
+      icon: Settings,
+      count: (() => {
+        const pendingReqCount = accessRequests.filter((r) => r.status === 'pending').length;
+        return canAdmin && pendingReqCount > 0 ? pendingReqCount : undefined;
+      })(),
+    },
   ];
 
   const navItems = allNavItems.filter((item) => allowedTabsForRole.includes(item.id));
@@ -2390,33 +2393,56 @@ export default function App() {
                   <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
                 </button>
               ) : (
-                <div className="flex items-center gap-2 min-w-0 lg:hidden">
-                  <img
-                    src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
-                    alt={madrasaTitle}
-                    referrerPolicy="no-referrer"
-                    className="w-7 h-7 object-contain shrink-0"
-                  />
-                  <span className="sm:hidden font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate">
-                    {lang === 'bn' ? 'আন-নাহদা' : 'An-Nahda'}
-                  </span>
+                <div className="hidden sm:block min-w-0 flex-1">
+                  <p className="font-display text-sm font-bold text-[#092C44] leading-tight whitespace-nowrap truncate">
+                    {activeNavTitle}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate leading-tight">
+                    {lang === 'bn'
+                      ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
+                      : `Session ${workspace.academicYear}`}
+                  </p>
                 </div>
               )}
 
-              <div className="hidden sm:block min-w-0 flex-1">
-                <h1 className="font-display text-base font-bold text-[#092C44] leading-tight whitespace-nowrap truncate">
-                  {activeNavTitle}
-                </h1>
-                <p className="text-xs text-slate-500 truncate leading-tight">
-                  {madrasaTitle} ·{' '}
-                  {lang === 'bn'
-                    ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
-                    : `Session ${workspace.academicYear}`}
-                </p>
-              </div>
+              {showGlobalBackButton && (
+                <div className="hidden sm:block min-w-0 flex-1">
+                  <p className="font-display text-sm font-bold text-[#092C44] leading-tight whitespace-nowrap truncate">
+                    {activeNavTitle}
+                  </p>
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Center Prominent Madrasa Emblem & Name */}
+            <button
+              type="button"
+              onClick={() => navigateTo('overview')}
+              className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 cursor-pointer px-1 rounded-lg hover:bg-slate-50 transition-colors"
+              aria-label={madrasaTitle}
+            >
+              <img
+                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                alt={madrasaTitle}
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 sm:w-11 sm:h-11 object-contain shrink-0 drop-shadow-sm"
+              />
+              <div className="text-left min-w-0 hidden md:block">
+                <span className="block font-display text-base font-bold text-[#092C44] leading-tight whitespace-nowrap truncate max-w-[260px] lg:max-w-[320px]">
+                  {madrasaTitle}
+                </span>
+                <span className="block text-xs text-[#136F46] font-medium leading-tight whitespace-nowrap">
+                  {lang === 'bn'
+                    ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
+                    : `Academic Year ${workspace.academicYear}`}
+                </span>
+              </div>
+              <span className="md:hidden font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate max-w-[130px]">
+                {lang === 'bn' ? 'আন-নাহদা' : 'An-Nahda'}
+              </span>
+            </button>
+
+            <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 sm:flex-1">
               {portalRole !== 'viewer' ? (
                 <button
                   type="button"
@@ -2517,21 +2543,8 @@ export default function App() {
             </span>
           </div>
 
-          <div className="px-3 sm:px-8 py-2.5 border-t border-slate-100 bg-white">
-            <GlobalSearch
-              students={students}
-              classes={classes}
-              routines={routines}
-              notices={notices}
-              holidays={holidays}
-              allowedTabs={allowedTabsForRole}
-              lang={lang}
-              onSelect={(result) => { if (result.dayOfWeek) setRoutineDay(result.dayOfWeek); navigateTo(result.tab, { classId: result.classId }); }}
-            />
-          </div>
-
-          {/* Slim 24-Hour Gregorian + Arabic/Hijri Calendar Strip */}
-          <div className="px-3 sm:px-8 py-1.5 bg-[#F6F8FA] border-t border-slate-200/80 flex items-center justify-between gap-2 text-xs sm:text-xs text-slate-600">
+          {/* Slim Live Clock (with Seconds) + Gregorian / Arabic Calendar Strip + Corner Search */}
+          <div className="px-3 sm:px-8 py-1.5 bg-[#F6F8FA] border-t border-slate-200/80 flex items-center justify-between gap-3 text-xs text-slate-600">
             <div className="flex items-center gap-2 min-w-0 truncate">
               <span className="font-medium text-slate-800 truncate">
                 {lang === 'bn' ? dualCalendar.gregorian.fullBn : dualCalendar.gregorian.fullEn}
@@ -2543,17 +2556,34 @@ export default function App() {
                 {lang === 'bn' ? dualCalendar.hijri.fullBn : dualCalendar.hijri.fullEn}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => navigateTo('daily_log')}
-              className="inline-flex items-center gap-1.5 font-mono-tabular font-semibold text-slate-700 hover:text-[#092C44] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span className="md:hidden text-[#136F46] font-sans truncate max-w-[125px]">
-                {lang === 'bn' ? dualCalendar.hijri.weekdayArBn : dualCalendar.hijri.weekdayArScript} ·
-              </span>
-              <Clock className="w-3.5 h-3.5 text-slate-500" />
-              <span>{dualCalendar.time24}</span>
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              <LiveHeaderClock
+                hijriOffsetDays={hijriOffsetDays}
+                lang={lang}
+                onClick={() => navigateTo('daily_log')}
+              />
+            </div>
+          </div>
+
+          {/* Dedicated Corner-Aligned Search Bar */}
+          <div className="px-3 sm:px-8 py-2 border-t border-slate-100 bg-white flex items-center justify-between gap-3">
+            <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 whitespace-nowrap">
+              <span className="font-semibold text-[#092C44]">{activeNavTitle}</span>
+              <span aria-hidden="true">·</span>
+              <span>{displayRoleMeta.shortLabel}</span>
+            </div>
+            <div className="w-full lg:max-w-md lg:ml-auto">
+              <GlobalSearch
+                students={students}
+                classes={classes}
+                routines={routines}
+                notices={notices}
+                holidays={holidays}
+                allowedTabs={allowedTabsForRole}
+                lang={lang}
+                onSelect={(result) => { if (result.dayOfWeek) setRoutineDay(result.dayOfWeek); navigateTo(result.tab, { classId: result.classId }); }}
+              />
+            </div>
           </div>
         </header>
 
@@ -2609,16 +2639,75 @@ export default function App() {
             </section>
           )}
           {authUser && !accessLoading && (!access || access.kind === 'none') && (
-            <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950">
-              <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
-              <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'অফিস বা অ্যাডমিন অনুমোদন দিলে আপনার পর্দা খুলবে। ততক্ষণ শুধু সাধারণ তথ্য দেখতে পারবেন।' : 'Your dashboard will open after office/admin approval. Until then only public information is visible.')}</p>
-              <p className="mt-2 text-xs break-all">{lang === 'bn' ? 'অফিসকে এই আইডি জানান:' : 'Share this ID with the office:'} <b>{authUser.uid}</b>{authUser.email ? ` · ${authUser.email}` : ''}</p>
+            <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950 space-y-2.5">
+              <div>
+                <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
+                <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'নিচ থেকে অ্যাডমিনের কাছে অনুমোদনের অনুরোধ পাঠান — অ্যাডমিন ১ ক্লিকে চালু করে দিলেই আপনার পর্দা খুলবে (ইমেইল ভেরিফিকেশনের অপেক্ষা করতে হবে না)।' : 'Send an approval request below — once the admin approves in 1 tap, your dashboard opens immediately.')}</p>
+              </div>
+              {!authUser.isAnonymous && (
+                <div className="flex flex-wrap items-center gap-2 bg-white/80 border border-amber-200 rounded-xl p-2.5">
+                  <select
+                    value={requestRoleChoice}
+                    onChange={(e) => setRequestRoleChoice(e.target.value as StaffRole)}
+                    aria-label={lang === 'bn' ? 'কাঙ্ক্ষিত দায়িত্ব' : 'Requested role'}
+                    className="min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="teacher">{lang === 'bn' ? 'শিক্ষক হিসেবে অনুরোধ' : 'Request Teacher'}</option>
+                    <option value="class_teacher">{lang === 'bn' ? 'শ্রেণি শিক্ষক হিসেবে অনুরোধ' : 'Request Class Teacher'}</option>
+                    <option value="moderator">{lang === 'bn' ? 'অ্যাকাউন্ট্যান্ট হিসেবে অনুরোধ' : 'Request Accountant'}</option>
+                    <option value="admin">{lang === 'bn' ? 'অ্যাডমিন হিসেবে অনুরোধ' : 'Request Admin'}</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={requestBusy}
+                    onClick={async () => {
+                      setRequestBusy(true);
+                      setRequestSentMsg(null);
+                      try {
+                        await submitStaffAccessRequest(workspace.id, authUser, {
+                          displayName: authUser.displayName || loginName.trim(),
+                          requestedRole: requestRoleChoice,
+                        });
+                        setRequestSentMsg(
+                          lang === 'bn'
+                            ? 'অনুরোধ পাঠানো হয়েছে! অ্যাডমিনকে সেটিংস থেকে অনুমোদন দিতে বলুন, তারপর "আবার যাচাই করুন" চাপুন।'
+                            : 'Request sent! Ask the admin to approve it in Settings, then tap Recheck access.'
+                        );
+                      } catch (err) {
+                        setAccessError(err instanceof Error ? err.message : formatAuthError(err, lang));
+                      } finally {
+                        setRequestBusy(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
+                  >
+                    {requestBusy
+                      ? lang === 'bn' ? 'পাঠানো হচ্ছে…' : 'Sending…'
+                      : lang === 'bn' ? '📩 অ্যাডমিনের অনুমোদন চান' : '📩 Request Admin Approval'}
+                  </button>
+                </div>
+              )}
+              {requestSentMsg && (
+                <p className="text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2" role="status">
+                  {requestSentMsg}
+                </p>
+              )}
               {verificationMsg && (
-                <p className="mt-2 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                <p className="text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
                   {verificationMsg}
                 </p>
               )}
-              <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={accessLoading}
+                  onClick={() => setAccessRefreshNonce((n) => n + 1)}
+                  className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+                >
+                  {accessLoading
+                    ? lang === 'bn' ? '⏳ যাচাই হচ্ছে…' : '⏳ Checking…'
+                    : lang === 'bn' ? '🔄 আবার যাচাই করুন' : '🔄 Recheck access'}
+                </button>
                 {!authUser.isAnonymous && !authUser.emailVerified && (
                   <>
                     <button
@@ -2640,9 +2729,9 @@ export default function App() {
                           setVerificationBusy(false);
                         }
                       }}
-                      className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-[#092C44] bg-white border border-amber-300 rounded-xl hover:bg-amber-100 cursor-pointer disabled:opacity-60"
+                      className="min-h-[40px] px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-amber-300 rounded-xl hover:bg-amber-100 cursor-pointer disabled:opacity-60"
                     >
-                      {lang === 'bn' ? 'যাচাই ইমেইল আবার পাঠান' : 'Resend verification email'}
+                      {lang === 'bn' ? 'যাচাই ইমেইল পাঠান' : 'Resend verification'}
                     </button>
                     <button
                       type="button"
@@ -2656,25 +2745,19 @@ export default function App() {
                           setVerificationBusy(false);
                         }
                       }}
-                      className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer disabled:opacity-60"
+                      className="min-h-[40px] px-3 py-2 text-xs font-semibold text-[#136F46] bg-white border border-emerald-300 rounded-xl hover:bg-emerald-50 cursor-pointer disabled:opacity-60"
                     >
-                      {lang === 'bn' ? 'ইমেইল যাচাই হয়েছে — রিফ্রেশ করুন' : 'Verified — Refresh access'}
+                      {lang === 'bn' ? 'ভেরিফাই হয়েছে' : 'I verified'}
                     </button>
                   </>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setAccessRefreshNonce((n) => n + 1)}
-                  className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
-                >
-                  {lang === 'bn' ? 'আবার যাচাই করুন' : 'Recheck access'}
-                </button>
                 <button type="button" onClick={() => void handleLockSession()} className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl cursor-pointer">{lang === 'bn' ? 'লগআউট করুন' : 'Sign out'}</button>
               </div>
+              <details className="text-xs text-amber-900/80">
+                <summary className="cursor-pointer font-semibold">{lang === 'bn' ? 'প্রযুক্তিগত আইডি (সাধারণত লাগে না)' : 'Technical ID (usually not needed)'}</summary>
+                <p className="mt-1 break-all"><b>{authUser.uid}</b>{authUser.email ? ` · ${authUser.email}` : ''}</p>
+              </details>
             </div>
-          )}
-          {(authLoading || accessLoading) && authUser && (
-            <div className="no-print mb-4 bg-white border border-slate-200 rounded-2xl px-4 py-3 text-sm font-semibold text-slate-700">{lang === 'bn' ? 'আপনার অনুমতি যাচাই হচ্ছে…' : 'Checking your access…'}</div>
           )}
           {postUpdatedVersion && (
             <div className="no-print mb-4 bg-emerald-50 border border-[#136F46]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3 animate-crest-fade-up">
@@ -2826,7 +2909,8 @@ export default function App() {
             </div>
           )}
 
-          <Suspense fallback={<div className="rounded-2xl border border-slate-200 bg-white p-6 text-base font-semibold text-slate-700" role="status">{lang === 'bn' ? 'পর্দা খুলছে, একটু অপেক্ষা করুন…' : 'Opening this page…'}</div>}>
+          <Suspense fallback={<div className="rounded-2xl border border-slate-200 bg-white p-6 text-base font-semibold text-slate-700 animate-crest-fade-up" role="status">{lang === 'bn' ? 'পর্দা খুলছে, একটু অপেক্ষা করুন…' : 'Opening this page…'}</div>}>
+          <div key={activeTab} className="crest-tab-enter">
           {dataLoading ? (
             <div className="space-y-4 animate-crest-fade-up">
               <div className="h-24 bg-white border border-slate-200 rounded-2xl relative overflow-hidden">
@@ -2958,6 +3042,9 @@ export default function App() {
               onOpenReportsTab={() => navigateTo('reports')}
               onOpenMessagesTab={() => navigateTo('messages')}
               onOpenSettingsTab={() => navigateTo('settings', { settingsSec: 'general' })}
+              onOpenApprovalsTab={() => navigateTo('settings', { settingsSec: 'roles' })}
+              pendingAccessCount={accessRequests.filter((r) => r.status === 'pending').length}
+              pendingGuardianLinkCount={guardianLinks.filter((l) => l.status === 'pending').length}
               onOpenLoginModal={(tab) => openUnlockModal(tab || 'guardian')}
             />
             </>
@@ -3468,8 +3555,8 @@ export default function App() {
                   });
                   showToast(
                     lang === 'bn'
-                      ? 'স্টাফ আমন্ত্রণ তৈরি হয়েছে। তিনি নিজের অ্যাকাউন্টে লগইন করলে অনুমতি চালু হবে।'
-                      : 'Staff invitation created. Access activates when they sign in.'
+                      ? 'আমন্ত্রণ সংরক্ষিত হয়েছে। এখন "Gmail / ইমেইলে পাঠান" বা "WhatsApp-এ পাঠান" বাটনে চাপ দিয়ে বার্তা পাঠিয়ে দিন।'
+                      : 'Invite saved. Tap "Send via Email" or "WhatsApp" to deliver it.'
                   );
                 }
               }}
@@ -3487,6 +3574,30 @@ export default function App() {
                 if (!verifyAdminOrPrompt('আমন্ত্রণ বাতিল')) return;
                 await revokeMemberInvite(workspace.id, email);
                 showToast(lang === 'bn' ? 'অপেক্ষমাণ আমন্ত্রণ বাতিল হয়েছে।' : 'Pending invite revoked.');
+              }}
+              accessRequests={accessRequests}
+              onApproveAccessRequest={async (payload) => {
+                if (!verifyAdminOrPrompt('নতুন অ্যাকাউন্ট অনুমোদন')) return;
+                await approveStaffAccessRequest(workspace.id, payload);
+                showToast(
+                  lang === 'bn'
+                    ? `${payload.displayName}-এর অ্যাকাউন্ট অনুমোদন ও চালু হয়েছে।`
+                    : `Approved & activated ${payload.displayName}.`
+                );
+              }}
+              onRejectAccessRequest={async (requestUid) => {
+                if (!verifyAdminOrPrompt('অনুরোধ বাতিল')) return;
+                await rejectStaffAccessRequest(workspace.id, requestUid);
+                showToast(lang === 'bn' ? 'অনুরোধ বাতিল করা হয়েছে।' : 'Request rejected.');
+              }}
+              onSendStaffPasswordReset={async (email) => {
+                if (!verifyAdminOrPrompt('পাসওয়ার্ড রিসেট ইমেইল পাঠানো')) return;
+                await sendPasswordReset(email, lang);
+                showToast(
+                  lang === 'bn'
+                    ? `${email}-এ পাসওয়ার্ড রিসেট ইমেইল পাঠানো হয়েছে।`
+                    : `Password reset email sent to ${email}.`
+                );
               }}
               onRebuildGuardianAccess={async () => {
                 if (!verifyAdminOrPrompt('অভিভাবক প্রবেশাধিকার সিঙ্ক')) return 0;
@@ -3552,6 +3663,7 @@ export default function App() {
               }}
             />
           )}
+          </div>
           </Suspense>
         </main>
 
@@ -3706,6 +3818,20 @@ export default function App() {
                     <div>
                       <label htmlFor="loginName" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'আপনার নাম' : 'Your name'}</label>
                       <input type="text" required id="loginName" value={loginName} onChange={(e) => setLoginName(e.target.value)} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                    </div>
+                    <div>
+                      <label htmlFor="requestRoleChoice" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'আপনার দায়িত্ব' : 'Your role'}</label>
+                      <select
+                        id="requestRoleChoice"
+                        value={requestRoleChoice}
+                        onChange={(e) => setRequestRoleChoice(e.target.value as StaffRole)}
+                        className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none"
+                      >
+                        <option value="teacher">{lang === 'bn' ? 'শিক্ষক' : 'Teacher'}</option>
+                        <option value="class_teacher">{lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher'}</option>
+                        <option value="moderator">{lang === 'bn' ? 'অ্যাকাউন্ট্যান্ট' : 'Accountant'}</option>
+                        <option value="admin">{lang === 'bn' ? 'অ্যাডমিন' : 'Admin'}</option>
+                      </select>
                     </div>
                   </>
                 )}

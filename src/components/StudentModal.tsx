@@ -123,6 +123,12 @@ export function StudentModal({
   const [showAdvancedZone, setShowAdvancedZone] = useState(false);
   const [confirmDeleteStep, setConfirmDeleteStep] = useState<0 | 1>(0);
   const [deleting, setDeleting] = useState(false);
+  const [showOptionalDetails, setShowOptionalDetails] = useState(false);
+  const [showBulkEntry, setShowBulkEntry] = useState(false);
+  const [bulkNamesText, setBulkNamesText] = useState('');
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
+  const [bulkSummary, setBulkSummary] = useState<string | null>(null);
 
   const rememberRecentAddress = (addr: string) => {
     const clean = addr.trim();
@@ -159,6 +165,11 @@ export function StudentModal({
     setQuickSavedNotice(null);
 
     if (studentToEdit) {
+      setShowOptionalDetails(true);
+      setShowBulkEntry(false);
+      setBulkNamesText('');
+      setBulkProgress(null);
+      setBulkSummary(null);
       setStudentType(studentToEdit.studentType || 'new');
       setAdmissionNo(studentToEdit.admissionNo);
       setClassRoll(String(studentToEdit.classRoll ?? 1));
@@ -185,9 +196,14 @@ export function StudentModal({
       setGuardianSyncSource('none');
     } else {
       const initClassId = defaultClassId || allowedClasses[0]?.id || 'play';
-      const nextRoll = computeSuggestedRoll(initClassId, 'new');
+      const nextRoll = computeSuggestedRoll(initClassId, 'existing');
       const clsObj = classes.find((c) => c.id === initClassId);
-      setStudentType('new');
+      setShowOptionalDetails(false);
+      setShowBulkEntry(false);
+      setBulkNamesText('');
+      setBulkProgress(null);
+      setBulkSummary(null);
+      setStudentType('existing');
       setClassId(initClassId);
       setClassRoll(String(nextRoll));
       setAdmissionNo(
@@ -337,9 +353,19 @@ export function StudentModal({
 
   const handleTypeChange = (nextType: StudentType) => {
     setStudentType(nextType);
+    if (nextType === 'new') {
+      setShowBulkEntry(false);
+      setShowOptionalDetails(true);
+    } else if (!studentToEdit) {
+      setShowOptionalDetails(false);
+    }
     if (!studentToEdit) {
       const nextRoll = computeSuggestedRoll(classId, nextType);
+      const clsObj = classes.find((c) => c.id === classId);
       setClassRoll(String(nextRoll));
+      setAdmissionNo(
+        `${academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(nextRoll).padStart(3, '0')}`
+      );
     }
   };
 
@@ -477,6 +503,117 @@ export function StudentModal({
     }
   };
 
+  const parsedBulkNames = useMemo(() => {
+    return bulkNamesText
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*([0-9০-৯]+[.)।:-]\s*|[-*•]\s*)/, '').trim())
+      .filter((line) => line.length > 0)
+      .slice(0, 200);
+  }, [bulkNamesText]);
+
+  const handleBulkSave = async () => {
+    if (studentToEdit || !classId) return;
+    if (parsedBulkNames.length === 0) {
+      setError(
+        lang === 'bn'
+          ? 'প্রতি লাইনে একজন করে শিক্ষার্থীর নাম লিখুন বা পেস্ট করুন।'
+          : 'Enter or paste at least one student name (one per line).'
+      );
+      return;
+    }
+    setError(null);
+    setBulkSummary(null);
+    setQuickSavedNotice(null);
+    setBulkSaving(true);
+    setBulkProgress({ done: 0, total: parsedBulkNames.length });
+
+    const clsObj = classes.find((c) => c.id === classId);
+    const usedRolls = new Set(
+      allStudents
+        .filter((s) => s.classId === classId && isActiveStudent(s))
+        .map((s) => s.classRoll || 0)
+        .filter((r) => r > 0)
+    );
+    const usedAdmNos = new Set(
+      allStudents.map((s) => (s.admissionNo || '').trim().toLowerCase()).filter(Boolean)
+    );
+    let candidateRoll = Math.max(1, parseInt(toLatinDigits(classRoll), 10) || 1);
+    const failedLines: string[] = [];
+    let savedCount = 0;
+
+    try {
+      for (let i = 0; i < parsedBulkNames.length; i += 1) {
+        const cleanName = parsedBulkNames[i].slice(0, FIELD_LIMITS.STUDENT_NAME_MAX);
+        while (usedRolls.has(candidateRoll)) candidateRoll += 1;
+        const assignedRoll = candidateRoll;
+        let candidateAdm = `${academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(assignedRoll).padStart(3, '0')}`;
+        let suffix = 1;
+        while (usedAdmNos.has(candidateAdm.toLowerCase())) {
+          candidateAdm = `${academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(assignedRoll).padStart(3, '0')}-${suffix}`;
+          suffix += 1;
+        }
+        try {
+          await onSave(
+            {
+              admissionNo: candidateAdm,
+              classRoll: assignedRoll,
+              studentType: 'existing',
+              nameBn: cleanName,
+              nameEn: '',
+              fatherName: '',
+              motherName: '',
+              birthDate: '',
+              birthRegNo: '',
+              bloodGroup: '',
+              classId,
+              section: section.trim(),
+              guardianName: '',
+              guardianRelation: 'পিতা',
+              guardianPhone: '',
+              guardianPhone2: '',
+              siblingGroupId: '',
+              siblingFeeRole: 'auto',
+              address: '',
+              admissionDate: admissionDate || new Date().toISOString().slice(0, 10),
+              submittedDocIds: [],
+              notes: '',
+            },
+            null
+          );
+          usedRolls.add(assignedRoll);
+          usedAdmNos.add(candidateAdm.toLowerCase());
+          candidateRoll = assignedRoll + 1;
+          savedCount += 1;
+        } catch {
+          failedLines.push(cleanName);
+        }
+        setBulkProgress({ done: i + 1, total: parsedBulkNames.length });
+      }
+
+      setClassRoll(String(candidateRoll));
+      setAdmissionNo(
+        `${academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(candidateRoll).padStart(3, '0')}`
+      );
+      setBulkNamesText(failedLines.join('\n'));
+      if (failedLines.length === 0) {
+        setBulkSummary(
+          lang === 'bn'
+            ? `✓ সফলভাবে ${formatNumber(savedCount, 'bn')} জন শিক্ষার্থী যুক্ত হয়েছে! বাকি তথ্য পরে ধীরে ধীরে যোগ করতে পারবেন।`
+            : `✓ Added ${savedCount} students! You can fill in optional details later.`
+        );
+      } else {
+        setBulkSummary(
+          lang === 'bn'
+            ? `${formatNumber(savedCount, 'bn')} জন যুক্ত হয়েছে, ${formatNumber(failedLines.length, 'bn')}টি সংরক্ষণ হয়নি — না-হওয়া নামগুলো বক্সে রাখা আছে।`
+            : `Added ${savedCount}, failed ${failedLines.length} — remaining names are kept below.`
+        );
+      }
+    } finally {
+      setBulkSaving(false);
+      setBulkProgress(null);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await performSave('close');
@@ -605,6 +742,17 @@ export function StudentModal({
               <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
                 <button
                   type="button"
+                  onClick={() => handleTypeChange('existing')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    studentType === 'existing'
+                      ? 'bg-[#136F46] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {lang === 'bn' ? 'পূর্ববর্তী (শুধু নাম)' : 'Continuing (Name Only)'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleTypeChange('new')}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                     studentType === 'new'
@@ -612,18 +760,7 @@ export function StudentModal({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {lang === 'bn' ? 'নতুন ভর্তি' : 'New Admission'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTypeChange('existing')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                    studentType === 'existing'
-                      ? 'bg-[#092C44] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {lang === 'bn' ? 'পূর্ববর্তী (পুরোনো)' : 'Continuing'}
+                  {lang === 'bn' ? 'নতুন ভর্তি (পূর্ণ তথ্য)' : 'New Admission (Full)'}
                 </button>
               </div>
             </div>
@@ -745,14 +882,99 @@ export function StudentModal({
             )}
           </div>
 
-          {/* Section 2: Student & Parent Mandatory Information */}
+          {/* Quick Bulk Name Entry for Existing Students */}
+          {!studentToEdit && isExistingType && (
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-emerald-950">
+                  <p className="font-bold">
+                    {lang === 'bn'
+                      ? '⚡ দ্রুত নাম এন্ট্রি — আগে থেকে থাকা শিক্ষার্থীদের তালিকা'
+                      : '⚡ Fast Name Entry — Existing Students'}
+                  </p>
+                  <p className="text-emerald-900/80 mt-0.5">
+                    {lang === 'bn'
+                      ? 'একাধিক শিক্ষার্থীর নাম একসাথে পেস্ট করে মাত্র এক ক্লিকে সবাইকে যোগ করতে পারেন।'
+                      : 'Paste multiple names (one per line) to add everyone in one click.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBulkEntry((v) => !v);
+                    setBulkSummary(null);
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer shrink-0"
+                >
+                  {showBulkEntry
+                    ? lang === 'bn' ? 'একজন করে যোগ করুন' : 'Switch to Single'
+                    : lang === 'bn' ? '📋 একসাথে অনেক নাম যোগ' : '📋 Bulk Paste Names'}
+                </button>
+              </div>
+
+              {bulkSummary && (
+                <p className="text-xs font-semibold text-emerald-950 bg-white border border-emerald-300 rounded-lg px-3 py-2" role="status">
+                  {bulkSummary}
+                </p>
+              )}
+
+              {showBulkEntry && (
+                <div className="space-y-2.5 pt-1">
+                  <textarea
+                    rows={5}
+                    value={bulkNamesText}
+                    onChange={(e) => setBulkNamesText(e.target.value)}
+                    disabled={bulkSaving}
+                    placeholder={
+                      lang === 'bn'
+                        ? 'প্রতি লাইনে একটি করে নাম লিখুন বা পেস্ট করুন:\nমুহাম্মদ আব্দুল্লাহ\nআয়েশা সিদ্দিকা\nতানভীর আহমেদ'
+                        : 'One student name per line:\nMuhammad Abdullah\nAyesha Siddika\nTanvir Ahmed'
+                    }
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-emerald-300 rounded-lg focus:outline-none focus:border-[#136F46]"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-emerald-900">
+                      {parsedBulkNames.length > 0
+                        ? lang === 'bn'
+                          ? `মোট ${formatNumber(parsedBulkNames.length, 'bn')} জন যুক্ত হবে (অটো-রোল সহ)`
+                          : `${parsedBulkNames.length} students will be added (auto-roll)`
+                        : lang === 'bn'
+                          ? 'পিতা-মাতা, মোবাইল বা ঠিকানা পরে ধীরে ধীরে যোগ করতে পারবেন।'
+                          : 'Parents, mobile & address can be added later.'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={bulkSaving || parsedBulkNames.length === 0}
+                      onClick={() => void handleBulkSave()}
+                      className="min-h-[42px] px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-50 cursor-pointer"
+                    >
+                      {bulkSaving && bulkProgress
+                        ? lang === 'bn'
+                          ? `সংরক্ষণ হচ্ছে... (${formatNumber(bulkProgress.done, 'bn')}/${formatNumber(bulkProgress.total, 'bn')})`
+                          : `Saving... (${bulkProgress.done}/${bulkProgress.total})`
+                        : lang === 'bn'
+                          ? 'সবাইকে একসাথে যোগ করুন'
+                          : 'Add All Students'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Section 2: Student & Parent Information */}
+          {(!showBulkEntry || studentToEdit || !isExistingType) && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
               <h3 className="text-xs font-bold uppercase tracking-wide text-[#092C44]">
-                {lang === 'bn' ? '২. শিক্ষার্থী ও পিতা-মাতার তথ্য' : '2. Student & Parent Details'}
+                {isExistingType && !studentToEdit
+                  ? lang === 'bn' ? '২. শিক্ষার্থীর নাম (শুধু এইটুকু দিলেই হবে)' : '2. Student Name (Only Required Field)'
+                  : lang === 'bn' ? '২. শিক্ষার্থী ও পিতা-মাতার তথ্য' : '2. Student & Parent Details'}
               </h3>
               <span className="text-xs text-slate-500">
-                {lang === 'bn' ? '* চিহ্নিত তথ্য বাধ্যতামূলক' : '* Mandatory fields'}
+                {isExistingType && !studentToEdit
+                  ? lang === 'bn' ? 'রোল ও ভর্তি নং অটো বসানো আছে' : 'Roll & ID auto-filled'
+                  : lang === 'bn' ? '* চিহ্নিত তথ্য বাধ্যতামূলক' : '* Mandatory fields'}
               </span>
             </div>
 
@@ -804,6 +1026,28 @@ export function StudentModal({
               </div>
             </div>
 
+            {isExistingType && !studentToEdit && (
+              <button
+                type="button"
+                onClick={() => setShowOptionalDetails((v) => !v)}
+                className="w-full min-h-[42px] px-3.5 py-2 text-xs font-semibold text-[#092C44] bg-slate-50 border border-dashed border-slate-300 rounded-xl hover:bg-slate-100 flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span>
+                  {showOptionalDetails
+                    ? lang === 'bn'
+                      ? '− পিতা-মাতা, মোবাইল, ঠিকানা ও কাগজপত্র লুকিয়ে রাখুন'
+                      : '− Hide optional parent, phone, address & docs'
+                    : lang === 'bn'
+                      ? '+ পরে যোগ করতে পারবেন: পিতা-মাতা, মোবাইল, ঠিকানা ও কাগজপত্র (ঐচ্ছিক)'
+                      : '+ Optional: Add parent, phone, address & documents now'}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 transition-transform ${showOptionalDetails ? 'rotate-180' : ''}`}
+                />
+              </button>
+            )}
+
+            {(!isExistingType || studentToEdit || showOptionalDetails) && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <div className="lg:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -917,9 +1161,12 @@ export function StudentModal({
                 </div>
               </div>
             </div>
+            )}
           </div>
+          )}
 
           {/* Section 3: Guardian, Full Address & Documents */}
+          {(!isExistingType || studentToEdit || showOptionalDetails) && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[#092C44]">
@@ -1448,7 +1695,9 @@ export function StudentModal({
               />
             </div>
           </div>
+          )}
 
+          {(!showBulkEntry || studentToEdit || !isExistingType) && (
           <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
@@ -1488,6 +1737,7 @@ export function StudentModal({
                 : t.save}
             </button>
           </div>
+          )}
 
           {/* Protected Inside-Edit Danger Zone (Admin Only) */}
           {studentToEdit && canDelete && onDelete && (

@@ -371,7 +371,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'studentId', 'admissionNo', 'classRoll', 'studentType', 'nameBn',
           'nameEn', 'classId', 'section', 'admissionDate', 'submittedDocIds',
-          'docStatus', 'updatedAt'
+          'docStatus', 'academicYear', 'enrollmentStatus', 'currentEnrollmentId',
+          'updatedAt'
         ])
         && isValidId(data.studentId)
         && data.admissionNo is string && data.admissionNo.size() <= 40
@@ -941,6 +942,71 @@ service cloud.firestore {
             )
           );
         allow delete: if isValidId(workspaceId) && isAdmin(workspaceId);
+      }
+
+      // ---- staff access requests (self-registered pending accounts) --------
+      match /accessRequests/{requestUid} {
+        allow get: if isValidId(workspaceId) && isValidId(requestUid)
+          && isSignedIn()
+          && (isAdmin(workspaceId) || requestUid == authUid());
+        allow list: if isValidId(workspaceId) && listLimitOk() && isAdmin(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(requestUid)
+          && workspaceExists(workspaceId)
+          && isSignedIn()
+          && request.auth.token.firebase.sign_in_provider != 'anonymous'
+          && requestUid == authUid()
+          && incoming().keys().hasAll([
+              'uid', 'email', 'displayName', 'requestedRole', 'status',
+              'createdAt', 'updatedAt'
+            ])
+          && incoming().keys().hasOnly([
+              'uid', 'email', 'displayName', 'requestedRole', 'note',
+              'status', 'reviewedByUid', 'reviewedAt', 'createdAt', 'updatedAt'
+            ])
+          && incoming().uid == authUid()
+          && incoming().email is string && incoming().email.size() >= 3 && incoming().email.size() <= 160
+          && incoming().email == authEmail()
+          && incoming().displayName is string && incoming().displayName.size() <= 120
+          && incoming().requestedRole in ['admin', 'moderator', 'class_teacher', 'teacher']
+          && (!('note' in incoming()) || (incoming().note is string && incoming().note.size() <= 200))
+          && incoming().status == 'pending'
+          && !('reviewedByUid' in incoming())
+          && !('reviewedAt' in incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(requestUid)
+          && incoming().keys().hasAll([
+              'uid', 'email', 'displayName', 'requestedRole', 'status',
+              'createdAt', 'updatedAt'
+            ])
+          && incoming().keys().hasOnly([
+              'uid', 'email', 'displayName', 'requestedRole', 'note',
+              'status', 'reviewedByUid', 'reviewedAt', 'createdAt', 'updatedAt'
+            ])
+          && incoming().uid == existing().uid
+          && incoming().email == existing().email
+          && incoming().displayName is string && incoming().displayName.size() <= 120
+          && incoming().requestedRole in ['admin', 'moderator', 'class_teacher', 'teacher']
+          && (!('note' in incoming()) || (incoming().note is string && incoming().note.size() <= 200))
+          && incoming().status in ['pending', 'approved', 'rejected']
+          && (!('reviewedByUid' in incoming()) || incoming().reviewedByUid == null || isValidId(incoming().reviewedByUid))
+          && (!('reviewedAt' in incoming()) || incoming().reviewedAt == null || incoming().reviewedAt is timestamp)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin(workspaceId)
+            || (
+              isSignedIn()
+              && request.auth.token.firebase.sign_in_provider != 'anonymous'
+              && requestUid == authUid()
+              && existing().status != 'approved'
+              && incoming().status == 'pending'
+              && incoming().diff(existing()).affectedKeys()
+                   .hasOnly(['displayName', 'requestedRole', 'note', 'status', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(requestUid)
+          && (isAdmin(workspaceId) || requestUid == authUid());
       }
 
       // ---- guardians --------------------------------------------------------

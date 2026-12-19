@@ -24,12 +24,23 @@ if (typeof window !== 'undefined') {
   });
 }
 
-if (isRunningInsideBundledApk()) {
-  // Inside bundled Capacitor APK (localhost), unregister any Service Worker so local dist/ stays clean
+const isPreviewHost =
+  typeof window !== 'undefined' &&
+  /^ais-(dev|pre)-/.test(window.location.hostname);
+
+if (isRunningInsideBundledApk() || isPreviewHost) {
+  // Inside bundled Capacitor APK or ephemeral preview hosts, unregister any
+  // Service Worker so mobile browsers never get stuck on a stale cached shell.
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     void navigator.serviceWorker
       .getRegistrations()
       .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => undefined);
+  }
+  if (isPreviewHost && typeof window !== 'undefined' && 'caches' in window) {
+    void caches
+      .keys()
+      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
       .catch(() => undefined);
   }
 } else {

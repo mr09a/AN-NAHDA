@@ -96,6 +96,9 @@ interface OverviewAndClassesViewProps {
   onOpenReportsTab?: () => void;
   onOpenMessagesTab?: () => void;
   onOpenSettingsTab: () => void;
+  onOpenApprovalsTab?: () => void;
+  pendingAccessCount?: number;
+  pendingGuardianLinkCount?: number;
   onOpenLoginModal: (tab?: 'admin_pin' | 'staff_pin' | 'google' | 'guardian') => void;
 }
 
@@ -183,6 +186,9 @@ export function OverviewAndClassesView({
   onOpenReportsTab,
   onOpenMessagesTab,
   onOpenSettingsTab,
+  onOpenApprovalsTab,
+  pendingAccessCount = 0,
+  pendingGuardianLinkCount = 0,
   onOpenLoginModal,
 }: OverviewAndClassesViewProps) {
   const t = UI_TEXT[lang];
@@ -534,6 +540,9 @@ export function OverviewAndClassesView({
           onOpenReportsTab={onOpenReportsTab}
           onOpenMessagesTab={onOpenMessagesTab}
           onOpenSettingsTab={onOpenSettingsTab}
+          onOpenApprovalsTab={onOpenApprovalsTab}
+          pendingAccessCount={pendingAccessCount}
+          pendingGuardianLinkCount={pendingGuardianLinkCount}
           onQuickAddStudent={onQuickAddStudent}
           onOpenBatchPrevModal={() => openBatchModalForClass()}
           onOpenAndroidGuide={onOpenAndroidGuide}

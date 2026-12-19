@@ -54,6 +54,7 @@ import {
   resolveAccessFromRecords,
   sanitizeGuardianLinkRecord,
   sanitizeGuardianProfileRecord,
+  sanitizeAccessRequestRecord,
   sanitizeMemberInviteRecord,
   sanitizeMemberRecord,
   sanitizeStudentDirectoryRecord,
@@ -162,6 +163,7 @@ export {
   resolveAccessFromRecords,
   sanitizeGuardianLinkRecord,
   sanitizeGuardianProfileRecord,
+  sanitizeAccessRequestRecord,
   sanitizeMemberInviteRecord,
   sanitizeMemberRecord,
   sanitizeStudentDirectoryRecord,
@@ -566,18 +568,32 @@ async function writeMemberRecord(
     updatedAt: existing?.updatedAt ?? null,
   };
   try {
-    // Full-document write (no merge) so any legacy PIN fields on a
-    // same-id document are dropped rather than carried forward.
-    await setDoc(doc(db, 'workspaces', workspaceId, 'members', uid), {
-      uid: member.uid,
-      email: member.email,
-      displayName: member.displayName,
-      role: member.role,
-      assignedClassIds: member.assignedClassIds,
-      status: member.status,
-      createdAt: existing?.createdAt ?? serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const memberRef = doc(db, 'workspaces', workspaceId, 'members', uid);
+    if (existing) {
+      // Targeted update guarantees createdAt stays byte-identical to pass Firestore Rules.
+      await updateDoc(memberRef, {
+        uid: member.uid,
+        email: member.email,
+        displayName: member.displayName,
+        role: member.role,
+        assignedClassIds: member.assignedClassIds,
+        status: member.status,
+        accessPin: deleteField(),
+        accessPinHash: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(memberRef, {
+        uid: member.uid,
+        email: member.email,
+        displayName: member.displayName,
+        role: member.role,
+        assignedClassIds: member.assignedClassIds,
+        status: member.status,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -867,22 +883,34 @@ export async function inviteWorkspaceMember(
     updatedAt: null,
   };
   try {
-    const existingSnap = await getDoc(
-      doc(db, 'workspaces', workspaceId, 'memberInvites', inviteId)
-    );
+    const inviteRef = doc(db, 'workspaces', workspaceId, 'memberInvites', inviteId);
+    const existingSnap = await getDoc(inviteRef);
     const existing = existingSnap.exists()
       ? sanitizeMemberInviteRecord(existingSnap.id, existingSnap.data())
       : null;
-    await setDoc(doc(db, 'workspaces', workspaceId, 'memberInvites', inviteId), {
-      email: invite.email,
-      displayName: invite.displayName,
-      role: invite.role,
-      assignedClassIds: invite.assignedClassIds,
-      status: 'pending',
-      invitedByUid: actorUid,
-      createdAt: existing?.createdAt ?? serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    if (existing) {
+      await updateDoc(inviteRef, {
+        displayName: invite.displayName,
+        role: invite.role,
+        assignedClassIds: invite.assignedClassIds,
+        status: 'pending',
+        invitedByUid: actorUid,
+        claimedByUid: null,
+        claimedAt: null,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(inviteRef, {
+        email: invite.email,
+        displayName: invite.displayName,
+        role: invite.role,
+        assignedClassIds: invite.assignedClassIds,
+        status: 'pending',
+        invitedByUid: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
     invite.createdAt = existing?.createdAt ?? null;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -1246,6 +1274,170 @@ export async function createStaffAccountWithMember(
     throw new Error(
       `অ্যাকাউন্ট তৈরি হয়েছে (UID: ${account.uid}) কিন্তু সদস্য রেকর্ড সেভ হয়নি। এই UID দিয়ে আবার সদস্য রেকর্ড তৈরি করুন। (${error instanceof Error ? error.message : 'member record failed'})`
     );
+  }
+}
+
+// ---------- Self-service staff access requests (accessRequests/{uid}) ----------
+
+/**
+ * Lets a newly registered / signed-in (non-anonymous) user request staff
+ * access so an Admin can approve them in ONE tap without email-verification
+ * deadlocks or copying 28-character UIDs.
+ */
+export async function submitStaffAccessRequest(
+  workspaceId: string,
+  user: AuthUser,
+  input?: {
+    displayName?: string;
+    requestedRole?: StaffRole;
+    note?: string;
+  }
+): Promise<void> {
+  if (!user || user.isAnonymous) {
+    throw new Error('অ্যাক্সেস অনুরোধ পাঠাতে ইমেইল বা Google অ্যাকাউন্ট দিয়ে লগইন করুন।');
+  }
+  const email = normalizeEmail(user.email || '');
+  if (!email.includes('@')) {
+    throw new Error('এই অ্যাকাউন্টে সঠিক ইমেইল পাওয়া যায়নি।');
+  }
+  const ref = doc(db, 'workspaces', workspaceId, 'accessRequests', user.uid);
+  const path = `workspaces/${workspaceId}/accessRequests/${user.uid}`;
+  const displayName =
+    sanitizeText(input?.displayName || user.displayName || '', 120) ||
+    email.split('@')[0];
+  const requestedRole: StaffRole = input?.requestedRole || 'teacher';
+  const note = sanitizeText(input?.note || '', 200);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const status = existingSnap.data()?.status;
+      if (status === 'approved') return;
+      await updateDoc(ref, {
+        displayName,
+        requestedRole,
+        ...(note ? { note } : {}),
+        status: 'pending',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        uid: user.uid,
+        email,
+        displayName,
+        requestedRole,
+        ...(note ? { note } : {}),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/** Admin 1-tap approval: atomically creates/updates members/{uid} & marks request approved. */
+export async function approveStaffAccessRequest(
+  workspaceId: string,
+  input: {
+    requestUid: string;
+    email: string;
+    displayName: string;
+    role: StaffRole;
+    assignedClassIds: string[];
+  }
+): Promise<WorkspaceMember> {
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  const uid = input.requestUid.trim();
+  const email = normalizeEmail(input.email);
+  const displayName = sanitizeText(input.displayName || '', 120) || email.split('@')[0];
+  const assignedClassIds =
+    input.role === 'teacher' || input.role === 'class_teacher'
+      ? input.assignedClassIds.slice(0, 20)
+      : [];
+  const reqRef = doc(db, 'workspaces', workspaceId, 'accessRequests', uid);
+  const memberRef = doc(db, 'workspaces', workspaceId, 'members', uid);
+  const inviteRef = doc(db, 'workspaces', workspaceId, 'memberInvites', memberInviteId(email));
+  const path = `workspaces/${workspaceId}/accessRequests/${uid}`;
+  try {
+    await runTransaction(db, async (tx) => {
+      const [memberSnap, reqSnap, inviteSnap] = await Promise.all([
+        tx.get(memberRef),
+        tx.get(reqRef),
+        tx.get(inviteRef),
+      ]);
+      if (memberSnap.exists()) {
+        tx.update(memberRef, {
+          uid,
+          email,
+          displayName,
+          role: input.role,
+          assignedClassIds,
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(memberRef, {
+          uid,
+          email,
+          displayName,
+          role: input.role,
+          assignedClassIds,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (reqSnap.exists()) {
+        tx.update(reqRef, {
+          displayName,
+          requestedRole: input.role,
+          status: 'approved',
+          reviewedByUid: actorUid,
+          reviewedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (inviteSnap.exists() && inviteSnap.data()?.status === 'pending') {
+        tx.update(inviteRef, {
+          status: 'claimed',
+          claimedByUid: uid,
+          claimedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+    return {
+      id: uid,
+      uid,
+      email,
+      displayName,
+      role: input.role,
+      assignedClassIds,
+      status: 'active',
+      createdAt: null,
+      updatedAt: null,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function rejectStaffAccessRequest(
+  workspaceId: string,
+  requestUid: string
+): Promise<void> {
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  const path = `workspaces/${workspaceId}/accessRequests/${requestUid}`;
+  try {
+    await updateDoc(doc(db, 'workspaces', workspaceId, 'accessRequests', requestUid), {
+      status: 'rejected',
+      reviewedByUid: actorUid,
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -1877,14 +2069,32 @@ export async function getGuardianSessionStudentIds(
  */
 export async function resolveWorkspaceAccess(
   workspaceId: string,
-  user: AuthUser | { uid: string; email?: string | null; displayName?: string | null } | string
+  user: AuthUser | { uid: string; email?: string | null; displayName?: string | null; isAnonymous?: boolean } | string
 ): Promise<ResolvedAccess> {
   const uid = typeof user === 'string' ? user : user.uid;
   const email = typeof user === 'string' ? null : user.email ?? null;
   const displayName =
     typeof user === 'string' ? null : user.displayName ?? null;
-  const [member, guardian, guardianLinks, sessionStudentIds] = await Promise.all([
-    getWorkspaceMemberByUid(workspaceId, uid),
+  const isAnonymous =
+    typeof user !== 'string' && 'isAnonymous' in user && Boolean(user.isAnonymous);
+
+  // Fast path: returning staff (admin/teacher/class_teacher/accountant/suspended)
+  // resolves in a single cached/server doc read instead of four reads.
+  if (!isAnonymous) {
+    const member = await getWorkspaceMemberByUid(workspaceId, uid);
+    if (member) {
+      return resolveAccessFromRecords({
+        uid,
+        email,
+        displayName,
+        member,
+        guardian: null,
+        guardianLinks: [],
+      });
+    }
+  }
+
+  const [guardian, guardianLinks, sessionStudentIds] = await Promise.all([
     getGuardianProfile(workspaceId, uid),
     listGuardianLinks(workspaceId, { guardianUid: uid }),
     getGuardianSessionStudentIds(workspaceId, uid),
@@ -1893,13 +2103,13 @@ export async function resolveWorkspaceAccess(
     uid,
     email,
     displayName,
-    member,
+    member: null,
     guardian,
     guardianLinks,
   });
   // Mobile+roll guardian session (anonymous auth). Staff records and
   // suspensions above always win; a session only grants guardian scope.
-  if (!member && sessionStudentIds.length > 0 && guardian?.status !== 'suspended') {
+  if (sessionStudentIds.length > 0 && guardian?.status !== 'suspended') {
     return {
       ...resolved,
       kind: 'guardian',
@@ -3806,6 +4016,14 @@ export async function seedDefaultRoutineForClass(
   actorName: string,
   classId: string
 ): Promise<number> {
+  const bnDigits = '০১২৩৪৫৬৭৮৯';
+  const classDigits = classId.replace(/\D+/g, '');
+  const derivedRoom = classDigits
+    ? `কক্ষ-${String(100 + Math.min(99, parseInt(classDigits, 10) || 1))
+        .split('')
+        .map((ch) => bnDigits[Number(ch)] ?? ch)
+        .join('')}`
+    : '';
   const batch = writeBatch(db);
   let count = 0;
   DEFAULT_ALIA_ROUTINE_TEMPLATE.forEach((tpl) => {
@@ -3820,7 +4038,7 @@ export async function seedDefaultRoutineForClass(
       subjectEn: tpl.subjectEn,
       teacherName: tpl.teacherName,
       teacherEmail: '',
-      room: tpl.room,
+      room: derivedRoom || tpl.room,
       updatedBy: sanitizeText(actorName, 160),
       updatedAt: serverTimestamp(),
     });

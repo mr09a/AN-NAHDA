@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { Award, FileText, Printer } from 'lucide-react';
+import { Award, BarChart3, FileText, Printer, Receipt, Users } from 'lucide-react';
 import { formatNumber } from '../lib/i18n';
-import { buildMonthlyReport } from '../lib/monthlyReport';
+import { buildPeriodReport, type ReportPeriodMode } from '../lib/monthlyReport';
 import { triggerSmartPrint } from '../lib/printDocument';
 import type {
   AcademicClass,
@@ -24,11 +24,21 @@ interface ReportsViewProps {
 }
 
 type DocKind = 'admission_receipt' | 'transfer' | 'testimonial';
+type ReportTab = 'summary' | 'dues' | 'receipts';
 
 const DOC_LABELS: Record<DocKind, { bn: string; en: string }> = {
   admission_receipt: { bn: 'ভর্তি নিশ্চিতকরণ রসিদ', en: 'Admission confirmation receipt' },
   transfer: { bn: 'ছাড়পত্র', en: 'Transfer certificate' },
   testimonial: { bn: 'প্রশংসাপত্র', en: 'Testimonial' },
+};
+
+const FEE_TYPE_LABELS: Record<string, { bn: string; en: string }> = {
+  monthly: { bn: 'মাসিক বেতন', en: 'Monthly' },
+  admission: { bn: 'ভর্তি ফি', en: 'Admission' },
+  session: { bn: 'সেশন ফি', en: 'Session' },
+  development: { bn: 'উন্নয়ন ফি', en: 'Development' },
+  exam: { bn: 'পরীক্ষা ফি', en: 'Exam' },
+  other: { bn: 'অন্যান্য', en: 'Other' },
 };
 
 const todayKey = () => {
@@ -49,17 +59,30 @@ export function ReportsView({
   onNotify,
 }: ReportsViewProps) {
   const bn = lang === 'bn';
+  const today = todayKey();
   const [docKind, setDocKind] = useState<DocKind>('admission_receipt');
   const [studentId, setStudentId] = useState('');
-  const [month, setMonth] = useState(todayKey().slice(0, 7));
+  const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('month');
+  const [selectedDay, setSelectedDay] = useState(today);
+  const [selectedMonth, setSelectedMonth] = useState(today.slice(0, 7));
+  const [selectedYear, setSelectedYear] = useState(today.slice(0, 4));
+  const [reportTab, setReportTab] = useState<ReportTab>('summary');
+  const [dueClassFilter, setDueClassFilter] = useState<string>('all');
+
   const docRef = useRef<HTMLDivElement>(null);
   const reportRef = useRef<HTMLDivElement>(null);
+  const duesRef = useRef<HTMLDivElement>(null);
+  const receiptsRef = useRef<HTMLDivElement>(null);
 
   const activeStudents = useMemo(
     () =>
       students
         .filter((s) => s.enrollmentStatus !== 'archived')
         .sort((a, b) => a.nameBn.localeCompare(b.nameBn, 'bn')),
+    [students]
+  );
+  const studentMap = useMemo(
+    () => new Map(students.map((s) => [s.id, s])),
     [students]
   );
   const student = activeStudents.find((s) => s.id === studentId) || null;
@@ -71,6 +94,26 @@ export function ReportsView({
   const money = (value: number) => `৳${formatNumber(Math.round(value), lang)}`;
   const num = (value: number) => formatNumber(value, lang);
 
+  const periodKey =
+    periodMode === 'day'
+      ? selectedDay
+      : periodMode === 'year'
+        ? selectedYear
+        : selectedMonth;
+
+  const periodTitle =
+    periodMode === 'day'
+      ? bn
+        ? `দৈনিক রিপোর্ট (${selectedDay})`
+        : `Daily Report (${selectedDay})`
+      : periodMode === 'year'
+        ? bn
+          ? `বার্ষিক রিপোর্ট (${formatNumber(selectedYear, 'bn')})`
+          : `Annual Report (${selectedYear})`
+        : bn
+          ? `মাসিক রিপোর্ট (${selectedMonth})`
+          : `Monthly Report (${selectedMonth})`;
+
   const admissionPaid = useMemo(() => {
     if (!student) return 0;
     return feePayments
@@ -81,18 +124,50 @@ export function ReportsView({
 
   const report = useMemo(
     () =>
-      buildMonthlyReport({
-        monthKey: month,
+      buildPeriodReport({
+        periodMode,
+        periodKey,
         students,
         classes,
         feePayments,
         accountEntries,
       }),
-    [month, students, classes, feePayments, accountEntries]
+    [periodMode, periodKey, students, classes, feePayments, accountEntries]
   );
 
+  const filteredDueStudents = useMemo(() => {
+    if (dueClassFilter === 'all') return report.dueStudents;
+    return report.dueStudents.filter((row) => row.classId === dueClassFilter);
+  }, [report.dueStudents, dueClassFilter]);
+
+  const filteredDueTotal = useMemo(
+    () => filteredDueStudents.reduce((sum, row) => sum + row.dueAmount, 0),
+    [filteredDueStudents]
+  );
+
+  const chartMax = useMemo(() => {
+    let maxVal = 0;
+    for (const row of report.byClass) {
+      maxVal = Math.max(maxVal, row.feeCollected, row.dues);
+    }
+    return maxVal > 0 ? maxVal : 1;
+  }, [report.byClass]);
+
+  const yearOptions = useMemo(() => {
+    const set = new Set<string>([
+      today.slice(0, 4),
+      String(Number(today.slice(0, 4)) - 1),
+      String(Number(today.slice(0, 4)) + 1),
+    ]);
+    if (academicYear && /^\d{4}/.test(academicYear)) set.add(academicYear.slice(0, 4));
+    for (const p of feePayments) {
+      if (p.dateKey && /^\d{4}/.test(p.dateKey)) set.add(p.dateKey.slice(0, 4));
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [today, academicYear, feePayments]);
+
   const inputClass =
-    'w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-200 rounded-lg';
+    'w-full min-h-[46px] px-3 py-2 text-base bg-slate-50 border border-slate-200 rounded-lg focus:border-[#092C44] focus:outline-none';
 
   const docBody = () => {
     if (!student) return '';
@@ -115,8 +190,429 @@ export function ReportsView({
 
   return (
     <div className="space-y-6">
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+      {/* Main Period Report Section: Day / Month / Year + Class Chart + Due List + Receipt History */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div>
+            <h2 className="font-display text-lg sm:text-xl font-bold text-[#092C44] flex items-center gap-2">
+              <FileText className="w-5 h-5 text-[#136F46]" />
+              <span>{bn ? 'হিসাব রিপোর্ট, বকেয়া ও রসিদ ইতিহাস' : 'Reports, Dues & Receipt History'}</span>
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              {bn
+                ? 'দিন, মাস ও বছর অনুযায়ী আদায়-ব্যয় রিপোর্ট, ক্লাসভিত্তিক গ্রাফ এবং প্রিন্টযোগ্য তালিকা'
+                : 'Daily, monthly, and annual collection reports, class-wise chart, and printable lists'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Day / Month / Year Segmented Control */}
+            <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/80">
+              {(
+                [
+                  { id: 'day', bn: 'দিন', en: 'Day' },
+                  { id: 'month', bn: 'মাস', en: 'Month' },
+                  { id: 'year', bn: 'বছর', en: 'Year' },
+                ] as Array<{ id: ReportPeriodMode; bn: string; en: string }>
+              ).map((opt) => {
+                const active = periodMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPeriodMode(opt.id)}
+                    className={`min-h-[38px] px-3.5 py-1.5 text-xs sm:text-sm font-bold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#092C44] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-[#092C44]'
+                    }`}
+                  >
+                    {bn ? opt.bn : opt.en}
+                  </button>
+                );
+              })}
+            </div>
+
+            {periodMode === 'day' && (
+              <input
+                type="date"
+                value={selectedDay}
+                onChange={(e) => setSelectedDay(e.target.value)}
+                aria-label={bn ? 'তারিখ বেছে নিন' : 'Select date'}
+                className="min-h-[42px] px-3 py-1.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl"
+              />
+            )}
+            {periodMode === 'month' && (
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                aria-label={bn ? 'মাস বেছে নিন' : 'Select month'}
+                className="min-h-[42px] px-3 py-1.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl"
+              />
+            )}
+            {periodMode === 'year' && (
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                aria-label={bn ? 'বছর বেছে নিন' : 'Select year'}
+                className="min-h-[42px] px-3 py-1.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl"
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {bn ? `${formatNumber(y, 'bn')} সাল` : y}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
+
+        {/* Report Sub-tabs */}
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: 'summary', icon: BarChart3, label: bn ? 'সারসংক্ষেপ ও গ্রাফ' : 'Summary & Chart' },
+              {
+                id: 'dues',
+                icon: Users,
+                label: bn
+                  ? `বকেয়া তালিকা (${formatNumber(report.dueStudents.length, 'bn')})`
+                  : `Due List (${report.dueStudents.length})`,
+              },
+              {
+                id: 'receipts',
+                icon: Receipt,
+                label: bn
+                  ? `রসিদ ইতিহাস (${formatNumber(report.receipts.length, 'bn')})`
+                  : `Receipts (${report.receipts.length})`,
+              },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            const active = reportTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setReportTab(t.id)}
+                className={`min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold rounded-xl border transition-colors cursor-pointer whitespace-nowrap crest-press ${
+                  active
+                    ? 'bg-[#136F46] text-white border-[#136F46]'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* TAB 1: SUMMARY & CLASS-WISE CHART */}
+        {reportTab === 'summary' && (
+          <div className="space-y-4">
+            <div ref={reportRef} className="print-clean-container bg-white text-slate-900 space-y-5">
+              <div className="border-b border-slate-200 pb-3">
+                <p className="font-display text-xl font-bold text-[#092C44]">
+                  {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
+                </p>
+                <p className="text-sm text-slate-600">
+                  {periodTitle} · {bn ? 'শিক্ষাবর্ষ' : 'Academic year'} {bn ? formatNumber(academicYear, 'bn') : academicYear}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  { label: bn ? 'বেতন ও ফি আদায়' : 'Fees Collected', value: money(report.feeCollected), tone: 'text-[#136F46]' },
+                  { label: bn ? 'মোট রেকর্ডকৃত বকেয়া' : 'Dues Outstanding', value: money(report.duesOutstanding), tone: 'text-amber-700' },
+                  { label: bn ? 'মোট আয়' : 'Income', value: money(report.income), tone: 'text-[#092C44]' },
+                  { label: bn ? 'মোট ব্যয়' : 'Expense', value: money(report.expense), tone: 'text-red-700' },
+                  { label: bn ? 'জের (আয় − ব্যয়)' : 'Net Balance', value: money(report.balance), tone: report.balance >= 0 ? 'text-[#136F46]' : 'text-red-700' },
+                  { label: bn ? 'নতুন ভর্তি' : 'New Admissions', value: num(report.newAdmissions), tone: 'text-[#092C44]' },
+                  { label: bn ? 'মোট সক্রিয় শিক্ষার্থী' : 'Active Students', value: num(report.totalStudents), tone: 'text-[#092C44]' },
+                  { label: bn ? 'মোট রসিদ সংখ্যা' : 'Receipts Issued', value: num(report.receipts.length), tone: 'text-[#092C44]' },
+                ].map((card) => (
+                  <div key={card.label} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                    <p className="text-xs sm:text-sm font-semibold text-slate-600">{card.label}</p>
+                    <p className={`text-xl sm:text-2xl font-mono-tabular font-bold mt-1 ${card.tone}`}>{card.value}</p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Class-wise Fee Collection vs Dues Bar Chart */}
+              {report.byClass.length > 0 && (
+                <div className="rounded-xl border border-slate-200 p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-display text-sm sm:text-base font-bold text-[#092C44]">
+                      {bn ? 'ক্লাসভিত্তিক ফি আদায় ও বকেয়ার গ্রাফ' : 'Class-wise Collection vs Dues Chart'}
+                    </h3>
+                    <div className="flex items-center gap-4 text-xs font-semibold text-slate-600">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-3 rounded-sm bg-[#136F46] inline-block" aria-hidden="true" />
+                        {bn ? 'আদায়' : 'Collected'}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-3 rounded-sm bg-[#E5A913] inline-block" aria-hidden="true" />
+                        {bn ? 'বকেয়া' : 'Dues'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="space-y-3">
+                    {report.byClass.map((row) => {
+                      const collectedPct = Math.max(0, Math.min(100, Math.round((Math.max(0, row.feeCollected) / chartMax) * 100)));
+                      const duesPct = Math.max(0, Math.min(100, Math.round((Math.max(0, row.dues) / chartMax) * 100)));
+                      return (
+                        <div key={row.classId} className="space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+                            <span className="font-bold text-[#092C44]">
+                              {classLabel(row.classId)}{' '}
+                              <span className="font-normal text-slate-500">
+                                ({num(row.students)} {bn ? 'জন' : 'stu'})
+                              </span>
+                            </span>
+                            <span className="font-mono-tabular text-xs sm:text-sm text-slate-700">
+                              <span className="text-[#136F46] font-bold">{money(row.feeCollected)}</span>
+                              {' · '}
+                              <span className="text-amber-700 font-semibold">{money(row.dues)}</span>
+                            </span>
+                          </div>
+                          <div className="space-y-1">
+                            <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-[#136F46] rounded-full transition-all duration-300"
+                                style={{ width: `${row.feeCollected > 0 ? Math.max(3, collectedPct) : 0}%` }}
+                              />
+                            </div>
+                            <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-[#E5A913] rounded-full transition-all duration-300"
+                                style={{ width: `${row.dues > 0 ? Math.max(3, duesPct) : 0}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {report.byClass.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm sm:text-base">
+                    <thead>
+                      <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
+                        <th className="py-2 pr-3">{bn ? 'শ্রেণি' : 'Class'}</th>
+                        <th className="py-2 pr-3 text-right">{bn ? 'শিক্ষার্থী' : 'Students'}</th>
+                        <th className="py-2 pr-3 text-right">{bn ? 'নতুন ভর্তি' : 'New'}</th>
+                        <th className="py-2 pr-3 text-right">{bn ? 'আদায়' : 'Collected'}</th>
+                        <th className="py-2 text-right">{bn ? 'বকেয়া' : 'Dues'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-mono-tabular">
+                      {report.byClass.map((row) => (
+                        <tr key={row.classId} className="border-b border-slate-100 hover:bg-slate-50/70">
+                          <td className="py-2 pr-3 font-sans font-semibold text-slate-900">{classLabel(row.classId)}</td>
+                          <td className="py-2 pr-3 text-right">{num(row.students)}</td>
+                          <td className="py-2 pr-3 text-right">{num(row.newAdmissions)}</td>
+                          <td className="py-2 pr-3 text-right text-[#136F46] font-semibold">{money(row.feeCollected)}</td>
+                          <td className="py-2 text-right text-amber-700 font-semibold">{money(row.dues)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                triggerSmartPrint({
+                  targetElement: reportRef.current,
+                  title: periodTitle,
+                  lang,
+                  onNotify,
+                })
+              }
+              className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Printer className="w-5 h-5" />
+              {bn ? 'রিপোর্ট ছাপান / PDF সেভ করুন' : 'Print Report / Save PDF'}
+            </button>
+          </div>
+        )}
+
+        {/* TAB 2: PRINTABLE DUE LIST */}
+        {reportTab === 'dues' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <select
+                value={dueClassFilter}
+                onChange={(e) => setDueClassFilter(e.target.value)}
+                aria-label={bn ? 'শ্রেণি অনুযায়ী ছাঁকুন' : 'Filter by class'}
+                className="min-h-[44px] px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-200 rounded-xl"
+              >
+                <option value="all">{bn ? 'সকল শ্রেণি' : 'All Classes'}</option>
+                {[...classes].sort((a, b) => a.order - b.order).map((cls) => (
+                  <option key={cls.id} value={cls.id}>
+                    {bn ? cls.nameBn : cls.nameEn || cls.nameBn}
+                  </option>
+                ))}
+              </select>
+              <p className="text-sm font-bold text-amber-800 font-mono-tabular">
+                {bn
+                  ? `মোট ${num(filteredDueStudents.length)} জন · সর্বমোট বকেয়া: ${money(filteredDueTotal)}`
+                  : `${filteredDueStudents.length} students · Total Due: ${money(filteredDueTotal)}`}
+              </p>
+            </div>
+
+            <div ref={duesRef} className="print-clean-container bg-white text-slate-900 space-y-3">
+              <div className="border-b border-slate-200 pb-2.5">
+                <p className="font-display text-lg font-bold text-[#092C44]">
+                  {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
+                </p>
+                <p className="text-sm text-slate-600">
+                  {bn ? 'বকেয়া ফি তালিকা' : 'Outstanding Dues List'} ·{' '}
+                  {dueClassFilter === 'all' ? (bn ? 'সকল শ্রেণি' : 'All Classes') : classLabel(dueClassFilter)} ·{' '}
+                  {today}
+                </p>
+              </div>
+              {filteredDueStudents.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500">
+                  {bn ? 'এই তালিকায় কোনো বকেয়া শিক্ষার্থী নেই।' : 'No students with outstanding dues.'}
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm sm:text-base">
+                    <thead>
+                      <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
+                        <th className="py-2 pr-3">{bn ? 'নাম' : 'Name'}</th>
+                        <th className="py-2 pr-3">{bn ? 'শ্রেণি' : 'Class'}</th>
+                        <th className="py-2 pr-3 text-right">{bn ? 'রোল' : 'Roll'}</th>
+                        <th className="py-2 pr-3">{bn ? 'মোবাইল' : 'Phone'}</th>
+                        <th className="py-2 text-right">{bn ? 'বকেয়া' : 'Due'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredDueStudents.map((row) => (
+                        <tr key={row.studentId} className="border-b border-slate-100">
+                          <td className="py-2 pr-3 font-semibold text-slate-900">{bn ? row.nameBn : row.nameEn}</td>
+                          <td className="py-2 pr-3">{classLabel(row.classId)}</td>
+                          <td className="py-2 pr-3 text-right font-mono-tabular">{row.classRoll ? num(row.classRoll) : '—'}</td>
+                          <td className="py-2 pr-3 font-mono-tabular text-slate-700">{row.guardianPhone || '—'}</td>
+                          <td className="py-2 text-right font-mono-tabular font-bold text-amber-800">{money(row.dueAmount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                triggerSmartPrint({
+                  targetElement: duesRef.current,
+                  title: bn ? `বকেয়া তালিকা - ${today}` : `Dues List - ${today}`,
+                  lang,
+                  onNotify,
+                })
+              }
+              className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Printer className="w-5 h-5" />
+              {bn ? 'বকেয়া তালিকা ছাপান / PDF সেভ করুন' : 'Print Due List / Save PDF'}
+            </button>
+          </div>
+        )}
+
+        {/* TAB 3: PRINTABLE RECEIPT HISTORY */}
+        {reportTab === 'receipts' && (
+          <div className="space-y-4">
+            <div ref={receiptsRef} className="print-clean-container bg-white text-slate-900 space-y-3">
+              <div className="border-b border-slate-200 pb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-display text-lg font-bold text-[#092C44]">
+                    {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
+                  </p>
+                  <p className="text-sm text-slate-600">
+                    {bn ? 'রসিদ ইতিহাস' : 'Receipt History'} · {periodTitle}
+                  </p>
+                </div>
+                <p className="text-sm font-bold text-[#136F46] font-mono-tabular">
+                  {bn ? `মোট আদায়: ${money(report.feeCollected)}` : `Total Collected: ${money(report.feeCollected)}`}
+                </p>
+              </div>
+              {report.receipts.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500">
+                  {bn ? 'নির্বাচিত সময়ে কোনো রসিদ পাওয়া যায়নি।' : 'No receipts found for the selected period.'}
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm sm:text-base">
+                    <thead>
+                      <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
+                        <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt'}</th>
+                        <th className="py-2 pr-3">{bn ? 'তারিখ' : 'Date'}</th>
+                        <th className="py-2 pr-3">{bn ? 'শিক্ষার্থী' : 'Student'}</th>
+                        <th className="py-2 pr-3">{bn ? 'খাত' : 'Fee Type'}</th>
+                        <th className="py-2 text-right">{bn ? 'টাকা' : 'Amount'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.receipts.map((p) => {
+                        const stu = studentMap.get(p.studentId);
+                        const ft = FEE_TYPE_LABELS[p.feeType] || { bn: p.feeType, en: p.feeType };
+                        return (
+                          <tr key={p.id} className="border-b border-slate-100">
+                            <td className="py-2 pr-3 font-mono-tabular font-semibold text-[#092C44]">
+                              {p.receiptNumber ? `#${num(p.receiptNumber)}` : '—'}
+                            </td>
+                            <td className="py-2 pr-3 font-mono-tabular text-slate-600">{p.dateKey || '—'}</td>
+                            <td className="py-2 pr-3 font-semibold text-slate-900">
+                              {stu ? (bn ? stu.nameBn : stu.nameEn || stu.nameBn) : p.studentId}
+                              <span className="ml-1.5 text-xs font-normal text-slate-500">
+                                ({classLabel(p.classId)})
+                              </span>
+                            </td>
+                            <td className="py-2 pr-3">{bn ? ft.bn : ft.en}</td>
+                            <td className="py-2 text-right font-mono-tabular font-bold text-[#136F46]">
+                              {money(p.paidAmount)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                triggerSmartPrint({
+                  targetElement: receiptsRef.current,
+                  title: bn ? `রসিদ ইতিহাস - ${periodKey}` : `Receipt History - ${periodKey}`,
+                  lang,
+                  onNotify,
+                })
+              }
+              className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Printer className="w-5 h-5" />
+              {bn ? 'রসিদ ইতিহাস ছাপান / PDF সেভ করুন' : 'Print Receipt History / Save PDF'}
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Admission Receipt & Certificates Section */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
+        <h2 className="font-display text-lg font-bold text-[#092C44] flex items-center gap-2">
           <Award className="w-5 h-5 text-[#092C44]" />
           <span>{bn ? 'ভর্তি রসিদ ও সনদ' : 'Admission Receipt & Certificates'}</span>
         </h2>
@@ -166,7 +662,7 @@ export function ReportsView({
                 <p className="text-sm text-slate-600 mt-1">
                   {bn ? 'শিক্ষাবর্ষ' : 'Academic year'}: {academicYear}
                 </p>
-                <p className="mt-3 inline-block px-4 py-1 rounded-full bg-[#092C44] text-white font-bold">
+                <p className="mt-3 inline-block px-4 py-1 rounded-lg bg-[#092C44] text-white font-bold">
                   {bn ? DOC_LABELS[docKind].bn : DOC_LABELS[docKind].en}
                 </p>
               </div>
@@ -185,15 +681,15 @@ export function ReportsView({
                 </div>
                 <div className="flex justify-between border-b border-slate-100 py-1">
                   <dt className="text-slate-500">{bn ? 'রোল' : 'Roll'}</dt>
-                  <dd className="font-semibold">{student.classRoll ? num(student.classRoll) : '—'}</dd>
+                  <dd className="font-semibold font-mono-tabular">{student.classRoll ? num(student.classRoll) : '—'}</dd>
                 </div>
                 <div className="flex justify-between border-b border-slate-100 py-1">
                   <dt className="text-slate-500">{bn ? 'ভর্তি নম্বর' : 'Admission no.'}</dt>
-                  <dd className="font-semibold">{student.admissionNo || '—'}</dd>
+                  <dd className="font-semibold font-mono-tabular">{student.admissionNo || '—'}</dd>
                 </div>
                 <div className="flex justify-between border-b border-slate-100 py-1">
                   <dt className="text-slate-500">{bn ? 'ভর্তির তারিখ' : 'Admission date'}</dt>
-                  <dd className="font-semibold">{student.admissionDate || '—'}</dd>
+                  <dd className="font-semibold font-mono-tabular">{student.admissionDate || '—'}</dd>
                 </div>
                 <div className="flex justify-between border-b border-slate-100 py-1">
                   <dt className="text-slate-500">{bn ? 'অভিভাবক' : 'Guardian'}</dt>
@@ -203,18 +699,18 @@ export function ReportsView({
                   <>
                     <div className="flex justify-between border-b border-slate-100 py-1">
                       <dt className="text-slate-500">{bn ? 'ভর্তি ফি' : 'Admission fee'}</dt>
-                      <dd className="font-semibold">{money(admissionFee)}</dd>
+                      <dd className="font-semibold font-mono-tabular">{money(admissionFee)}</dd>
                     </div>
                     <div className="flex justify-between border-b border-slate-100 py-1">
                       <dt className="text-slate-500">{bn ? 'পরিশোধিত' : 'Paid'}</dt>
-                      <dd className="font-semibold">{money(admissionPaid)}</dd>
+                      <dd className="font-semibold font-mono-tabular">{money(admissionPaid)}</dd>
                     </div>
                   </>
                 )}
               </dl>
               <div className="flex justify-between items-end mt-10 text-sm text-slate-600">
                 <p>
-                  {bn ? 'তারিখ' : 'Date'}: {todayKey()}
+                  {bn ? 'তারিখ' : 'Date'}: {today}
                 </p>
                 <p className="text-center">
                   <span className="block border-t border-slate-400 pt-1 px-6">
@@ -233,7 +729,7 @@ export function ReportsView({
                   onNotify,
                 })
               }
-              className="min-h-[52px] w-full px-4 py-3 text-base font-bold rounded-lg bg-[#092C44] text-white cursor-pointer inline-flex items-center justify-center gap-2"
+              className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
             >
               <Printer className="w-5 h-5" />
               {bn ? 'ছাপান / PDF সেভ করুন' : 'Print / Save PDF'}
@@ -246,91 +742,6 @@ export function ReportsView({
               : 'Select a student to prepare the document.'}
           </p>
         )}
-      </section>
-
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
-          <FileText className="w-5 h-5 text-[#092C44]" />
-          <span>{bn ? 'মাসিক রিপোর্ট' : 'Monthly Report'}</span>
-        </h2>
-        <label className="text-sm font-semibold text-slate-700 space-y-1 block max-w-xs">
-          <span>{bn ? 'মাস বেছে নিন' : 'Month'}</span>
-          <input
-            type="month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            className={inputClass}
-          />
-        </label>
-
-        <div ref={reportRef} className="print-clean-container bg-white text-slate-900">
-          <p className="font-display text-xl font-bold text-[#092C44]">
-            {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
-          </p>
-          <p className="text-sm text-slate-600">
-            {bn ? 'মাসিক রিপোর্ট' : 'Monthly report'}: {month} · {bn ? 'শিক্ষাবর্ষ' : 'Academic year'}{' '}
-            {academicYear}
-          </p>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
-            {[
-              [bn ? 'নতুন ভর্তি' : 'New admissions', num(report.newAdmissions)],
-              [bn ? 'মোট শিক্ষার্থী' : 'Total students', num(report.totalStudents)],
-              [bn ? 'বেতন আদায় (এই মাসে)' : 'Fees collected', money(report.feeCollected)],
-              [bn ? 'মোট বকেয়া' : 'Dues outstanding', money(report.duesOutstanding)],
-              [bn ? 'মোট আয়' : 'Income', money(report.income)],
-              [bn ? 'মোট ব্যয়' : 'Expense', money(report.expense)],
-              [bn ? 'জের (আয় − ব্যয়)' : 'Balance', money(report.balance)],
-            ].map(([label, value]) => (
-              <div key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-sm font-semibold text-slate-600">{label}</p>
-                <p className="text-2xl font-bold text-[#092C44] mt-1">{value}</p>
-              </div>
-            ))}
-          </div>
-
-          {report.byClass.length > 0 && (
-            <div className="overflow-x-auto mt-5">
-              <table className="w-full text-base">
-                <thead>
-                  <tr className="border-b-2 border-slate-300 text-left">
-                    <th className="py-2 pr-3">{bn ? 'শ্রেণি' : 'Class'}</th>
-                    <th className="py-2 pr-3 text-right">{bn ? 'শিক্ষার্থী' : 'Students'}</th>
-                    <th className="py-2 pr-3 text-right">{bn ? 'নতুন ভর্তি' : 'New'}</th>
-                    <th className="py-2 pr-3 text-right">{bn ? 'আদায়' : 'Collected'}</th>
-                    <th className="py-2 text-right">{bn ? 'বকেয়া' : 'Dues'}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.byClass.map((row) => (
-                    <tr key={row.classId} className="border-b border-slate-100">
-                      <td className="py-2 pr-3 font-semibold">{classLabel(row.classId)}</td>
-                      <td className="py-2 pr-3 text-right">{num(row.students)}</td>
-                      <td className="py-2 pr-3 text-right">{num(row.newAdmissions)}</td>
-                      <td className="py-2 pr-3 text-right">{money(row.feeCollected)}</td>
-                      <td className="py-2 text-right">{money(row.dues)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={() =>
-            triggerSmartPrint({
-              targetElement: reportRef.current,
-              title: `${bn ? 'মাসিক রিপোর্ট' : 'Monthly report'} ${month}`,
-              lang,
-              onNotify,
-            })
-          }
-          className="min-h-[52px] w-full px-4 py-3 text-base font-bold rounded-lg bg-[#092C44] text-white cursor-pointer inline-flex items-center justify-center gap-2"
-        >
-          <Printer className="w-5 h-5" />
-          {bn ? 'রিপোর্ট ছাপান / PDF সেভ করুন' : 'Print report / Save PDF'}
-        </button>
       </section>
     </div>
   );

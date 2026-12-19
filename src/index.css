@@ -12,6 +12,10 @@
     --color-crest-bg: #F6F8FA;
   }
 
+  html {
+    scroll-behavior: smooth;
+  }
+
   html,
   body {
     font-family: var(--font-sans);
@@ -19,6 +23,22 @@
     color: #0F172A;
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  a {
+    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 160ms ease,
+      box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 160ms ease;
+  }
+
+  button:active:not(:disabled) {
+    transform: scale(0.985);
   }
 
   button,
@@ -92,6 +112,37 @@
   }
 }
 
+@keyframes tabSlideFade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .animate-crest-orbit {
   animation: crestOrbit 1.2s linear infinite;
 }
@@ -101,22 +152,44 @@
 }
 
 .animate-crest-fade-up {
-  animation: crestFadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: crestFadeUp 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-modal-pop {
-  animation: modalPopIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: modalPopIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.crest-tab-enter {
+  animation: tabSlideFade 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crest-modal-backdrop {
+  animation: backdropFadeIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.crest-sheet-enter {
+  animation: sheetSlideUp 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crest-press {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crest-press:active:not(:disabled) {
+  transform: scale(0.975);
 }
 
 .crest-card-hover {
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms ease,
-    box-shadow 180ms ease;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .crest-card-hover:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px -14px rgba(9, 44, 68, 0.22);
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 12px 28px -16px rgba(9, 44, 68, 0.24);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -147,6 +220,11 @@
 
   .print-only {
     display: block !important;
+  }
+
+  .crest-tab-enter {
+    animation: none !important;
+    transform: none !important;
   }
 
   .print-clean-container {

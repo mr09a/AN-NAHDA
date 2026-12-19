@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildMonthlyReport } from '../src/lib/monthlyReport';
+import { buildMonthlyReport, buildPeriodReport } from '../src/lib/monthlyReport';
 import type {
   AcademicClass,
   AccountEntry,
@@ -28,6 +28,7 @@ const payment = (extra: Partial<FeePayment>): FeePayment =>
     paidAmount: 600,
     waiverAmount: 0,
     dateKey: '2026-12-10',
+    receiptNumber: 1,
     createdAt: null,
     ...extra,
   }) as FeePayment;
@@ -82,5 +83,57 @@ describe('monthly report', () => {
     expect(report.byClass).toEqual([
       { classId: 'class-5', students: 2, newAdmissions: 1, feeCollected: 1600, dues: 400 },
     ]);
+  });
+
+  test('period report filters day and year, sorts dues descending and receipts newest first', () => {
+    const classes = [
+      { id: 'class-5', nameBn: 'পঞ্চম', nameEn: 'Five', order: 5 },
+      { id: 'class-6', nameBn: 'ষষ্ঠ', nameEn: 'Six', order: 6 },
+    ] as AcademicClass[];
+    const students = [
+      student({ id: 's1', nameBn: 'করিম', classId: 'class-5', admissionDate: '2026-12-10' }),
+      student({ id: 's2', nameBn: 'রহিম', classId: 'class-6', admissionDate: '2026-02-01' }),
+    ];
+    const feePayments = [
+      payment({ id: 'p1', studentId: 's1', classId: 'class-5', dateKey: '2026-12-10', paidAmount: 600, receiptNumber: 11 }),
+      payment({ id: 'p2', studentId: 's2', classId: 'class-6', dateKey: '2026-12-10', expectedAmount: 1200, paidAmount: 200, receiptNumber: 12 }),
+      payment({ id: 'p3', studentId: 's2', classId: 'class-6', dateKey: '2026-05-04', periodKey: '2026-05', expectedAmount: 1000, paidAmount: 1000, receiptNumber: 3 }),
+      payment({ id: 'p4', studentId: 's1', classId: 'class-5', dateKey: '2025-12-10', periodKey: '2025-12', expectedAmount: 1000, paidAmount: 1000, receiptNumber: 1 }),
+    ];
+    const accountEntries = [
+      account({ id: 'a1', dateKey: '2026-12-10', amount: 800 }),
+      account({ id: 'a2', dateKey: '2026-05-04', amount: 1000 }),
+      account({ id: 'a3', dateKey: '2025-05-04', amount: 5000 }),
+    ];
+
+    const daily = buildPeriodReport({
+      periodMode: 'day',
+      periodKey: '2026-12-10',
+      students,
+      classes,
+      feePayments,
+      accountEntries,
+    });
+    expect(daily.feeCollected).toBe(800);
+    expect(daily.income).toBe(800);
+    expect(daily.newAdmissions).toBe(1);
+    expect(daily.receipts.map((r) => r.receiptNumber)).toEqual([12, 11]);
+    expect(daily.dueStudents.map((d) => [d.studentId, d.dueAmount])).toEqual([
+      ['s2', 1000],
+      ['s1', 400],
+    ]);
+
+    const annual = buildPeriodReport({
+      periodMode: 'year',
+      periodKey: '2026',
+      students,
+      classes,
+      feePayments,
+      accountEntries,
+    });
+    expect(annual.feeCollected).toBe(1800);
+    expect(annual.income).toBe(1800);
+    expect(annual.newAdmissions).toBe(2);
+    expect(annual.receipts.length).toBe(3);
   });
 });

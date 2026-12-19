@@ -332,10 +332,12 @@ export function RoutineView({
   const conflictHighlights = useMemo(() => {
     const items: Array<{
       id: string;
+      dayOfWeek: WeekdayKey;
       dayLabel: string;
       periodOrder: number;
       type: 'teacher' | 'room';
       matchedValue: string;
+      classIdA: string;
       classA: string;
       classB: string;
     }> = [];
@@ -352,10 +354,12 @@ export function RoutineView({
         const clsB = classMap.get(c.otherClassId);
         items.push({
           id: pairKey,
+          dayOfWeek: r.dayOfWeek,
           dayLabel: dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : r.dayOfWeek,
           periodOrder: r.periodOrder,
           type: c.type,
           matchedValue: c.matchedValue,
+          classIdA: r.classId,
           classA: clsA ? (lang === 'bn' ? clsA.nameBn : clsA.nameEn) : r.classId,
           classB: clsB ? (lang === 'bn' ? clsB.nameBn : clsB.nameEn) : c.otherClassId,
         });
@@ -408,9 +412,21 @@ export function RoutineView({
     const nextPeriod = existingPeriods.length > 0
       ? Math.max(...existingPeriods.map((p) => p.periodOrder)) + 1
       : 1;
-    setFormPeriod(String(Math.min(10, nextPeriod)));
-    setFormStartTime('08:30');
-    setFormEndTime('09:15');
+    const clampedPeriod = Math.min(10, nextPeriod);
+    const standardSlots: Record<number, [string, string]> = {
+      1: ['08:30', '09:15'],
+      2: ['09:15', '10:00'],
+      3: ['10:00', '10:45'],
+      4: ['11:15', '12:00'],
+      5: ['12:00', '12:45'],
+      6: ['14:00', '14:45'],
+      7: ['14:45', '15:30'],
+      8: ['15:30', '16:00'],
+    };
+    const [suggestedStart, suggestedEnd] = standardSlots[clampedPeriod] || ['14:00', '14:45'];
+    setFormPeriod(String(clampedPeriod));
+    setFormStartTime(suggestedStart);
+    setFormEndTime(suggestedEnd);
     setFormSubjectBn('');
     setFormSubjectEn('');
     setFormTeacherName(selectedTeacher !== 'all' ? selectedTeacher : '');
@@ -771,26 +787,40 @@ export function RoutineView({
                   ? `সতর্কতা: ${formatNumber(conflictMap.size, 'bn')}টি পিরিয়ডে শিক্ষক বা কক্ষের সময় সংঘর্ষ (Conflict) রয়েছে`
                   : `Schedule Alert: ${conflictMap.size} routine slot(s) have a Teacher or Room overlap`}
               </p>
-              <div className="text-xs text-amber-900 space-y-0.5">
-                {conflictHighlights.slice(0, 4).map((item) => (
-                  <p key={item.id}>
-                    • {item.dayLabel} ({lang === 'bn' ? 'পিরিয়ড' : 'P'} {formatNumber(item.periodOrder, lang)}):{' '}
-                    <span className="font-semibold">{item.matchedValue}</span>{' '}
-                    {item.type === 'teacher'
-                      ? lang === 'bn'
-                        ? 'একই সময়ে দুই শ্রেণিতে নির্ধারিত'
-                        : 'double-booked'
-                      : lang === 'bn'
-                        ? 'একই কক্ষ দুই শ্রেণিতে ব্যবহৃত'
-                        : 'room double-booked'}{' '}
-                    ({item.classA} বনাম {item.classB})
-                  </p>
+              <div className="text-xs text-amber-900 space-y-1.5">
+                {conflictHighlights.slice(0, 5).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setViewMode('by_class');
+                      setSelectedClassId(item.classIdA);
+                      setSelectedDay(item.dayOfWeek);
+                    }}
+                    className="w-full text-left rounded-lg px-2.5 py-1.5 bg-amber-100/70 hover:bg-amber-200/80 transition-colors cursor-pointer crest-press flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>
+                      • {item.dayLabel} ({lang === 'bn' ? 'পিরিয়ড' : 'P'} {formatNumber(item.periodOrder, lang)}):{' '}
+                      <span className="font-semibold">{item.matchedValue}</span>{' '}
+                      {item.type === 'teacher'
+                        ? lang === 'bn'
+                          ? 'একই সময়ে দুই শ্রেণিতে নির্ধারিত'
+                          : 'double-booked'
+                        : lang === 'bn'
+                          ? 'একই কক্ষ দুই শ্রেণিতে ব্যবহৃত'
+                          : 'room double-booked'}{' '}
+                      ({item.classA} বনাম {item.classB})
+                    </span>
+                    <span className="font-bold text-[#092C44] underline underline-offset-2 shrink-0">
+                      {lang === 'bn' ? 'ঠিক করুন →' : 'Fix →'}
+                    </span>
+                  </button>
                 ))}
-                {conflictHighlights.length > 4 && (
-                  <p className="font-semibold">
+                {conflictHighlights.length > 5 && (
+                  <p className="font-semibold pt-0.5">
                     {lang === 'bn'
-                      ? `...এবং আরও ${formatNumber(conflictHighlights.length - 4, 'bn')}টি সংঘর্ষ`
-                      : `...and ${conflictHighlights.length - 4} more conflict(s)`}
+                      ? `...এবং আরও ${formatNumber(conflictHighlights.length - 5, 'bn')}টি সংঘর্ষ`
+                      : `...and ${conflictHighlights.length - 5} more conflict(s)`}
                   </p>
                 )}
               </div>

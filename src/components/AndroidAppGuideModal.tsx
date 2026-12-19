@@ -362,9 +362,19 @@ export function AndroidAppGuideModal({
     }
   };
 
-  const handleOpenPwaBuilder = () => {
-    const trimmed = publicDeployUrl.trim();
-    if (!isSafeHttpsUrl(trimmed)) {
+  const trimmedPublicUrl = publicDeployUrl.trim();
+  const pwabuilderHref =
+    isSafeHttpsUrl(trimmedPublicUrl) && !isAuthGatedAiStudioUrl(trimmedPublicUrl)
+      ? `https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(trimmedPublicUrl)}`
+      : null;
+
+  const handleInvalidPwaBuilderClick = (e: React.MouseEvent) => {
+    if (pwabuilderHref) {
+      setPwabuilderWarning(null);
+      return;
+    }
+    e.preventDefault();
+    if (!isSafeHttpsUrl(trimmedPublicUrl)) {
       setPwabuilderWarning(
         lang === 'bn'
           ? 'অনুগ্রহ করে একটি পাবলিক https:// লিংক দিন (যেমন https://articulate-script-4g33w.web.app)।'
@@ -372,19 +382,10 @@ export function AndroidAppGuideModal({
       );
       return;
     }
-    if (isAuthGatedAiStudioUrl(trimmed)) {
-      setPwabuilderWarning(
-        lang === 'bn'
-          ? 'ais-dev বা ais-pre লিংক লগইন-সুরক্ষিত থাকায় PWABuilder স্ক্যান করতে পারে না। Firebase পাবলিক লিংক (articulate-script-4g33w.web.app) ব্যবহার করুন।'
-          : 'ais-dev / ais-pre URLs require login, so PWABuilder cannot scan them. Use your Firebase public URL.'
-      );
-      return;
-    }
-    setPwabuilderWarning(null);
-    window.open(
-      `https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(trimmed)}`,
-      '_blank',
-      'noopener,noreferrer'
+    setPwabuilderWarning(
+      lang === 'bn'
+        ? 'ais-dev বা ais-pre লিংক লগইন-সুরক্ষিত থাকায় PWABuilder স্ক্যান করতে পারে না। Firebase পাবলিক লিংক (articulate-script-4g33w.web.app) ব্যবহার করুন।'
+        : 'ais-dev / ais-pre URLs require login, so PWABuilder cannot scan them. Use your Firebase public URL.'
     );
   };
 
@@ -655,10 +656,12 @@ export function AndroidAppGuideModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={handleOpenPwaBuilder}
-                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+              <a
+                href={pwabuilderHref || '#'}
+                target={pwabuilderHref ? '_blank' : undefined}
+                rel={pwabuilderHref ? 'noopener noreferrer' : undefined}
+                onClick={handleInvalidPwaBuilderClick}
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E]"
               >
                 <ExternalLink className="w-4 h-4" />
                 <span>
@@ -666,7 +669,7 @@ export function AndroidAppGuideModal({
                     ? 'PWABuilder থেকে .APK ডাউনলোড'
                     : 'Build .APK on PWABuilder'}
                 </span>
-              </button>
+              </a>
               <button
                 type="button"
                 onClick={() => void copyText(publicDeployUrl.trim(), 'public')}

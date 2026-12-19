@@ -19,6 +19,8 @@ import {
   GraduationCap,
   HardDrive,
   KeyRound,
+  Mail,
+  MessageCircle,
   Plus,
   RefreshCw,
   Shield,
@@ -36,6 +38,7 @@ import {
   BUILT_CERT_SHA256,
   BUILT_GITHUB_REPO,
   BUILT_GIT_SHA,
+  DEFAULT_GITHUB_REPO,
   getGithubLatestApkUrl,
   getGithubPagesDomain,
   getGithubPagesUrl,
@@ -66,6 +69,7 @@ import {
   type ExamSubject,
   type LangMode,
   type MemberInvite,
+  type StaffAccessRequest,
   type StaffRole,
   type StudentAdmission,
   type Workspace,
@@ -190,6 +194,16 @@ interface SettingsViewProps {
   }) => Promise<void>;
   memberInvites?: MemberInvite[];
   onRevokeMemberInvite?: (email: string) => Promise<void>;
+  accessRequests?: StaffAccessRequest[];
+  onApproveAccessRequest?: (payload: {
+    requestUid: string;
+    email: string;
+    displayName: string;
+    role: StaffRole;
+    assignedClassIds: string[];
+  }) => Promise<void>;
+  onRejectAccessRequest?: (requestUid: string) => Promise<void>;
+  onSendStaffPasswordReset?: (email: string) => Promise<void>;
   onRebuildGuardianAccess?: () => Promise<number>;
   /** Guardian approval (optional until App wires guardian accounts). */
   guardians?: GuardianAccountSummary[];
@@ -265,6 +279,10 @@ export function SettingsView({
   onCreateDirectMember,
   memberInvites = [],
   onRevokeMemberInvite,
+  accessRequests = [],
+  onApproveAccessRequest,
+  onRejectAccessRequest,
+  onSendStaffPasswordReset,
   onRebuildGuardianAccess,
   guardians = [],
   guardianLinks = [],
@@ -381,7 +399,21 @@ export function SettingsView({
     password?: string;
   } | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [copiedInviteEmail, setCopiedInviteEmail] = useState<string | null>(null);
+  const [officialInviteUrl, setOfficialInviteUrl] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('annahda_official_invite_url_v1') || '';
+      return /^https:\/\//i.test(saved.trim()) ? saved.trim() : '';
+    } catch {
+      return '';
+    }
+  });
   const [revokingInviteEmail, setRevokingInviteEmail] = useState<string | null>(null);
+  const [resettingMemberEmail, setResettingMemberEmail] = useState<string | null>(null);
+  const [resetMemberMsg, setResetMemberMsg] = useState<string | null>(null);
+  const [requestRoleMap, setRequestRoleMap] = useState<Record<string, StaffRole>>({});
+  const [requestClassesMap, setRequestClassesMap] = useState<Record<string, string[]>>({});
+  const [requestActionUid, setRequestActionUid] = useState<string | null>(null);
   const [rebuildingGuardianAccess, setRebuildingGuardianAccess] = useState(false);
   const [guardianRebuildMsg, setGuardianRebuildMsg] = useState<string | null>(null);
   const [guardianActionId, setGuardianActionId] = useState<string | null>(null);
@@ -512,12 +544,29 @@ export function SettingsView({
     }, 50);
   };
 
-  const resetMemberForm = () => {
+  const makeStaffPassword = () => {
+    const randIndex = (max: number) => {
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+        const buf = new Uint32Array(1);
+        crypto.getRandomValues(buf);
+        return buf[0] % max;
+      }
+      return Math.floor(Math.random() * max);
+    };
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
+    const digits = '23456789';
+    let suffix = '';
+    for (let i = 0; i < 4; i += 1) suffix += letters[randIndex(letters.length)];
+    for (let i = 0; i < 4; i += 1) suffix += digits[randIndex(digits.length)];
+    return `Nahda@${suffix}`;
+  };
+
+  const resetMemberForm = (withAutoPassword = false) => {
     setMemberCreateMode('direct');
     setMemberEmail('');
     setMemberName('');
-    setMemberPassword('');
-    setShowMemberPassword(false);
+    setMemberPassword(withAutoPassword ? makeStaffPassword() : '');
+    setShowMemberPassword(withAutoPassword);
     setMemberRole('teacher');
     setMemberUid('');
     setMemberStatus('active');
@@ -527,11 +576,30 @@ export function SettingsView({
   };
 
   const generateStaffPassword = () => {
-    const digits = Math.floor(1000 + Math.random() * 9000);
-    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
-    const pick = (i: number) => letters[Math.floor((Math.random() * letters.length) + i) % letters.length];
-    setMemberPassword(`Nahda@${pick(1)}${pick(7)}${digits}`);
+    setMemberPassword(makeStaffPassword());
     setShowMemberPassword(true);
+  };
+
+  const startDirectActivateFromInvite = (inv: MemberInvite) => {
+    setEditingMemberEmail(null);
+    setExistingAuthFallback(null);
+    setActionError(null);
+    setInviteSuccess(null);
+    setMemberCreateMode('direct');
+    setMemberEmail(inv.email);
+    setMemberName(inv.displayName || '');
+    setMemberPassword(makeStaffPassword());
+    setShowMemberPassword(true);
+    setMemberRole(inv.role);
+    setMemberUid('');
+    setMemberStatus('active');
+    setMemberClassIds(inv.assignedClassIds || []);
+    setShowMemberForm(true);
+    window.setTimeout(() => {
+      document
+        .getElementById('member-invite-form')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   };
 
   const inviteMessageFor = (
@@ -543,16 +611,52 @@ export function SettingsView({
   ) => {
     const roleLabelBn = ROLE_LABELS[role]?.bn || role;
     const roleLabelEn = ROLE_LABELS[role]?.en || role;
-    const appUrl =
-      typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
+    const rawOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+    const rawPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+    const isGithubPagesHost = typeof window !== 'undefined' && /\.github\.io$/i.test(window.location.hostname);
+    const officialGithubUrl = getGithubPagesUrl(
+      BUILT_GITHUB_REPO || getRememberedGithubRepo() || DEFAULT_GITHUB_REPO
+    );
+    const defaultPublicUrl = isGithubPagesHost
+      ? `${rawOrigin}${rawPath}`
+      : officialGithubUrl || 'https://mr09a.github.io/AN-NAHDA/';
+    const trimmedCustom = officialInviteUrl.trim();
+    const appUrl = /^https:\/\//i.test(trimmedCustom) ? trimmedCustom : defaultPublicUrl;
+
     if (mode === 'direct' && password) {
       return lang === 'bn'
-        ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}। আন-নাহদা গ্লোবাল মডেল মাদ্রাসার অ্যাপে আপনার ${roleLabelBn} অ্যাকাউন্ট তৈরি করা হয়েছে।\n\nঅ্যাপ: ${appUrl}\nইমেইল: ${email}\nপাসওয়ার্ড: ${password}\n\n"অফিস / শিক্ষক" ট্যাবে গিয়ে এই ইমেইল ও পাসওয়ার্ড দিয়ে এখনই লগইন করতে পারবেন।`
-        : `Assalamu alaikum${name ? ` ${name}` : ''}. Your ${roleLabelEn} account has been created in the An-Nahda Global Model Madrasa app.\n\nApp: ${appUrl}\nEmail: ${email}\nPassword: ${password}\n\nGo to "Office / Teacher" login and sign in right away.`;
+        ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনার ${roleLabelBn} অ্যাকাউন্ট চালু করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📧 ইমেইল: ${email}\n🔑 পাসওয়ার্ড: ${password}\n\nলগইন নিয়ম: অ্যাপটি খুলে "অফিস / শিক্ষক" ট্যাবে গিয়ে উপরের ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।`
+        : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYour ${roleLabelEn} account is now active in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📧 Email: ${email}\n🔑 Password: ${password}\n\nOpen the app, go to "Office / Teacher", and sign in right away.`;
     }
     return lang === 'bn'
-      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}। আন-নাহদা গ্লোবাল মডেল মাদ্রাসার অ্যাপে আপনাকে ${roleLabelBn} হিসেবে যুক্ত করা হয়েছে।\n\nঅ্যাপ: ${appUrl}\nএই ইমেইল (${email}) দিয়ে Google অথবা ইমেইল-পাসওয়ার্ডে লগইন করলেই আপনার প্যানেল চালু হবে।`
-      : `Assalamu alaikum${name ? ` ${name}` : ''}. You have been added as ${roleLabelEn} in the An-Nahda Global Model Madrasa app.\n\nApp: ${appUrl}\nSign in with this email (${email}) using Google or email-password and your panel will activate.`;
+      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনাকে ${roleLabelBn} হিসেবে যুক্ত করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📧 অনুমোদিত ইমেইল: ${email}\n\nলগইন নিয়ম: উপরের লিংকে ঢুকে এই ইমেইল দিয়ে Google অথবা ইমেইল-পাসওয়ার্ডে লগইন করলেই আপনার প্যানেল চালু হবে।`
+      : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYou have been invited as ${roleLabelEn} in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📧 Authorized Email: ${email}\n\nOpen the link and sign in with this email to activate your panel.`;
+  };
+
+  const buildInviteMailtoHref = (
+    email: string,
+    name: string,
+    role: StaffRole,
+    mode: 'direct' | 'invite' = 'invite',
+    password?: string
+  ) => {
+    const subject =
+      lang === 'bn'
+        ? `আন-নাহদা গ্লোবাল মডেল মাদ্রাসা — ${ROLE_LABELS[role]?.bn || role} লগইন তথ্য`
+        : `An-Nahda Global Model Madrasa — ${ROLE_LABELS[role]?.en || role} Access`;
+    const body = inviteMessageFor(email, name, role, mode, password);
+    return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  };
+
+  const buildInviteWhatsAppHref = (
+    email: string,
+    name: string,
+    role: StaffRole,
+    mode: 'direct' | 'invite' = 'invite',
+    password?: string
+  ) => {
+    const body = inviteMessageFor(email, name, role, mode, password);
+    return `https://wa.me/?text=${encodeURIComponent(body)}`;
   };
 
   const copyInviteMessage = async () => {
@@ -2144,25 +2248,197 @@ export function SettingsView({
             </h2>
             <p className="text-sm sm:text-base text-slate-600 mt-1.5 leading-relaxed">
               {lang === 'bn'
-                ? 'প্রত্যেকে নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকবেন। এখানে শুধু ইমেইল, নাম, দায়িত্ব, শ্রেণি আর অবস্থা (চালু/বন্ধ) ঠিক করে আমন্ত্রণ তৈরি করুন—কারো পাসওয়ার্ড এখানে বসাবেন না বা চাইবেন না।'
-                : 'Everyone signs in with their own Google / email-password account. Here you only set email, name, role, classes and status to create an invite — never set or ask for anyone\u2019s password here.'}
+                ? 'এখান থেকেই খুব সহজে নতুন অ্যাডমিন, অ্যাকাউন্ট্যান্ট বা শিক্ষক তৈরি ও পরিবর্তন করুন। সরাসরি তৈরি করলে পাসওয়ার্ড স্বয়ংক্রিয়ভাবে বসে যাবে — আর কেউ নিজে অ্যাকাউন্ট খুললে নিচেই ১ ক্লিকে অনুমোদন দিতে পারবেন।'
+                : 'Easily create, update, and approve admins, accountants, or teachers right here. Direct creation auto-fills a password; self-registered accounts appear below for 1-tap approval.'}
             </p>
           </div>
+
+          {resetMemberMsg && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 text-sm font-medium text-emerald-950 flex items-center justify-between gap-2" role="status">
+              <span>{resetMemberMsg}</span>
+              <button
+                type="button"
+                onClick={() => setResetMemberMsg(null)}
+                className="text-emerald-700 hover:bg-emerald-100 rounded-lg p-1 cursor-pointer shrink-0"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {(() => {
+            const pendingReqs = accessRequests.filter((r) => r.status === 'pending');
+            if (pendingReqs.length === 0 || !onApproveAccessRequest) return null;
+            return (
+              <div className="bg-sky-50 border-2 border-sky-300 rounded-xl p-4 sm:p-5 space-y-3">
+                <div>
+                  <h3 className="text-base font-bold text-[#092C44] flex items-center gap-2">
+                    <Bell className="w-5 h-5 text-sky-700" />
+                    <span>
+                      {lang === 'bn'
+                        ? `নতুন অ্যাকাউন্ট অনুমোদনের অপেক্ষায় (${formatNumber(pendingReqs.length, 'bn')})`
+                        : `New Accounts Waiting for Approval (${pendingReqs.length})`}
+                    </span>
+                  </h3>
+                  <p className="text-xs sm:text-sm text-sky-950 mt-1">
+                    {lang === 'bn'
+                      ? 'এঁরা অ্যাপ থেকে নিজে অ্যাকাউন্ট খুলেছেন। ইমেইল ভেরিফিকেশন বা UID কপি ছাড়াই দায়িত্ব বাছাই করে ১ ক্লিকে চালু করে দিন।'
+                      : 'These users registered from the app. Pick a role and approve in 1 tap — no email verification or UID copy needed.'}
+                  </p>
+                </div>
+                <div className="space-y-3">
+                  {pendingReqs.map((req) => {
+                    const chosenRole = requestRoleMap[req.uid] || req.requestedRole || 'teacher';
+                    const chosenClasses = requestClassesMap[req.uid] || [];
+                    const busy = requestActionUid === req.uid;
+                    return (
+                      <div key={req.uid} className="bg-white border border-sky-200 rounded-xl p-3.5 space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 break-all">
+                              {req.displayName || req.email}
+                            </p>
+                            <p className="text-xs text-slate-600 break-all">{req.email}</p>
+                            {req.note && (
+                              <p className="text-xs text-sky-900 mt-1 italic">“{req.note}”</p>
+                            )}
+                          </div>
+                          <select
+                            value={chosenRole}
+                            onChange={(e) =>
+                              setRequestRoleMap((prev) => ({
+                                ...prev,
+                                [req.uid]: e.target.value as StaffRole,
+                              }))
+                            }
+                            aria-label={lang === 'bn' ? 'দায়িত্ব নির্বাচন করুন' : 'Select role'}
+                            className="min-h-[42px] px-3 py-1.5 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg"
+                          >
+                            <option value="admin">{lang === 'bn' ? '👑 অ্যাডমিন (Admin)' : '👑 Admin'}</option>
+                            <option value="moderator">{lang === 'bn' ? '🧮 অ্যাকাউন্ট্যান্ট' : '🧮 Accountant'}</option>
+                            <option value="class_teacher">{lang === 'bn' ? '🏫 শ্রেণি শিক্ষক' : '🏫 Class Teacher'}</option>
+                            <option value="teacher">{lang === 'bn' ? '🎓 শিক্ষক' : '🎓 Teacher'}</option>
+                          </select>
+                        </div>
+                        {(chosenRole === 'teacher' || chosenRole === 'class_teacher') && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {sortedClasses.map((c) => {
+                              const picked = chosenClasses.includes(c.id);
+                              return (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setRequestClassesMap((prev) => ({
+                                      ...prev,
+                                      [req.uid]: picked
+                                        ? chosenClasses.filter((id) => id !== c.id)
+                                        : [...chosenClasses, c.id],
+                                    }))
+                                  }
+                                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg border cursor-pointer ${
+                                    picked
+                                      ? 'bg-[#092C44] text-white border-[#092C44]'
+                                      : 'bg-slate-50 text-slate-700 border-slate-300'
+                                  }`}
+                                >
+                                  {picked ? '✓ ' : ''}
+                                  {lang === 'bn' ? c.nameBn : c.nameEn}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setRequestActionUid(req.uid);
+                              setActionError(null);
+                              try {
+                                await onApproveAccessRequest({
+                                  requestUid: req.uid,
+                                  email: req.email,
+                                  displayName: req.displayName || req.email.split('@')[0],
+                                  role: chosenRole,
+                                  assignedClassIds: chosenClasses,
+                                });
+                              } catch (err) {
+                                setActionError(
+                                  err instanceof Error ? err.message : 'অনুমোদন করা যায়নি'
+                                );
+                              } finally {
+                                setRequestActionUid(null);
+                              }
+                            }}
+                            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5C3A] disabled:opacity-60 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>
+                              {busy
+                                ? '...'
+                                : lang === 'bn'
+                                  ? 'অনুমোদন ও চালু করুন'
+                                  : 'Approve & Activate'}
+                            </span>
+                          </button>
+                          {onRejectAccessRequest && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setRequestActionUid(req.uid);
+                                setActionError(null);
+                                try {
+                                  await onRejectAccessRequest(req.uid);
+                                } catch (err) {
+                                  setActionError(
+                                    err instanceof Error ? err.message : 'বাতিল করা যায়নি'
+                                  );
+                                } finally {
+                                  setRequestActionUid(null);
+                                }
+                              }}
+                              className="min-h-[44px] px-4 py-2 text-sm font-semibold text-red-700 border border-red-300 rounded-lg hover:bg-red-50 disabled:opacity-60 cursor-pointer"
+                            >
+                              {lang === 'bn' ? 'বাতিল' : 'Reject'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           <button
             type="button"
             onClick={() => {
-              resetMemberForm();
-              setInviteSuccess(null);
-              setShowMemberForm((v) => !v);
+              if (showMemberForm && !editingMemberEmail) {
+                resetMemberForm(false);
+                setShowMemberForm(false);
+              } else {
+                resetMemberForm(true);
+                setInviteSuccess(null);
+                setActionError(null);
+                setShowMemberForm(true);
+              }
             }}
-            className="w-full min-h-[60px] inline-flex items-center justify-center gap-2 px-6 py-3.5 text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A] cursor-pointer"
+            className="w-full min-h-[58px] inline-flex items-center justify-center gap-2 px-6 py-3.5 text-base sm:text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A] cursor-pointer"
           >
-            <UserPlus className="w-6 h-6" />
+            <UserPlus className="w-5 h-5 sm:w-6 sm:h-6" />
             <span>
-              {lang === 'bn'
-                ? '➕ নতুন Admin / শিক্ষক যোগ করুন'
-                : '➕ Add New Admin / Teacher'}
+              {showMemberForm && !editingMemberEmail
+                ? lang === 'bn'
+                  ? 'ফর্ম বন্ধ করুন'
+                  : 'Close Form'
+                : lang === 'bn'
+                  ? '➕ নতুন Admin / শিক্ষক তৈরি করুন'
+                  : '➕ Create New Admin / Teacher'}
             </span>
           </button>
 
@@ -2181,12 +2457,42 @@ export function SettingsView({
               <p className="text-sm sm:text-base text-emerald-900 leading-relaxed">
                 {inviteSuccess.mode === 'direct'
                   ? lang === 'bn'
-                    ? `এখন আর কোনো অনুমোদন বা ইমেইল ভেরিফিকেশনের দরকার নেই — তিনি নিচের ইমেইল ও পাসওয়ার্ড দিয়ে এখনই লগইন করতে পারবেন। নিরাপত্তার জন্য লগইনের পর পাসওয়ার্ড বদলে নিতে বলুন।`
-                    : `No extra approval or verification needed — they can sign in immediately with the email and password below.`
+                    ? `এখন আর কোনো অনুমোদন বা ইমেইল ভেরিফিকেশনের দরকার নেই — তিনি নিচের ইমেইল ও পাসওয়ার্ড দিয়ে এখনই লগইন করতে পারবেন। নিচের বাটন থেকে সরাসরি Gmail/Email বা WhatsApp-এ পাঠিয়ে দিন।`
+                    : `No extra approval or verification needed — they can sign in immediately with the email and password below. Send it via Email or WhatsApp right away.`
                   : lang === 'bn'
-                    ? `তিনি এই ইমেইল (${inviteSuccess.email}) দিয়ে Google বা ইমেইল-পাসওয়ার্ডে লগইন করলেই প্যানেল চালু হবে। নিচের বার্তাটি কপি করে তাঁকে পাঠিয়ে দিন।`
-                    : `When they sign in with this email (${inviteSuccess.email}) via Google or email-password, their panel will activate. Copy and send them the message below.`}
+                    ? `তাঁর অনুমতি অ্যাপে সংরক্ষিত হয়েছে। এই অ্যাপ থেকে স্বয়ংক্রিয়ভাবে Google-এ মেইল যায় না — নিচের "Gmail / ইমেইলে পাঠান" অথবা "WhatsApp-এ পাঠান" বাটনে চাপ দিয়ে বার্তাটি পাঠিয়ে দিন। তিনি ${inviteSuccess.email} দিয়ে লগইন করলেই প্যানেল চালু হবে।`
+                    : `Permission is saved in the app. No background email is auto-sent — tap "Send via Email" or "WhatsApp" below to deliver it. Their panel activates once they sign in with ${inviteSuccess.email}.`}
               </p>
+              <div className="bg-white border border-emerald-200 rounded-lg p-3 space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  {lang === 'bn'
+                    ? 'অফিশিয়াল অ্যাপ লিংক (পাবলিশ করা লিংক থাকলে এখানে বসান)'
+                    : 'Official App Link (paste your published URL here)'}
+                </label>
+                <input
+                  type="url"
+                  value={officialInviteUrl}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setOfficialInviteUrl(next);
+                    try {
+                      if (/^https:\/\//i.test(next.trim())) {
+                        localStorage.setItem('annahda_official_invite_url_v1', next.trim());
+                      } else if (!next.trim()) {
+                        localStorage.removeItem('annahda_official_invite_url_v1');
+                      }
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  placeholder={
+                    lang === 'bn'
+                      ? 'ফাঁকা থাকলে GitHub Pages লিংক যাবে: https://mr09a.github.io/AN-NAHDA/'
+                      : 'Defaults to GitHub Pages: https://mr09a.github.io/AN-NAHDA/'
+                  }
+                  className="w-full min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#136F46]"
+                />
+              </div>
               <pre className="whitespace-pre-wrap break-words bg-white border border-emerald-200 rounded-lg p-3.5 text-sm text-slate-800 leading-relaxed">
                 {inviteMessageFor(
                   inviteSuccess.email,
@@ -2196,22 +2502,52 @@ export function SettingsView({
                   inviteSuccess.password
                 )}
               </pre>
-              <button
-                type="button"
-                onClick={() => void copyInviteMessage()}
-                className="min-h-[52px] inline-flex items-center gap-2 px-6 py-3 text-base font-bold text-white bg-[#136F46] rounded-lg cursor-pointer"
-              >
-                <Copy className="w-5 h-5" />
-                <span>
-                  {inviteCopied
-                    ? lang === 'bn'
-                      ? 'কপি হয়েছে ✓'
-                      : 'Copied ✓'
-                    : lang === 'bn'
-                      ? 'লগইন তথ্য / বার্তা কপি করুন'
-                      : 'Copy Login Details / Invite'}
-                </span>
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href={buildInviteMailtoHref(
+                    inviteSuccess.email,
+                    inviteSuccess.name,
+                    inviteSuccess.role,
+                    inviteSuccess.mode,
+                    inviteSuccess.password
+                  )}
+                  className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 text-sm sm:text-base font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E]"
+                >
+                  <Mail className="w-5 h-5" />
+                  <span>{lang === 'bn' ? 'Gmail / ইমেইলে পাঠান' : 'Send via Email'}</span>
+                </a>
+                <a
+                  href={buildInviteWhatsAppHref(
+                    inviteSuccess.email,
+                    inviteSuccess.name,
+                    inviteSuccess.role,
+                    inviteSuccess.mode,
+                    inviteSuccess.password
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 text-sm sm:text-base font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38]"
+                >
+                  <MessageCircle className="w-5 h-5" />
+                  <span>{lang === 'bn' ? 'WhatsApp-এ পাঠান' : 'Send on WhatsApp'}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void copyInviteMessage()}
+                  className="min-h-[48px] inline-flex items-center gap-2 px-5 py-2.5 text-sm sm:text-base font-bold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  <Copy className="w-5 h-5" />
+                  <span>
+                    {inviteCopied
+                      ? lang === 'bn'
+                        ? 'কপি হয়েছে ✓'
+                        : 'Copied ✓'
+                      : lang === 'bn'
+                        ? 'বার্তা কপি করুন'
+                        : 'Copy Message'}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -2274,11 +2610,11 @@ export function SettingsView({
               <p className="text-sm text-slate-700 leading-relaxed">
                 {editingMemberEmail || memberCreateMode === 'invite'
                   ? lang === 'bn'
-                    ? 'ইমেইল আর দায়িত্ব বাছাই করুন। তিনি এই ইমেইল দিয়ে Google বা ভেরিফায়েড ইমেইল-পাসওয়ার্ডে লগইন করলেই প্যানেল চালু হবে।'
-                    : 'Enter the email and role. When they sign in with this email via Google or verified email-password, their panel activates.'
+                    ? 'ইমেইল ও দায়িত্ব সংরক্ষণ করলে অনুমতি অ্যাপে প্রস্তুত থাকবে (অ্যাপ নিজে থেকে Gmail-এ মেইল পাঠায় না — সংরক্ষণের পর "Gmail / ইমেইলে পাঠান" বা "WhatsApp-এ পাঠান" বাটন দিয়ে পাঠিয়ে দেবেন)। তিনি এই ইমেইলে Google বা ভেরিফায়েড পাসওয়ার্ডে ঢুকলেই প্যানেল চালু হবে।'
+                    : 'Saving prepares their permission in the app (no background email is auto-sent — use the "Send via Email" or "WhatsApp" button after saving). Their panel activates when they sign in via Google or verified email-password.'
                   : lang === 'bn'
-                    ? 'এখান থেকেই নতুন Admin বা শিক্ষকের জন্য সরাসরি ইমেইল ও পাসওয়ার্ড সেট করুন — তিনি কোনো ঝামেলা ছাড়াই সাথে সাথে লগইন করতে পারবেন (আপনার Admin লগইনও ঠিক থাকবে)।'
-                    : 'Create an email & password account right here — they can sign in immediately without waiting, while your admin session stays active.'}
+                    ? 'এখান থেকেই নতুন Admin বা শিক্ষকের জন্য সরাসরি ইমেইল ও পাসওয়ার্ড সেট করুন — তিনি কোনো ঝামেলা বা মেইল ছাড়াই সাথে সাথে লগইন করতে পারবেন (আপনার Admin লগইনও ঠিক থাকবে)।'
+                    : 'Create an email & password account right here — they can sign in immediately without waiting for any email, while your admin session stays active.'}
               </p>
             </div>
 
@@ -2308,12 +2644,22 @@ export function SettingsView({
                 <input
                   type="email"
                   required
+                  readOnly={Boolean(editingMemberEmail)}
                   value={memberEmail}
                   onChange={(e) => setMemberEmail(e.target.value)}
                   placeholder="teacher@gmail.com"
                   autoComplete="off"
-                  className="w-full min-h-[52px] px-3.5 py-2.5 text-base bg-white border border-slate-300 rounded-lg"
+                  className={`w-full min-h-[52px] px-3.5 py-2.5 text-base border border-slate-300 rounded-lg ${
+                    editingMemberEmail ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : 'bg-white'
+                  }`}
                 />
+                {editingMemberEmail && (
+                  <p className="text-xs text-slate-500 mt-1">
+                    {lang === 'bn'
+                      ? 'লগইন ইমেইল নিরাপত্তা কারণে পরিবর্তন করা যায় না।'
+                      : 'Login email cannot be changed while editing.'}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
@@ -2362,6 +2708,11 @@ export function SettingsView({
                       {showMemberPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
+                  <p className="text-xs text-slate-600">
+                    {lang === 'bn'
+                      ? 'নিরাপত্তার জন্য অন্তত ৮+ অক্ষরের পাসওয়ার্ড (বিশেষ করে Admin-এর জন্য) ব্যবহার করুন এবং প্রথম লগইনের পর বদলে নিতে বলুন।'
+                      : 'For best security, use 8+ characters (especially for Admin) and ask them to change it after first sign-in.'}
+                  </p>
                 </div>
               )}
               <div className="sm:col-span-2">
@@ -2398,26 +2749,45 @@ export function SettingsView({
                   ))}
                 </div>
               </div>
+              {editingMemberEmail && (
+                <div className="sm:col-span-2">
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                    {lang === 'bn' ? 'অ্যাকাউন্টের অবস্থা' : 'Account Status'}
+                  </label>
+                  <select
+                    value={memberStatus}
+                    onChange={(e) => setMemberStatus(e.target.value as MemberStatus)}
+                    className="w-full min-h-[50px] px-3.5 py-2 text-base font-semibold bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="active">{lang === 'bn' ? '🟢 চালু (কাজ করতে পারবেন)' : '🟢 Active'}</option>
+                    <option value="suspended">
+                      {lang === 'bn' ? '🔴 বন্ধ (ঢুকতে পারবেন না)' : '🔴 Suspended — cannot access'}
+                    </option>
+                  </select>
+                </div>
+              )}
               <details className="sm:col-span-2">
-                <summary className="min-h-[48px] flex items-center text-sm font-semibold text-slate-600 cursor-pointer">
-                  {lang === 'bn' ? 'আরো অপশন (সাধারণত লাগে না)' : 'More options (usually not needed)'}
+                <summary className="min-h-[44px] flex items-center text-xs sm:text-sm font-semibold text-slate-500 cursor-pointer">
+                  {lang === 'bn' ? 'উন্নত অপশন (UID — সাধারণত লাগে না)' : 'Advanced options (UID — usually not needed)'}
                 </summary>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
-              <div>
-                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                  {lang === 'bn' ? 'অবস্থা' : 'Status'}
-                </label>
-                <select
-                  value={memberStatus}
-                  onChange={(e) => setMemberStatus(e.target.value as MemberStatus)}
-                  className="w-full min-h-[52px] px-3.5 py-2.5 text-base font-semibold bg-white border border-slate-300 rounded-lg"
-                >
-                  <option value="active">{lang === 'bn' ? '🟢 চালু' : 'Active'}</option>
-                  <option value="suspended">
-                    {lang === 'bn' ? 'বন্ধ (suspended) — ঢুকতে পারবেন না' : 'Suspended — cannot access'}
-                  </option>
-                </select>
-              </div>
+              {!editingMemberEmail && (
+                <div>
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                    {lang === 'bn' ? 'অবস্থা' : 'Status'}
+                  </label>
+                  <select
+                    value={memberStatus}
+                    onChange={(e) => setMemberStatus(e.target.value as MemberStatus)}
+                    className="w-full min-h-[52px] px-3.5 py-2.5 text-base font-semibold bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="active">{lang === 'bn' ? '🟢 চালু' : 'Active'}</option>
+                    <option value="suspended">
+                      {lang === 'bn' ? 'বন্ধ (suspended) — ঢুকতে পারবেন না' : 'Suspended — cannot access'}
+                    </option>
+                  </select>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                   {lang === 'bn'
@@ -2643,15 +3013,51 @@ export function SettingsView({
                       <button
                         type="button"
                         onClick={() => handleEditMember(m)}
-                        className="min-h-[48px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                       >
                         <Edit3 className="w-4 h-4" />
                         <span>{lang === 'bn' ? 'বদলান' : 'Edit'}</span>
                       </button>
+                      {onSendStaffPasswordReset && isLinked && (
+                        <button
+                          type="button"
+                          disabled={resettingMemberEmail === m.email}
+                          onClick={async () => {
+                            setResettingMemberEmail(m.email);
+                            setActionError(null);
+                            setResetMemberMsg(null);
+                            try {
+                              await onSendStaffPasswordReset(m.email);
+                              setResetMemberMsg(
+                                lang === 'bn'
+                                  ? `${m.email}-এ পাসওয়ার্ড রিসেট ইমেইল পাঠানো হয়েছে (ইনবক্স বা Spam/Promotions ফোল্ডার দেখতে বলুন)।`
+                                  : `Password reset email sent to ${m.email} (ask them to check Spam/Promotions too).`
+                              );
+                            } catch (err) {
+                              setActionError(
+                                err instanceof Error ? err.message : 'রিসেট ইমেইল পাঠানো যায়নি'
+                              );
+                            } finally {
+                              setResettingMemberEmail(null);
+                            }
+                          }}
+                          className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold text-[#092C44] border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                          title={lang === 'bn' ? 'পাসওয়ার্ড রিসেট ইমেইল পাঠান' : 'Send password reset email'}
+                        >
+                          <KeyRound className="w-4 h-4" />
+                          <span>
+                            {resettingMemberEmail === m.email
+                              ? '...'
+                              : lang === 'bn'
+                                ? 'রিসেট'
+                                : 'Reset'}
+                          </span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void toggleMemberStatus(m)}
-                        className={`min-h-[48px] px-4 py-2 text-sm font-semibold border rounded-lg cursor-pointer ${
+                        className={`min-h-[44px] px-3.5 py-2 text-sm font-semibold border rounded-lg cursor-pointer ${
                           isSuspended
                             ? 'text-emerald-800 border-emerald-300 hover:bg-emerald-50'
                             : 'text-red-700 border-red-300 hover:bg-red-50'
@@ -2729,8 +3135,8 @@ export function SettingsView({
                   </h3>
                   <p className="text-xs sm:text-sm text-amber-900 mt-1">
                     {lang === 'bn'
-                      ? 'এঁদের জন্য ইমেইল আমন্ত্রণ তৈরি করা আছে, কিন্তু এখনো প্রথম লগইন সম্পন্ন হয়নি। Google দিয়ে ঢুকলে সাথে সাথে চালু হবে; আর নিজে পাসওয়ার্ড খুললে ইমেইল ভেরিফাই করতে হবে।'
-                      : 'Invites awaiting first sign-in. Google sign-in activates immediately; email+password sign-up requires email verification.'}
+                      ? 'এঁদের অনুমতি অ্যাপে প্রস্তুত আছে, কিন্তু এখনো প্রথম লগইন হয়নি। (অ্যাপ স্বয়ংক্রিয়ভাবে মেইল পাঠায় না — নিচের "ইমেইলে পাঠান" বা "WhatsApp" বাটন দিয়ে বার্তাটি পাঠিয়ে দিন।) Google দিয়ে ঢুকলে সাথে সাথে চালু হবে।'
+                      : 'Permissions are saved and awaiting first sign-in. (No background email is auto-sent — use "Email" or "WhatsApp" below to notify them.) Google sign-in activates immediately.'}
                   </p>
                 </div>
                 <div className="divide-y divide-amber-200/70 bg-white border border-amber-200 rounded-lg">
@@ -2754,6 +3160,32 @@ export function SettingsView({
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {onCreateDirectMember && (
+                          <button
+                            type="button"
+                            onClick={() => startDirectActivateFromInvite(inv)}
+                            className="min-h-[40px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>{lang === 'bn' ? 'সরাসরি চালু করুন' : 'Create Directly'}</span>
+                          </button>
+                        )}
+                        <a
+                          href={buildInviteMailtoHref(inv.email, inv.displayName, inv.role, 'invite')}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>{lang === 'bn' ? 'ইমেইলে পাঠান' : 'Email'}</span>
+                        </a>
+                        <a
+                          href={buildInviteWhatsAppHref(inv.email, inv.displayName, inv.role, 'invite')}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>WhatsApp</span>
+                        </a>
                         <button
                           type="button"
                           onClick={async () => {
@@ -2761,14 +3193,22 @@ export function SettingsView({
                               await navigator.clipboard.writeText(
                                 inviteMessageFor(inv.email, inv.displayName, inv.role, 'invite')
                               );
+                              setCopiedInviteEmail(inv.email);
+                              window.setTimeout(() => {
+                                setCopiedInviteEmail((prev) => (prev === inv.email ? null : prev));
+                              }, 2000);
                             } catch {
                               // ignore
                             }
                           }}
                           className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                         >
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>{lang === 'bn' ? 'বার্তা কপি' : 'Copy Invite'}</span>
+                          {copiedInviteEmail === inv.email ? <Check className="w-3.5 h-3.5 text-[#136F46]" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>
+                            {copiedInviteEmail === inv.email
+                              ? lang === 'bn' ? 'কপি হয়েছে ✓' : 'Copied ✓'
+                              : lang === 'bn' ? 'বার্তা কপি' : 'Copy'}
+                          </span>
                         </button>
                         {onRevokeMemberInvite && (
                           <button

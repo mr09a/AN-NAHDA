@@ -16,6 +16,7 @@
 import type { Timestamp } from 'firebase/firestore';
 import type {
   AccessProfile,
+  AccessRequestStatus,
   GuardianLink,
   GuardianLinkStatus,
   GuardianProfile,
@@ -23,6 +24,7 @@ import type {
   MemberInvite,
   MemberInviteStatus,
   MemberStatus,
+  StaffAccessRequest,
   StaffRole,
   StudentAdmission,
   EnrollmentStatus,
@@ -276,6 +278,28 @@ export function sanitizeMemberInviteRecord(id: string, raw: unknown): MemberInvi
     invitedByUid: asString(r.invitedByUid, 128),
     claimedByUid: asString(r.claimedByUid, 128) || undefined,
     claimedAt: asTimestamp(r.claimedAt),
+    createdAt: asTimestamp(r.createdAt),
+    updatedAt: asTimestamp(r.updatedAt),
+  };
+}
+
+export function sanitizeAccessRequestRecord(
+  id: string,
+  raw: unknown
+): StaffAccessRequest {
+  const r = stripCredentialFields(asRecord(raw));
+  const status: AccessRequestStatus =
+    r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending';
+  return {
+    id,
+    uid: asString(r.uid, 128) || id,
+    email: normalizeEmail(asString(r.email, 160)),
+    displayName: asString(r.displayName, 120),
+    requestedRole: asStaffRole(r.requestedRole),
+    note: asString(r.note, 200) || undefined,
+    status,
+    reviewedByUid: asString(r.reviewedByUid, 128) || null,
+    reviewedAt: asTimestamp(r.reviewedAt),
     createdAt: asTimestamp(r.createdAt),
     updatedAt: asTimestamp(r.updatedAt),
   };

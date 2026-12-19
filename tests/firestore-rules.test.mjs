@@ -145,6 +145,14 @@ check('student directory validator excludes sensitive fields', () => {
     assert.ok(!validator.includes(`'${field}'`), `directory must not allow ${field}`);
   }
   assert.ok(validator.includes("'studentId'") && validator.includes("'classId'"));
+  const hasOnlyMatch = validator.match(/hasOnly\(\[([\s\S]*?)\]\)/);
+  assert.ok(hasOnlyMatch, 'directory validator must define hasOnly allowlist');
+  for (const field of ['academicYear', 'enrollmentStatus', 'currentEnrollmentId']) {
+    assert.ok(
+      hasOnlyMatch[1].includes(`'${field}'`),
+      `directory hasOnly allowlist must include ${field}`
+    );
+  }
 });
 
 check('fee ledger: immutable entries, idempotency, admin reversals, counter', () => {
@@ -248,6 +256,16 @@ check('member invites: admin-created, verified invitee claim only', () => {
   assert.ok(invites.includes("existing().email == authEmail()"));
   assert.ok(invites.includes("incoming().claimedByUid == authUid()"));
   has('claimableInviteFor(workspaceId, incoming())');
+});
+
+check('access requests: non-anonymous self-create pending, admin approve/list only', () => {
+  const reqs = block('match /accessRequests/{requestUid}');
+  assert.ok(reqs.includes("sign_in_provider != 'anonymous'"));
+  assert.ok(reqs.includes("incoming().uid == authUid()"));
+  assert.ok(reqs.includes("incoming().email == authEmail()"));
+  assert.ok(reqs.includes("incoming().status == 'pending'"));
+  assert.ok(/allow list:[^;]*isAdmin\(workspaceId\)/.test(reqs));
+  assert.ok(reqs.includes("existing().status != 'approved'"));
 });
 
 check('workspace document is not public', () => {

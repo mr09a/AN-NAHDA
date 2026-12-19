@@ -179,6 +179,27 @@ export interface MemberInvite {
   updatedAt: Timestamp | null;
 }
 
+export type AccessRequestStatus = 'pending' | 'approved' | 'rejected';
+
+/**
+ * Self-service request created by a signed-in (non-anonymous) user awaiting
+ * 1-tap Admin approval, stored at accessRequests/{uid}. Lets admins approve
+ * new teachers/admins directly without email-verification deadlocks or UID copying.
+ */
+export interface StaffAccessRequest {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  requestedRole: StaffRole;
+  note?: string;
+  status: AccessRequestStatus;
+  reviewedByUid?: string | null;
+  reviewedAt?: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
 /** Guardian identity record at guardians/{uid} (document id === uid). */
 export interface GuardianProfile {
   id: string;
