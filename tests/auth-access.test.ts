@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildStudentDirectoryEntry,
+  canEnterStudentClass,
   canPublishResults,
   guardianLinkId,
   ownMemberRepairPlan,
@@ -53,6 +54,18 @@ const link = (status: GuardianLink['status']): GuardianLink => ({
   approvedAt: null,
   createdAt: null,
   updatedAt: null,
+});
+
+describe('student entry permission', () => {
+  test('admin/accountant/subject teacher any class, class teacher own only', () => {
+    for (const role of ['admin', 'moderator', 'teacher']) {
+      expect(canEnterStudentClass(role, [], 'class-9')).toBe(true);
+    }
+    expect(canEnterStudentClass('class_teacher', ['class-5'], 'class-5')).toBe(true);
+    expect(canEnterStudentClass('class_teacher', ['class-5'], 'class-6')).toBe(false);
+    expect(canEnterStudentClass('guardian', ['class-5'], 'class-5')).toBe(false);
+    expect(canEnterStudentClass(null, null, 'class-5')).toBe(false);
+  });
 });
 
 describe('UID access resolution', () => {

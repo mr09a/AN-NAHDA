@@ -524,8 +524,8 @@ export function HolidaysAndNoticesView({
                 {holidays.length === 0 && canEdit && (
                   <p className="text-sm text-slate-500">
                     {lang === 'bn'
-                      ? '১ ক্লিকে ২০২৬ সালের বাংলাদেশের সরকারি ও ইসলামী ছুটিগুলো লোড করুন অথবা নতুন ছুটি যোগ করুন।'
-                      : 'Load 2026 Bangladesh Govt & Islamic holidays in one click or add manually.'}
+                      ? '১ ক্লিকে ২০২৬–২০২৭ সালের বাংলাদেশের সরকারি ও ইসলামী ছুটিগুলো লোড করুন অথবা নতুন ছুটি যোগ করুন।'
+                      : 'Load 2026–2027 Bangladesh Govt & Islamic holidays in one click or add manually.'}
                   </p>
                 )}
               </div>
@@ -539,8 +539,8 @@ export function HolidaysAndNoticesView({
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>
                       {lang === 'bn'
-                        ? '২০২৬ সরকারি ও ইসলামী ছুটি লোড করুন'
-                        : 'Load 2026 Holidays'}
+                        ? '২০২৬–২০২৭ সরকারি ও ইসলামী ছুটি লোড করুন'
+                        : 'Load 2026–2027 Holidays'}
                     </span>
                   </button>
                   <button

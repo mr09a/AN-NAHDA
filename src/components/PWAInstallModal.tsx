@@ -29,17 +29,9 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
     return null;
   }
 
-  const rawOrigin =
-    typeof window !== 'undefined' ? window.location.origin : '';
-  // Include the app base path (e.g. /AN-NAHDA/ on GitHub Pages), not just
-  // the origin, so copied/shared links open this app.
-  const basePath = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
-  const isDevPreview = /ais-(dev|pre)-/i.test(rawOrigin);
-  const appUrl = isDevPreview
-    ? 'https://mr09a.github.io/AN-NAHDA/'
-    : rawOrigin
-      ? `${rawOrigin}${basePath}`
-      : 'https://mr09a.github.io/AN-NAHDA/';
+  // Always share the canonical public link, never a preview/AI Studio
+  // origin the app happens to be opened from.
+  const appUrl = 'https://mr09a.github.io/AN-NAHDA/';
 
   const handlePrimaryClick = async () => {
     if (isInstallable) {

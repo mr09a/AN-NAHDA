@@ -124,7 +124,7 @@ export function RoutineView({
   const [editingEntry, setEditingEntry] = useState<RoutineEntry | null>(null);
   const [formDay, setFormDay] = useState<WeekdayKey>(todayKey === 'fri' ? 'sat' : todayKey);
   const [formPeriod, setFormPeriod] = useState<string>('1');
-  const [formStartTime, setFormStartTime] = useState<string>('08:30');
+  const [formStartTime, setFormStartTime] = useState<string>('09:00');
   const [formEndTime, setFormEndTime] = useState<string>('09:15');
   const [formClassId, setFormClassId] = useState<string>(sortedClasses[0]?.id || 'class-6');
   const [formSubjectBn, setFormSubjectBn] = useState<string>('');
@@ -380,7 +380,7 @@ export function RoutineView({
         id: editingEntry?.id || null,
         dayOfWeek: formDay,
         periodOrder: Math.max(1, Math.min(20, parseInt(toLatinDigits(formPeriod), 10) || 1)),
-        startTime: formStartTime.trim() || '08:30',
+        startTime: formStartTime.trim() || '09:00',
         endTime: formEndTime.trim() || '09:15',
         classId: formClassId,
         teacherName: formTeacherName,
@@ -460,7 +460,7 @@ export function RoutineView({
       await onSaveRoutine(editingEntry?.id || null, {
         dayOfWeek: formDay,
         periodOrder: Math.max(1, Math.min(20, parseInt(toLatinDigits(formPeriod), 10) || 1)),
-        startTime: formStartTime.trim() || '08:30',
+        startTime: formStartTime.trim() || '09:00',
         endTime: formEndTime.trim() || '09:15',
         classId: formClassId,
         subjectBn: formSubjectBn.trim(),
@@ -625,8 +625,8 @@ export function RoutineView({
                   <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <span>
                     {lang === 'bn'
-                      ? `${formatNumber(outOfSyncCount, 'bn')}টি পিরিয়ডের সময় ৪৫ মিনিট মানক সূচির (সকাল ০৮:৩০–১২:৪৫ ও দুপুর ১৪:০০–১৬:০০) সাথে মিলছে না। বিষয়, শিক্ষক ও কক্ষ ঠিক রেখেই এক ক্লিকে সব ক্লাসের সময় একরূপ করুন।`
-                      : `${outOfSyncCount} slots differ from the standard 45-min schedule (08:30–12:45 & 14:00–16:00). Align times without changing subjects, teachers, or rooms.`}
+                      ? `${formatNumber(outOfSyncCount, 'bn')}টি পিরিয়ডের সময় ৪৫ মিনিট মানক সূচির (সকাল ০৯:০০–১টা, টিফিন ১–২টা, দুপুর ২টা–৪টা) সাথে মিলছে না। বিষয়, শিক্ষক ও কক্ষ ঠিক রেখেই এক ক্লিকে সব ক্লাসের সময় একরূপ করুন।`
+                      : `${outOfSyncCount} slots differ from the standard schedule (09:00–13:00, tiffin 13:00–14:00, 14:00–16:00). Align times without changing subjects, teachers, or rooms.`}
                   </span>
                 </div>
                 {confirmStandardize ? (

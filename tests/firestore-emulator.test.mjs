@@ -369,8 +369,24 @@ try {
   await deny('teacher cannot edit routine', updateDoc(doc(teacher, path('routines/routine-1')), {
     room: '202', updatedAt: serverTimestamp(),
   }));
-  await deny('teacher cannot edit student directory', updateDoc(doc(teacher, path('studentDirectory/student-1')), {
+  await allow('subject teacher enters student in any class', setDoc(doc(teacher, path('students/student-teacher-entry')), {
+    ...student('student-teacher-entry', 'class-6', 21), createdBy: uids.teacher,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+  await allow('subject teacher edits student directory', updateDoc(doc(teacher, path('studentDirectory/student-1')), {
     classRoll: 9, updatedAt: serverTimestamp(),
+  }));
+  await allow('class teacher enters student in own class', setDoc(doc(classTeacher, path('students/student-ct-entry')), {
+    ...student('student-ct-entry', 'class-5', 22), createdBy: uids.classTeacher,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+  await deny('class teacher cannot enter student in another class', setDoc(doc(classTeacher, path('students/student-ct-other')), {
+    ...student('student-ct-other', 'class-6', 23), createdBy: uids.classTeacher,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+  await deny('guardian cannot enter student', setDoc(doc(guardianDb, path('students/student-guardian-entry')), {
+    ...student('student-guardian-entry', 'class-5', 24), createdBy: uids.guardian,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   }));
   await deny('teacher cannot read sensitive student record', getDoc(doc(teacher, path('students/student-1'))));
   await deny('teacher cannot read payment/dues', getDoc(doc(teacher, path('feePayments/payment-1'))));
@@ -610,7 +626,7 @@ try {
   await allow('teacher lists enrollment history', list(teacher, 'enrollmentHistory'));
   await deny('suspended teacher cannot read enrollment history',
     getDoc(doc(suspendedTeacher, path('enrollmentHistory/student-1_2026_initial'))));
-  await deny('teacher cannot create enrollment history',
+  await allow('teacher creates enrollment history for entered student',
     setDoc(doc(teacher, path('enrollmentHistory/teacher-history')), enrollment(uids.teacher)));
   await allow('approved guardian reads linked child history',
     getDoc(doc(guardianDb, path('enrollmentHistory/student-1_2026_initial'))));
