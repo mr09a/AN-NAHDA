@@ -577,7 +577,7 @@ export function OverviewAndClassesView({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {canEditClasses && onPromoteStudents && (
+              {canEditClasses && (portalRole === 'admin' || portalRole === 'moderator') && onPromoteStudents && (
                 <button
                   type="button"
                   onClick={() => openPromotionWizard()}

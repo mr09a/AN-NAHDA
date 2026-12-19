@@ -169,6 +169,7 @@ import {
   listGuardianLinks,
   listGuardianProfiles,
   resolveWorkspaceAccess,
+  repairOwnMemberRecord,
   restoreFullWorkspaceBackup,
   revokeGuardianLinkById,
   rebuildGuardianAccess,
@@ -526,8 +527,16 @@ export default function App() {
             }
           }
 
-          let claimErrorMsg: string | null = null;
+          // Verified-email self-repair/claim (Google or password): copies
+          // role only from an existing active record matching the verified
+          // email (own malformed, email-keyed, or legacy workspace).
           if (authUser.emailVerified) {
+            const repaired = await repairOwnMemberRecord(ws.id, authUser).catch(() => null);
+            if (repaired) changed = true;
+          }
+
+          let claimErrorMsg: string | null = null;
+          if (authUser.emailVerified && !changed) {
             const claimedMember = await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
               claimErrorMsg = err instanceof Error ? err.message : null;
               return null;
@@ -1003,8 +1012,19 @@ export default function App() {
   );
 
   const isOfficeManager = portalRole === 'admin' || portalRole === 'moderator';
+  // Student entry: admin/accountant/subject teacher any class, class
+  // teacher own class only, guardian/general none.
   const canManageStudents =
-    portalRole === 'admin' || portalRole === 'moderator';
+    portalRole === 'admin' ||
+    portalRole === 'moderator' ||
+    portalRole === 'subject_teacher' ||
+    portalRole === 'class_teacher';
+  const studentEntryClassIds: string[] | null =
+    portalRole === 'class_teacher'
+      ? editableClassIds || []
+      : canManageStudents
+        ? null
+        : [];
 
   const hijriOffsetDays = workspace?.hijriOffsetDays ?? 0;
   const dualCalendar = useMemo(
@@ -2537,15 +2557,6 @@ export default function App() {
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>{t.newAdmission}</span>
                 </button>
-              ) : portalRole === 'subject_teacher' || portalRole === 'class_teacher' ? (
-                <button
-                  type="button"
-                  onClick={() => navigateTo('results')}
-                  className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
-                >
-                  <Award className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Enter Marks'}</span>
-                </button>
               ) : portalRole === 'guardian' ? (
                 <button
                   type="button"
@@ -3033,8 +3044,8 @@ export default function App() {
               holidays={holidays}
               notices={notices}
               hijriOffsetDays={hijriOffsetDays}
-              canEditClasses={canAdminOrMod}
-              editableClassIds={editableClassIds}
+              canEditClasses={canManageStudents}
+              editableClassIds={studentEntryClassIds}
               lang={lang}
               onSelectClassForStudents={(classId, onlyMissing, missingDocId) => {
                 navigateTo(onlyMissing ? 'missing_docs' : 'students', {
@@ -3249,14 +3260,8 @@ export default function App() {
               enrollmentHistory={enrollmentHistory}
               canArchive={canAdmin}
               onRestoreStudent={handleRestoreStudent}
-              editableClassIds={
-                portalRole === 'class_teacher' || portalRole === 'subject_teacher'
-                  ? []
-                  : editableClassIds
-              }
-              readOnly={
-                portalRole === 'class_teacher' || portalRole === 'subject_teacher'
-              }
+              editableClassIds={studentEntryClassIds}
+              readOnly={!canManageStudents}
               lang={lang}
               selectedClassId={filterClassId}
               onClassFilterChange={setFilterClassId}
@@ -4127,7 +4132,7 @@ export default function App() {
         canDelete={canAdmin}
         studentToEdit={editingStudent}
         classes={classes}
-        editableClassIds={editableClassIds}
+        editableClassIds={studentEntryClassIds}
         allStudents={students}
         docTypes={docTypes}
         academicYear={workspace.academicYear}

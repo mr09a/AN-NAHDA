@@ -178,6 +178,17 @@ service cloud.firestore {
       return isAdmin(workspaceId) || isModerator(workspaceId);
     }
 
+    // Student name entry (user rule): admin, accountant (moderator) and
+    // subject teacher in any class; class teacher only own assigned
+    // class(es); guardian/general never.
+    function canEnterStudentClass(workspaceId, classId) {
+      return isStaff(workspaceId)
+        || isSubjectTeacher(workspaceId)
+        || (isClassTeacher(workspaceId)
+            && classId is string
+            && classId in memberData(workspaceId).get('assignedClassIds', []));
+    }
+
     function isAnyMember(workspaceId) {
       return isAdmin(workspaceId) || isModerator(workspaceId) || isTeacher(workspaceId);
     }
@@ -1178,12 +1189,13 @@ service cloud.firestore {
           && (isStaff(workspaceId) || guardianCanAccess(workspaceId, studentId));
         allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
         allow create: if isValidId(workspaceId) && isValidId(studentId)
-          && isStaff(workspaceId)
+          && canEnterStudentClass(workspaceId, incoming().get('classId', ''))
           && isValidStudent(incoming())
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isValidId(studentId)
-          && isStaff(workspaceId)
+          && canEnterStudentClass(workspaceId, existing().get('classId', ''))
+          && canEnterStudentClass(workspaceId, incoming().get('classId', ''))
           && isValidStudent(incoming())
           && incoming().createdAt == existing().createdAt
           && incoming().createdBy == existing().createdBy
@@ -1201,10 +1213,12 @@ service cloud.firestore {
           && existing().get('studentId', '') == studentId;
         allow list: if isValidId(workspaceId) && listLimitOk()
           && isAnyMember(workspaceId);
-        // Only office staff maintain the denormalized directory, in the same
-        // batch as the full student record. Teachers cannot edit it.
+        // Maintained in the same batch as the full student record by
+        // whoever may enter that student (see canEnterStudentClass).
         allow create, update: if isValidId(workspaceId) && isValidId(studentId)
-          && isStaff(workspaceId)
+          && canEnterStudentClass(workspaceId, incoming().get('classId', ''))
+          && (request.method == 'create'
+              || canEnterStudentClass(workspaceId, existing().get('classId', '')))
           && isValidStudentDirectory(incoming())
           && incoming().studentId == studentId
           && incoming().updatedAt == request.time;
@@ -1220,7 +1234,7 @@ service cloud.firestore {
           && (isAnyMember(workspaceId)
               || guardianCanAccess(workspaceId, resource.data.get('studentId', '')));
         allow create: if isValidId(workspaceId) && isValidId(historyId)
-          && isStaff(workspaceId)
+          && canEnterStudentClass(workspaceId, incoming().get('classId', ''))
           && isValidEnrollmentHistory(incoming())
           && incoming().changedByUid == authUid()
           && incoming().createdAt == request.time

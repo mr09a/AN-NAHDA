@@ -125,7 +125,7 @@ check('teacher policy: read all academic data, edit assigned only, no fees', () 
   const directory = block('match /studentDirectory/{studentId}');
   assert.ok(/allow get:[^;]*isAnyMember\(workspaceId\)/.test(directory));
   assert.ok(/allow list:[^;]*isAnyMember\(workspaceId\)/.test(directory));
-  assert.ok(/allow create, update:[^;]*isStaff\(workspaceId\)/.test(directory));
+  assert.ok(/allow create, update:[^;]*canEnterStudentClass\(workspaceId/.test(directory));
   assert.ok(/allow delete: if false;/.test(directory));
   const subjects = block('match /examSubjects/{subjectId}');
   assert.ok(subjects.includes('isTeacher(workspaceId)'));
@@ -157,7 +157,7 @@ check('student directory validator excludes sensitive fields', () => {
 
 check('fee ledger: immutable entries, idempotency, admin reversals, counter', () => {
   const fees = block('match /feePayments/{paymentId}');
-  assert.ok(/allow create:[^]*?isStaff\(workspaceId\)/.test(fees));
+  assert.ok(/allow create:[^]*?isStaff\(workspaceId/.test(fees));
   assert.ok(fees.includes("paymentId == 'pay_' + incoming().idempotencyKey"));
   assert.ok(fees.includes("incoming().entryType in ['void', 'refund', 'waiver', 'adjustment']"));
   assert.ok(/allow update: if false;/.test(fees));
@@ -169,7 +169,7 @@ check('fee ledger: immutable entries, idempotency, admin reversals, counter', ()
 
 check('students: staff create/update, soft archive only', () => {
   const students = block('match /students/{studentId}');
-  assert.ok(/allow create:[^]*?isStaff\(workspaceId\)/.test(students));
+  assert.ok(/allow create:[^]*?canEnterStudentClass\(workspaceId/.test(students));
   assert.ok(/allow delete: if false;/.test(students));
 });
 
