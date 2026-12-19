@@ -79,3 +79,5 @@ Console-এ দেখানো **Web client ID** যদি `strings.xml`-এর 
   খুলবে না। দুই ক্ষেত্রেই Admin ইমেইলে Admin প্যানেল না খুলে সাধারণ
   ব্যবহারকারী দেখালে সেটা ব্যর্থ ধরে member record মিলিয়ে দেখতে হবে।
   পুরনো ভাঙা পথে আবার retry করতে বলা যাবে না।
+
+<!-- redeploy: Pages deployment failed transiently on 2026-12-19, retry -->
