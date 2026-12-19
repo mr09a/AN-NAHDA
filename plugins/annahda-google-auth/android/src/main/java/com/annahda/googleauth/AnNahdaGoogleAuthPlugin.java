@@ -53,7 +53,7 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
     }
 
     @ActivityCallback
-    private void handleGoogleSignInResult(PluginCall call, ActivityResult result) {
+    public void handleGoogleSignInResult(PluginCall call, ActivityResult result) {
         if (call == null) {
             return;
         }

@@ -136,4 +136,18 @@ describe('monthly report', () => {
     expect(annual.newAdmissions).toBe(2);
     expect(annual.receipts.length).toBe(3);
   });
+
+  test('waiver is reported separately and never counted as collected cash', () => {
+    // Fee 1000, waiver 200, cash paid 800 -> collected 800, waiver 200, due 0.
+    const report = buildMonthlyReport({
+      monthKey: '2026-12',
+      students: [student({})],
+      classes: [{ id: 'class-5', nameBn: 'পঞ্চম', nameEn: 'Five', order: 5 }] as AcademicClass[],
+      feePayments: [payment({ paidAmount: 800, waiverAmount: 200 })],
+      accountEntries: [],
+    });
+    expect(report.feeCollected).toBe(800);
+    expect(report.feeWaiver).toBe(200);
+    expect(report.duesOutstanding).toBe(0);
+  });
 });

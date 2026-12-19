@@ -96,9 +96,13 @@ export function summarizeFeeLedger(
   const expectedAmount = snapshot ? amount(snapshot.expectedAmount) : Math.max(0, amount(currentExpectedAmount));
   const paidAmount = ordered.reduce((sum, e) => sum + amount(e.paidAmount), 0);
   const waiverAmount = ordered.reduce((sum, e) => sum + Math.max(0, amount(e.waiverAmount)), 0);
-  const settledAmount = paidAmount + waiverAmount;
-  const dueAmount = Math.max(0, expectedAmount - settledAmount);
-  const advanceAmount = Math.max(0, settledAmount - expectedAmount);
+  // One rule everywhere: due = fee - waiver - cash paid. A waiver is never
+  // cash collected, and a waiver larger than the fee can never create a
+  // negative due or a cash advance.
+  const netPayableAmount = Math.max(0, expectedAmount - waiverAmount);
+  const settledAmount = paidAmount + Math.min(waiverAmount, expectedAmount);
+  const dueAmount = Math.max(0, netPayableAmount - paidAmount);
+  const advanceAmount = Math.max(0, paidAmount - netPayableAmount);
   return {
     expectedAmount,
     paidAmount,
@@ -106,7 +110,7 @@ export function summarizeFeeLedger(
     settledAmount,
     dueAmount,
     advanceAmount,
-    status: expectedAmount === 0 || settledAmount >= expectedAmount ? 'paid' : settledAmount > 0 ? 'partial' : 'due',
+    status: dueAmount === 0 ? 'paid' : settledAmount > 0 ? 'partial' : 'due',
   };
 }
 
@@ -118,4 +122,12 @@ export function feeEntryLabelBn(entryType: FeePayment['entryType']): string {
     case 'adjustment': return 'সমন্বয়';
     default: return 'আদায়';
   }
+}
+
+/**
+ * Cash still to collect after giving a waiver/discount on a due amount:
+ * fee 1000, waiver 200 -> collect 800 (never 1000 + 200).
+ */
+export function collectAmountAfterWaiver(dueAmount: number, waiverAmount: number): number {
+  return Math.max(0, amount(dueAmount) - Math.max(0, amount(waiverAmount)));
 }

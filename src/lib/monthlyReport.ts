@@ -27,6 +27,8 @@ export interface MonthlyReport {
   newAdmissions: number;
   totalStudents: number;
   feeCollected: number;
+  /** Waivers/discounts granted in the period — never counted as collected cash. */
+  feeWaiver: number;
   duesOutstanding: number;
   income: number;
   expense: number;
@@ -50,10 +52,12 @@ export function buildMonthlyReport(input: {
 
   const feeCollectedByClass = new Map<string, number>();
   let feeCollected = 0;
+  let feeWaiver = 0;
   for (const payment of input.feePayments) {
     if (!inMonth(payment.dateKey)) continue;
     const amount = Math.round(Number(payment.paidAmount) || 0);
     feeCollected += amount;
+    feeWaiver += Math.max(0, Math.round(Number(payment.waiverAmount) || 0));
     feeCollectedByClass.set(
       payment.classId,
       (feeCollectedByClass.get(payment.classId) || 0) + amount
@@ -89,6 +93,7 @@ export function buildMonthlyReport(input: {
     newAdmissions: active.filter((s) => inMonth(s.admissionDate)).length,
     totalStudents: activeIds.size,
     feeCollected,
+    feeWaiver,
     duesOutstanding,
     income: accounts.income,
     expense: accounts.expense,
@@ -135,11 +140,13 @@ export function buildPeriodReport(input: {
   const feeCollectedByClass = new Map<string, number>();
   const receipts: FeePayment[] = [];
   let feeCollected = 0;
+  let feeWaiver = 0;
 
   for (const payment of input.feePayments) {
     if (!matchesPeriod(payment.dateKey)) continue;
     const amount = Math.round(Number(payment.paidAmount) || 0);
     feeCollected += amount;
+    feeWaiver += Math.max(0, Math.round(Number(payment.waiverAmount) || 0));
     feeCollectedByClass.set(
       payment.classId,
       (feeCollectedByClass.get(payment.classId) || 0) + amount
@@ -199,6 +206,7 @@ export function buildPeriodReport(input: {
     newAdmissions: active.filter((s) => matchesPeriod(s.admissionDate)).length,
     totalStudents: active.length,
     feeCollected,
+    feeWaiver,
     duesOutstanding,
     income: accounts.income,
     expense: accounts.expense,
