@@ -252,11 +252,13 @@ check('workspace document is not public', () => {
   has('isOwnerEmailClaimant(workspaceId));');
 });
 
-check('guardian messages: per-student isolation, teacher scope, no dues for teachers', () => {
+check('guardian messages: per-student isolation, teacher & class_teacher scope, no dues for teachers', () => {
   const messages = block('match /guardianMessages/{messageId}');
   assert.ok(messages.includes("guardianCanAccess(workspaceId, existing().get('studentId', ''))"));
   assert.ok(messages.includes("guardianCanAccess(workspaceId, resource.data.get('studentId', ''))"));
   assert.ok(messages.includes('incoming().senderUid == authUid()'));
+  assert.ok(messages.includes("isSubjectTeacher(workspaceId) && incoming().senderRole == 'teacher'"));
+  assert.ok(messages.includes("isClassTeacher(workspaceId) && incoming().senderRole == 'class_teacher'"));
   assert.ok(messages.includes("incoming().type != 'dues'"));
   assert.ok(messages.includes('teacherAssignedTo(workspaceId, incoming().classId)'));
   assert.ok(messages.includes('studentInClass(workspaceId, incoming().studentId, incoming().classId)'));

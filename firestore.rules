@@ -1389,7 +1389,8 @@ service cloud.firestore {
           && (
             (isAdmin(workspaceId) && incoming().senderRole == 'admin')
             || (isModerator(workspaceId) && incoming().senderRole == 'moderator')
-            || (isTeacher(workspaceId) && incoming().senderRole == 'teacher'
+            || (((isSubjectTeacher(workspaceId) && incoming().senderRole == 'teacher')
+                 || (isClassTeacher(workspaceId) && incoming().senderRole == 'class_teacher'))
                 && incoming().type != 'dues'
                 && teacherAssignedTo(workspaceId, incoming().classId))
           );

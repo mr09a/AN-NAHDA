@@ -35,6 +35,7 @@ import {
   numberToBengaliWords,
   numberToEnglishWords,
   resolveSiblingFeePlan,
+  toLatinDigits,
 } from '../lib/i18n';
 import { exportFeePaymentsCsv } from '../lib/workspaceService';
 import { PosterFeeStructureSection } from './MadrasaInfoSections';
@@ -210,7 +211,7 @@ export function FeesView({
   }, [feePayments, feeType, activePeriod.periodKey]);
 
   const studentFeeRows = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
+    const q = toLatinDigits(searchText).trim().toLowerCase();
     const scopedStudents = students
       .filter((s) => (selectedClassId === 'all' ? true : s.classId === selectedClassId))
       .sort((a, b) => {
@@ -382,7 +383,7 @@ export function FeesView({
     if (!collectingStudent) return;
     const { cls, baseAmount, expectedAmount, siblingBadge } =
       getStudentExpectedForActiveFee(collectingStudent);
-    const paidAmount = Math.max(0, parseInt(payAmountDraft, 10) || 0);
+    const paidAmount = Math.max(0, parseInt(toLatinDigits(payAmountDraft), 10) || 0);
     if (paidAmount <= 0) {
       setActionError(
         lang === 'bn' ? 'অনুগ্রহ করে সঠিক টাকার পরিমাণ লিখুন।' : 'Enter a valid amount greater than 0.'
@@ -392,7 +393,7 @@ export function FeesView({
 
     const existingForStudent = paymentsByStudentForPeriod.get(collectingStudent.id) || [];
     const existingSummary = summarizeFeeLedger(existingForStudent, expectedAmount);
-    const waiverAmount = Math.max(0, parseInt(waiverDraft, 10) || 0);
+    const waiverAmount = Math.max(0, parseInt(toLatinDigits(waiverDraft), 10) || 0);
 
     setSavingPayment(true);
     setActionError(null);
@@ -454,11 +455,11 @@ export function FeesView({
     setActionError(null);
     try {
       await onUpdateClassFees(cls.id, {
-        monthlyFee: Math.max(0, parseInt(monthlyDraft, 10) || 0),
-        admissionFee: Math.max(0, parseInt(admissionDraft, 10) || 0),
-        sessionFee: Math.max(0, parseInt(sessionDraft, 10) || 0),
-        developmentFee: Math.max(0, parseInt(developmentDraft, 10) || 0),
-        examFee: Math.max(0, parseInt(examDraft, 10) || 0),
+        monthlyFee: Math.max(0, parseInt(toLatinDigits(monthlyDraft), 10) || 0),
+        admissionFee: Math.max(0, parseInt(toLatinDigits(admissionDraft), 10) || 0),
+        sessionFee: Math.max(0, parseInt(toLatinDigits(sessionDraft), 10) || 0),
+        developmentFee: Math.max(0, parseInt(toLatinDigits(developmentDraft), 10) || 0),
+        examFee: Math.max(0, parseInt(toLatinDigits(examDraft), 10) || 0),
       });
       setEditingClassId(null);
     } catch (err) {
@@ -1200,8 +1201,8 @@ export function FeesView({
                                     {lang === 'bn' ? 'মাসিক বেতন (৳)' : 'Monthly (৳)'}
                                   </label>
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={monthlyDraft}
                                     onChange={(e) => setMonthlyDraft(e.target.value)}
                                     className="w-full px-2 py-1.5 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg"
@@ -1212,8 +1213,8 @@ export function FeesView({
                                     {lang === 'bn' ? 'ভর্তি ফি (৳)' : 'Admission (৳)'}
                                   </label>
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={admissionDraft}
                                     onChange={(e) => setAdmissionDraft(e.target.value)}
                                     className="w-full px-2 py-1.5 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg"
@@ -1224,8 +1225,8 @@ export function FeesView({
                                     {lang === 'bn' ? 'সেশন ফি (৳)' : 'Session (৳)'}
                                   </label>
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={sessionDraft}
                                     onChange={(e) => setSessionDraft(e.target.value)}
                                     className="w-full px-2 py-1.5 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg"
@@ -1236,8 +1237,8 @@ export function FeesView({
                                     {lang === 'bn' ? 'উন্নয়ন ফি (৳)' : 'Development (৳)'}
                                   </label>
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={developmentDraft}
                                     onChange={(e) => setDevelopmentDraft(e.target.value)}
                                     className="w-full px-2 py-1.5 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg"
@@ -1248,8 +1249,8 @@ export function FeesView({
                                     {lang === 'bn' ? 'পরীক্ষা ফি (৳)' : 'Exam (৳)'}
                                   </label>
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={examDraft}
                                     onChange={(e) => setExamDraft(e.target.value)}
                                     className="w-full px-2 py-1.5 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg"
@@ -1363,8 +1364,8 @@ export function FeesView({
                               <td className="py-3 px-3 text-right font-mono-tabular">
                                 {isEditing ? (
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={monthlyDraft}
                                     onChange={(e) => setMonthlyDraft(e.target.value)}
                                     className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
@@ -1378,8 +1379,8 @@ export function FeesView({
                               <td className="py-3 px-3 text-right font-mono-tabular">
                                 {isEditing ? (
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={admissionDraft}
                                     onChange={(e) => setAdmissionDraft(e.target.value)}
                                     className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
@@ -1393,8 +1394,8 @@ export function FeesView({
                               <td className="py-3 px-3 text-right font-mono-tabular">
                                 {isEditing ? (
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={sessionDraft}
                                     onChange={(e) => setSessionDraft(e.target.value)}
                                     className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
@@ -1408,8 +1409,8 @@ export function FeesView({
                               <td className="py-3 px-3 text-right font-mono-tabular">
                                 {isEditing ? (
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={developmentDraft}
                                     onChange={(e) => setDevelopmentDraft(e.target.value)}
                                     className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
@@ -1423,8 +1424,8 @@ export function FeesView({
                               <td className="py-3 px-3 text-right font-mono-tabular">
                                 {isEditing ? (
                                   <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     value={examDraft}
                                     onChange={(e) => setExamDraft(e.target.value)}
                                     className="w-24 px-2 py-1 text-xs text-right bg-white border border-slate-300 rounded"
@@ -1677,8 +1678,8 @@ export function FeesView({
                       {lang === 'bn' ? 'জমার পরিমাণ (৳)*' : 'Amount Paid (৳)*'}
                     </label>
                     <input
-                      type="number"
-                      min={1}
+                      type="text"
+                      inputMode="numeric"
                       required
                       value={payAmountDraft}
                       onChange={(e) => setPayAmountDraft(e.target.value)}
@@ -1716,8 +1717,8 @@ export function FeesView({
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">ছাড়ের পরিমাণ (৳)</label>
                     <input
-                      type="number"
-                      min={0}
+                      type="text"
+                      inputMode="numeric"
                       value={waiverDraft}
                       onChange={(e) => setWaiverDraft(e.target.value)}
                       className="w-full min-h-[48px] px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg"

@@ -79,7 +79,7 @@ interface OverviewAndClassesViewProps {
   onOpenDailyLog: () => void;
   onOpenRoutineTab: () => void;
   onOpenHolidaysTab: () => void;
-  onOpenResultsTab: () => void;
+  onOpenResultsTab: (classId?: string) => void;
   onQuickAddStudent: (classId?: string) => void;
   onSaveBatchExistingStudents: (
     cls: AcademicClass,
@@ -1323,13 +1323,12 @@ export function OverviewAndClassesView({
                           </td>
                           <td className="py-2.5 pl-2 pr-3 text-right">
                             <input
-                              type="number"
-                              min={1}
-                              max={5000}
+                              type="text"
+                              inputMode="numeric"
                               disabled={!row.selected}
                               value={row.newRoll}
                               onChange={(e) => {
-                                const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+                                const val = Math.max(1, Math.min(5000, parseInt(toLatinDigits(e.target.value), 10) || 1));
                                 setPromoRows((prev) =>
                                   prev.map((item, i) => (i === idx ? { ...item, newRoll: val } : item))
                                 );

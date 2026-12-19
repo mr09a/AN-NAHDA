@@ -18,7 +18,7 @@ import {
   calculateStudentExamSummary,
   getGradeFromPercentage,
 } from '../lib/curriculum';
-import { formatNumber } from '../lib/i18n';
+import { formatNumber, toLatinDigits } from '../lib/i18n';
 import {
   EXAM_TERMS,
   averagePercent,
@@ -50,6 +50,7 @@ interface ExamResultsViewProps {
   examSubjects: ExamSubject[];
   examResults: ExamResult[];
   editableClassIds: string[] | null;
+  defaultClassId?: string;
   canManageSubjects: boolean;
   /** Only Admin / class teacher may publish; subject teachers enter marks. */
   canPublish?: boolean;
@@ -86,6 +87,7 @@ export function ExamResultsView({
   examSubjects,
   examResults,
   editableClassIds,
+  defaultClassId,
   canManageSubjects,
   canPublish = false,
   readOnlyGuardian = false,
@@ -111,6 +113,7 @@ export function ExamResultsView({
 
   const [selectedClassId, setSelectedClassId] = useState<string>(
     () =>
+      (defaultClassId && visibleClasses.some((c) => c.id === defaultClassId) ? defaultClassId : '') ||
       (readOnlyGuardian && students[0]?.classId) ||
       (editableClassIds && editableClassIds[0]) ||
       visibleClasses[0]?.id ||
@@ -124,6 +127,12 @@ export function ExamResultsView({
   const [backfilling, setBackfilling] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (defaultClassId && visibleClasses.some((c) => c.id === defaultClassId)) {
+      setSelectedClassId(defaultClassId);
+    }
+  }, [defaultClassId, visibleClasses]);
 
   useEffect(() => {
     if (visibleClasses.length === 0) return;
@@ -252,7 +261,7 @@ export function ExamResultsView({
         : part === 'mcq'
           ? subj.mcqMarks
           : subj.oralPracticalMarks;
-    const num = Math.max(0, Math.min(maxForPart, parseInt(rawVal, 10) || 0));
+    const num = Math.max(0, Math.min(maxForPart, parseInt(toLatinDigits(rawVal), 10) || 0));
 
     setMarksDraft((prev) => {
       const cur = prev[subj.id] || { written: 0, mcq: 0, oral: 0, total: 0 };
@@ -364,11 +373,22 @@ export function ExamResultsView({
               onChange={(e) => setSelectedClassId(e.target.value)}
               className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
             >
-              {visibleClasses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {lang === 'bn' ? c.nameBn : c.nameEn}
-                </option>
-              ))}
+              {visibleClasses.map((c) => {
+                const isMine =
+                  !readOnlyGuardian &&
+                  editableClassIds !== null &&
+                  editableClassIds.includes(c.id);
+                const label = lang === 'bn' ? c.nameBn : c.nameEn;
+                return (
+                  <option key={c.id} value={c.id}>
+                    {isMine
+                      ? lang === 'bn'
+                        ? `★ ${label} (আমার দায়িত্ব)`
+                        : `★ ${label} (Assigned)`
+                      : label}
+                  </option>
+                );
+              })}
             </select>
 
             {canManageSubjects && !readOnlyGuardian && (
@@ -643,18 +663,30 @@ export function ExamResultsView({
                   ? `${classObj?.nameBn}-এর ফলাফল ও মেধাতালিকা (${formatNumber(classSubjects.length, 'bn')}টি বিষয়)`
                   : `${classObj?.nameEn} Results & Merit List (${classSubjects.length} subjects)`}
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {readOnlyGuardian
-                  ? lang === 'bn'
-                    ? 'আপনার সন্তানের পরীক্ষার ফলাফল ও প্রিন্টযোগ্য একাডেমিক মার্কশিট'
-                    : 'Your child exam results and printable academic marksheet'
-                  : canEditSelectedClass
-                    ? lang === 'bn'
-                      ? 'আপনি এই শ্রেণির পরীক্ষার নম্বর এন্ট্রি ও সম্পাদনা করতে পারবেন'
-                      : 'You have edit permission for this class'
-                    : lang === 'bn'
-                      ? 'এই শ্রেণি আপনার দায়িত্বে নয় (শুধুমাত্র দেখার অনুমতি)'
-                      : 'Read-only view (not in your assigned classes)'}
+              <p className="text-xs mt-1">
+                {readOnlyGuardian ? (
+                  <span className="text-slate-500">
+                    {lang === 'bn'
+                      ? 'আপনার সন্তানের পরীক্ষার ফলাফল ও প্রিন্টযোগ্য একাডেমিক মার্কশিট'
+                      : 'Your child exam results and printable academic marksheet'}
+                  </span>
+                ) : canEditSelectedClass ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                    {lang === 'bn'
+                      ? canPublish
+                        ? '✓ আপনার দায়িত্বের শ্রেণি — নম্বর এন্ট্রি ও ফলাফল প্রকাশ করতে পারবেন'
+                        : '✓ আপনার দায়িত্বের শ্রেণি — নম্বর এন্ট্রি ও সম্পাদনা করতে পারবেন'
+                      : canPublish
+                        ? '✓ Assigned Class — Edit marks & publish results'
+                        : '✓ Assigned Class — Enter & edit marks'}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 font-semibold">
+                    {lang === 'bn'
+                      ? '👁️ অন্য শ্রেণি — শুধুমাত্র দেখার অনুমতি (নম্বর এন্ট্রি আপনার নির্ধারিত শ্রেণিতে)'
+                      : '👁️ View-only (not in your assigned classes)'}
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -951,9 +983,8 @@ export function ExamResultsView({
                           <td className="py-2.5 px-2 text-center">
                             {subj.writtenMarks > 0 ? (
                               <input
-                                type="number"
-                                min={0}
-                                max={subj.writtenMarks}
+                                type="text"
+                                inputMode="numeric"
                                 value={entry.written}
                                 onChange={(e) =>
                                   updateSubjectScore(subj, 'written', e.target.value)
@@ -967,9 +998,8 @@ export function ExamResultsView({
                           <td className="py-2.5 px-2 text-center">
                             {subj.mcqMarks > 0 ? (
                               <input
-                                type="number"
-                                min={0}
-                                max={subj.mcqMarks}
+                                type="text"
+                                inputMode="numeric"
                                 value={entry.mcq}
                                 onChange={(e) =>
                                   updateSubjectScore(subj, 'mcq', e.target.value)
@@ -983,9 +1013,8 @@ export function ExamResultsView({
                           <td className="py-2.5 px-2 text-center">
                             {subj.oralPracticalMarks > 0 ? (
                               <input
-                                type="number"
-                                min={0}
-                                max={subj.oralPracticalMarks}
+                                type="text"
+                                inputMode="numeric"
                                 value={entry.oral}
                                 onChange={(e) =>
                                   updateSubjectScore(subj, 'oral', e.target.value)

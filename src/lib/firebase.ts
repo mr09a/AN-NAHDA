@@ -166,6 +166,12 @@ export async function registerWithEmailPassword(
       // The account exists; a missing display name is not fatal.
     }
   }
+  try {
+    auth.languageCode = 'bn';
+    await sendEmailVerification(res.user);
+  } catch {
+    // Non-fatal: the user can resend verification from the pending-access screen.
+  }
   return res.user;
 }
 
@@ -220,16 +226,30 @@ export async function createEmailPasswordAccount(
 }
 
 /** Sends a Firebase password-reset email; no password ever passes through the app. */
-export async function sendPasswordReset(email: string): Promise<void> {
+export async function sendPasswordReset(
+  email: string,
+  lang: 'bn' | 'en' = 'bn'
+): Promise<void> {
+  auth.languageCode = lang === 'bn' ? 'bn' : 'en';
   await sendPasswordResetEmail(auth, email.trim().toLowerCase());
 }
 
 /** Sends an email-verification message to the currently signed-in user. */
-export async function sendEmailVerificationToCurrentUser(): Promise<void> {
+export async function sendEmailVerificationToCurrentUser(
+  lang: 'bn' | 'en' = 'bn'
+): Promise<void> {
   if (!auth.currentUser) {
     throw new Error('auth/no-current-user');
   }
+  auth.languageCode = lang === 'bn' ? 'bn' : 'en';
   await sendEmailVerification(auth.currentUser);
+}
+
+/** Reloads the currently signed-in Firebase Auth user (e.g. to refresh emailVerified). */
+export async function reloadCurrentUser(): Promise<User | null> {
+  if (!auth.currentUser) return null;
+  await auth.currentUser.reload();
+  return auth.currentUser;
 }
 
 /** Real Firebase sign-out. UI state must follow subscribeAuthState. */

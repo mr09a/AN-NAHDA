@@ -11,7 +11,7 @@ import {
   summarizeAccounts,
   voidedAccountEntryIds,
 } from '../lib/accounts';
-import { formatNumber } from '../lib/i18n';
+import { formatNumber, toLatinDigits } from '../lib/i18n';
 import type {
   AccountCategory,
   AccountCustomCategory,
@@ -92,7 +92,7 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
   };
 
   const handleSave = async () => {
-    const value = Math.round(Number(amount) || 0);
+    const value = Math.round(Number(toLatinDigits(amount)) || 0);
     if (value <= 0 || saving) {
       setError(bn ? 'সঠিক টাকার পরিমাণ লিখুন।' : 'Enter a valid amount.');
       return;
@@ -229,8 +229,7 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
           <label className="text-sm font-semibold text-slate-700 space-y-1 block">
             <span>{bn ? 'টাকার পরিমাণ (৳)' : 'Amount (BDT)'}</span>
             <input
-              type="number"
-              min={1}
+              type="text"
               inputMode="numeric"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}

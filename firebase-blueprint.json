@@ -121,7 +121,7 @@
       "properties": {
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "maxLength": 120 },
-        "role": { "type": "string", "enum": ["admin", "moderator", "teacher"] },
+        "role": { "type": "string", "enum": ["admin", "moderator", "class_teacher", "teacher"] },
         "assignedClassIds": { "type": "array" },
         "accessPin": { "type": "string", "maxLength": 32 },
         "updatedAt": { "type": "string", "format": "date-time" }

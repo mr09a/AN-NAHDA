@@ -110,7 +110,7 @@ export function GuardianMessagesView({
     [students, assignedClassIds]
   );
 
-  const [scope, setScope] = useState<Scope>('all');
+  const [scope, setScope] = useState<Scope>(() => (assignedClassIds ? 'class' : 'all'));
   const [classId, setClassId] = useState<string>(sendableClasses[0]?.id || '');
   const [studentId, setStudentId] = useState<string>('');
   const [type, setType] = useState<GuardianMessageType>('notice');
@@ -362,9 +362,13 @@ export function GuardianMessagesView({
             ? bn
               ? 'আপনার সন্তানের বিষয়ে মাদ্রাসা থেকে পাঠানো বার্তা এখানে দেখুন।'
               : 'Messages from the madrasa about your child appear here.'
-            : bn
-              ? 'সব অভিভাবক, একটি শ্রেণি বা একজন শিক্ষার্থীর অভিভাবককে অ্যাপের ভেতরে বার্তা পাঠান।'
-              : 'Send an in-app message to all guardians, one class, or one student guardian.'}
+            : assignedClassIds
+              ? bn
+                ? `আপনার দায়িত্বের শ্রেণির (${sendableClasses.map((c) => c.nameBn).join(', ') || 'নির্ধারিত শ্রেণি'}) অভিভাবকদের সরাসরি বার্তা পাঠান।`
+                : `Send messages to guardians of your assigned classes (${sendableClasses.map((c) => c.nameEn).join(', ') || 'assigned classes'}).`
+              : bn
+                ? 'সব অভিভাবক, একটি শ্রেণি বা একজন শিক্ষার্থীর অভিভাবককে অ্যাপের ভেতরে বার্তা পাঠান।'
+                : 'Send an in-app message to all guardians, one class, or one student guardian.'}
         </p>
       </section>
 
@@ -496,7 +500,7 @@ export function GuardianMessagesView({
 
           <div className="flex flex-wrap gap-2" role="group" aria-label={bn ? 'বার্তার ধরন' : 'Message type'}>
             {GUARDIAN_MESSAGE_TYPES.filter(
-              (t) => senderRole !== 'teacher' || t.key !== 'dues'
+              (t) => (senderRole !== 'teacher' && senderRole !== 'class_teacher') || t.key !== 'dues'
             ).map((t) => (
               <button
                 key={t.key}

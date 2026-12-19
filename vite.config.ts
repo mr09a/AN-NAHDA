@@ -60,7 +60,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/version.json'],
+          globIgnores: ['**/version.json', '**/Screenshot_*'],
           navigateFallbackDenylist: [/version\.json/],
           runtimeCaching: [
             {
@@ -131,6 +131,7 @@ export default defineConfig(() => {
             const versionPayload = {
               version: process.env.VITE_APP_VERSION || '1.0.0',
               buildNumber: Number(process.env.VITE_BUILD_NUMBER || '0') || 0,
+              versionCode: Number(process.env.VITE_VERSION_CODE || '0') || 0,
               buildEpoch: Number(process.env.VITE_BUILD_EPOCH || Date.now()) || Date.now(),
               buildDate: process.env.VITE_BUILD_DATE || new Date().toISOString(),
               githubRepo: process.env.VITE_GITHUB_REPO || '',

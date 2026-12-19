@@ -7,11 +7,8 @@ name: Build An-Nahda Android APK
 # missing or the fingerprint does not match, this workflow FAILS and nothing
 # is published. Setup: docs/ANDROID_APK_RELEASE.md
 #
-# Required secrets:
-#   ANDROID_RELEASE_KEYSTORE_BASE64    base64 of the release .keystore file
-#                                      (legacy name ANDROID_KEYSTORE_BASE64
-#                                      is also accepted for the keystore)
-#   ANDROID_RELEASE_KEYSTORE_PASSWORD  keystore password
+# Required secrets (used with committed android/release-keystore.enc):
+#   ANDROID_RELEASE_KEYSTORE_PASSWORD  keystore & encryption password
 #   ANDROID_RELEASE_KEY_ALIAS          key alias inside the keystore
 #   ANDROID_RELEASE_KEY_PASSWORD       key password
 # Required variable (public fingerprint, not a secret):

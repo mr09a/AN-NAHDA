@@ -17,4 +17,5 @@ ui-debug.log
 *.jks
 *.apk
 *.aab
-android/
+android/*
+!android/release-keystore.enc

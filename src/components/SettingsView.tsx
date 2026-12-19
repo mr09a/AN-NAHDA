@@ -12,10 +12,13 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileCheck2,
   GitBranch,
   GraduationCap,
   HardDrive,
+  KeyRound,
   Plus,
   RefreshCw,
   Shield,
@@ -46,7 +49,7 @@ import {
   type UpdateSafetySelfCheckReport,
 } from '../lib/appVersion';
 import { getDualCalendarSnapshot } from '../lib/calendar';
-import { formatNumber, LEVEL_LABELS, ROLE_LABELS, UI_TEXT } from '../lib/i18n';
+import { formatNumber, LEVEL_LABELS, ROLE_LABELS, toLatinDigits, UI_TEXT } from '../lib/i18n';
 import type {
   NotificationPrefs,
   StorageHealthSnapshot,
@@ -62,6 +65,7 @@ import {
   type DocumentType,
   type ExamSubject,
   type LangMode,
+  type MemberInvite,
   type StaffRole,
   type StudentAdmission,
   type Workspace,
@@ -129,8 +133,10 @@ interface SettingsViewProps {
     classes: number;
     students: number;
     feePayments: number;
+    accountEntries?: number;
     examSubjects: number;
     examResults: number;
+    guardianMessages?: number;
     routines: number;
     holidays: number;
     notices: number;
@@ -174,6 +180,17 @@ interface SettingsViewProps {
     status: MemberStatus;
     inviteState: MemberInviteState;
   }) => Promise<void>;
+  /** Direct Admin/staff Firebase Auth + active member creation (stays signed in as admin). */
+  onCreateDirectMember?: (payload: {
+    email: string;
+    password: string;
+    displayName: string;
+    role: StaffRole;
+    assignedClassIds: string[];
+  }) => Promise<void>;
+  memberInvites?: MemberInvite[];
+  onRevokeMemberInvite?: (email: string) => Promise<void>;
+  onRebuildGuardianAccess?: () => Promise<number>;
   /** Guardian approval (optional until App wires guardian accounts). */
   guardians?: GuardianAccountSummary[];
   guardianLinks?: GuardianLinkSummary[];
@@ -245,6 +262,10 @@ export function SettingsView({
   onTestNotification,
   onUpdateProfile,
   onSaveMember,
+  onCreateDirectMember,
+  memberInvites = [],
+  onRevokeMemberInvite,
+  onRebuildGuardianAccess,
   guardians = [],
   guardianLinks = [],
   onApproveGuardianLink,
@@ -334,8 +355,11 @@ export function SettingsView({
   );
 
   // 2. Staff & Role Management
+  const [memberCreateMode, setMemberCreateMode] = useState<'direct' | 'invite'>('direct');
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
+  const [memberPassword, setMemberPassword] = useState('');
+  const [showMemberPassword, setShowMemberPassword] = useState(false);
   const [memberRole, setMemberRole] = useState<StaffRole>('teacher');
   const [memberUid, setMemberUid] = useState('');
   const [memberStatus, setMemberStatus] = useState<MemberStatus>('active');
@@ -343,12 +367,23 @@ export function SettingsView({
   const [savingMember, setSavingMember] = useState(false);
   const [showMemberForm, setShowMemberForm] = useState(false);
   const [editingMemberEmail, setEditingMemberEmail] = useState<string | null>(null);
+  const [existingAuthFallback, setExistingAuthFallback] = useState<{
+    email: string;
+    displayName: string;
+    role: StaffRole;
+    assignedClassIds: string[];
+  } | null>(null);
   const [inviteSuccess, setInviteSuccess] = useState<{
     email: string;
     name: string;
     role: StaffRole;
+    mode: 'direct' | 'invite';
+    password?: string;
   } | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [revokingInviteEmail, setRevokingInviteEmail] = useState<string | null>(null);
+  const [rebuildingGuardianAccess, setRebuildingGuardianAccess] = useState(false);
+  const [guardianRebuildMsg, setGuardianRebuildMsg] = useState<string | null>(null);
   const [guardianActionId, setGuardianActionId] = useState<string | null>(null);
   const [confirmRevokeLinkId, setConfirmRevokeLinkId] = useState<string | null>(null);
 
@@ -460,11 +495,14 @@ export function SettingsView({
     const auth = m as WorkspaceMember & { uid?: string; status?: MemberStatus };
     setMemberEmail(m.email);
     setMemberName(m.displayName);
+    setMemberPassword('');
+    setShowMemberPassword(false);
     setMemberRole(m.role);
     setMemberUid(auth.uid || '');
     setMemberStatus(auth.status === 'suspended' ? 'suspended' : 'active');
     setMemberClassIds(m.assignedClassIds || []);
     setEditingMemberEmail(m.email.toLowerCase());
+    setExistingAuthFallback(null);
     setInviteSuccess(null);
     setShowMemberForm(true);
     window.setTimeout(() => {
@@ -475,28 +513,57 @@ export function SettingsView({
   };
 
   const resetMemberForm = () => {
+    setMemberCreateMode('direct');
     setMemberEmail('');
     setMemberName('');
+    setMemberPassword('');
+    setShowMemberPassword(false);
     setMemberRole('teacher');
     setMemberUid('');
     setMemberStatus('active');
     setMemberClassIds([]);
     setEditingMemberEmail(null);
+    setExistingAuthFallback(null);
   };
 
-  const inviteMessageFor = (email: string, name: string, role: StaffRole) => {
-    const roleBn =
-      role === 'admin' ? 'অ্যাডমিন' : role === 'moderator' ? 'অফিস' : 'শিক্ষক';
+  const generateStaffPassword = () => {
+    const digits = Math.floor(1000 + Math.random() * 9000);
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
+    const pick = (i: number) => letters[Math.floor((Math.random() * letters.length) + i) % letters.length];
+    setMemberPassword(`Nahda@${pick(1)}${pick(7)}${digits}`);
+    setShowMemberPassword(true);
+  };
+
+  const inviteMessageFor = (
+    email: string,
+    name: string,
+    role: StaffRole,
+    mode: 'direct' | 'invite' = 'invite',
+    password?: string
+  ) => {
+    const roleLabelBn = ROLE_LABELS[role]?.bn || role;
+    const roleLabelEn = ROLE_LABELS[role]?.en || role;
     const appUrl =
       typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
+    if (mode === 'direct' && password) {
+      return lang === 'bn'
+        ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}। আন-নাহদা গ্লোবাল মডেল মাদ্রাসার অ্যাপে আপনার ${roleLabelBn} অ্যাকাউন্ট তৈরি করা হয়েছে।\n\nঅ্যাপ: ${appUrl}\nইমেইল: ${email}\nপাসওয়ার্ড: ${password}\n\n"অফিস / শিক্ষক" ট্যাবে গিয়ে এই ইমেইল ও পাসওয়ার্ড দিয়ে এখনই লগইন করতে পারবেন।`
+        : `Assalamu alaikum${name ? ` ${name}` : ''}. Your ${roleLabelEn} account has been created in the An-Nahda Global Model Madrasa app.\n\nApp: ${appUrl}\nEmail: ${email}\nPassword: ${password}\n\nGo to "Office / Teacher" login and sign in right away.`;
+    }
     return lang === 'bn'
-      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}। আন-নাহদা গ্লোবাল মডেল মাদ্রাসার অ্যাপে আপনাকে ${roleBn} হিসেবে যোগ করা হয়েছে।\n\nঅ্যাপ: ${appUrl}\nএই ইমেইল (${email}) দিয়ে Google অথবা ইমেইল-পাসওয়ার্ডে লগইন করলেই আপনার প্যানেল চালু হবে।`
-      : `Assalamu alaikum${name ? ` ${name}` : ''}. You have been added as ${role} in the An-Nahda Global Model Madrasa app.\n\nApp: ${appUrl}\nSign in with this email (${email}) using Google or email-password and your panel will activate.`;
+      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}। আন-নাহদা গ্লোবাল মডেল মাদ্রাসার অ্যাপে আপনাকে ${roleLabelBn} হিসেবে যুক্ত করা হয়েছে।\n\nঅ্যাপ: ${appUrl}\nএই ইমেইল (${email}) দিয়ে Google অথবা ইমেইল-পাসওয়ার্ডে লগইন করলেই আপনার প্যানেল চালু হবে।`
+      : `Assalamu alaikum${name ? ` ${name}` : ''}. You have been added as ${roleLabelEn} in the An-Nahda Global Model Madrasa app.\n\nApp: ${appUrl}\nSign in with this email (${email}) using Google or email-password and your panel will activate.`;
   };
 
   const copyInviteMessage = async () => {
     if (!inviteSuccess) return;
-    const text = inviteMessageFor(inviteSuccess.email, inviteSuccess.name, inviteSuccess.role);
+    const text = inviteMessageFor(
+      inviteSuccess.email,
+      inviteSuccess.name,
+      inviteSuccess.role,
+      inviteSuccess.mode,
+      inviteSuccess.password
+    );
     try {
       await navigator.clipboard.writeText(text);
       setInviteCopied(true);
@@ -578,29 +645,105 @@ export function SettingsView({
     if (cleanUid && (/\s/.test(cleanUid) || cleanUid.length > 128)) {
       setActionError(
         lang === 'bn'
-          ? 'UID ঠিকমতো লিখুন (মাঝে ফাঁকা জায়গা থাকবে না), অথবা UID-এর ঘর ফাঁকা রেখে আমন্ত্রণ (invite) পাঠান।'
-          : 'Enter the UID without spaces, or leave it blank to save a pending invite.'
+          ? 'UID ঠিকমতো লিখুন (মাঝে ফাঁকা জায়গা থাকবে না), অথবা UID-এর ঘর ফাঁকা রাখুন।'
+          : 'Enter the UID without spaces, or leave it blank.'
       );
       return;
     }
+
+    const isDirectCreate =
+      !editingMemberEmail && !cleanUid && memberCreateMode === 'direct' && Boolean(onCreateDirectMember);
+    if (isDirectCreate && memberPassword.length < 6) {
+      setActionError(
+        lang === 'bn'
+          ? 'সরাসরি অ্যাকাউন্ট তৈরি করতে কমপক্ষে ৬ অক্ষরের একটি পাসওয়ার্ড দিন (অথবা "স্বয়ংক্রিয় পাসওয়ার্ড" বোতামে চাপ দিন)।'
+          : 'Enter at least a 6-character password to create an account directly (or click Auto-generate).'
+      );
+      return;
+    }
+
+    setSavingMember(true);
+    setActionError(null);
+    setExistingAuthFallback(null);
+    try {
+      if (isDirectCreate && onCreateDirectMember) {
+        await onCreateDirectMember({
+          email: cleanEmail,
+          password: memberPassword,
+          displayName: memberName.trim() || cleanEmail.split('@')[0],
+          role: memberRole,
+          assignedClassIds: memberClassIds,
+        });
+        setInviteSuccess({
+          email: cleanEmail,
+          name: memberName.trim(),
+          role: memberRole,
+          mode: 'direct',
+          password: memberPassword,
+        });
+      } else {
+        await onSaveMember({
+          email: cleanEmail,
+          displayName: memberName.trim(),
+          role: memberRole,
+          assignedClassIds: memberClassIds,
+          ...(cleanUid ? { uid: cleanUid } : {}),
+          status: memberStatus,
+          inviteState: cleanUid ? 'linked' : 'pending',
+        });
+        setInviteSuccess({
+          email: cleanEmail,
+          name: memberName.trim(),
+          role: memberRole,
+          mode: 'invite',
+        });
+      }
+      setInviteCopied(false);
+      resetMemberForm();
+      setShowMemberForm(false);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        setExistingAuthFallback({
+          email: cleanEmail,
+          displayName: memberName.trim(),
+          role: memberRole,
+          assignedClassIds: memberClassIds,
+        });
+      }
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'স্টাফ রোল সংরক্ষণ করা যায়নি'
+            : 'Failed to save staff member'
+      );
+    } finally {
+      setSavingMember(false);
+    }
+  };
+
+  const handleFallbackSendInvite = async () => {
+    if (!existingAuthFallback) return;
     setSavingMember(true);
     setActionError(null);
     try {
       await onSaveMember({
-        email: cleanEmail,
-        displayName: memberName.trim(),
-        role: memberRole,
-        assignedClassIds: memberClassIds,
-        ...(cleanUid ? { uid: cleanUid } : {}),
-        status: memberStatus,
-        inviteState: cleanUid ? 'linked' : 'pending',
+        email: existingAuthFallback.email,
+        displayName: existingAuthFallback.displayName,
+        role: existingAuthFallback.role,
+        assignedClassIds: existingAuthFallback.assignedClassIds,
+        status: 'active',
+        inviteState: 'pending',
       });
       setInviteSuccess({
-        email: cleanEmail,
-        name: memberName.trim(),
-        role: memberRole,
+        email: existingAuthFallback.email,
+        name: existingAuthFallback.displayName,
+        role: existingAuthFallback.role,
+        mode: 'invite',
       });
       setInviteCopied(false);
+      setExistingAuthFallback(null);
       resetMemberForm();
       setShowMemberForm(false);
     } catch (err) {
@@ -608,8 +751,8 @@ export function SettingsView({
         err instanceof Error
           ? err.message
           : lang === 'bn'
-            ? 'স্টাফ রোল সংরক্ষণ করা যায়নি'
-            : 'Failed to save staff member'
+            ? 'আমন্ত্রণ সংরক্ষণ করা যায়নি'
+            : 'Could not save invite'
       );
     } finally {
       setSavingMember(false);
@@ -747,11 +890,11 @@ export function SettingsView({
   const handleSubjectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!subjNameBn.trim()) return;
-    const w = Math.max(0, parseInt(subjWritten, 10) || 0);
-    const m = Math.max(0, parseInt(subjMcq, 10) || 0);
-    const o = Math.max(0, parseInt(subjOral, 10) || 0);
+    const w = Math.max(0, parseInt(toLatinDigits(subjWritten), 10) || 0);
+    const m = Math.max(0, parseInt(toLatinDigits(subjMcq), 10) || 0);
+    const o = Math.max(0, parseInt(toLatinDigits(subjOral), 10) || 0);
     const fullMarks = Math.max(10, w + m + o);
-    const passMarks = Math.max(1, parseInt(subjPass, 10) || 33);
+    const passMarks = Math.max(1, parseInt(toLatinDigits(subjPass), 10) || 33);
 
     setSavingSubj(true);
     setActionError(null);
@@ -1425,8 +1568,8 @@ export function SettingsView({
 
               <p className="leading-relaxed text-emerald-900">
                 {lang === 'bn'
-                  ? 'প্রতি ৪ দিনে অটো-কী রিনিউয়াল, মনোটনিক VersionCode এবং বিল্ড-পরবর্তী apksigner যাচাই যুক্ত থাকায় একবার নতুন অ্যাপ ইনস্টল করার পর ভবিষ্যতের কোনো আপডেটে আর প্যাকেজ কনফ্লিক্ট হবে না।'
-                  : 'With 4-day keystore keepalive, monotonic versionCode, and post-build apksigner verification, future updates will never trigger package conflicts.'}
+                  ? 'স্থায়ী রিলিজ কীস্টোর (release-keystore.enc), মনোটনিক VersionCode এবং বিল্ড-পরবর্তী apksigner ও aapt2 যাচাই যুক্ত থাকায় ভবিষ্যতের কোনো অ্যাপ আপডেটে প্যাকেজ বা ভার্সন কনফ্লিক্ট হবে না।'
+                  : 'With a permanent release keystore, monotonic versionCode, and post-build apksigner/aapt2 checks, future app updates install smoothly without package or version conflicts.'}
               </p>
             </div>
           </section>
@@ -1784,6 +1927,30 @@ export function SettingsView({
                           {formatNumber(backupCounts.examResults, lang)}
                         </p>
                       </div>
+                      <div>
+                        <p className="text-xs text-slate-500">
+                          {lang === 'bn' ? 'আয়-ব্যয়' : 'Accounts'}
+                        </p>
+                        <p className="text-sm font-bold font-mono-tabular text-[#092C44]">
+                          {formatNumber(backupCounts.accountEntries ?? 0, lang)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">
+                          {lang === 'bn' ? 'বার্তা' : 'Messages'}
+                        </p>
+                        <p className="text-sm font-bold font-mono-tabular text-[#136F46]">
+                          {formatNumber(backupCounts.guardianMessages ?? 0, lang)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">
+                          {lang === 'bn' ? 'রুটিন' : 'Routines'}
+                        </p>
+                        <p className="text-sm font-bold font-mono-tabular text-[#092C44]">
+                          {formatNumber(backupCounts.routines, lang)}
+                        </p>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2003,15 +2170,31 @@ export function SettingsView({
             <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-4 sm:p-5 space-y-3">
               <p className="text-base sm:text-lg font-bold text-emerald-900 leading-relaxed">
                 ✅ {inviteSuccess.name || inviteSuccess.email}{' '}
-                {lang === 'bn' ? 'যোগ করা হয়েছে!' : 'has been added!'}
+                {inviteSuccess.mode === 'direct'
+                  ? lang === 'bn'
+                    ? '— নতুন অ্যাকাউন্ট তৈরি ও সরাসরি চালু করা হয়েছে!'
+                    : '— account created and activated immediately!'
+                  : lang === 'bn'
+                    ? 'যোগ করা হয়েছে!'
+                    : 'has been added!'}
               </p>
               <p className="text-sm sm:text-base text-emerald-900 leading-relaxed">
-                {lang === 'bn'
-                  ? `তিনি এই ইমেইল (${inviteSuccess.email}) দিয়ে Google বা ইমেইল-পাসওয়ার্ডে লগইন করলেই প্যানেল চালু হবে। নিচের বার্তাটি কপি করে তাঁকে পাঠিয়ে দিন।`
-                  : `When they sign in with this email (${inviteSuccess.email}) via Google or email-password, their panel will activate. Copy and send them the message below.`}
+                {inviteSuccess.mode === 'direct'
+                  ? lang === 'bn'
+                    ? `এখন আর কোনো অনুমোদন বা ইমেইল ভেরিফিকেশনের দরকার নেই — তিনি নিচের ইমেইল ও পাসওয়ার্ড দিয়ে এখনই লগইন করতে পারবেন। নিরাপত্তার জন্য লগইনের পর পাসওয়ার্ড বদলে নিতে বলুন।`
+                    : `No extra approval or verification needed — they can sign in immediately with the email and password below.`
+                  : lang === 'bn'
+                    ? `তিনি এই ইমেইল (${inviteSuccess.email}) দিয়ে Google বা ইমেইল-পাসওয়ার্ডে লগইন করলেই প্যানেল চালু হবে। নিচের বার্তাটি কপি করে তাঁকে পাঠিয়ে দিন।`
+                    : `When they sign in with this email (${inviteSuccess.email}) via Google or email-password, their panel will activate. Copy and send them the message below.`}
               </p>
               <pre className="whitespace-pre-wrap break-words bg-white border border-emerald-200 rounded-lg p-3.5 text-sm text-slate-800 leading-relaxed">
-                {inviteMessageFor(inviteSuccess.email, inviteSuccess.name, inviteSuccess.role)}
+                {inviteMessageFor(
+                  inviteSuccess.email,
+                  inviteSuccess.name,
+                  inviteSuccess.role,
+                  inviteSuccess.mode,
+                  inviteSuccess.password
+                )}
               </pre>
               <button
                 type="button"
@@ -2025,8 +2208,8 @@ export function SettingsView({
                       ? 'কপি হয়েছে ✓'
                       : 'Copied ✓'
                     : lang === 'bn'
-                      ? 'আমন্ত্রণ বার্তা কপি করুন'
-                      : 'Copy Invite Message'}
+                      ? 'লগইন তথ্য / বার্তা কপি করুন'
+                      : 'Copy Login Details / Invite'}
                 </span>
               </button>
             </div>
@@ -2038,7 +2221,7 @@ export function SettingsView({
             onSubmit={handleSaveMemberSubmit}
             className="bg-slate-50 border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
           >
-            <div>
+            <div className="space-y-3">
               <h3 className="text-base font-bold text-slate-900">
                 {editingMemberEmail
                   ? lang === 'bn'
@@ -2048,12 +2231,74 @@ export function SettingsView({
                     ? 'নতুন Admin / অফিস / শিক্ষক যোগ করুন'
                     : 'Add New Admin / Office / Teacher'}
               </h3>
-              <p className="text-sm sm:text-base text-slate-700 mt-2 leading-relaxed">
-                {lang === 'bn'
-                  ? 'শুধু ইমেইল আর দায়িত্ব বাছাই করুন। তিনি এই ইমেইল দিয়ে Google বা ইমেইল-পাসওয়ার্ডে লগইন করলেই প্যানেল চালু হবে। কারো পাসওয়ার্ড চাইবেন না।'
-                  : 'Just enter the email and pick a role. When they sign in with this email (Google or email-password), their panel activates. Never ask for their password.'}
+
+              {!editingMemberEmail && onCreateDirectMember && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-slate-200/80 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemberCreateMode('direct');
+                      setExistingAuthFallback(null);
+                      setActionError(null);
+                    }}
+                    className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
+                      memberCreateMode === 'direct'
+                        ? 'bg-[#092C44] text-white shadow-xs'
+                        : 'text-slate-700 hover:bg-white/60'
+                    }`}
+                  >
+                    {lang === 'bn'
+                      ? '⚡ সরাসরি অ্যাকাউন্ট তৈরি (তাৎক্ষণিক চালু)'
+                      : '⚡ Create Account Directly (Instant)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemberCreateMode('invite');
+                      setExistingAuthFallback(null);
+                      setActionError(null);
+                    }}
+                    className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
+                      memberCreateMode === 'invite'
+                        ? 'bg-[#136F46] text-white shadow-xs'
+                        : 'text-slate-700 hover:bg-white/60'
+                    }`}
+                  >
+                    {lang === 'bn'
+                      ? '✉️ শুধু ইমেইল আমন্ত্রণ (Google / আগে নিবন্ধিত)'
+                      : '✉️ Email Invite Only (Google / Existing)'}
+                  </button>
+                </div>
+              )}
+
+              <p className="text-sm text-slate-700 leading-relaxed">
+                {editingMemberEmail || memberCreateMode === 'invite'
+                  ? lang === 'bn'
+                    ? 'ইমেইল আর দায়িত্ব বাছাই করুন। তিনি এই ইমেইল দিয়ে Google বা ভেরিফায়েড ইমেইল-পাসওয়ার্ডে লগইন করলেই প্যানেল চালু হবে।'
+                    : 'Enter the email and role. When they sign in with this email via Google or verified email-password, their panel activates.'
+                  : lang === 'bn'
+                    ? 'এখান থেকেই নতুন Admin বা শিক্ষকের জন্য সরাসরি ইমেইল ও পাসওয়ার্ড সেট করুন — তিনি কোনো ঝামেলা ছাড়াই সাথে সাথে লগইন করতে পারবেন (আপনার Admin লগইনও ঠিক থাকবে)।'
+                    : 'Create an email & password account right here — they can sign in immediately without waiting, while your admin session stays active.'}
               </p>
             </div>
+
+            {existingAuthFallback && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3">
+                <p className="text-sm font-semibold text-amber-950 leading-relaxed">
+                  {lang === 'bn'
+                    ? `${existingAuthFallback.email} দিয়ে ইতিমধ্যে একটি Firebase / Google অ্যাকাউন্ট খোলা আছে। সরাসরি পাসওয়ার্ড সেট না করে তাঁকে ইমেইল আমন্ত্রণ হিসেবে অনুমোদন দিন — তিনি নিজের Google বা পুরনো পাসওয়ার্ড দিয়ে ঢুকলেই চালু হয়ে যাবে।`
+                    : `${existingAuthFallback.email} already has a Firebase / Google account. Send an email invite instead so their existing account activates upon sign-in.`}
+                </p>
+                <button
+                  type="button"
+                  disabled={savingMember}
+                  onClick={() => void handleFallbackSendInvite()}
+                  className="min-h-[48px] px-4 py-2 text-sm font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5C3A] cursor-pointer"
+                >
+                  {lang === 'bn' ? '✉️ ইমেইল আমন্ত্রণ হিসেবে যুক্ত করুন' : '✉️ Add as Email Invite'}
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -2082,6 +2327,43 @@ export function SettingsView({
                   className="w-full min-h-[52px] px-3.5 py-2.5 text-base bg-white border border-slate-300 rounded-lg"
                 />
               </div>
+              {!editingMemberEmail && memberCreateMode === 'direct' && onCreateDirectMember && (
+                <div className="sm:col-span-2 bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-sm font-semibold text-slate-800 flex items-center gap-1.5">
+                      <KeyRound className="w-4 h-4 text-[#092C44]" />
+                      <span>{lang === 'bn' ? 'সাময়িক পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) *' : 'Temporary Password (min 6 chars) *'}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={generateStaffPassword}
+                      className="min-h-[36px] px-3 py-1 text-xs font-bold text-[#092C44] bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer"
+                    >
+                      {lang === 'bn' ? '🔑 স্বয়ংক্রিয় পাসওয়ার্ড তৈরি করুন' : '🔑 Auto-generate'}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showMemberPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={memberPassword}
+                      onChange={(e) => setMemberPassword(e.target.value)}
+                      placeholder={lang === 'bn' ? 'কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড' : 'At least 6 characters'}
+                      autoComplete="new-password"
+                      className="w-full min-h-[50px] pl-3.5 pr-12 py-2.5 text-base font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowMemberPassword((v) => !v)}
+                      aria-label={showMemberPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-500 hover:text-slate-900 cursor-pointer"
+                    >
+                      {showMemberPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                   {lang === 'bn' ? 'তিনি কী হবেন?' : 'What will they be?'}
@@ -2431,19 +2713,156 @@ export function SettingsView({
             })}
           </div>
 
-          {/* Guardian account approval */}
+          {(() => {
+            const memberEmailSet = new Set(members.map((m) => m.email.toLowerCase()));
+            const pendingInvites = memberInvites.filter(
+              (inv) => inv.status === 'pending' && !memberEmailSet.has(inv.email.toLowerCase())
+            );
+            if (pendingInvites.length === 0) return null;
+            return (
+              <div className="border border-amber-200 bg-amber-50/60 rounded-xl p-4 sm:p-5 space-y-3">
+                <div>
+                  <h3 className="text-base font-bold text-amber-950">
+                    {lang === 'bn'
+                      ? `⏳ অপেক্ষমাণ ইমেইল আমন্ত্রণ (${formatNumber(pendingInvites.length, 'bn')})`
+                      : `⏳ Pending Email Invites (${pendingInvites.length})`}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-amber-900 mt-1">
+                    {lang === 'bn'
+                      ? 'এঁদের জন্য ইমেইল আমন্ত্রণ তৈরি করা আছে, কিন্তু এখনো প্রথম লগইন সম্পন্ন হয়নি। Google দিয়ে ঢুকলে সাথে সাথে চালু হবে; আর নিজে পাসওয়ার্ড খুললে ইমেইল ভেরিফাই করতে হবে।'
+                      : 'Invites awaiting first sign-in. Google sign-in activates immediately; email+password sign-up requires email verification.'}
+                  </p>
+                </div>
+                <div className="divide-y divide-amber-200/70 bg-white border border-amber-200 rounded-lg">
+                  {pendingInvites.map((inv) => (
+                    <div
+                      key={inv.id}
+                      className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 break-all">
+                          {inv.displayName || inv.email}{' '}
+                          <span className="font-normal text-slate-500">({inv.email})</span>
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-[#092C44]">
+                            {ROLE_LABELS[inv.role]?.[lang] || inv.role}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-bold">
+                            {lang === 'bn' ? '⏳ লগইন বাকি' : 'Pending first sign-in'}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                inviteMessageFor(inv.email, inv.displayName, inv.role, 'invite')
+                              );
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>{lang === 'bn' ? 'বার্তা কপি' : 'Copy Invite'}</span>
+                        </button>
+                        {onRevokeMemberInvite && (
+                          <button
+                            type="button"
+                            disabled={revokingInviteEmail === inv.email}
+                            onClick={async () => {
+                              setRevokingInviteEmail(inv.email);
+                              setActionError(null);
+                              try {
+                                await onRevokeMemberInvite(inv.email);
+                              } catch (err) {
+                                setActionError(
+                                  err instanceof Error ? err.message : 'আমন্ত্রণ বাতিল করা যায়নি'
+                                );
+                              } finally {
+                                setRevokingInviteEmail(null);
+                              }
+                            }}
+                            className="min-h-[40px] px-3 py-1.5 text-xs font-bold text-red-700 border border-red-300 rounded-lg hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            {revokingInviteEmail === inv.email
+                              ? '...'
+                              : lang === 'bn'
+                                ? 'বাতিল করুন'
+                                : 'Revoke'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Guardian account approval + Mobile+Roll access sync */}
           <div className="border border-emerald-200 bg-emerald-50/50 rounded-xl p-4 sm:p-5 space-y-4">
-            <div>
-              <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                {lang === 'bn'
-                  ? 'অভিভাবক অ্যাকাউন্ট অনুমোদন'
-                  : 'Guardian Account Approval'}
-              </h3>
-              <p className="text-sm sm:text-base text-slate-700 mt-1.5 leading-relaxed">
-                {lang === 'bn'
-                  ? 'অভিভাবক নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট খুলে সন্তানের সঙ্গে যুক্ত হওয়ার আবেদন করবেন। অ্যাডমিন যাচাই করে অনুমোদন দিলেই তিনি শুধু নিজের সন্তানের বেতন, রেজাল্ট ও রুটিন দেখতে পারবেন। ভুল হলে অনুমোদন বাতিল করে দিন।'
-                  : 'Guardians apply with their own Google / email-password account to link to their child. Only after admin approval can they see that child\u2019s fees, results and routine. Revoke if it was approved by mistake.'}
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  {lang === 'bn'
+                    ? 'অভিভাবক প্রবেশাধিকার ও মোবাইল-রোল সূচি'
+                    : 'Guardian Access & Mobile+Roll Directory'}
+                </h3>
+                <p className="text-sm text-slate-700 mt-1.5 leading-relaxed">
+                  {lang === 'bn'
+                    ? 'অভিভাবকরা শিক্ষার্থীর রোল ও অফিসে দেওয়া মোবাইল নম্বর দিয়েই সরাসরি লগইন করতে পারবেন। কোনো শিক্ষার্থীর পুরনো বা নতুন তথ্য লগইনে না মিললে নিচের বাটন থেকে সূচি রিফ্রেশ করে দিন।'
+                    : 'Guardians sign in with their office-registered mobile number + student roll. If any student cannot sign in, refresh the directory below.'}
+                </p>
+              </div>
+              {onRebuildGuardianAccess && (
+                <button
+                  type="button"
+                  disabled={rebuildingGuardianAccess}
+                  onClick={async () => {
+                    setRebuildingGuardianAccess(true);
+                    setGuardianRebuildMsg(null);
+                    setActionError(null);
+                    try {
+                      const count = await onRebuildGuardianAccess();
+                      setGuardianRebuildMsg(
+                        lang === 'bn'
+                          ? `✓ সফলভাবে ${formatNumber(count, 'bn')}টি অভিভাবক মোবাইল-রোল প্রবেশাধিকার আপডেট হয়েছে।`
+                          : `✓ Refreshed ${count} guardian mobile+roll access entries.`
+                      );
+                    } catch (err) {
+                      setActionError(
+                        err instanceof Error ? err.message : 'অভিভাবক সূচি রিফ্রেশ করা যায়নি'
+                      );
+                    } finally {
+                      setRebuildingGuardianAccess(false);
+                    }
+                  }}
+                  className="min-h-[46px] inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${rebuildingGuardianAccess ? 'animate-spin' : ''}`} />
+                  <span>
+                    {rebuildingGuardianAccess
+                      ? lang === 'bn'
+                        ? 'আপডেট হচ্ছে...'
+                        : 'Syncing...'
+                      : lang === 'bn'
+                        ? 'অভিভাবক মোবাইল-রোল সিঙ্ক করুন'
+                        : 'Sync Mobile+Roll Access'}
+                  </span>
+                </button>
+              )}
+            </div>
+            {guardianRebuildMsg && (
+              <p className="text-sm font-semibold text-emerald-900 bg-white border border-emerald-200 rounded-lg px-3.5 py-2">
+                {guardianRebuildMsg}
               </p>
+            )}
+            <div>
               {!onApproveGuardianLink && !onRevokeGuardianLink && (
                 <p className="text-sm font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 mt-3 leading-relaxed">
                   {lang === 'bn'
@@ -3157,9 +3576,8 @@ export function SettingsView({
                   {lang === 'bn' ? 'লিখিত নম্বর' : 'Written'}
                 </label>
                 <input
-                  type="number"
-                  min={0}
-                  max={200}
+                  type="text"
+                  inputMode="numeric"
                   value={subjWritten}
                   onChange={(e) => setSubjWritten(e.target.value)}
                   className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
@@ -3168,9 +3586,8 @@ export function SettingsView({
               <div>
                 <label className="block text-xs text-slate-500 mb-1">MCQ</label>
                 <input
-                  type="number"
-                  min={0}
-                  max={100}
+                  type="text"
+                  inputMode="numeric"
                   value={subjMcq}
                   onChange={(e) => setSubjMcq(e.target.value)}
                   className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
@@ -3181,9 +3598,8 @@ export function SettingsView({
                   {lang === 'bn' ? 'মৌখিক/ব্যব.' : 'Oral/Prac.'}
                 </label>
                 <input
-                  type="number"
-                  min={0}
-                  max={100}
+                  type="text"
+                  inputMode="numeric"
                   value={subjOral}
                   onChange={(e) => setSubjOral(e.target.value)}
                   className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
@@ -3194,9 +3610,8 @@ export function SettingsView({
                   {lang === 'bn' ? 'পাস নম্বর' : 'Pass Marks'}
                 </label>
                 <input
-                  type="number"
-                  min={1}
-                  max={100}
+                  type="text"
+                  inputMode="numeric"
                   value={subjPass}
                   onChange={(e) => setSubjPass(e.target.value)}
                   className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"

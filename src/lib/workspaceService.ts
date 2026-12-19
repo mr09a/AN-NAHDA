@@ -35,6 +35,7 @@ import {
   auth,
   createEmailPasswordAccount,
   db,
+  formatAuthError,
   handleFirestoreError,
   OperationType,
   registerWithEmailPassword,
@@ -1060,12 +1061,32 @@ export async function createStaffAccountWithMember(
     assignedClassIds: string[];
   }
 ): Promise<{ account: CreatedAuthAccount; member: WorkspaceMember }> {
-  const actorUid = await requireWorkspaceAdmin(workspaceId);
-  const account = await createEmailPasswordAccount(
-    input.email,
-    input.password,
-    input.displayName
-  );
+  await requireWorkspaceAdmin(workspaceId);
+  const normalizedEmail = normalizeEmail(input.email);
+  if (!normalizedEmail.includes('@')) {
+    throw new Error('সঠিক ইমেইল ঠিকানা লিখুন। (Enter a valid email address)');
+  }
+  if (!input.password || input.password.length < 6) {
+    throw new Error('কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন। (Password must be at least 6 characters)');
+  }
+  let account: CreatedAuthAccount;
+  try {
+    account = await createEmailPasswordAccount(
+      normalizedEmail,
+      input.password,
+      input.displayName
+    );
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/email-already-in-use') {
+      const wrapped = new Error(
+        'এই ইমেইল দিয়ে আগেই Firebase অ্যাকাউন্ট তৈরি করা আছে। তিনি নিজে লগইন করতে পারেন — নিচে “ইমেইল আমন্ত্রণ পাঠান” বাটনে চাপ দিলে তাঁর জন্য রোল অনুমোদন তৈরি হয়ে যাবে।'
+      ) as Error & { code?: string };
+      wrapped.code = code;
+      throw wrapped;
+    }
+    throw new Error(formatAuthError(err, 'bn'));
+  }
   try {
     const member = await writeMemberRecord(workspaceId, {
       uid: account.uid,
@@ -1075,6 +1096,27 @@ export async function createStaffAccountWithMember(
       assignedClassIds: input.assignedClassIds,
       status: 'active',
     });
+    // Mark any pending invite for this email as claimed so it disappears from Pending Invites.
+    try {
+      const inviteRef = doc(
+        db,
+        'workspaces',
+        workspaceId,
+        'memberInvites',
+        memberInviteId(account.email)
+      );
+      const inviteSnap = await getDoc(inviteRef);
+      if (inviteSnap.exists() && inviteSnap.data()?.status === 'pending') {
+        await updateDoc(inviteRef, {
+          status: 'claimed',
+          claimedByUid: account.uid,
+          claimedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-fatal: active member record is already saved.
+    }
     return { account, member };
   } catch (error) {
     throw new Error(
@@ -1621,7 +1663,20 @@ export async function signInGuardianWithPhoneRoll(
     'মোবাইল নম্বর বা রোল মিলছে না। অফিসে দেওয়া নম্বর ও শিক্ষার্থীর রোল ঠিক করে আবার চেষ্টা করুন।'
   );
   if (!normalizedPhone || !roll) throw genericError;
-  const user = await signInGuardianAnonymous();
+
+  let user: AuthUser;
+  try {
+    user = await signInGuardianAnonymous();
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'অভিভাবক মোবাইল ও রোল লগইন চালু করতে অ্যাডমিনকে Firebase Console → Authentication → Sign-in method থেকে "Anonymous" চালু করতে বলুন।'
+      );
+    }
+    throw new Error(formatAuthError(err, 'bn'));
+  }
+
   try {
     const accessId = await guardianAccessId(normalizedPhone, roll);
     const snap = await getDoc(
@@ -1647,9 +1702,21 @@ export async function signInGuardianWithPhoneRoll(
     return { uid: user.uid, studentIds };
   } catch (error) {
     await signOutUser().catch(() => undefined);
-    throw error instanceof Error && error.message === genericError.message
-      ? error
-      : genericError;
+    if (error instanceof Error && error.message === genericError.message) {
+      throw error;
+    }
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'unavailable' || code === 'network-request-failed') {
+      throw new Error(
+        'ইন্টারনেট সংযোগের কারণে যাচাই সম্পন্ন হয়নি। সংযোগ ঠিক করে আবার চেষ্টা করুন।'
+      );
+    }
+    if (code === 'permission-denied') {
+      throw new Error(
+        'সার্ভার অনুমতির কারণে অভিভাবক সেশন তৈরি হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন অথবা মাদ্রাসা অফিসে জানান।'
+      );
+    }
+    throw genericError;
   }
 }
 

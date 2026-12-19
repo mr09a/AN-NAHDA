@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
-  documentId,
+  doc,
   getDocs,
   limit,
   onSnapshot,
@@ -112,6 +112,8 @@ import {
   handleFirestoreError,
   OperationType,
   registerWithEmailPassword,
+  reloadCurrentUser,
+  sendEmailVerificationToCurrentUser,
   sendPasswordReset,
   signInWithEmailPassword,
   signInWithGoogle,
@@ -123,6 +125,7 @@ import {
   formatNumber,
   getMissingDocs,
   getPortalRoleMeta,
+  isActiveStudent,
   toLatinDigits,
   UI_TEXT,
 } from './lib/i18n';
@@ -144,6 +147,7 @@ import {
   cacheWorkspace,
   claimLegacyWorkspaceOwnership,
   claimWorkspaceMemberInvite,
+  createStaffAccountWithMember,
   reverseFeePayment,
   deleteHolidayEntry,
   deleteNoticeEntry,
@@ -159,6 +163,7 @@ import {
   removeDocumentType,
   removeExamSubject,
   removeWorkspaceMember,
+  revokeMemberInvite,
   inviteWorkspaceMember,
   listGuardianLinks,
   listGuardianProfiles,
@@ -207,6 +212,7 @@ import type {
   GuardianProfile,
   HolidayEntry,
   LangMode,
+  MemberInvite,
   NoticeEntry,
   RoutineEntry,
   StaffRole,
@@ -241,6 +247,7 @@ export default function App() {
   const [access, setAccess] = useState<AccessProfile | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessError, setAccessError] = useState<string | null>(null);
+  const [accessRefreshNonce, setAccessRefreshNonce] = useState(0);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [unlockModalTab, setUnlockModalTab] = useState<'guardian' | 'staff'>('guardian');
   const [loginMode, setLoginMode] = useState<'sign_in' | 'register'>('sign_in');
@@ -252,12 +259,17 @@ export default function App() {
   const [guardianStudentNameInput, setGuardianStudentNameInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
+  const [verificationBusy, setVerificationBusy] = useState(false);
+  const [verificationMsg, setVerificationMsg] = useState<string | null>(null);
 
   const [classes, setClasses] = useState<AcademicClass[]>([]);
   const [docTypes, setDocTypes] = useState<DocumentType[]>([]);
   const [students, setStudents] = useState<StudentAdmission[]>([]);
   const [enrollmentHistory, setEnrollmentHistory] = useState<StudentEnrollmentHistory[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [memberInvites, setMemberInvites] = useState<MemberInvite[]>([]);
   const [guardians, setGuardians] = useState<GuardianProfile[]>([]);
   const [guardianLinks, setGuardianLinks] = useState<GuardianLink[]>([]);
   const [examSubjects, setExamSubjects] = useState<ExamSubject[]>([]);
@@ -494,12 +506,21 @@ export default function App() {
             // resolution below will surface a clear pending state.
           }
         }
-        await claimWorkspaceMemberInvite(ws.id, authUser).catch(() => null);
+        let claimErrorMsg: string | null = null;
+        await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
+          claimErrorMsg = err instanceof Error ? err.message : null;
+          return null;
+        });
         if (ws.ownerId && ws.ownerId === authUser.uid) {
           await bootstrapFirstAdmin(ws.id, authUser).catch(() => null);
         }
         const resolved = await resolveWorkspaceAccess(ws.id, authUser);
-        if (active) setAccess(resolved);
+        if (active) {
+          setAccess(resolved);
+          if (resolved.kind === 'none' && claimErrorMsg) {
+            setAccessError(claimErrorMsg);
+          }
+        }
       } catch (err) {
         if (active) {
           setAccess(null);
@@ -519,7 +540,7 @@ export default function App() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace?.id, workspace?.ownerId, authUser?.uid]);
+  }, [workspace?.id, workspace?.ownerId, authUser?.uid, accessRefreshNonce]);
 
   // 2. Role-scoped Firestore listeners. Public data loads for everyone;
   // private collections load only for the resolved UID access profile.
@@ -601,7 +622,7 @@ export default function App() {
     );
 
     if (!authUser || kind === 'none') {
-      setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setGuardians([]); setGuardianLinks([]);
+      setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setMemberInvites([]); setGuardians([]); setGuardianLinks([]);
       setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
       setGuardianMessages([]); setGuardianMessageReads([]);
       setDataLoading(false);
@@ -632,15 +653,17 @@ export default function App() {
       listen<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks);
       if (kind === 'admin') {
         listen<WorkspaceMember>(query(col('members')), 'members', setMembers);
+        listen<MemberInvite>(query(col('memberInvites')), 'memberInvites', setMemberInvites);
       } else {
         setMembers(access?.member ? [access.member] : []);
+        setMemberInvites([]);
       }
     } else if (kind === 'teacher' || kind === 'class_teacher') {
       // Active teachers read academic data for ALL classes. Student data
       // comes only from the teacher-safe studentDirectory (basic roster),
       // never from full students records or feePayments. Assigned classes
       // remain the edit scope for subjects/results in the UI and Rules.
-      setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]);
+      setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]); setMemberInvites([]);
       setGuardianMessageReads([]);
       if (authUser) {
         listen<GuardianMessage>(
@@ -678,7 +701,7 @@ export default function App() {
         (rows) => setExamResults(dedupeExamResults(rows))
       );
     } else if (kind === 'guardian') {
-      setMembers([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
+      setMembers([]); setMemberInvites([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
       setGuardians(access?.guardian ? [access.guardian] : []);
       setGuardianLinks(access?.guardianLinks || []);
       if (approvedStudentIds.length > 0) {
@@ -689,14 +712,33 @@ export default function App() {
         const subjectRows = new Map<string, ExamSubject>();
         const messageRows = new Map<string, GuardianMessage>();
         for (const studentId of approvedStudentIds.slice(0, 30)) {
-          listen<StudentAdmission>(query(col('students'), where(documentId(), '==', studentId), limit(1)), 'students', (rows) => {
-            // Guardian view never carries phone/address/private fields.
-            rows.forEach((r) => studentRows.set(r.id, {
-              ...r, guardianPhone: '', guardianPhone2: '', address: '',
-              birthRegNo: '', fatherName: '', motherName: '', notes: '',
-            }));
-            setStudents(Array.from(studentRows.values()));
-          });
+          // Use single-document get listener so Firestore `allow get` applies cleanly
+          // without triggering list-query rejections for guardians.
+          unsubs.push(
+            onSnapshot(
+              doc(db, 'workspaces', activeWorkspaceId, 'students', studentId),
+              (snap) => {
+                if (snap.exists()) {
+                  const r = { id: snap.id, ...(snap.data() as Omit<StudentAdmission, 'id'>) };
+                  studentRows.set(snap.id, {
+                    ...r,
+                    guardianPhone: '',
+                    guardianPhone2: '',
+                    address: '',
+                    birthRegNo: '',
+                    fatherName: '',
+                    motherName: '',
+                    notes: '',
+                  });
+                } else {
+                  studentRows.delete(studentId);
+                }
+                setStudents(Array.from(studentRows.values()));
+                setDataLoading(false);
+              },
+              onErr(`students/${studentId}`)
+            )
+          );
           listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId)), 'feePayments', (rows) => {
             rows.forEach((r) => feeRows.set(r.id, r));
             setFeePayments(Array.from(feeRows.values()));
@@ -929,6 +971,11 @@ export default function App() {
       ? unreadGuardianMessageCount(guardianMessages, guardianMessageReads, authUser.uid)
       : 0;
 
+  const activeStudents = useMemo(
+    () => students.filter(isActiveStudent),
+    [students]
+  );
+
   const isOfficeManager = portalRole === 'admin' || portalRole === 'moderator';
   const canManageStudents =
     portalRole === 'admin' || portalRole === 'moderator';
@@ -941,18 +988,18 @@ export default function App() {
 
   const missingDocsCount = useMemo(() => {
     let count = 0;
-    for (const s of students) {
+    for (const s of activeStudents) {
       if (s.studentType === 'existing') continue;
       const { missingRequired } = getMissingDocs(s, docTypes);
       if (missingRequired.length > 0) count += 1;
     }
     return count;
-  }, [students, docTypes, portalRole, editableClassIds]);
+  }, [activeStudents, docTypes]);
 
   const backupHealth = useMemo(() => {
     void backupHealthTick;
-    return getBackupHealthStatus(students.length);
-  }, [students.length, backupHealthTick]);
+    return getBackupHealthStatus(activeStudents.length);
+  }, [activeStudents.length, backupHealthTick]);
 
   // Register app-level drawers & modals on global Back stack
   useBackLayer(notificationsOpen, 'header-notifications-drawer', () =>
@@ -974,7 +1021,7 @@ export default function App() {
     }> = [];
 
     if (canManageStudents) {
-      for (const s of students) {
+      for (const s of activeStudents) {
         const coreMissing: string[] = [];
         const extraMissing: string[] = [];
 
@@ -1040,7 +1087,7 @@ export default function App() {
       for (const sub of examSubjects) {
         subjectCountByClass.set(sub.classId, (subjectCountByClass.get(sub.classId) || 0) + 1);
       }
-      const activeClassIds = new Set(students.map((s) => s.classId));
+      const activeClassIds = new Set(activeStudents.map((s) => s.classId));
       const classesMissingSubjects = classes.filter(
         (c) => activeClassIds.has(c.id) && (subjectCountByClass.get(c.id) || 0) === 0
       );
@@ -1079,7 +1126,7 @@ export default function App() {
     };
   }, [
     classes,
-    students,
+    activeStudents,
     examSubjects,
     routines.length,
     canManageStudents,
@@ -1136,8 +1183,8 @@ export default function App() {
         desc:
           backupHealth.lastBackupAt === null
             ? lang === 'bn'
-              ? `${formatNumber(students.length, 'bn')} জন শিক্ষার্থীর কোনো পূর্ণ ব্যাকআপ নেওয়া হয়নি।`
-              : `No backup saved yet for ${students.length} students.`
+              ? `${formatNumber(activeStudents.length, 'bn')} জন শিক্ষার্থীর কোনো পূর্ণ ব্যাকআপ নেওয়া হয়নি।`
+              : `No backup saved yet for ${activeStudents.length} students.`
             : lang === 'bn'
               ? `সর্বশেষ ব্যাকআপ ${formatNumber(backupHealth.daysSinceBackup ?? 7, 'bn')} দিন আগে নেওয়া হয়েছিল।`
               : `Last backup was ${backupHealth.daysSinceBackup ?? 7} days ago.`,
@@ -1256,7 +1303,7 @@ export default function App() {
     storageHealth,
     backupHealth,
     dataLoading,
-    students.length,
+    activeStudents.length,
     incompleteStudentProfiles,
     pendingSetupItems,
     now,
@@ -1292,14 +1339,14 @@ export default function App() {
             : `Device storage is ${storageHealth.usagePercent}% full. Download a backup now.`,
           { tag: 'low-storage-warning', cooldownMs: 12 * 3600_000 }
         );
-      } else if (backupHealth.isEmergencyDue && students.length > 0) {
+      } else if (backupHealth.isEmergencyDue && activeStudents.length > 0) {
         void sendDeviceNotification(
           lang === 'bn'
             ? 'জরুরি ডেটা ব্যাকআপ সতর্কতা'
             : 'Emergency Data Backup Alert',
           lang === 'bn'
-            ? `${formatNumber(students.length, 'bn')} জন শিক্ষার্থীর পূর্ণ ব্যাকআপ (.json) ডাউনলোড করে রাখুন।`
-            : `Please download a fresh JSON backup for ${students.length} students.`,
+            ? `${formatNumber(activeStudents.length, 'bn')} জন শিক্ষার্থীর পূর্ণ ব্যাকআপ (.json) ডাউনলোড করে রাখুন।`
+            : `Please download a fresh JSON backup for ${activeStudents.length} students.`,
           { tag: 'emergency-backup-due', cooldownMs: 24 * 3600_000 }
         );
       }
@@ -1362,7 +1409,7 @@ export default function App() {
     notificationPrefs,
     storageHealth,
     backupHealth.isEmergencyDue,
-    students.length,
+    activeStudents.length,
     holidays,
     notices,
     liveWebUpdate,
@@ -1489,6 +1536,7 @@ export default function App() {
     e.preventDefault();
     setLoginBusy(true);
     setPinError(null);
+    setResetSentMsg(null);
     try {
       if (loginMode === 'register') {
         const user = await registerWithEmailPassword(
@@ -1497,12 +1545,14 @@ export default function App() {
           loginName.trim()
         );
         void user;
+        setAccessRefreshNonce((n) => n + 1);
         finishLogin(
-          'স্টাফ অ্যাকাউন্ট তৈরি হয়েছে। অ্যাডমিন অনুমতি দিলে আপনার পর্দা খুলবে।',
-          'Staff account created. Your dashboard will open after admin approval.'
+          'স্টাফ অ্যাকাউন্ট তৈরি হয়েছে। ইমেইল যাচাই লিংক পাঠানো হয়েছে — অ্যাডমিন অনুমতি দিলে বা আমন্ত্রণ থাকলে আপনার পর্দা খুলবে।',
+          'Staff account created and verification email sent. Your dashboard will open once admin approves or invite is claimed.'
         );
       } else {
         await signInWithEmailPassword(loginEmail.trim(), loginPassword);
+        setAccessRefreshNonce((n) => n + 1);
         finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
       }
     } catch (err) {
@@ -1523,6 +1573,7 @@ export default function App() {
         guardianRollInput.trim(),
         guardianStudentNameInput.trim()
       );
+      setAccessRefreshNonce((n) => n + 1);
       finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
     } catch (err) {
       setPinError(
@@ -1540,9 +1591,11 @@ export default function App() {
   const handleGoogleVerifyUnlock = async () => {
     setGoogleUnlocking(true);
     setPinError(null);
+    setResetSentMsg(null);
     try {
       const user = await signInWithGoogle();
       if (!user) return; // redirect flow; auth listener will resolve access
+      setAccessRefreshNonce((n) => n + 1);
       finishLogin('Google দিয়ে সফলভাবে লগইন হয়েছে।', 'Signed in with Google.');
     } catch (err) {
       setPinError(formatGoogleAuthError(err, lang));
@@ -1552,20 +1605,30 @@ export default function App() {
   };
 
   const handlePasswordReset = async () => {
-    if (!loginEmail.trim()) {
+    const email = loginEmail.trim();
+    if (!email) {
       setPinError(lang === 'bn' ? 'আগে আপনার ইমেইল লিখুন।' : 'Enter your email first.');
       return;
     }
+    setResetBusy(true);
+    setPinError(null);
+    setResetSentMsg(null);
     try {
-      await sendPasswordReset(loginEmail.trim());
-      setPinError(null);
+      await sendPasswordReset(email, lang);
+      const msg =
+        lang === 'bn'
+          ? `${email}-এ পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে। ইনবক্সে না পেলে Gmail-এর Spam বা Promotions ফোল্ডার দেখুন (প্রেরক: noreply@articulate-script-4g33w.firebaseapp.com)। মনে রাখবেন: শুধু ইমেইল আমন্ত্রণ থাকলে আগে নিচের "নতুন অ্যাকাউন্ট তৈরি করুন" থেকে রেজিস্টার অথবা অ্যাডমিনকে দিয়ে সরাসরি পাসওয়ার্ড তৈরি করাতে হবে; আর Google অ্যাকাউন্ট হলে সরাসরি "Google দিয়ে প্রবেশ করুন" ব্যবহার করুন।`
+          : `Password reset link sent to ${email}. Check Inbox as well as Gmail Spam / Promotions folders (sender: noreply@articulate-script-4g33w.firebaseapp.com). Note: if you only have an email invite, register via "Create a new account" or ask an admin to create your account directly; for Google sign-in accounts, use "Continue with Google".`;
+      setResetSentMsg(msg);
       showToast(
         lang === 'bn'
-          ? 'পাসওয়ার্ড বদলানোর ইমেইল পাঠানো হয়েছে।'
-          : 'Password reset email sent.'
+          ? 'পাসওয়ার্ড রিসেট ইমেইল পাঠানো হয়েছে (Spam/Promotions ফোল্ডারও দেখুন)।'
+          : 'Password reset email sent (check Spam/Promotions too).'
       );
     } catch (err) {
       setPinError(formatAuthError(err, lang));
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -1667,6 +1730,7 @@ export default function App() {
     setUnlockModalTab(tab === 'guardian' ? 'guardian' : 'staff');
     setLoginMode('sign_in');
     setPinError(null);
+    setResetSentMsg(null);
     setPinModalOpen(true);
   };
 
@@ -1712,7 +1776,7 @@ export default function App() {
       id: 'students',
       label: t.navStudents,
       icon: Users,
-      count: students.length,
+      count: activeStudents.length,
     },
     { id: 'missing_docs', label: t.navMissing, icon: FileWarning, count: missingDocsCount },
     { id: 'results', label: portalRole === 'guardian' ? (lang === 'bn' ? 'ফলাফল ও রিপোর্ট কার্ড' : 'Results & Report Card') : t.navResults, icon: Award },
@@ -2299,8 +2363,8 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Clean Institutional Top Bar + Global Back Button + Slim Dual Calendar Strip */}
         <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200 pt-safe">
-          <div className="px-3 sm:px-8 py-2.5 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="px-3 sm:px-8 py-2 sm:py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
@@ -2314,26 +2378,31 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleGlobalBack(false)}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-[#092C44]/[0.06] border border-[#092C44]/15 rounded-lg hover:bg-[#092C44]/12 transition-colors shrink-0 cursor-pointer active:scale-[0.98]"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-[#092C44]/[0.06] border border-[#092C44]/15 rounded-lg hover:bg-[#092C44]/12 transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
                   aria-label={lang === 'bn' ? 'পেছনে যান' : 'Go Back'}
                 >
                   <ArrowLeft className="w-4 h-4 shrink-0" />
                   <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
                 </button>
               ) : (
-                <img
-                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
-                  alt={madrasaTitle}
-                  referrerPolicy="no-referrer"
-                  className="w-7 h-7 object-contain shrink-0 lg:hidden"
-                />
+                <div className="flex items-center gap-2 min-w-0 lg:hidden">
+                  <img
+                    src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                    alt={madrasaTitle}
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 object-contain shrink-0"
+                  />
+                  <span className="sm:hidden font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate">
+                    {lang === 'bn' ? 'আন-নাহদা' : 'An-Nahda'}
+                  </span>
+                </div>
               )}
 
-              <div className="min-w-0">
-                <h1 className="font-display text-sm sm:text-base font-bold text-[#092C44] leading-tight break-words">
+              <div className="hidden sm:block min-w-0 flex-1">
+                <h1 className="font-display text-base font-bold text-[#092C44] leading-tight whitespace-nowrap truncate">
                   {activeNavTitle}
                 </h1>
-                <p className="text-xs text-slate-500 truncate leading-tight hidden sm:block">
+                <p className="text-xs text-slate-500 truncate leading-tight">
                   {madrasaTitle} ·{' '}
                   {lang === 'bn'
                     ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
@@ -2408,7 +2477,7 @@ export default function App() {
                   <span className="hidden sm:inline">{t.newAdmission}</span>
                   <span className="sm:hidden">{lang === 'bn' ? 'নতুন' : 'Add'}</span>
                 </button>
-              ) : portalRole === 'subject_teacher' ? (
+              ) : portalRole === 'subject_teacher' || portalRole === 'class_teacher' ? (
                 <button
                   type="button"
                   onClick={() => navigateTo('results')}
@@ -2430,6 +2499,17 @@ export default function App() {
                 </button>
               ) : null}
             </div>
+          </div>
+
+          <div className="sm:hidden px-3 py-1.5 border-t border-slate-100 bg-slate-50/90 flex items-center justify-between gap-2">
+            <h1 className="font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate">
+              {activeNavTitle}
+            </h1>
+            <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+              {lang === 'bn'
+                ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
+                : `Session ${workspace.academicYear}`}
+            </span>
           </div>
 
           <div className="px-3 sm:px-8 py-2.5 border-t border-slate-100 bg-white">
@@ -2475,9 +2555,11 @@ export default function App() {
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
           {!isOnline && (
-            <div className="no-print mb-4 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-base leading-relaxed text-amber-950" role="status">
-              <b>{lang === 'bn' ? 'ইন্টারনেট নেই।' : 'You are offline.'}</b>{' '}
-              {lang === 'bn' ? 'আগের তথ্য দেখা যেতে পারে, কিন্তু নতুন তথ্য এখন সংরক্ষণ নাও হতে পারে। ইন্টারনেট এলে আবার চেষ্টা করুন।' : 'Saved information may still be visible, but new changes may not save until you reconnect.'}
+            <div className="no-print mb-4 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm sm:text-base leading-relaxed text-amber-950" role="status">
+              <b>{lang === 'bn' ? 'অফলাইন মোড চালু।' : 'Offline mode active.'}</b>{' '}
+              {lang === 'bn'
+                ? 'সংরক্ষিত সব তথ্য দেখা যাবে। লগইন থাকা অবস্থায় নতুন ভর্তি, নম্বর, হিসাব, রুটিন ও নোটিশ ডিভাইসের ডেটাবেজে সেভ থাকবে এবং ইন্টারনেট এলেই স্বয়ংক্রিয়ভাবে আপডেট হয়ে যাবে (নতুন লগইন ও রসিদ নম্বর তৈরিতে শুধু ইন্টারনেট লাগবে)।'
+                : 'Cached records are available offline. While signed in, new admissions, marks, accounts, routines, and notices save to the device queue and sync automatically once back online (only initial sign-in and receipt numbering require internet).'}
             </div>
           )}
           {pagedDataNotice && (
@@ -2504,7 +2586,12 @@ export default function App() {
             <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mb-4 rounded-2xl border border-slate-200 bg-white p-4">
               <h2 className="text-lg font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>
               <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {navItems.filter((item) => item.id !== 'overview').slice(0, 4).map((item) => {
+                {(portalRole === 'subject_teacher' || portalRole === 'class_teacher'
+                  ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
+                      .map((id) => navItems.find((item) => item.id === id))
+                      .filter((item): item is NonNullable<typeof item> => Boolean(item))
+                  : navItems.filter((item) => item.id !== 'overview').slice(0, 4)
+                ).map((item) => {
                   const Icon = item.icon;
                   return (
                     <button key={item.id} type="button" onClick={() => navigateTo(item.id)} className="flex min-h-[56px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-base font-bold text-slate-800 hover:bg-emerald-50 cursor-pointer">
@@ -2521,7 +2608,64 @@ export default function App() {
               <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
               <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'অফিস বা অ্যাডমিন অনুমোদন দিলে আপনার পর্দা খুলবে। ততক্ষণ শুধু সাধারণ তথ্য দেখতে পারবেন।' : 'Your dashboard will open after office/admin approval. Until then only public information is visible.')}</p>
               <p className="mt-2 text-xs break-all">{lang === 'bn' ? 'অফিসকে এই আইডি জানান:' : 'Share this ID with the office:'} <b>{authUser.uid}</b>{authUser.email ? ` · ${authUser.email}` : ''}</p>
-              <button type="button" onClick={() => void handleLockSession()} className="mt-3 min-h-[44px] px-4 py-2 font-bold text-white bg-[#092C44] rounded-xl cursor-pointer">{lang === 'bn' ? 'লগআউট করুন' : 'Sign out'}</button>
+              {verificationMsg && (
+                <p className="mt-2 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                  {verificationMsg}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {!authUser.isAnonymous && !authUser.emailVerified && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={verificationBusy}
+                      onClick={async () => {
+                        setVerificationBusy(true);
+                        setVerificationMsg(null);
+                        try {
+                          await sendEmailVerificationToCurrentUser(lang);
+                          setVerificationMsg(
+                            lang === 'bn'
+                              ? 'যাচাই ইমেইল পাঠানো হয়েছে — ইনবক্স বা Gmail-এর Spam/Promotions ফোল্ডার দেখে লিংকে ক্লিক করুন।'
+                              : 'Verification email sent — check Inbox or Spam/Promotions and click the link.'
+                          );
+                        } catch (err) {
+                          setAccessError(formatAuthError(err, lang));
+                        } finally {
+                          setVerificationBusy(false);
+                        }
+                      }}
+                      className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-[#092C44] bg-white border border-amber-300 rounded-xl hover:bg-amber-100 cursor-pointer disabled:opacity-60"
+                    >
+                      {lang === 'bn' ? 'যাচাই ইমেইল আবার পাঠান' : 'Resend verification email'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={verificationBusy}
+                      onClick={async () => {
+                        setVerificationBusy(true);
+                        try {
+                          await reloadCurrentUser();
+                          setAccessRefreshNonce((n) => n + 1);
+                        } finally {
+                          setVerificationBusy(false);
+                        }
+                      }}
+                      className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer disabled:opacity-60"
+                    >
+                      {lang === 'bn' ? 'ইমেইল যাচাই হয়েছে — রিফ্রেশ করুন' : 'Verified — Refresh access'}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAccessRefreshNonce((n) => n + 1)}
+                  className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'আবার যাচাই করুন' : 'Recheck access'}
+                </button>
+                <button type="button" onClick={() => void handleLockSession()} className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl cursor-pointer">{lang === 'bn' ? 'লগআউট করুন' : 'Sign out'}</button>
+              </div>
             </div>
           )}
           {(authLoading || accessLoading) && authUser && (
@@ -2639,8 +2783,8 @@ export default function App() {
                   <p className="text-xs text-red-800 mt-0.5">
                     {backupHealth.lastBackupAt === null
                       ? lang === 'bn'
-                        ? `আপনার মাদ্রাসার ${formatNumber(students.length, 'bn')} জন শিক্ষার্থীর তথ্য ও বেতন রসিদের কোনো পূর্ণ ব্যাকআপ এখনো নেওয়া হয়নি। এখনই ১ ক্লিকে নিরাপদ কপি ডাউনলোড করুন।`
-                        : `No full backup has been downloaded yet for your ${students.length} students. Save a backup copy now.`
+                        ? `আপনার মাদ্রাসার ${formatNumber(activeStudents.length, 'bn')} জন শিক্ষার্থীর তথ্য ও বেতন রসিদের কোনো পূর্ণ ব্যাকআপ এখনো নেওয়া হয়নি। এখনই ১ ক্লিকে নিরাপদ কপি ডাউনলোড করুন।`
+                        : `No full backup has been downloaded yet for your ${activeStudents.length} students. Save a backup copy now.`
                       : lang === 'bn'
                         ? `সর্বশেষ পূর্ণ ডেটা ব্যাকআপ নেওয়া হয়েছিল ${formatNumber(backupHealth.daysSinceBackup ?? 7, 'bn')} দিন আগে! ডেটা সুরক্ষায় এখনই নতুন ব্যাকআপ ডাউনলোড করে রাখুন।`
                         : `Last full backup was ${backupHealth.daysSinceBackup ?? 7} days ago. Download a fresh backup now.`}
@@ -2776,7 +2920,7 @@ export default function App() {
               onOpenDailyLog={() => navigateTo('daily_log')}
               onOpenRoutineTab={() => navigateTo('routine')}
               onOpenHolidaysTab={() => navigateTo('holidays')}
-              onOpenResultsTab={() => navigateTo('results')}
+              onOpenResultsTab={(classId) => navigateTo('results', classId ? { classId } : undefined)}
               onQuickAddStudent={(classId) => handleOpenAddModal(classId)}
               onSaveBatchExistingStudents={async (
                 cls: AcademicClass,
@@ -2829,6 +2973,8 @@ export default function App() {
               }
               defaultDay={routineDay as never}
               defaultViewMode={portalRole === 'subject_teacher' || portalRole === 'class_teacher' ? 'by_teacher' : 'by_class'}
+              currentUserName={activeMember?.displayName || ''}
+              currentUserEmail={verifiedEmail || ''}
               lang={lang}
               onSaveRoutine={async (routineId, payload) => {
                 if (!verifyUnlockOrPrompt('রুটিন সংরক্ষণ')) return;
@@ -3097,6 +3243,7 @@ export default function App() {
                   : examResults
               }
               editableClassIds={editableClassIds}
+              defaultClassId={filterClassId !== 'all' ? filterClassId : undefined}
               canManageSubjects={canAdmin}
               canPublish={portalRole === 'admin' || portalRole === 'class_teacher'}
               readOnlyGuardian={portalRole === 'guardian'}
@@ -3252,8 +3399,10 @@ export default function App() {
                 classes: classes.length,
                 students: students.length,
                 feePayments: feePayments.length,
+                accountEntries: accountEntries.length,
                 examSubjects: examSubjects.length,
                 examResults: examResults.length,
+                guardianMessages: guardianMessages.length,
                 routines: routines.length,
                 holidays: holidays.length,
                 notices: notices.length,
@@ -3318,6 +3467,31 @@ export default function App() {
                       : 'Staff invitation created. Access activates when they sign in.'
                   );
                 }
+              }}
+              onCreateDirectMember={async (payload) => {
+                if (!verifyAdminOrPrompt('সরাসরি স্টাফ অ্যাকাউন্ট তৈরি')) return;
+                await createStaffAccountWithMember(workspace.id, payload);
+                showToast(
+                  lang === 'bn'
+                    ? `${payload.displayName}-এর অ্যাকাউন্ট ও অনুমতি তাৎক্ষণিক চালু হয়েছে।`
+                    : `Created & activated ${payload.displayName} immediately.`
+                );
+              }}
+              memberInvites={memberInvites}
+              onRevokeMemberInvite={async (email) => {
+                if (!verifyAdminOrPrompt('আমন্ত্রণ বাতিল')) return;
+                await revokeMemberInvite(workspace.id, email);
+                showToast(lang === 'bn' ? 'অপেক্ষমাণ আমন্ত্রণ বাতিল হয়েছে।' : 'Pending invite revoked.');
+              }}
+              onRebuildGuardianAccess={async () => {
+                if (!verifyAdminOrPrompt('অভিভাবক প্রবেশাধিকার সিঙ্ক')) return 0;
+                const count = await rebuildGuardianAccess(workspace.id);
+                showToast(
+                  lang === 'bn'
+                    ? `${formatNumber(count, 'bn')} জন শিক্ষার্থীর অভিভাবক মোবাইল-রোল প্রবেশাধিকার সিঙ্ক হয়েছে।`
+                    : `Synced guardian mobile+roll access for ${count} students.`
+                );
+                return count;
               }}
               onRemoveMember={async (memberId, email) => {
                 if (!verifyAdminOrPrompt('স্টাফ অপসারণ')) return;
@@ -3476,6 +3650,15 @@ export default function App() {
                 </button>
               </div>
 
+              {!isOnline && (
+                <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 text-xs sm:text-sm text-amber-950 leading-relaxed" role="status">
+                  <strong>{lang === 'bn' ? 'এখন ইন্টারনেট সংযোগ নেই। ' : 'You are currently offline. '}</strong>
+                  {lang === 'bn'
+                    ? 'প্রথমবার লগইন বা নতুন অ্যাকাউন্ট/অ্যাডমিন যুক্ত করতে একবার ইন্টারনেট লাগবে। তবে একবার লগইন করে থাকলে লগআউট না করলে অফলাইনেও কাজ ও সেভ চলবে এবং নেট এলে অটো-আপডেট হবে।'
+                    : 'First-time sign-in or adding a new account requires internet once. Once signed in, keep your session active to work offline with automatic cloud sync.'}
+                </div>
+              )}
+
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-sm text-emerald-950 leading-relaxed">
                 {unlockModalTab === 'guardian'
                   ? lang === 'bn'
@@ -3504,6 +3687,11 @@ export default function App() {
                 <button type="submit" disabled={loginBusy} className="w-full min-h-[50px] py-2 text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer">
                   {loginBusy ? (lang === 'bn' ? 'অপেক্ষা করুন…' : 'Please wait…') : (lang === 'bn' ? 'প্রবেশ করুন' : 'Sign in')}
                 </button>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  {lang === 'bn'
+                    ? 'টিপস: বাংলা বা ইংরেজি যেকোনো সংখ্যা দিয়ে মোবাইল ও রোল লেখা যাবে। মিলতে সমস্যা হলে মাদ্রাসা অফিসে আপনার মোবাইল নম্বর ও শিক্ষার্থীর রোল যাচাই করে সেটিংস থেকে সিঙ্ক করতে বলুন।'
+                    : 'Tip: Bengali or English digits both work. If login fails, ask the madrasa office to verify your mobile + roll and sync guardian access in Settings.'}
+                </p>
               </form>
               ) : (
               <>
@@ -3525,6 +3713,11 @@ export default function App() {
                   <input type="password" required minLength={6} autoComplete={loginMode === 'register' ? 'new-password' : 'current-password'} id="loginPassword" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="••••••••" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#092C44] focus:outline-none" />
                 </div>
                 {pinError && <p className="text-sm text-red-700 font-medium" role="alert">{pinError}</p>}
+                {resetSentMsg && (
+                  <p className="text-xs text-emerald-950 font-medium bg-emerald-50 border border-emerald-200 rounded-xl p-3 leading-relaxed" role="status">
+                    {resetSentMsg}
+                  </p>
+                )}
                 <button type="submit" disabled={loginBusy} className="w-full min-h-[50px] py-2 text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer">
                   {loginBusy
                     ? lang === 'bn' ? 'অপেক্ষা করুন…' : 'Please wait…'
@@ -3546,14 +3739,16 @@ export default function App() {
               </button>
 
               <div className="flex items-center justify-between gap-3 text-sm">
-                <button type="button" onClick={() => { setLoginMode(loginMode === 'register' ? 'sign_in' : 'register'); setPinError(null); }} className="font-bold text-[#092C44] underline cursor-pointer">
+                <button type="button" onClick={() => { setLoginMode(loginMode === 'register' ? 'sign_in' : 'register'); setPinError(null); setResetSentMsg(null); }} className="font-bold text-[#092C44] underline cursor-pointer">
                   {loginMode === 'register'
                     ? lang === 'bn' ? 'আগের অ্যাকাউন্টে প্রবেশ করুন' : 'Sign in instead'
                     : lang === 'bn' ? 'নতুন অ্যাকাউন্ট তৈরি করুন' : 'Create a new account'}
                 </button>
                 {loginMode === 'sign_in' && (
-                  <button type="button" onClick={() => void handlePasswordReset()} className="font-semibold text-slate-600 underline cursor-pointer">
-                    {lang === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন?' : 'Forgot password?'}
+                  <button type="button" disabled={resetBusy} onClick={() => void handlePasswordReset()} className="font-semibold text-slate-600 underline cursor-pointer disabled:opacity-50">
+                    {resetBusy
+                      ? lang === 'bn' ? 'পাঠানো হচ্ছে…' : 'Sending…'
+                      : lang === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন?' : 'Forgot password?'}
                   </button>
                 )}
               </div>

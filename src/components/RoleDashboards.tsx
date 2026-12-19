@@ -91,7 +91,7 @@ export interface RoleDashboardProps {
   onOpenDailyLog: () => void;
   onOpenRoutineTab: () => void;
   onOpenHolidaysTab: () => void;
-  onOpenResultsTab: () => void;
+  onOpenResultsTab: (classId?: string) => void;
   onOpenFeesTab: () => void;
   onOpenAccountsTab?: () => void;
   onOpenReportsTab?: () => void;
@@ -547,7 +547,7 @@ export function RoleDashboards({
               </button>
               <button
                 type="button"
-                onClick={onOpenResultsTab}
+                onClick={() => onOpenResultsTab()}
                 className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
                 <Award className="w-4 h-4 text-[#E5A913]" />
@@ -656,7 +656,7 @@ export function RoleDashboards({
 
           <button
             type="button"
-            onClick={onOpenResultsTab}
+            onClick={() => onOpenResultsTab()}
             className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#136F46] crest-card-hover cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
@@ -877,6 +877,7 @@ export function RoleDashboards({
       activeMember?.displayName || verifiedEmail || (lang === 'bn' ? 'বিষয় শিক্ষক' : 'Subject Teacher');
     const teacherWeeklyCount = teacherMatchedRoutines.length;
     const teacherSubjects = new Set(teacherMatchedRoutines.map((r) => r.subjectBn));
+    const assignedCards = scopedClasses.length > 0 ? scopedClasses : sortedClasses.filter((c) => teacherMatchedRoutines.some((r) => r.classId === c.id));
 
     return (
       <div className="space-y-5 animate-crest-fade-up">
@@ -903,9 +904,13 @@ export function RoleDashboards({
                     : `Assalamu Alaikum, ${teacherNameDisplay}`}
                 </h1>
                 <p className="text-sm sm:text-base text-indigo-100 mt-1 leading-relaxed">
-                  {lang === 'bn'
-                    ? 'আপনার ক্লাস আগে দেখুন; সব শ্রেণি, সব শিক্ষকের রুটিন, শিক্ষার্থী তালিকা ও ফলাফলও দেখতে পারবেন। বেতন/ফি-এর বিস্তারিত তথ্য অফিসে থাকবে।'
-                    : roleMeta.description}
+                  {scopedClasses.length > 0
+                    ? lang === 'bn'
+                      ? `আপনার নির্ধারিত শ্রেণি (${scopedClasses.map((c) => c.nameBn).join(', ')}) ও আজকের ক্লাসসূচি এক নজরে দেখুন।`
+                      : `Your assigned classes (${scopedClasses.map((c) => c.nameEn).join(', ')}) and daily teaching schedule.`
+                    : lang === 'bn'
+                      ? 'আপনার ক্লাস, পরীক্ষার নম্বর এন্ট্রি, শিক্ষার্থী তালিকা ও অভিভাবক বার্তা এখান থেকেই পরিচালনা করুন।'
+                      : roleMeta.description}
                 </p>
               </div>
             </div>
@@ -913,19 +918,29 @@ export function RoleDashboards({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={onOpenResultsTab}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                onClick={() => onOpenResultsTab(scopedClasses[0]?.id)}
+                className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
               >
                 <Award className="w-4 h-4" />
-                <span>{lang === 'bn' ? 'পরীক্ষার নম্বর এন্ট্রি' : 'Enter Exam Marks'}</span>
+                <span>{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Enter Marks'}</span>
               </button>
+              {onOpenMessagesTab && (
+                <button
+                  type="button"
+                  onClick={onOpenMessagesTab}
+                  className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                >
+                  <Bell className="w-4 h-4 text-[#E5A913]" />
+                  <span>{lang === 'bn' ? 'অভিভাবক বার্তা' : 'Messages'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenRoutineTab}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
                 <Calendar className="w-4 h-4 text-[#E5A913]" />
-                <span>{lang === 'bn' ? 'সব শিক্ষকের রুটিন' : 'All Teachers Routine'}</span>
+                <span>{lang === 'bn' ? 'পূর্ণ রুটিন' : 'Full Routine'}</span>
               </button>
             </div>
           </div>
@@ -964,15 +979,19 @@ export function RoleDashboards({
               {formatNumber(teacherWeeklyCount, lang)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {lang === 'bn'
-                ? `${formatNumber(teacherSubjects.size, 'bn')}টি বিষয়ে ক্লাস`
-                : `${teacherSubjects.size} subjects assigned`}
+              {teacherSubjects.size > 0
+                ? lang === 'bn'
+                  ? `${formatNumber(teacherSubjects.size, 'bn')}টি বিষয়ে ক্লাস`
+                  : `${teacherSubjects.size} subjects assigned`
+                : lang === 'bn'
+                  ? `${formatNumber(scopedClasses.length, 'bn')}টি দায়িত্বপ্রাপ্ত শ্রেণি`
+                  : `${scopedClasses.length} assigned classes`}
             </p>
           </div>
 
           <button
             type="button"
-            onClick={onOpenResultsTab}
+            onClick={() => onOpenResultsTab(scopedClasses[0]?.id)}
             className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-indigo-700 crest-card-hover cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
@@ -982,7 +1001,7 @@ export function RoleDashboards({
               <Award className="w-4 h-4 text-[#B45309]" />
             </div>
             <p className="mt-2.5 font-mono-tabular text-2xl font-bold text-slate-900">
-              {formatNumber(metrics.evaluatedCount, lang)}
+              {formatNumber(metrics.evaluatedCount, lang)}/{formatNumber(metrics.totalStudents, lang)}
             </p>
             <p className="mt-1 text-xs text-indigo-700 font-medium">
               {lang === 'bn' ? 'নম্বর এন্ট্রি শুরু করুন →' : 'Open Marks Entry →'}
@@ -1013,6 +1032,85 @@ export function RoleDashboards({
           </button>
         </section>
 
+        {/* Assigned Classes Quick Workspace */}
+        {assignedCards.length > 0 && (
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-indigo-950">
+                  {lang === 'bn' ? 'আমার দায়িত্বপ্রাপ্ত শ্রেণিসমূহ' : 'My Assigned Classes'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'bn'
+                    ? 'এক ক্লিকে নির্দিষ্ট শ্রেণির নম্বর এন্ট্রি, শিক্ষার্থী তালিকা বা অভিভাবক বার্তায় যান।'
+                    : 'Jump directly to marks entry, student roster, or guardian messages for a class.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectClassForStudents('all', false)}
+                className="text-xs font-semibold text-indigo-800 hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'সব শ্রেণির তালিকা →' : 'All classes →'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {assignedCards.map((cls) => {
+                const clsStudents = studentsByClass.get(cls.id) || [];
+                const clsResults = examResults.filter((r) => r.classId === cls.id);
+                const evaluatedSet = new Set(clsResults.map((r) => r.studentId));
+                return (
+                  <div
+                    key={cls.id}
+                    className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/70 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-sm text-[#092C44]">
+                          {lang === 'bn' ? cls.nameBn : cls.nameEn}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5 font-mono-tabular">
+                          {lang === 'bn'
+                            ? `শিক্ষার্থী: ${formatNumber(clsStudents.length, 'bn')} জন · রেজাল্ট: ${formatNumber(evaluatedSet.size, 'bn')}/${formatNumber(clsStudents.length, 'bn')}`
+                            : `${clsStudents.length} students · Evaluated ${evaluatedSet.size}/${clsStudents.length}`}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                        {lang === 'bn' ? '★ অনুমোদিত' : '★ Assigned'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpenResultsTab(cls.id)}
+                        className="flex-1 min-h-[38px] px-2.5 py-1.5 text-xs font-bold text-white bg-indigo-900 rounded-lg hover:bg-indigo-800 cursor-pointer"
+                      >
+                        {lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Marks'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectClassForStudents(cls.id, false)}
+                        className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                      >
+                        {lang === 'bn' ? 'শিক্ষার্থী' : 'Students'}
+                      </button>
+                      {onOpenMessagesTab && (
+                        <button
+                          type="button"
+                          onClick={onOpenMessagesTab}
+                          className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                        >
+                          {lang === 'bn' ? 'বার্তা' : 'Msg'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
@@ -1026,21 +1124,19 @@ export function RoleDashboards({
                     : 'Daily Class Schedule'}
               </h2>
               <div className="flex items-center gap-2">
-                {(
-                  <button
-                    type="button"
-                    onClick={() => setTeacherAllSchedule((v) => !v)}
-                    className="px-2.5 py-1 text-xs font-semibold text-indigo-900 bg-indigo-50 rounded-lg hover:bg-indigo-100 cursor-pointer"
-                  >
-                    {teacherAllSchedule
-                      ? lang === 'bn'
-                        ? 'শুধু আমার ক্লাস'
-                        : 'My Classes Only'
-                      : lang === 'bn'
-                        ? 'সব ক্লাস / সব শিক্ষক'
-                        : 'Show All'}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setTeacherAllSchedule((v) => !v)}
+                  className="px-2.5 py-1 text-xs font-semibold text-indigo-900 bg-indigo-50 rounded-lg hover:bg-indigo-100 cursor-pointer"
+                >
+                  {teacherAllSchedule
+                    ? lang === 'bn'
+                      ? 'শুধু আমার ক্লাস'
+                      : 'My Classes Only'
+                    : lang === 'bn'
+                      ? 'সব ক্লাস / সব শিক্ষক'
+                      : 'Show All'}
+                </button>
                 <select
                   value={routineDay}
                   onChange={(e) => setRoutineDay(e.target.value as WeekdayKey)}
@@ -1055,11 +1151,21 @@ export function RoleDashboards({
               </div>
             </div>
 
+            {teacherMatchedRoutines.length === 0 && routines.length > 0 && (
+              <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-900">
+                {lang === 'bn'
+                  ? 'রুটিনে আপনার নাম বা ইমেইল যুক্ত না থাকায় আপাতত সকল ক্লাস দেখানো হচ্ছে। অফিস রুটিনে আপনার ইমেইল যোগ করলে শুধু আপনার পিরিয়ডগুলো ফিল্টার হয়ে দেখাবে।'
+                  : 'Your name or email is not linked in routine slots yet, so all classes are shown.'}
+              </div>
+            )}
+
             {roleDayRoutines.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
-                {lang === 'bn'
-                  ? 'নির্বাচিত দিনে কোনো পিরিয়ড নির্ধারিত নেই।'
-                  : 'No periods scheduled on this day.'}
+                {closedToday
+                  ? closedTodayLabel
+                  : lang === 'bn'
+                    ? 'নির্বাচিত দিনে কোনো পিরিয়ড নির্ধারিত নেই।'
+                    : 'No periods scheduled on this day.'}
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
@@ -1067,16 +1173,21 @@ export function RoleDashboards({
                   const cls = classMap.get(r.classId);
                   return (
                     <div key={r.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-900 truncate">
-                          {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId} ·{' '}
-                          <span className="text-indigo-700 font-bold">
-                            {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
-                          </span>
-                        </p>
-                        <p className="text-xs text-slate-500 truncate">
-                          {r.teacherName} {r.room ? `(${r.room})` : ''}
-                        </p>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 font-mono-tabular font-bold flex items-center justify-center shrink-0">
+                          {formatNumber(r.periodOrder, lang)}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">
+                            {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : r.classId} ·{' '}
+                            <span className="text-indigo-700 font-bold">
+                              {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-500 truncate">
+                            {r.teacherName} {r.room ? `(${r.room})` : ''}
+                          </p>
+                        </div>
                       </div>
                       <span className="font-mono-tabular text-xs font-semibold text-indigo-950 shrink-0">
                         {r.startTime} – {r.endTime}
@@ -1164,8 +1275,8 @@ export function RoleDashboards({
                 </h1>
                 <p className="text-sm sm:text-base text-teal-100 mt-1 leading-relaxed">
                   {lang === 'bn'
-                    ? `আমার ক্লাস (${assignedNames}) আগে দেখুন। সব শ্রেণি, সব শিক্ষকের রুটিন, শিক্ষার্থী তালিকা ও ফলাফলও দেখতে পারবেন; নম্বর বদলাতে পারবেন শুধু নিজের দায়িত্বের শ্রেণিতে। বেতন/ফি-এর বিস্তারিত তথ্য অফিসে থাকবে।`
-                    : `Homeroom supervision for ${assignedNames}.`}
+                    ? `আমার শ্রেণি (${assignedNames}) — নম্বর এন্ট্রি, রেজাল্ট প্রকাশ ও অভিভাবকদের সাথে সরাসরি যোগাযোগ করুন।`
+                    : `Homeroom supervision for ${assignedNames} — marks entry, publishing results & guardian messaging.`}
                 </p>
               </div>
             </div>
@@ -1173,19 +1284,29 @@ export function RoleDashboards({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', false)}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                onClick={() => onOpenResultsTab(scopedClasses[0]?.id)}
+                className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
               >
-                <Users className="w-4 h-4" />
-                <span>{lang === 'bn' ? 'আমার শ্রেণির শিক্ষার্থী' : 'My Class Roster'}</span>
+                <Award className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'নম্বর ও ফলাফল প্রকাশ' : 'Marks & Publish'}</span>
               </button>
+              {onOpenMessagesTab && (
+                <button
+                  type="button"
+                  onClick={onOpenMessagesTab}
+                  className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                >
+                  <Bell className="w-4 h-4 text-[#E5A913]" />
+                  <span>{lang === 'bn' ? 'অভিভাবক বার্তা' : 'Messages'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onOpenRoutineTab}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', false)}
+                className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
-                <Calendar className="w-4 h-4 text-[#E5A913]" />
-                <span>{lang === 'bn' ? 'সব শিক্ষকের রুটিন' : 'All Teachers Routine'}</span>
+                <Users className="w-4 h-4 text-[#E5A913]" />
+                <span>{lang === 'bn' ? 'শ্রেণির শিক্ষার্থী' : 'Class Roster'}</span>
               </button>
             </div>
           </div>
@@ -1257,7 +1378,7 @@ export function RoleDashboards({
 
           <button
             type="button"
-            onClick={onOpenResultsTab}
+            onClick={() => onOpenResultsTab(scopedClasses[0]?.id)}
             className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-teal-700 crest-card-hover cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
@@ -1275,17 +1396,97 @@ export function RoleDashboards({
           </button>
         </section>
 
+        {/* Assigned Homeroom Class Cards */}
+        {scopedClasses.length > 0 && (
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-teal-950">
+                  {lang === 'bn' ? 'আমার দায়িত্বপ্রাপ্ত শ্রেণি পরিচালনা' : 'My Homeroom Classes'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {lang === 'bn'
+                    ? 'শ্রেণি অনুযায়ী ফলাফল, শিক্ষার্থী তালিকা বা অভিভাবক বার্তায় দ্রুত যান।'
+                    : 'Quick access to class results, roster, and guardian notifications.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenRoutineTab}
+                className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
+              >
+                {lang === 'bn' ? 'সব শিক্ষকের রুটিন →' : 'All Teachers Routine →'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {scopedClasses.map((cls) => {
+                const clsStudents = studentsByClass.get(cls.id) || [];
+                const clsResults = examResults.filter((r) => r.classId === cls.id);
+                const evaluatedSet = new Set(clsResults.map((r) => r.studentId));
+                const publishedSet = new Set(clsResults.filter((r) => r.published).map((r) => r.studentId));
+                return (
+                  <div
+                    key={cls.id}
+                    className="border border-teal-200/80 rounded-xl p-3.5 bg-teal-50/40 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-sm text-teal-950">
+                          {lang === 'bn' ? cls.nameBn : cls.nameEn}
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5 font-mono-tabular">
+                          {lang === 'bn'
+                            ? `শিক্ষার্থী: ${formatNumber(clsStudents.length, 'bn')} · নম্বর: ${formatNumber(evaluatedSet.size, 'bn')} · প্রকাশিত: ${formatNumber(publishedSet.size, 'bn')}`
+                            : `${clsStudents.length} students · Marks ${evaluatedSet.size} · Published ${publishedSet.size}`}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-teal-100 text-teal-900 border border-teal-200">
+                        {lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Homeroom'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpenResultsTab(cls.id)}
+                        className="flex-1 min-h-[38px] px-2.5 py-1.5 text-xs font-bold text-white bg-teal-800 rounded-lg hover:bg-teal-900 cursor-pointer"
+                      >
+                        {lang === 'bn' ? 'ফলাফল ও প্রকাশ' : 'Results'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectClassForStudents(cls.id, false)}
+                        className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                      >
+                        {lang === 'bn' ? 'শিক্ষার্থী' : 'Students'}
+                      </button>
+                      {onOpenMessagesTab && (
+                        <button
+                          type="button"
+                          onClick={onOpenMessagesTab}
+                          className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        >
+                          {lang === 'bn' ? 'বার্তা' : 'Msg'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-sm sm:text-base font-bold text-teal-950">
                 {teacherAllSchedule
                   ? lang === 'bn'
-                    ? 'সব ক্লাস / সব শিক্ষকের আজকের রুটিন'
-                    : 'All Classes / Teachers Today'
+                    ? 'সব ক্লাস / সব শিক্ষকের রুটিন'
+                    : 'All Classes / Teachers'
                   : lang === 'bn'
-                    ? 'আমার শ্রেণির আজকের রুটিন'
-                    : 'My Class Today Schedule'}
+                    ? 'আমার শ্রেণির রুটিন'
+                    : 'My Class Schedule'}
               </h2>
               <div className="flex items-center gap-2">
                 <button
@@ -1301,12 +1502,23 @@ export function RoleDashboards({
                       ? 'সব ক্লাস / সব শিক্ষক'
                       : 'All Classes / Teachers'}
                 </button>
+                <select
+                  value={routineDay}
+                  onChange={(e) => setRoutineDay(e.target.value as WeekdayKey)}
+                  className="min-h-[32px] px-2 py-1 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
+                    <option key={w.key} value={w.key}>
+                      {lang === 'bn' ? w.bn : w.en}
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={onOpenRoutineTab}
                   className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
                 >
-                  {lang === 'bn' ? 'পূর্ণ রুটিন →' : 'Full Routine →'}
+                  {lang === 'bn' ? 'পূর্ণ →' : 'Full →'}
                 </button>
               </div>
             </div>
@@ -1318,16 +1530,21 @@ export function RoleDashboards({
               <div className="divide-y divide-slate-100">
                 {roleDayRoutines.slice(0, 6).map((r) => (
                   <div key={r.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900 truncate">
-                        {teacherAllSchedule
-                          ? `${classMap.get(r.classId) ? (lang === 'bn' ? classMap.get(r.classId)!.nameBn : classMap.get(r.classId)!.nameEn) : r.classId} · `
-                          : ''}
-                        {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
-                      </p>
-                      <p className="text-xs text-slate-500 truncate">
-                        {r.teacherName} {r.room ? `(${r.room})` : ''}
-                      </p>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-7 h-7 rounded-lg bg-teal-50 border border-teal-200 text-teal-900 font-mono-tabular font-bold flex items-center justify-center shrink-0">
+                        {formatNumber(r.periodOrder, lang)}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 truncate">
+                          {teacherAllSchedule
+                            ? `${classMap.get(r.classId) ? (lang === 'bn' ? classMap.get(r.classId)!.nameBn : classMap.get(r.classId)!.nameEn) : r.classId} · `
+                            : ''}
+                          {lang === 'bn' ? r.subjectBn : r.subjectEn || r.subjectBn}
+                        </p>
+                        <p className="text-xs text-slate-500 truncate">
+                          {r.teacherName} {r.room ? `(${r.room})` : ''}
+                        </p>
+                      </div>
                     </div>
                     <span className="font-mono-tabular text-xs font-semibold text-teal-900 shrink-0">
                       {r.startTime} – {r.endTime}
@@ -2077,7 +2294,7 @@ export function RoleDashboards({
 
         <button
           type="button"
-          onClick={onOpenResultsTab}
+          onClick={() => onOpenResultsTab()}
           className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
         >
           <div className="flex items-center justify-between gap-2">
@@ -2206,7 +2423,7 @@ export function RoleDashboards({
 
           <button
             type="button"
-            onClick={onOpenResultsTab}
+            onClick={() => onOpenResultsTab()}
             className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200/80 rounded-xl hover:bg-[#092C44] hover:text-white hover:border-[#092C44] transition-colors cursor-pointer"
           >
             <Award className="w-4 h-4 text-[#B45309] shrink-0" />

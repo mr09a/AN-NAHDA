@@ -24,6 +24,7 @@ import {
   findRoutineConflictsForEntry,
   formatNumber,
   getTodayWeekdayKey,
+  toLatinDigits,
   WEEKDAY_OPTIONS,
 } from '../lib/i18n';
 import { exportRoutineCsv } from '../lib/workspaceService';
@@ -48,6 +49,8 @@ interface RoutineViewProps {
   defaultClassId?: string;
   defaultDay?: WeekdayKey;
   defaultViewMode?: 'by_class' | 'by_teacher';
+  currentUserName?: string;
+  currentUserEmail?: string;
   lang: LangMode;
   onSaveRoutine: (
     routineId: string | null,
@@ -70,6 +73,8 @@ export function RoutineView({
   defaultClassId,
   defaultDay,
   defaultViewMode = 'by_class',
+  currentUserName = '',
+  currentUserEmail = '',
   lang,
   onSaveRoutine,
   onDeleteRoutine,
@@ -103,6 +108,7 @@ export function RoutineView({
     if (defaultDay) setSelectedDay(defaultDay);
   }, [defaultDay]);
   const [selectedTeacher, setSelectedTeacher] = useState<string>('all');
+  const autoMatchedTeacherRef = useRef<boolean>(false);
   const [seeding, setSeeding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -154,6 +160,30 @@ export function RoutineView({
     }
     return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [routines]);
+
+  const matchedSelfTeacherName = useMemo(() => {
+    const emailLow = currentUserEmail.trim().toLowerCase();
+    const nameLow = currentUserName.trim().toLowerCase();
+    if (emailLow) {
+      const byEmail = routines.find((r) => (r.teacherEmail || '').trim().toLowerCase() === emailLow && r.teacherName.trim());
+      if (byEmail) return byEmail.teacherName.trim();
+    }
+    if (nameLow) {
+      const byName = teacherList.find((t) => {
+        const tl = t.name.trim().toLowerCase();
+        return tl === nameLow || tl.includes(nameLow) || nameLow.includes(tl);
+      });
+      if (byName) return byName.name;
+    }
+    return '';
+  }, [routines, teacherList, currentUserEmail, currentUserName]);
+
+  useEffect(() => {
+    if (defaultViewMode === 'by_teacher' && !autoMatchedTeacherRef.current && matchedSelfTeacherName) {
+      autoMatchedTeacherRef.current = true;
+      setSelectedTeacher(matchedSelfTeacherName);
+    }
+  }, [defaultViewMode, matchedSelfTeacherName]);
 
   const teacherNameSuggestions = useMemo(() => {
     const set = new Set<string>();
@@ -340,7 +370,7 @@ export function RoutineView({
       {
         id: editingEntry?.id || null,
         dayOfWeek: formDay,
-        periodOrder: Math.max(1, Math.min(20, parseInt(formPeriod, 10) || 1)),
+        periodOrder: Math.max(1, Math.min(20, parseInt(toLatinDigits(formPeriod), 10) || 1)),
         startTime: formStartTime.trim() || '08:30',
         endTime: formEndTime.trim() || '09:15',
         classId: formClassId,
@@ -418,7 +448,7 @@ export function RoutineView({
     try {
       await onSaveRoutine(editingEntry?.id || null, {
         dayOfWeek: formDay,
-        periodOrder: Math.max(1, Math.min(20, parseInt(formPeriod, 10) || 1)),
+        periodOrder: Math.max(1, Math.min(20, parseInt(toLatinDigits(formPeriod), 10) || 1)),
         startTime: formStartTime.trim() || '08:30',
         endTime: formEndTime.trim() || '09:15',
         classId: formClassId,
@@ -629,23 +659,48 @@ export function RoutineView({
                 )}
               </>
             ) : (
-              <select
-                value={selectedTeacher}
-                onChange={(e) => setSelectedTeacher(e.target.value)}
-                className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
-              >
-                <option value="all">
-                  {lang === 'bn'
-                    ? `সকল শিক্ষক (${formatNumber(teacherList.length, 'bn')} জন)`
-                    : `All Teachers (${teacherList.length})`}
-                </option>
-                {teacherList.map((tInfo) => (
-                  <option key={tInfo.name} value={tInfo.name}>
-                    {tInfo.name} ({formatNumber(tInfo.count, lang)}{' '}
-                    {lang === 'bn' ? 'ক্লাস' : 'slots'})
+              <div className="flex flex-wrap items-center gap-2">
+                {matchedSelfTeacherName && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedTeacher((cur) =>
+                        cur === matchedSelfTeacherName ? 'all' : matchedSelfTeacherName
+                      )
+                    }
+                    className={`min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-lg border cursor-pointer transition-colors ${
+                      selectedTeacher === matchedSelfTeacherName
+                        ? 'bg-[#136F46] text-white border-[#136F46]'
+                        : 'bg-emerald-50 text-[#136F46] border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {selectedTeacher === matchedSelfTeacherName
+                      ? lang === 'bn'
+                        ? '✓ শুধু আমার ক্লাস'
+                        : '✓ My Classes Only'
+                      : lang === 'bn'
+                        ? 'আমার ক্লাস দেখুন'
+                        : 'My Classes'}
+                  </button>
+                )}
+                <select
+                  value={selectedTeacher}
+                  onChange={(e) => setSelectedTeacher(e.target.value)}
+                  className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                >
+                  <option value="all">
+                    {lang === 'bn'
+                      ? `সকল শিক্ষক (${formatNumber(teacherList.length, 'bn')} জন)`
+                      : `All Teachers (${teacherList.length})`}
                   </option>
-                ))}
-              </select>
+                  {teacherList.map((tInfo) => (
+                    <option key={tInfo.name} value={tInfo.name}>
+                      {tInfo.name} ({formatNumber(tInfo.count, lang)}{' '}
+                      {lang === 'bn' ? 'ক্লাস' : 'slots'})
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
           </div>
         </div>
@@ -1316,9 +1371,8 @@ export function RoutineView({
                     {lang === 'bn' ? 'পিরিয়ড নং' : 'Period #'}
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    max={20}
+                    type="text"
+                    inputMode="numeric"
                     required
                     value={formPeriod}
                     onChange={(e) => setFormPeriod(e.target.value)}
