@@ -85,6 +85,12 @@ const emails = {
   legacyEmailTeacher: 'legacy-email-teacher@demo.invalid',
   legacyWsAdmin: 'legacy-ws-admin@demo.invalid',
   suspendedMalformed: 'suspended-malformed@demo.invalid',
+  googleClaimAdmin: 'google-claim-admin@demo.invalid',
+  googleClaimTeacher: 'google-claim-teacher@demo.invalid',
+  googleClaimLegacy: 'google-claim-legacy@demo.invalid',
+  unverifiedClaim: 'unverified-claim@demo.invalid',
+  unknownClaim: 'unknown-claim@demo.invalid',
+  suspendedClaim: 'suspended-claim@demo.invalid',
 };
 
 const uids = {};
@@ -309,6 +315,18 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
   });
   await put(`workspaces/madrasa-Nw3LEqQaNWc0cX8V/members/${uids.legacyWsAdmin}`,
     member(uids.legacyWsAdmin, emails.legacyWsAdmin, 'admin'));
+  // Identity-claim sources: member records created under the
+  // email/password account UID; Google sign-in arrives with another UID.
+  await put(`workspaces/${ws}/members/password-uid-claim-admin`,
+    member('password-uid-claim-admin', emails.googleClaimAdmin, 'admin'));
+  await put(`workspaces/${ws}/members/password-uid-claim-teacher`,
+    member('password-uid-claim-teacher', emails.googleClaimTeacher, 'teacher', ['class-5']));
+  await put(`workspaces/${ws}/members/password-uid-unverified-claim`,
+    member('password-uid-unverified-claim', emails.unverifiedClaim, 'admin'));
+  await put(`workspaces/${ws}/members/password-uid-suspended-claim`,
+    member('password-uid-suspended-claim', emails.suspendedClaim, 'admin', [], 'suspended'));
+  await put('workspaces/madrasa-Nw3LEqQaNWc0cX8V/members/password-uid-claim-legacy',
+    member('password-uid-claim-legacy', emails.googleClaimLegacy, 'admin'));
   for (const [email, role, classes] of [
     [emails.invitee, 'teacher', ['class-6']],
     [emails.wrongInvitee, 'teacher', ['class-5']],
@@ -604,6 +622,77 @@ try {
     }));
   await allow('claimed duplicate-workspace admin lists members',
     list(legacyWsAdmin, 'members'));
+
+  // Verified-email identity claim: Google UID != member-record UID.
+  const googleClaimAdmin = ctx('googleClaimAdmin');
+  await allow('verified Google admin finds own-email member record',
+    list(googleClaimAdmin, 'members', where('email', '==', emails.googleClaimAdmin)));
+  await deny('verified user cannot list another email member records',
+    list(googleClaimAdmin, 'members', where('email', '==', emails.admin)));
+  await allow('verified Google identity claims existing Admin role',
+    setDoc(doc(googleClaimAdmin, path(`members/${uids.googleClaimAdmin}`)), {
+      uid: uids.googleClaimAdmin, email: emails.googleClaimAdmin,
+      displayName: 'Google Admin', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-claim-admin',
+      claimedFromWorkspaceId: ws,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('claimed Google admin lists members', list(googleClaimAdmin, 'members'));
+  const googleClaimTeacher = ctx('googleClaimTeacher');
+  await deny('identity claim cannot upgrade teacher source to admin',
+    setDoc(doc(googleClaimTeacher, path(`members/${uids.googleClaimTeacher}`)), {
+      uid: uids.googleClaimTeacher, email: emails.googleClaimTeacher,
+      displayName: 'Google Teacher', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-claim-teacher',
+      claimedFromWorkspaceId: ws,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('identity claim copies exact teacher role and classes',
+    setDoc(doc(googleClaimTeacher, path(`members/${uids.googleClaimTeacher}`)), {
+      uid: uids.googleClaimTeacher, email: emails.googleClaimTeacher,
+      displayName: 'Google Teacher', role: 'teacher', assignedClassIds: ['class-5'],
+      status: 'active', claimedFromUid: 'password-uid-claim-teacher',
+      claimedFromWorkspaceId: ws,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  const googleClaimLegacy = ctx('googleClaimLegacy');
+  await allow('identity claim from duplicate legacy workspace Admin record',
+    setDoc(doc(googleClaimLegacy, path(`members/${uids.googleClaimLegacy}`)), {
+      uid: uids.googleClaimLegacy, email: emails.googleClaimLegacy,
+      displayName: 'Legacy Google Admin', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-claim-legacy',
+      claimedFromWorkspaceId: 'madrasa-Nw3LEqQaNWc0cX8V',
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  const unverifiedClaim = ctx('unverifiedClaim', false);
+  await deny('unverified email cannot query own-email member records',
+    list(unverifiedClaim, 'members', where('email', '==', emails.unverifiedClaim)));
+  await deny('unverified email cannot identity-claim Admin',
+    setDoc(doc(unverifiedClaim, path(`members/${uids.unverifiedClaim}`)), {
+      uid: uids.unverifiedClaim, email: emails.unverifiedClaim,
+      displayName: 'Unverified', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-unverified-claim',
+      claimedFromWorkspaceId: ws,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  const unknownClaim = ctx('unknownClaim');
+  await deny('unknown verified email cannot claim someone else Admin record',
+    setDoc(doc(unknownClaim, path(`members/${uids.unknownClaim}`)), {
+      uid: uids.unknownClaim, email: emails.unknownClaim,
+      displayName: 'Unknown', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-claim-admin',
+      claimedFromWorkspaceId: ws,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  const suspendedClaim = ctx('suspendedClaim');
+  await deny('suspended source record cannot be identity-claimed',
+    setDoc(doc(suspendedClaim, path(`members/${uids.suspendedClaim}`)), {
+      uid: uids.suspendedClaim, email: emails.suspendedClaim,
+      displayName: 'Suspended', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-suspended-claim',
+      claimedFromWorkspaceId: ws,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
 
   // Admin studentDirectory backfill: office writes only the safe roster copy,
   // teachers can then read it, and sensitive fields are rejected by Rules.

@@ -50,6 +50,7 @@ import {
   guardianLinkId,
   normalizeEmail,
   ownMemberRepairPlan,
+  selectEmailClaimSource,
   buildStudentDirectoryEntry,
   resolveAccessFromRecords,
   sanitizeGuardianLinkRecord,
@@ -1045,6 +1046,9 @@ export const LEGACY_WORKSPACE_ID = 'madrasa-Nw3LEqQaNWc0cX8V';
  * 3. No record here, but an active staff record in the legacy
  *    duplicate workspace matches UID + verified email: claim the
  *    same role here (this is how the second owner admin gets in).
+ * 4. Google identity under a different UID than the record's account:
+ *    query by verified email here + legacy workspace and claim the
+ *    exact stored role from that source record (804/806 Google case).
  * Returns the member record, or null when nothing applies. Failures
  * are non-fatal: normal access resolution still runs afterwards.
  */
@@ -1141,7 +1145,65 @@ export async function repairOwnMemberRecord(
         updatedAt: null,
       };
     }
-    return null;
+    // Same person, different Auth UID: Google sign-in can carry a
+    // different UID than the email/password account the member record
+    // was created under, so no UID/email-keyed candidate above matches.
+    // Query member records by the VERIFIED email (Rules allow listing
+    // only own-verified-email records) in this workspace and the
+    // duplicate legacy workspace, then claim the exact stored role.
+    // Rules re-verify the named source record; a suspended same-email
+    // record blocks the claim (selectEmailClaimSource).
+    const emailCandidates: Array<{ workspaceId: string; id: string; raw: unknown }> = [];
+    const searchWorkspaces =
+      workspaceId !== LEGACY_WORKSPACE_ID
+        ? [workspaceId, LEGACY_WORKSPACE_ID]
+        : [workspaceId];
+    for (const wsId of searchWorkspaces) {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'workspaces', wsId, 'members'),
+            where('email', '==', email),
+            limit(10)
+          )
+        );
+        snap.docs.forEach((d) =>
+          emailCandidates.push({ workspaceId: wsId, id: d.id, raw: d.data() })
+        );
+      } catch {
+        // Rules may hide the other workspace; the own-workspace result
+        // (if any) still applies.
+      }
+    }
+    const source = selectEmailClaimSource(emailCandidates, {
+      uid: user.uid,
+      email,
+      displayName: user.displayName,
+    });
+    if (!source) return null;
+    await setDoc(memberRef, {
+      uid: user.uid,
+      email,
+      displayName: source.displayName,
+      role: source.role,
+      assignedClassIds: source.assignedClassIds,
+      status: 'active',
+      claimedFromUid: source.sourceUid,
+      claimedFromWorkspaceId: source.workspaceId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id: user.uid,
+      uid: user.uid,
+      email,
+      displayName: source.displayName,
+      role: source.role,
+      assignedClassIds: source.assignedClassIds,
+      status: 'active',
+      createdAt: null,
+      updatedAt: null,
+    };
   } catch (error) {
     console.warn('Member self-repair unavailable', error);
     return null;

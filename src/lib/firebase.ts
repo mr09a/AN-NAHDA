@@ -33,7 +33,7 @@ import {
   nativeGoogleIdToken,
   nativeGoogleSignOut,
 } from './nativeGoogleAuth';
-import { googleIdentityAccessToken } from './googleIdentityWeb';
+import { googleIdentityAccessToken, googleIdentityIdToken } from './googleIdentityWeb';
 
 const app = initializeApp(firebaseConfig);
 
@@ -87,6 +87,7 @@ export async function signInWithGoogle(): Promise<User | null> {
 
   try {
     const res = await signInWithPopup(auth, googleProvider);
+    await res.user.reload().catch(() => null);
     return res.user;
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
@@ -100,9 +101,26 @@ export async function signInWithGoogle(): Promise<User | null> {
       // can reach accounts.google.com with a malformed request (Google
       // "400 ... malformed. It should not be retried."). Google Identity
       // Services stays on this page and returns a token for Firebase.
+      // ID token first: it carries Google's email_verified claim, so
+      // Firebase marks the account verified and the verified-email
+      // member claim can match the existing Admin record even when the
+      // Google UID differs from the password-account UID. The
+      // access-token flow is only a fallback (it can leave
+      // emailVerified=false).
+      try {
+        const idToken = await googleIdentityIdToken();
+        const credential = GoogleAuthProvider.credential(idToken);
+        const res = await signInWithCredential(auth, credential);
+        await res.user.reload().catch(() => null);
+        return res.user;
+      } catch (idErr) {
+        const idCode = (idErr as { code?: string })?.code || '';
+        if (idCode !== 'google/id-token-unavailable') throw idErr;
+      }
       const accessToken = await googleIdentityAccessToken();
       const credential = GoogleAuthProvider.credential(null, accessToken);
       const res = await signInWithCredential(auth, credential);
+      await res.user.reload().catch(() => null);
       return res.user;
     }
     throw err;

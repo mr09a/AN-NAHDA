@@ -5,6 +5,7 @@ import {
   canPublishResults,
   guardianLinkId,
   ownMemberRepairPlan,
+  selectEmailClaimSource,
   resolveAccessFromRecords,
   sanitizeMemberRecord,
   sanitizeStudentDirectoryRecord,
@@ -270,5 +271,41 @@ describe('own member self-repair plan', () => {
   });
   test('email mismatch returns null', () => {
     expect(ownMemberRepairPlan({ email: 'other@example.com', role: 'admin' }, input)).toBeNull();
+  });
+});
+
+describe('verified-email identity claim (Google UID != record UID)', () => {
+  const google = { uid: 'google-uid-804', email: 'aaalamin804@example.com', displayName: 'Admin' };
+  const adminRecord = {
+    workspaceId: 'madrasa-annahda-global', id: 'password-uid-804',
+    raw: { uid: 'password-uid-804', email: 'aaalamin804@example.com', displayName: 'Admin', role: 'admin', assignedClassIds: [], status: 'active' },
+  };
+  test('verified Google email matching existing Admin record claims admin', () => {
+    const src = selectEmailClaimSource([adminRecord], google);
+    expect(src?.role).toBe('admin');
+    expect(src?.sourceUid).toBe('password-uid-804');
+    expect(src?.workspaceId).toBe('madrasa-annahda-global');
+  });
+  test('legacy-workspace Admin record is claimable for the second admin', () => {
+    const src = selectEmailClaimSource([{
+      workspaceId: 'madrasa-Nw3LEqQaNWc0cX8V', id: 'password-uid-806',
+      raw: { uid: 'password-uid-806', email: 'aaalamin806@example.com', displayName: 'Admin', role: 'admin', assignedClassIds: [], status: 'active' },
+    }], { uid: 'google-uid-806', email: 'aaalamin806@example.com' });
+    expect(src?.role).toBe('admin');
+  });
+  test('unknown email claims nothing', () => {
+    expect(selectEmailClaimSource([adminRecord], { uid: 'x', email: 'nobody@example.com' })).toBeNull();
+    expect(selectEmailClaimSource([], google)).toBeNull();
+  });
+  test('suspended same-email record blocks the claim', () => {
+    const suspended = { ...adminRecord, raw: { ...adminRecord.raw, status: 'suspended' } };
+    expect(selectEmailClaimSource([suspended], google)).toBeNull();
+    expect(selectEmailClaimSource([adminRecord, suspended], google)).toBeNull();
+  });
+  test('role is copied exactly, never upgraded', () => {
+    const teacher = { ...adminRecord, raw: { ...adminRecord.raw, role: 'teacher', assignedClassIds: ['class-6'] } };
+    const src = selectEmailClaimSource([teacher], google);
+    expect(src?.role).toBe('teacher');
+    expect(src?.assignedClassIds).toEqual(['class-6']);
   });
 });
