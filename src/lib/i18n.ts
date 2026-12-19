@@ -766,6 +766,127 @@ export const DEFAULT_2026_HOLIDAYS: Array<{
   },
 ];
 
+export const DEFAULT_2027_HOLIDAYS: Array<{
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  startDate: string;
+  endDate: string;
+  category: HolidayCategory;
+  notes: string;
+}> = [
+  {
+    id: 'hol-2027-shab-e-barat',
+    titleBn: 'পবিত্র শবে বরাত',
+    titleEn: 'Shab-e-Barat',
+    startDate: '2027-01-24',
+    endDate: '2027-01-24',
+    category: 'islamic',
+    notes: 'চাঁদ দেখার ওপর নির্ভরশীল (সরকারি ও মাদ্রাসা ছুটি)',
+  },
+  {
+    id: 'hol-2027-martyrs-day',
+    titleBn: 'শহীদ দিবস ও আন্তর্জাতিক মাতৃভাষা দিবস',
+    titleEn: 'Shaheed Day & International Mother Language Day',
+    startDate: '2027-02-21',
+    endDate: '2027-02-21',
+    category: 'govt',
+    notes: 'জাতীয় ও সরকারি ছুটি',
+  },
+  {
+    id: 'hol-2027-shab-e-qadr',
+    titleBn: 'পবিত্র শবে কদর',
+    titleEn: 'Shab-e-Qadr (Laylat al-Qadr)',
+    startDate: '2027-03-07',
+    endDate: '2027-03-07',
+    category: 'islamic',
+    notes: 'চাঁদ দেখার ওপর নির্ভরশীল (২৭ রমজান)',
+  },
+  {
+    id: 'hol-2027-eid-ul-fitr',
+    titleBn: 'পবিত্র ঈদুল ফিতর ছুটি',
+    titleEn: 'Eid-ul-Fitr Vacation',
+    startDate: '2027-03-08',
+    endDate: '2027-03-12',
+    category: 'islamic',
+    notes: 'চাঁদ দেখার ওপর নির্ভরশীল (রমজান/মাদ্রাসার বাড়তি ছুটি সম্পাদনা করা যাবে)',
+  },
+  {
+    id: 'hol-2027-independence',
+    titleBn: 'স্বাধীনতা ও জাতীয় দিবস',
+    titleEn: 'Independence & National Day',
+    startDate: '2027-03-26',
+    endDate: '2027-03-26',
+    category: 'govt',
+    notes: 'জাতীয় দিবস (সরকারি ছুটি)',
+  },
+  {
+    id: 'hol-2027-nababorsho',
+    titleBn: 'বাংলা নববর্ষ (পহেলা বৈশাখ)',
+    titleEn: 'Bengali New Year (Pahela Baishakh)',
+    startDate: '2027-04-14',
+    endDate: '2027-04-14',
+    category: 'govt',
+    notes: 'সরকারি সাধারণ ছুটি',
+  },
+  {
+    id: 'hol-2027-may-day',
+    titleBn: 'মহান মে দিবস',
+    titleEn: 'May Day',
+    startDate: '2027-05-01',
+    endDate: '2027-05-01',
+    category: 'govt',
+    notes: 'সরকারি সাধারণ ছুটি',
+  },
+  {
+    id: 'hol-2027-eid-ul-adha',
+    titleBn: 'পবিত্র ঈদুল আযহা ছুটি',
+    titleEn: 'Eid-ul-Adha Vacation',
+    startDate: '2027-05-15',
+    endDate: '2027-05-20',
+    category: 'islamic',
+    notes: 'চাঁদ দেখার ওপর নির্ভরশীল (আরাফা ও ঈদুল আযহা)',
+  },
+  {
+    id: 'hol-2027-ashura',
+    titleBn: 'পবিত্র আশুরা (১০ মহররম)',
+    titleEn: 'Holy Ashura (10 Muharram)',
+    startDate: '2027-06-16',
+    endDate: '2027-06-16',
+    category: 'islamic',
+    notes: 'চাঁদ দেখার ওপর নির্ভরশীল',
+  },
+  {
+    id: 'hol-2027-eid-milad',
+    titleBn: 'পবিত্র ঈদে মিলাদুন্নবী (সা.)',
+    titleEn: 'Eid-e-Milad-un-Nabi (PBUH)',
+    startDate: '2027-08-15',
+    endDate: '2027-08-15',
+    category: 'islamic',
+    notes: '১২ রবিউল আউয়াল (চাঁদ দেখার ওপর নির্ভরশীল)',
+  },
+  {
+    id: 'hol-2027-victory-day',
+    titleBn: 'মহান বিজয় দিবস',
+    titleEn: 'Victory Day',
+    startDate: '2027-12-16',
+    endDate: '2027-12-16',
+    category: 'govt',
+    notes: 'জাতীয় ও সরকারি ছুটি',
+  },
+];
+
+export const STANDARD_ROUTINE_TIME_SLOTS: Record<number, [string, string]> = {
+  1: ['08:30', '09:15'],
+  2: ['09:15', '10:00'],
+  3: ['10:00', '10:45'],
+  4: ['11:15', '12:00'],
+  5: ['12:00', '12:45'],
+  6: ['14:00', '14:45'],
+  7: ['14:45', '15:30'],
+  8: ['15:30', '16:00'],
+};
+
 export const DEFAULT_ALIA_ROUTINE_TEMPLATE: Array<{
   dayOfWeek: WeekdayKey;
   periodOrder: number;

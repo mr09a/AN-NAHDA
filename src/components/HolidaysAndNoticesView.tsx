@@ -257,8 +257,8 @@ export function HolidaysAndNoticesView({
         err instanceof Error
           ? err.message
           : lang === 'bn'
-            ? '২০২৬ সরকারি ও ইসলামী ছুটি লোড করা যায়নি'
-            : 'Failed to load default 2026 holidays'
+            ? '২০২৬–২০২৭ সরকারি ও ইসলামী ছুটি লোড করা যায়নি'
+            : 'Failed to load default 2026–2027 holidays'
       );
     } finally {
       setSeeding(false);
@@ -383,8 +383,8 @@ export function HolidaysAndNoticesView({
                       {seeding
                         ? '...'
                         : lang === 'bn'
-                          ? '২০২৬ সরকারি ও ইসলামী ছুটি লোড'
-                          : 'Load 2026 Govt Holidays'}
+                          ? '২০২৬–২০২৭ সরকারি ও ইসলামী ছুটি লোড'
+                          : 'Load 2026–2027 Holidays'}
                     </span>
                   </button>
                 )}

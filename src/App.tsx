@@ -190,8 +190,9 @@ import {
   saveWorkspaceMember,
   studentDirectoryToAdmission,
   seedBoardSubjectsForClass,
-  seedDefault2026Holidays,
+  seedDefaultHolidays,
   seedDefaultRoutineForClass,
+  standardizeAllRoutineTimes,
   toggleStudentDocument,
   updateClassFeeStructure,
   updateWorkspaceProfile,
@@ -3101,6 +3102,23 @@ export default function App() {
                     : `Loaded ${count} sample routine slots`
                 );
               }}
+              onStandardizeTimes={async () => {
+                if (!verifyUnlockOrPrompt('সব ক্লাসের সময় একরূপ')) return;
+                const count = await standardizeAllRoutineTimes(
+                  workspace.id,
+                  routines,
+                  verifiedEmail || 'স্টাফ (অফিস)'
+                );
+                showToast(
+                  count > 0
+                    ? lang === 'bn'
+                      ? `${formatNumber(count, 'bn')}টি পিরিয়ডের সময় ৪৫ মিনিট মানক সূচিতে হালনাগাদ হয়েছে`
+                      : `Aligned ${count} routine slots to 45-min schedule`
+                    : lang === 'bn'
+                      ? 'সব পিরিয়ডের সময় আগেই ঠিক আছে'
+                      : 'All routine slots are already aligned'
+                );
+              }}
               onPromptUnlock={() => openUnlockModal('staff')}
               onNotify={showToast}
             />
@@ -3134,15 +3152,21 @@ export default function App() {
                 );
               }}
               onSeedDefaultHolidays={async () => {
-                if (!verifyUnlockOrPrompt('২০২৬ সরকারি ছুটি লোড')) return;
-                const count = await seedDefault2026Holidays(
+                if (!verifyUnlockOrPrompt('২০২৬–২০২৭ সরকারি ও ইসলামী ছুটি লোড')) return;
+                const count = await seedDefaultHolidays(
                   workspace.id,
-                  verifiedEmail || 'স্টাফ (অফিস)'
+                  verifiedEmail || 'স্টাফ (অফিস)',
+                  holidays.map((h) => h.id),
+                  [2026, 2027]
                 );
                 showToast(
-                  lang === 'bn'
-                    ? `২০২৬ সালের ${formatNumber(count, 'bn')}টি সরকারি ও ইসলামী ছুটি লোড হয়েছে`
-                    : `Loaded ${count} official 2026 holidays`
+                  count > 0
+                    ? lang === 'bn'
+                      ? `২০২৬–২০২৭ সালের নতুন ${formatNumber(count, 'bn')}টি সরকারি ও ইসলামী ছুটি যোগ হয়েছে`
+                      : `Added ${count} official 2026–2027 holidays`
+                    : lang === 'bn'
+                      ? '২০২৬ ও ২০২৭ সালের সব নির্ধারিত ছুটি আগেই তালিকায় আছে'
+                      : 'All 2026–2027 default holidays are already loaded'
                 );
               }}
               onSaveNotice={async (noticeId, payload) => {

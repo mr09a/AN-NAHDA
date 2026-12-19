@@ -24,6 +24,7 @@ import {
   findRoutineConflictsForEntry,
   formatNumber,
   getTodayWeekdayKey,
+  STANDARD_ROUTINE_TIME_SLOTS,
   toLatinDigits,
   WEEKDAY_OPTIONS,
 } from '../lib/i18n';
@@ -58,6 +59,7 @@ interface RoutineViewProps {
   ) => Promise<void>;
   onDeleteRoutine: (routineId: string) => Promise<void>;
   onSeedDefaultRoutine: (classId: string) => Promise<void>;
+  onStandardizeTimes?: () => Promise<void>;
   onPromptUnlock: () => void;
   onNotify?: (msg: string) => void;
 }
@@ -79,6 +81,7 @@ export function RoutineView({
   onSaveRoutine,
   onDeleteRoutine,
   onSeedDefaultRoutine,
+  onStandardizeTimes,
   onPromptUnlock,
   onNotify,
 }: RoutineViewProps) {
@@ -110,6 +113,8 @@ export function RoutineView({
   const [selectedTeacher, setSelectedTeacher] = useState<string>('all');
   const autoMatchedTeacherRef = useRef<boolean>(false);
   const [seeding, setSeeding] = useState(false);
+  const [standardizing, setStandardizing] = useState(false);
+  const [confirmStandardize, setConfirmStandardize] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -413,17 +418,7 @@ export function RoutineView({
       ? Math.max(...existingPeriods.map((p) => p.periodOrder)) + 1
       : 1;
     const clampedPeriod = Math.min(10, nextPeriod);
-    const standardSlots: Record<number, [string, string]> = {
-      1: ['08:30', '09:15'],
-      2: ['09:15', '10:00'],
-      3: ['10:00', '10:45'],
-      4: ['11:15', '12:00'],
-      5: ['12:00', '12:45'],
-      6: ['14:00', '14:45'],
-      7: ['14:45', '15:30'],
-      8: ['15:30', '16:00'],
-    };
-    const [suggestedStart, suggestedEnd] = standardSlots[clampedPeriod] || ['14:00', '14:45'];
+    const [suggestedStart, suggestedEnd] = STANDARD_ROUTINE_TIME_SLOTS[clampedPeriod] || ['14:00', '14:45'];
     setFormPeriod(String(clampedPeriod));
     setFormStartTime(suggestedStart);
     setFormEndTime(suggestedEnd);
@@ -612,6 +607,82 @@ export function RoutineView({
             )}
           </div>
         </div>
+
+        {canEdit &&
+          editableClassIds === null &&
+          onStandardizeTimes &&
+          routines.some((r) => {
+            const slot = STANDARD_ROUTINE_TIME_SLOTS[r.periodOrder];
+            return slot && (r.startTime !== slot[0] || r.endTime !== slot[1]);
+          }) && (() => {
+            const outOfSyncCount = routines.filter((r) => {
+              const slot = STANDARD_ROUTINE_TIME_SLOTS[r.periodOrder];
+              return slot && (r.startTime !== slot[0] || r.endTime !== slot[1]);
+            }).length;
+            return (
+              <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+                <div className="flex items-start gap-2 text-amber-950">
+                  <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    {lang === 'bn'
+                      ? `${formatNumber(outOfSyncCount, 'bn')}টি পিরিয়ডের সময় ৪৫ মিনিট মানক সূচির (সকাল ০৮:৩০–১২:৪৫ ও দুপুর ১৪:০০–১৬:০০) সাথে মিলছে না। বিষয়, শিক্ষক ও কক্ষ ঠিক রেখেই এক ক্লিকে সব ক্লাসের সময় একরূপ করুন।`
+                      : `${outOfSyncCount} slots differ from the standard 45-min schedule (08:30–12:45 & 14:00–16:00). Align times without changing subjects, teachers, or rooms.`}
+                  </span>
+                </div>
+                {confirmStandardize ? (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={standardizing}
+                      onClick={async () => {
+                        setStandardizing(true);
+                        setActionError(null);
+                        try {
+                          await onStandardizeTimes();
+                          setConfirmStandardize(false);
+                        } catch (err) {
+                          setActionError(
+                            err instanceof Error
+                              ? err.message
+                              : lang === 'bn'
+                                ? 'সময় হালনাগাদ করা যায়নি'
+                                : 'Failed to standardize times'
+                          );
+                        } finally {
+                          setStandardizing(false);
+                        }
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg font-semibold text-white bg-[#092C44] hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
+                    >
+                      {standardizing
+                        ? '...'
+                        : lang === 'bn'
+                          ? 'হ্যাঁ, সময় ঠিক করুন'
+                          : 'Confirm'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={standardizing}
+                      onClick={() => setConfirmStandardize(false)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmStandardize(true)}
+                    className="min-h-[36px] shrink-0 px-3 py-1.5 rounded-lg font-semibold text-[#092C44] bg-white border border-amber-300 hover:bg-amber-100 cursor-pointer"
+                  >
+                    {lang === 'bn'
+                      ? 'সব ক্লাসে ৪৫ মিনিট সময় বসান'
+                      : 'Align All Class Times'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
         {/* Mode Switch + Filters */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">

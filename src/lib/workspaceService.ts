@@ -105,11 +105,13 @@ import {
 import {
   computeDocStatus,
   DEFAULT_2026_HOLIDAYS,
+  DEFAULT_2027_HOLIDAYS,
   DEFAULT_ALIA_CLASSES,
   DEFAULT_ALIA_ROUTINE_TEMPLATE,
   DEFAULT_DOCUMENTS,
   getApplicableDocs,
   getMissingDocs,
+  STANDARD_ROUTINE_TIME_SLOTS,
   toLatinDigits,
   WEEKDAY_OPTIONS,
 } from './i18n';
@@ -4053,6 +4055,43 @@ export async function seedDefaultRoutineForClass(
   return count;
 }
 
+export async function standardizeAllRoutineTimes(
+  workspaceId: string,
+  routines: RoutineEntry[],
+  actorName: string
+): Promise<number> {
+  const safeActor = sanitizeText(actorName, 160) || 'স্টাফ (অফিস)';
+  const targets = routines.filter((r) => {
+    const slot = STANDARD_ROUTINE_TIME_SLOTS[r.periodOrder];
+    if (!slot) return false;
+    return r.startTime !== slot[0] || r.endTime !== slot[1];
+  });
+  if (targets.length === 0) return 0;
+
+  const CHUNK_SIZE = 400;
+  let updated = 0;
+  for (let i = 0; i < targets.length; i += CHUNK_SIZE) {
+    const slice = targets.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const r of slice) {
+      const [startTime, endTime] = STANDARD_ROUTINE_TIME_SLOTS[r.periodOrder];
+      batch.update(doc(db, 'workspaces', workspaceId, 'routines', r.id), {
+        startTime,
+        endTime,
+        updatedBy: safeActor,
+        updatedAt: serverTimestamp(),
+      });
+      updated += 1;
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `workspaces/${workspaceId}/routines`);
+    }
+  }
+  return updated;
+}
+
 export function exportRoutineCsv(
   routines: RoutineEntry[],
   classes: AcademicClass[],
@@ -4178,6 +4217,43 @@ export async function seedDefault2026Holidays(
     handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/holidays`);
   }
   return DEFAULT_2026_HOLIDAYS.length;
+}
+
+export async function seedDefaultHolidays(
+  workspaceId: string,
+  actorName: string,
+  existingIds: Iterable<string> = [],
+  includeYears: ReadonlyArray<2026 | 2027> = [2026, 2027]
+): Promise<number> {
+  const existingSet = new Set(existingIds);
+  const candidates = [
+    ...(includeYears.includes(2026) ? DEFAULT_2026_HOLIDAYS : []),
+    ...(includeYears.includes(2027) ? DEFAULT_2027_HOLIDAYS : []),
+  ].filter((h) => !existingSet.has(h.id));
+
+  if (candidates.length === 0) return 0;
+
+  const safeActor = sanitizeText(actorName, 160) || 'স্টাফ (অফিস)';
+  const batch = writeBatch(db);
+  for (const h of candidates) {
+    batch.set(doc(db, 'workspaces', workspaceId, 'holidays', h.id), {
+      titleBn: h.titleBn,
+      titleEn: h.titleEn,
+      startDate: h.startDate,
+      endDate: h.endDate,
+      category: h.category,
+      notes: h.notes,
+      updatedBy: safeActor,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/holidays`);
+  }
+  return candidates.length;
 }
 
 export async function saveNoticeEntry(
