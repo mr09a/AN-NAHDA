@@ -53,3 +53,29 @@ Console-এ দেখানো **Web client ID** যদি `strings.xml`-এর 
 4. লগআউট করে আবার Google চাপুন → অ্যাকাউন্ট পিকার আবার আসতে হবে
    (আগের অ্যাকাউন্ট নিজে নিজে ঢুকে যাবে না)।
 5. অভিভাবক লগইন মোবাইল + রোল দিয়েই চলবে, Google লাগবে না।
+
+## Web Chrome-এ "400 malformed" ত্রুটি (অন্য ফোনে দেখা গেছে)
+
+- লক্ষণ: অন্য ফোনের Chrome-এ `accounts.google.com/signin/...` পেজে
+  "400. That's an error. The server cannot process the request because it
+  is malformed. It should not be retried."
+- কারণ: মোবাইল Chrome-এ Firebase popup ব্লক হলে পুরনো কোড
+  `signInWithRedirect` দিয়ে firebaseapp.com auth handler হয়ে Google-এ
+  পাঠাতো; সেই redirect অনুরোধটাই malformed হয়ে Google 400 দিত। পুরনো
+  APK-র WebView থেকেও একই ভাঙা পথে যাওয়া যেত।
+- ঠিক করা হয়েছে: redirect fallback পুরোপুরি সরানো হয়েছে। Web-এ popup
+  ব্লক হলে এখন Google Identity Services একই পেজে অ্যাকাউন্ট বাছাই করে
+  token দেয়, Firebase `signInWithCredential` দিয়ে লগইন হয়। Android
+  APK-তে native অ্যাকাউন্ট পিকার, Chrome-এ যাওয়াই লাগে না।
+- একবারের সেটআপ (ফ্রি): Google Cloud Console → APIs & Services →
+  Credentials → Web OAuth client (`oAuthClientId`) → Authorized
+  JavaScript origins-এ `https://mr09a.github.io` যোগ করতে হবে, নাহলে
+  GIS origin ত্রুটি দেবে আর অ্যাপে "সেটআপ শেষ হয়নি" বার্তা দেখাবে।
+  Firebase Console → Authentication → Settings → Authorized domains-এ
+  `mr09a.github.io` আগেই যোগ করা আছে (popup পথের জন্য)।
+- যাচাই: (১) অন্য ফোনের Chrome-এ https://mr09a.github.io/AN-NAHDA/
+  খুলে Google দিয়ে প্রবেশ — 400 পেজ আসবে না, সরাসরি প্যানেল খুলবে;
+  (২) নতুন APK-তে Google চাপলে Android অ্যাকাউন্ট পিকার আসবে, Chrome
+  খুলবে না। দুই ক্ষেত্রেই Admin ইমেইলে Admin প্যানেল না খুলে সাধারণ
+  ব্যবহারকারী দেখালে সেটা ব্যর্থ ধরে member record মিলিয়ে দেখতে হবে।
+  পুরনো ভাঙা পথে আবার retry করতে বলা যাবে না।
