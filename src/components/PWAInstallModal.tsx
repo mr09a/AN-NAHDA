@@ -34,8 +34,9 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
   // Include the app base path (e.g. /AN-NAHDA/ on GitHub Pages), not just
   // the origin, so copied/shared links open this app.
   const basePath = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
-  const appUrl = /ais-dev-/i.test(rawOrigin)
-    ? 'https://ais-pre-5eu26d6nma2aolibuxjdea-542796225198.asia-southeast1.run.app'
+  const isDevPreview = /ais-(dev|pre)-/i.test(rawOrigin);
+  const appUrl = isDevPreview
+    ? 'https://mr09a.github.io/AN-NAHDA/'
     : rawOrigin
       ? `${rawOrigin}${basePath}`
       : 'https://mr09a.github.io/AN-NAHDA/';
@@ -128,7 +129,7 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <img
-                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  src={getAssetUrl('assets/madrasa-logo.png')}
                   alt="An-Nahda Logo"
                   referrerPolicy="no-referrer"
                   className="w-8 h-8 object-contain"

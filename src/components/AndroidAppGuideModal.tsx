@@ -25,9 +25,8 @@ interface AndroidAppGuideModalProps {
   lang: LangMode;
 }
 
-const SHARED_PREVIEW_URL =
-  'https://ais-pre-5eu26d6nma2aolibuxjdea-542796225198.asia-southeast1.run.app';
-const FIREBASE_PUBLIC_URL = 'https://articulate-script-4g33w.web.app';
+const OFFICIAL_GITHUB_PAGES_URL = 'https://mr09a.github.io/AN-NAHDA/';
+const GITHUB_PAGES_MANIFEST_URL = 'https://mr09a.github.io/AN-NAHDA/manifest.webmanifest';
 const FIREBASE_DEPLOY_CMD =
   'npm install -g firebase-tools && firebase login && npm run build && firebase deploy --only hosting';
 
@@ -255,7 +254,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/annahda-release.keystore"`;
 
-function isAuthGatedAiStudioUrl(url: string): boolean {
+function isPrivatePreviewUrl(url: string): boolean {
   return /ais-(dev|pre)-/i.test(url);
 }
 
@@ -267,9 +266,9 @@ export function AndroidAppGuideModal({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   const currentOrigin =
-    typeof window !== 'undefined' ? window.location.origin : SHARED_PREVIEW_URL;
-  const isAiStudioPreview = isAuthGatedAiStudioUrl(currentOrigin);
-  const defaultPublicUrl = isAiStudioPreview ? FIREBASE_PUBLIC_URL : currentOrigin;
+    typeof window !== 'undefined' ? window.location.origin : OFFICIAL_GITHUB_PAGES_URL;
+  const isPrivatePreview = isPrivatePreviewUrl(currentOrigin);
+  const defaultPublicUrl = isPrivatePreview ? OFFICIAL_GITHUB_PAGES_URL : `${currentOrigin}${(import.meta.env.BASE_URL || '/').replace(/\/?$/, '/')}`;
 
   const [copiedKey, setCopiedKey] = useState<'url' | 'cmd' | 'public' | 'yml' | null>(null);
   const [downloadingZip, setDownloadingZip] = useState(false);
@@ -302,19 +301,22 @@ export function AndroidAppGuideModal({
 
   const handleCheckPublicManifest = async () => {
     const trimmed = publicDeployUrl.trim().replace(/\/$/, '');
-    if (!trimmed.startsWith('https://') || isAuthGatedAiStudioUrl(trimmed)) {
+    if (!trimmed.startsWith('https://') || isPrivatePreviewUrl(trimmed)) {
       setLiveStatus('not_ready');
       setPwabuilderWarning(
         lang === 'bn'
-          ? 'পাবলিক https:// লিংক দিন (ais-dev / ais-pre লিংক নয়)।'
-          : 'Enter a public https:// URL (not ais-dev / ais-pre).'
+          ? 'পাবলিক https:// লিংক দিন (যেমন https://mr09a.github.io/AN-NAHDA/)।'
+          : 'Enter a public https:// URL (e.g. https://mr09a.github.io/AN-NAHDA/).'
       );
       return;
     }
     setCheckingLive(true);
     setPwabuilderWarning(null);
     try {
-      const res = await fetch(`${trimmed}/manifest.webmanifest`, { mode: 'cors' });
+      const manifestUrl = trimmed.endsWith('/AN-NAHDA')
+        ? GITHUB_PAGES_MANIFEST_URL
+        : `${trimmed}/manifest.webmanifest`;
+      const res = await fetch(manifestUrl, { mode: 'cors' });
       if (res.ok) {
         setLiveStatus('ready');
       } else {
@@ -328,7 +330,7 @@ export function AndroidAppGuideModal({
   };
 
   const handleDownloadApkProject = async () => {
-    const target = (apkProjectUrl || SHARED_PREVIEW_URL).trim();
+    const target = (apkProjectUrl || OFFICIAL_GITHUB_PAGES_URL).trim();
     if (!isSafeHttpsUrl(target)) {
       setPwabuilderWarning(
         lang === 'bn'
@@ -364,7 +366,7 @@ export function AndroidAppGuideModal({
 
   const trimmedPublicUrl = publicDeployUrl.trim();
   const pwabuilderHref =
-    isSafeHttpsUrl(trimmedPublicUrl) && !isAuthGatedAiStudioUrl(trimmedPublicUrl)
+    isSafeHttpsUrl(trimmedPublicUrl) && !isPrivatePreviewUrl(trimmedPublicUrl)
       ? `https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(trimmedPublicUrl)}`
       : null;
 
@@ -377,19 +379,19 @@ export function AndroidAppGuideModal({
     if (!isSafeHttpsUrl(trimmedPublicUrl)) {
       setPwabuilderWarning(
         lang === 'bn'
-          ? 'অনুগ্রহ করে একটি পাবলিক https:// লিংক দিন (যেমন https://articulate-script-4g33w.web.app)।'
-          : 'Please enter a valid public https:// URL.'
+          ? 'অনুগ্রহ করে একটি পাবলিক https:// লিংক দিন (যেমন https://mr09a.github.io/AN-NAHDA/)।'
+          : 'Please enter a valid public https:// URL (e.g. https://mr09a.github.io/AN-NAHDA/).'
       );
       return;
     }
     setPwabuilderWarning(
       lang === 'bn'
-        ? 'ais-dev বা ais-pre লিংক লগইন-সুরক্ষিত থাকায় PWABuilder স্ক্যান করতে পারে না। Firebase পাবলিক লিংক (articulate-script-4g33w.web.app) ব্যবহার করুন।'
-        : 'ais-dev / ais-pre URLs require login, so PWABuilder cannot scan them. Use your Firebase public URL.'
+        ? 'প্রাইভেট প্রিভিউ লিংক PWABuilder স্ক্যান করতে পারে না। অফিসিয়াল GitHub Pages লিংক (https://mr09a.github.io/AN-NAHDA/) ব্যবহার করুন।'
+        : 'Private preview URLs cannot be scanned by PWABuilder. Use your official GitHub Pages URL.'
     );
   };
 
-  const chromeInstallUrl = isAiStudioPreview ? SHARED_PREVIEW_URL : currentOrigin;
+  const chromeInstallUrl = isPrivatePreview ? OFFICIAL_GITHUB_PAGES_URL : defaultPublicUrl;
 
   return (
     <div
@@ -483,7 +485,7 @@ export function AndroidAppGuideModal({
                 <p className="text-xs text-slate-600 mt-1">
                   {lang === 'bn'
                     ? 'প্রোজেক্টের ভেতরেই এখন ঠিক করা APK বিল্ডার (.github/workflows/build-apk.yml) যুক্ত করে দেওয়া হয়েছে। আপনি যদি প্রোজেক্ট GitHub-এ সেভ করেন, অথবা আগে থেকেই GitHub-এ আপনার Repo থাকে, তাহলে নিচের কোডটি main ব্রাঞ্চে .github/workflows/build-apk.yml ফাইলে সেভ করলেই কোনো ক্রস (❌) ছাড়া সবুজ হয়ে আসল .APK নামবে:'
-                    : 'A fixed Capacitor workflow (.github/workflows/build-apk.yml) is bundled in this project. Save it to main on GitHub to get your standalone .APK with zero AI Studio branding:'}
+                    : 'A fixed Capacitor workflow (.github/workflows/build-apk.yml) is bundled in this project. Save it to main on GitHub to get your standalone An-Nahda .APK:'}
                 </p>
               </div>
             </div>
@@ -528,25 +530,25 @@ export function AndroidAppGuideModal({
             </button>
           </div>
 
-          {isAiStudioPreview && (
+          {isPrivatePreview && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-amber-950">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold">
                   {lang === 'bn'
-                    ? 'কেন আগে PWABuilder-এ "Missing Name" দেখিয়েছিল?'
-                    : 'Why PWABuilder showed "Missing Name"?'}
+                    ? 'অফিসিয়াল পাবলিক লিংক ব্যবহার করুন'
+                    : 'Use Your Official Public Link'}
                 </p>
                 <p className="mt-1 text-amber-900">
                   {lang === 'bn'
-                    ? 'AI Studio-এর প্রিভিউ লিংক (ais-dev / ais-pre) লগইন-আবদ্ধ থাকায় PWABuilder সেটি পড়তে পারেনি। উপরের ১ নম্বর GitHub পদ্ধতিতে কোনো পাবলিক লিংক ছাড়াই সরাসরি .APK পাবেন, অথবা নিচের Firebase পাবলিক লিংক চালু করে PWABuilder ব্যবহার করতে পারেন।'
-                    : 'AI Studio preview URLs require login, blocking PWABuilder. Use Method 1 above (no hosting deploy needed) or deploy to Firebase Hosting below.'}
+                    ? 'সবার সাথে শেয়ার বা APK বানানোর জন্য সবসময় আপনার অফিসিয়াল GitHub Pages লিংক (https://mr09a.github.io/AN-NAHDA/) ব্যবহার করুন।'
+                    : 'Always use your official GitHub Pages URL (https://mr09a.github.io/AN-NAHDA/) for sharing and APK packaging.'}
                 </p>
               </div>
             </div>
           )}
 
-          {/* METHOD 1: Firebase Hosting Public Deploy + 1-Click PWABuilder .APK */}
+          {/* METHOD 1: Official GitHub Pages Public Link + 1-Click PWABuilder .APK */}
           <div className="bg-slate-50 border-2 border-[#092C44]/15 rounded-xl p-4 space-y-3.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2.5">
@@ -554,13 +556,13 @@ export function AndroidAppGuideModal({
                 <div>
                   <p className="font-bold text-slate-900 text-sm">
                     {lang === 'bn'
-                      ? '২. Firebase পাবলিক হোস্টিং + ১-ক্লিকে PWABuilder .APK'
-                      : '2. Public Firebase Hosting + 1-Click PWABuilder .APK'}
+                      ? '২. GitHub Pages পাবলিক লিংক + ১-ক্লিকে PWABuilder .APK'
+                      : '2. Official GitHub Pages + 1-Click PWABuilder .APK'}
                   </p>
                   <p className="text-xs text-slate-600 mt-1">
                     {lang === 'bn'
-                      ? 'আপনার Firebase প্রজেক্টের (articulate-script-4g33w) জন্য পাবলিক হোস্টিং সেটআপ করা হয়েছে। নিচের কমান্ডটি কম্পিউটার বা Google Cloud Shell-এ একবার চালালেই পাবলিক লিংক লাইভ হবে এবং PWABuilder সরাসরি .APK ফাইল দেবে:'
-                      : 'Firebase Hosting is configured for articulate-script-4g33w. Run this command once to go live publicly, then generate your .APK in PWABuilder:'}
+                      ? 'আপনার আন-নাহদা অ্যাপের অফিসিয়াল ওয়েব ঠিকানা (https://mr09a.github.io/AN-NAHDA/) দিয়ে সরাসরি PWABuilder থেকেও .APK বানাতে পারেন।'
+                      : 'Use your official An-Nahda web address (https://mr09a.github.io/AN-NAHDA/) to check manifest health or package via PWABuilder.'}
                   </p>
                 </div>
               </div>
@@ -619,7 +621,7 @@ export function AndroidAppGuideModal({
                     setLiveStatus('idle');
                     setPwabuilderWarning(null);
                   }}
-                  placeholder={FIREBASE_PUBLIC_URL}
+                  placeholder={OFFICIAL_GITHUB_PAGES_URL}
                   className="flex-1 min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
                 <button
@@ -721,25 +723,14 @@ export function AndroidAppGuideModal({
                 <div className="flex items-center gap-1.5 text-xs">
                   <button
                     type="button"
-                    onClick={() => setApkProjectUrl(FIREBASE_PUBLIC_URL)}
+                    onClick={() => setApkProjectUrl(OFFICIAL_GITHUB_PAGES_URL)}
                     className={`px-2 py-0.5 rounded border cursor-pointer ${
-                      apkProjectUrl === FIREBASE_PUBLIC_URL
+                      apkProjectUrl === OFFICIAL_GITHUB_PAGES_URL
                         ? 'bg-[#092C44] text-white border-[#092C44]'
                         : 'bg-white text-slate-600 border-slate-300'
                     }`}
                   >
-                    Firebase (.web.app)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setApkProjectUrl(SHARED_PREVIEW_URL)}
-                    className={`px-2 py-0.5 rounded border cursor-pointer ${
-                      apkProjectUrl === SHARED_PREVIEW_URL
-                        ? 'bg-[#092C44] text-white border-[#092C44]'
-                        : 'bg-white text-slate-600 border-slate-300'
-                    }`}
-                  >
-                    AI Studio Shared
+                    An-Nahda GitHub Pages
                   </button>
                 </div>
               </div>
@@ -795,8 +786,8 @@ export function AndroidAppGuideModal({
                 </p>
                 <p className="text-xs text-slate-600 mt-1">
                   {lang === 'bn'
-                    ? 'AI Studio-এর ভেতর থেকে ইনস্টল হয় না—নিচের বাটনে চাপ দিয়ে সরাসরি Chrome-এ ওপেন করে ⋮ → "Install app" চাপুন।'
-                    : 'Open outside the preview in Chrome and tap ⋮ → "Install app" for zero Chrome bars.'}
+                    ? 'নিচের বাটনে চাপ দিয়ে সরাসরি আপনার অফিসিয়াল Chrome/GitHub Pages লিংক ওপেন করে ⋮ → "Install app" চাপুন।'
+                    : 'Open the official GitHub Pages link in Chrome and tap ⋮ → "Install app" for a standalone app experience.'}
                 </p>
               </div>
             </div>

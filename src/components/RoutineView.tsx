@@ -1711,7 +1711,7 @@ export function RoutineView({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
                 <div className="flex items-center gap-3">
                   <img
-                    src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                    src={getAssetUrl('assets/madrasa-logo.png')}
                     alt={madrasaName}
                     referrerPolicy="no-referrer"
                     className="w-12 h-12 object-contain shrink-0"

@@ -21,7 +21,9 @@ import {
   BellRing,
   Calendar,
   CalendarDays,
+  CheckCheck,
   CheckCircle2,
+  ChevronRight,
   ClipboardList,
   Clock,
   Database,
@@ -363,6 +365,17 @@ export default function App() {
   const [emergencyBackupDismissed, setEmergencyBackupDismissed] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'warning' | 'missing' | 'info'>('all');
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('annahda_dismissed_alerts_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() =>
     getNotificationPrefs()
   );
@@ -1618,8 +1631,8 @@ export default function App() {
       await sendPasswordReset(email, lang);
       const msg =
         lang === 'bn'
-          ? `${email}-এ পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে। ইনবক্সে না পেলে Gmail-এর Spam বা Promotions ফোল্ডার দেখুন (প্রেরক: noreply@articulate-script-4g33w.firebaseapp.com)। মনে রাখবেন: শুধু ইমেইল আমন্ত্রণ থাকলে আগে নিচের "নতুন অ্যাকাউন্ট তৈরি করুন" থেকে রেজিস্টার অথবা অ্যাডমিনকে দিয়ে সরাসরি পাসওয়ার্ড তৈরি করাতে হবে; আর Google অ্যাকাউন্ট হলে সরাসরি "Google দিয়ে প্রবেশ করুন" ব্যবহার করুন।`
-          : `Password reset link sent to ${email}. Check Inbox as well as Gmail Spam / Promotions folders (sender: noreply@articulate-script-4g33w.firebaseapp.com). Note: if you only have an email invite, register via "Create a new account" or ask an admin to create your account directly; for Google sign-in accounts, use "Continue with Google".`;
+          ? `${email}-এ পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে। ইনবক্সে না পেলে Gmail-এর Spam বা Promotions ফোল্ডার দেখুন। মনে রাখবেন: শুধু ইমেইল আমন্ত্রণ থাকলে আগে নিচের "নতুন অ্যাকাউন্ট তৈরি করুন" থেকে রেজিস্টার অথবা অ্যাডমিনকে দিয়ে সরাসরি পাসওয়ার্ড তৈরি করাতে হবে; আর Google অ্যাকাউন্ট হলে সরাসরি "Google দিয়ে প্রবেশ করুন" ব্যবহার করুন।`
+          : `Password reset link sent to ${email}. Check Inbox as well as Gmail Spam / Promotions folders. Note: if you only have an email invite, register via "Create a new account" or ask an admin to create your account directly; for Google sign-in accounts, use "Continue with Google".`;
       setResetSentMsg(msg);
       showToast(
         lang === 'bn'
@@ -2230,7 +2243,7 @@ export default function App() {
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-[#092C44]/5 border border-slate-200 p-1.5 flex items-center justify-center shrink-0">
                 <img
-                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  src={getAssetUrl('assets/madrasa-logo.png')}
                   alt="An-Nahda Global Model Madrasa"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain"
@@ -2372,12 +2385,14 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Clean Institutional Top Bar + Global Back Button + Slim Dual Calendar Strip */}
         <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200 pt-safe">
-          <div className="px-3 sm:px-8 py-2 sm:py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+          {/* Mobile: collision-free 2-zone top bar. Desktop (md+): true 3-column grid so centered crest never overlaps. */}
+          <div className="px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-2 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-4">
+            {/* Left Zone */}
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 md:flex-initial">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center -ml-1 text-slate-700 hover:text-[#092C44] rounded-lg hover:bg-slate-100 shrink-0 cursor-pointer"
+                className="lg:hidden min-h-[38px] min-w-[38px] flex items-center justify-center -ml-1 text-slate-700 hover:text-[#092C44] rounded-xl hover:bg-slate-100 shrink-0 cursor-pointer active:scale-95 transition-all"
                 aria-label="Open menu"
               >
                 <Menu className="w-5 h-5" />
@@ -2387,48 +2402,61 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleGlobalBack(false)}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-[#092C44]/[0.06] border border-[#092C44]/15 rounded-lg hover:bg-[#092C44]/12 transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center gap-1.5 px-2 md:px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-[#092C44]/[0.06] border border-[#092C44]/15 rounded-xl hover:bg-[#092C44]/12 transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
                   aria-label={lang === 'bn' ? 'পেছনে যান' : 'Go Back'}
                 >
                   <ArrowLeft className="w-4 h-4 shrink-0" />
-                  <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
+                  <span className="hidden md:inline">{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
                 </button>
-              ) : (
-                <div className="hidden sm:block min-w-0 flex-1">
-                  <p className="font-display text-sm font-bold text-[#092C44] leading-tight whitespace-nowrap truncate">
-                    {activeNavTitle}
-                  </p>
+              ) : null}
+
+              {/* Mobile Compact Brand (shown inside left zone so it NEVER overlaps anything) */}
+              <button
+                type="button"
+                onClick={() => navigateTo('overview')}
+                className="md:hidden flex items-center gap-2 min-w-0 cursor-pointer rounded-lg pr-1 active:opacity-80 transition-opacity"
+                aria-label={madrasaTitle}
+              >
+                <img
+                  src={getAssetUrl('assets/madrasa-logo.png')}
+                  alt={madrasaTitle}
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 object-contain shrink-0"
+                />
+                <span className="font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate">
+                  {lang === 'bn' ? 'আন-নাহদা' : 'An-Nahda'}
+                </span>
+              </button>
+
+              {/* Desktop Active Page Title */}
+              <div className="hidden md:block min-w-0">
+                <p className="font-display text-sm font-bold text-[#092C44] leading-tight whitespace-nowrap truncate">
+                  {activeNavTitle}
+                </p>
+                {!showGlobalBackButton && (
                   <p className="text-xs text-slate-500 truncate leading-tight">
                     {lang === 'bn'
                       ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
                       : `Session ${workspace.academicYear}`}
                   </p>
-                </div>
-              )}
-
-              {showGlobalBackButton && (
-                <div className="hidden sm:block min-w-0 flex-1">
-                  <p className="font-display text-sm font-bold text-[#092C44] leading-tight whitespace-nowrap truncate">
-                    {activeNavTitle}
-                  </p>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
-            {/* Center Prominent Madrasa Emblem & Name */}
+            {/* Desktop Center Prominent Madrasa Emblem & Name (dead-center in 3-col grid) */}
             <button
               type="button"
               onClick={() => navigateTo('overview')}
-              className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0 cursor-pointer px-1 rounded-lg hover:bg-slate-50 transition-colors"
+              className="hidden md:flex items-center gap-2.5 min-w-0 justify-self-center cursor-pointer px-2 py-0.5 rounded-xl hover:bg-slate-50 transition-colors"
               aria-label={madrasaTitle}
             >
               <img
-                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                src={getAssetUrl('assets/madrasa-logo.png')}
                 alt={madrasaTitle}
                 referrerPolicy="no-referrer"
-                className="w-9 h-9 sm:w-11 sm:h-11 object-contain shrink-0 drop-shadow-sm"
+                className="w-11 h-11 object-contain shrink-0 drop-shadow-sm"
               />
-              <div className="text-left min-w-0 hidden md:block">
+              <div className="text-left min-w-0">
                 <span className="block font-display text-base font-bold text-[#092C44] leading-tight whitespace-nowrap truncate max-w-[260px] lg:max-w-[320px]">
                   {madrasaTitle}
                 </span>
@@ -2438,25 +2466,24 @@ export default function App() {
                     : `Academic Year ${workspace.academicYear}`}
                 </span>
               </div>
-              <span className="md:hidden font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate max-w-[130px]">
-                {lang === 'bn' ? 'আন-নাহদা' : 'An-Nahda'}
-              </span>
             </button>
 
-            <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 sm:flex-1">
+            {/* Right Zone */}
+            <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 md:justify-self-end">
               {portalRole !== 'viewer' ? (
                 <button
                   type="button"
                   onClick={() => void handleLockSession()}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                  className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 border active:scale-95 ${
                     isPreviewingOtherRole
                       ? 'text-amber-900 bg-amber-50 border-amber-300 hover:bg-amber-100'
                       : 'text-[#136F46] bg-emerald-50 border-[#136F46]/25 hover:bg-emerald-100'
                   }`}
                   title={lang === 'bn' ? 'লগআউট করতে চাপুন' : 'Click to sign out'}
+                  aria-label={displayRoleMeta.shortLabel}
                 >
-                  <Unlock className={`w-3.5 h-3.5 ${isPreviewingOtherRole ? 'text-amber-700' : 'text-[#136F46]'}`} />
-                  <span className="hidden sm:inline">
+                  <Unlock className={`w-4 h-4 ${isPreviewingOtherRole ? 'text-amber-700' : 'text-[#136F46]'}`} />
+                  <span className="hidden lg:inline">
                     {isPreviewingOtherRole
                       ? `${displayRoleMeta.shortLabel} (${lang === 'bn' ? 'প্রিভিউ' : 'Preview'})`
                       : displayRoleMeta.shortLabel}
@@ -2466,7 +2493,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openUnlockModal('guardian')}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95"
                 >
                   <KeyRound className="w-3.5 h-3.5 text-[#092C44]" />
                   <span>{lang === 'bn' ? 'লগইন' : 'Login'}</span>
@@ -2478,70 +2505,85 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setNotificationsOpen(true)}
-                className="relative min-h-[38px] min-w-[38px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
+                className="relative min-h-[38px] min-w-[38px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 transition-all shrink-0 cursor-pointer active:scale-95"
                 aria-label={lang === 'bn' ? 'নোটিফিকেশন ও স্টোরেজ' : 'Notifications & Storage'}
               >
-                {notificationAlerts.length > 0 ? (
-                  <BellRing className="w-4 h-4 text-[#092C44]" />
-                ) : (
-                  <Bell className="w-4 h-4 text-slate-600" />
-                )}
-                {notificationAlerts.length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-xs font-bold font-mono-tabular flex items-center justify-center">
-                    {formatNumber(notificationAlerts.length, lang)}
-                  </span>
-                )}
+                {(() => {
+                  const unreadCount = notificationAlerts.filter((a) => !dismissedAlertIds.includes(a.id)).length;
+                  return (
+                    <>
+                      {unreadCount > 0 ? (
+                        <BellRing className="w-4 h-4 text-[#092C44]" />
+                      ) : (
+                        <Bell className="w-4 h-4 text-slate-600" />
+                      )}
+                      {unreadCount > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-xs font-bold font-mono-tabular flex items-center justify-center shadow-sm ring-2 ring-white">
+                          {formatNumber(unreadCount, lang)}
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
               </button>
               <button
                 type="button"
                 onClick={toggleLang}
-                className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[38px] px-2.5 py-1.5 text-xs font-bold text-[#092C44] border border-slate-200 rounded-xl hover:bg-slate-50 transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
               >
-                {lang === 'bn' ? 'EN' : 'বাংলা'}
+                {lang === 'bn' ? 'EN' : 'বাং'}
               </button>
               {canManageStudents ? (
                 <button
                   type="button"
                   onClick={() => handleOpenAddModal()}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+                  className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{t.newAdmission}</span>
-                  <span className="sm:hidden">{lang === 'bn' ? 'নতুন' : 'Add'}</span>
+                  <span>{t.newAdmission}</span>
                 </button>
               ) : portalRole === 'subject_teacher' || portalRole === 'class_teacher' ? (
                 <button
                   type="button"
                   onClick={() => navigateTo('results')}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+                  className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
                 >
                   <Award className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Enter Marks'}</span>
-                  <span className="sm:hidden">{lang === 'bn' ? 'নম্বর' : 'Marks'}</span>
+                  <span>{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Enter Marks'}</span>
                 </button>
               ) : portalRole === 'guardian' ? (
                 <button
                   type="button"
                   onClick={() => navigateTo('fees')}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+                  className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
                 >
                   <Banknote className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{lang === 'bn' ? 'বেতন ও রসিদ' : 'Fee Receipts'}</span>
-                  <span className="sm:hidden">{lang === 'bn' ? 'বেতন' : 'Fees'}</span>
+                  <span>{lang === 'bn' ? 'বেতন ও রসিদ' : 'Fee Receipts'}</span>
                 </button>
               ) : null}
             </div>
           </div>
 
-          <div className="sm:hidden px-3 py-1.5 border-t border-slate-100 bg-slate-50/90 flex items-center justify-between gap-2">
+          <div className="md:hidden px-3 py-1.5 border-t border-slate-100 bg-slate-50/90 flex items-center justify-between gap-2">
             <h1 className="font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate">
               {activeNavTitle}
             </h1>
-            <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
-              {lang === 'bn'
-                ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
-                : `Session ${workspace.academicYear}`}
-            </span>
+            {canManageStudents ? (
+              <button
+                type="button"
+                onClick={() => handleOpenAddModal()}
+                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer active:scale-95 transition-all"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'নতুন ভর্তি' : 'Admit'}</span>
+              </button>
+            ) : (
+              <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+                {lang === 'bn'
+                  ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
+                  : `Session ${workspace.academicYear}`}
+              </span>
+            )}
           </div>
 
           {/* Slim Live Clock (with Seconds) + Gregorian / Arabic Calendar Strip + Corner Search */}
@@ -3914,236 +3956,468 @@ export default function App() {
         </div>
       )}
 
-      {/* Notification & Missing Data Center Modal */}
-      {notificationsOpen && (
-        <div
-          className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 pt-safe"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setNotificationsOpen(false);
-          }}
-        >
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-xl border border-slate-200 animate-modal-pop">
-            <div className="px-4 py-3 bg-[#092C44] text-white flex items-center justify-between gap-2 border-b-2 border-[#E5A913]/60 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <BellRing className="w-4 h-4 text-[#E5A913] shrink-0" />
-                <h3 className="font-display font-bold text-sm truncate">
-                  {lang === 'bn'
-                    ? isOfficeManager
-                      ? 'নোটিফিকেশন, ফাঁকা তথ্য ও স্টোরেজ কেন্দ্র'
-                      : 'নোটিফিকেশন'
-                    : isOfficeManager
-                      ? 'Notifications, Missing Data & Storage'
-                      : 'Notifications'}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNotificationsOpen(false)}
-                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 rounded-lg cursor-pointer shrink-0"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
-              </button>
-            </div>
+      {/* Android-Style Material 3 Bottom Navigation Bar (mobile & tablet) */}
+      <nav
+        aria-label={lang === 'bn' ? 'প্রধান নেভিগেশন' : 'Bottom navigation'}
+        className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-6px_24px_rgba(9,44,68,0.08)] pb-safe"
+      >
+        <div className="grid grid-cols-5 h-[64px] px-1 max-w-xl mx-auto">
+          {(() => {
+            const preferredOrder: ActiveTab[] =
+              portalRole === 'guardian'
+                ? ['overview', 'fees', 'results', 'routine']
+                : portalRole === 'subject_teacher' || portalRole === 'class_teacher'
+                  ? ['overview', 'routine', 'results', 'messages']
+                  : portalRole === 'viewer'
+                    ? ['overview', 'routine', 'holidays', 'results']
+                    : ['overview', 'students', 'fees', 'routine'];
+            const shortLabel = (tabId: ActiveTab): string => {
+              if (tabId === 'overview') return lang === 'bn' ? 'হোম' : 'Home';
+              if (tabId === 'students') return lang === 'bn' ? 'শিক্ষার্থী' : 'Students';
+              if (tabId === 'fees') return lang === 'bn' ? 'ফি' : 'Fees';
+              if (tabId === 'routine') return lang === 'bn' ? 'রুটিন' : 'Routine';
+              if (tabId === 'results') return lang === 'bn' ? 'রেজাল্ট' : 'Results';
+              if (tabId === 'messages') return lang === 'bn' ? 'বার্তা' : 'Inbox';
+              if (tabId === 'holidays') return lang === 'bn' ? 'ছুটি' : 'Notices';
+              return navItems.find((n) => n.id === tabId)?.label || tabId;
+            };
+            const picked = preferredOrder
+              .filter((id) => allowedTabsForRole.includes(id))
+              .slice(0, 4);
+            for (const item of navItems) {
+              if (picked.length >= 4) break;
+              if (!picked.includes(item.id)) picked.push(item.id);
+            }
+            const moreHasBadge =
+              (canAdmin && accessRequests.some((r) => r.status === 'pending')) ||
+              (unreadMessageCount > 0 && !picked.includes('messages'));
 
-            <div className="p-4 space-y-4 overflow-y-auto flex-1">
-              {/* Storage status is office-only; viewers/guardians don't need it. */}
-              {isOfficeManager && (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
-                    <HardDrive className="w-3.5 h-3.5 text-[#092C44]" />
-                    <span>
-                      {lang === 'bn' ? 'স্টোরেজ অবস্থা' : 'Storage Status'}
-                    </span>
-                  </span>
+            return (
+              <>
+                {picked.map((tabId) => {
+                  const navDef = navItems.find((n) => n.id === tabId);
+                  if (!navDef) return null;
+                  const Icon = navDef.icon;
+                  const isActive = activeTab === tabId;
+                  const badge =
+                    tabId === 'messages' && unreadMessageCount > 0
+                      ? unreadMessageCount
+                      : 0;
+                  return (
+                    <button
+                      key={tabId}
+                      type="button"
+                      onClick={() => navigateTo(tabId)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className="flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform select-none"
+                    >
+                      <span
+                        className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-colors ${
+                          isActive
+                            ? 'bg-[#092C44]/12 text-[#092C44]'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
+                        {badge > 0 && (
+                          <span className="absolute -top-1 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-xs font-bold font-mono-tabular flex items-center justify-center ring-2 ring-white">
+                            {formatNumber(badge, lang)}
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={`text-xs leading-tight truncate max-w-[68px] ${
+                          isActive ? 'font-bold text-[#092C44]' : 'font-medium text-slate-500'
+                        }`}
+                      >
+                        {shortLabel(tabId)}
+                      </span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(true)}
+                  className="flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform select-none"
+                >
                   <span
-                    className={`text-xs font-bold px-2 py-0.5 rounded border ${
-                      storageHealth?.persisted
-                        ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
-                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-colors ${
+                      !picked.includes(activeTab)
+                        ? 'bg-[#136F46]/12 text-[#136F46]'
+                        : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
-                    {storageHealth?.persisted
-                      ? lang === 'bn'
-                        ? 'স্থায়ী স্টোরেজ চালু'
-                        : 'Persistent On'
-                      : lang === 'bn'
-                        ? 'অস্থায়ী ক্যাশ'
-                        : 'Temporary'}
+                    <Menu className="w-5 h-5 stroke-[2]" />
+                    {moreHasBadge && (
+                      <span className="absolute top-0.5 right-2.5 w-2 h-2 rounded-full bg-red-600 ring-2 ring-white" />
+                    )}
                   </span>
-                </div>
+                  <span
+                    className={`text-xs leading-tight ${
+                      !picked.includes(activeTab)
+                        ? 'font-bold text-[#136F46]'
+                        : 'font-medium text-slate-500'
+                    }`}
+                  >
+                    {lang === 'bn' ? 'আরও' : 'More'}
+                  </span>
+                </button>
+              </>
+            );
+          })()}
+        </div>
+      </nav>
 
-                {storageHealth && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-600">
-                      <span>{storageHealth.usageLabel}</span>
-                      <span>
-                        {storageHealth.quotaLabel} ({formatNumber(storageHealth.usagePercent, lang)}%)
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${
-                          storageHealth.isLowStorageWarning ? 'bg-red-600' : 'bg-[#136F46]'
-                        }`}
-                        style={{
-                          width: `${Math.max(4, Math.min(100, storageHealth.usagePercent))}%`,
-                        }}
-                      />
-                    </div>
+      {/* Upgraded Notification Panel (Android Bottom Sheet on mobile, sleek modal on desktop) */}
+      {notificationsOpen && (() => {
+        const unreadAlerts = notificationAlerts.filter((a) => !dismissedAlertIds.includes(a.id));
+        const hasMissingProfiles = canManageStudents && incompleteStudentProfiles.length > 0;
+        const filteredAlerts = unreadAlerts.filter((a) => {
+          if (notifFilter === 'all') return true;
+          if (notifFilter === 'warning') return a.severity === 'warning';
+          if (notifFilter === 'missing') return a.id === 'incomplete-students' || a.id.includes('missing');
+          return a.severity !== 'warning';
+        });
+        const markAllRead = () => {
+          const merged = Array.from(new Set([...dismissedAlertIds, ...notificationAlerts.map((a) => a.id)]));
+          setDismissedAlertIds(merged);
+          try {
+            window.localStorage.setItem('annahda_dismissed_alerts_v1', JSON.stringify(merged));
+          } catch {
+            // ignore quota errors
+          }
+          showToast(lang === 'bn' ? 'সব নোটিফিকেশন পড়া হিসেবে চিহ্নিত হয়েছে' : 'All notifications marked read');
+        };
+        const restoreAllRead = () => {
+          setDismissedAlertIds([]);
+          try {
+            window.localStorage.removeItem('annahda_dismissed_alerts_v1');
+          } catch {
+            // ignore
+          }
+        };
+
+        return (
+          <div
+            className="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 crest-modal-backdrop"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setNotificationsOpen(false);
+            }}
+          >
+            <div className="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 crest-sheet-enter sm:animate-modal-pop pb-safe">
+              {/* Mobile Drag Handle */}
+              <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#092C44]">
+                <span className="w-10 h-1 rounded-full bg-white/30" />
+              </div>
+
+              {/* Header */}
+              <div className="px-5 py-3.5 bg-[#092C44] text-white flex items-center justify-between gap-2 border-b-2 border-[#E5A913]/60 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-white/10 border border-[#E5A913]/40 flex items-center justify-center shrink-0">
+                    <BellRing className="w-4 h-4 text-[#E5A913]" />
                   </div>
-                )}
-
-                {(notificationPermission !== 'granted' || !storageHealth?.persisted) && (
+                  <div className="min-w-0">
+                    <h3 className="font-display font-bold text-sm truncate flex items-center gap-2">
+                      <span>{lang === 'bn' ? 'নোটিফিকেশন কেন্দ্র' : 'Notifications'}</span>
+                      {unreadAlerts.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#E5A913] text-[#092C44] text-xs font-bold font-mono-tabular">
+                          {formatNumber(unreadAlerts.length, lang)}
+                        </span>
+                      )}
+                    </h3>
+                    <p className="text-xs text-slate-300 truncate">
+                      {lang === 'bn'
+                        ? isOfficeManager
+                          ? 'সতর্কতা, ফাঁকা তথ্য ও স্টোরেজ আপডেট'
+                          : 'গুরুত্বপূর্ণ নোটিশ ও আপডেট'
+                        : 'Alerts, updates & pending items'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {unreadAlerts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={markAllRead}
+                      title={lang === 'bn' ? 'সব পড়া হয়েছে' : 'Mark all read'}
+                      className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-100 bg-white/10 hover:bg-white/20 rounded-xl cursor-pointer transition-colors"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{lang === 'bn' ? 'সব পড়া হয়েছে' : 'Mark read'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={enablingNotifyStorage}
-                    onClick={() => void handleEnableNotificationsAndStorage()}
-                    className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
+                    onClick={() => setNotificationsOpen(false)}
+                    aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
+                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center text-white bg-white/10 hover:bg-white/20 rounded-full cursor-pointer transition-colors"
                   >
-                    <Bell className="w-3.5 h-3.5" />
-                    <span>
-                      {enablingNotifyStorage
-                        ? '...'
-                        : lang === 'bn'
-                          ? 'নোটিফিকেশন ও স্থায়ী স্টোরেজ অন করুন'
-                          : 'Enable Notifications & Storage'}
-                    </span>
+                    <X className="w-4 h-4" />
                   </button>
-                )}
+                </div>
               </div>
-              )}
 
-              {/* Actionable Blank Student Profiles List */}
-              {canManageStudents && incompleteStudentProfiles.length > 0 && (
-                <div className="bg-amber-50/50 border border-amber-200 rounded-xl p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
-                      <ClipboardList className="w-4 h-4 text-amber-700 shrink-0" />
-                      <span>
-                        {lang === 'bn'
-                          ? `শিক্ষার্থীদের ফাঁকা তথ্য (${formatNumber(incompleteStudentProfiles.length, 'bn')} জন)`
-                          : `Students Missing Details (${incompleteStudentProfiles.length})`}
+              {/* Filter Chips */}
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto shrink-0">
+                {(
+                  [
+                    { id: 'all', bn: 'সব', en: 'All' },
+                    { id: 'warning', bn: 'জরুরি', en: 'Urgent' },
+                    ...(hasMissingProfiles
+                      ? [{ id: 'missing' as const, bn: 'ফাঁকা তথ্য', en: 'Missing' }]
+                      : []),
+                    { id: 'info', bn: 'অন্যান্য', en: 'Updates' },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setNotifFilter(chip.id)}
+                    className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
+                      notifFilter === chip.id
+                        ? 'bg-[#092C44] text-white shadow-xs'
+                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {lang === 'bn' ? chip.bn : chip.en}
+                  </button>
+                ))}
+              </div>
+
+              <div className="p-4 space-y-4 overflow-y-auto flex-1">
+                {/* Storage status (office-only) */}
+                {isOfficeManager && notifFilter === 'all' && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                        <HardDrive className="w-4 h-4 text-[#092C44]" />
+                        <span>{lang === 'bn' ? 'ডিভাইস স্টোরেজ অবস্থা' : 'Storage Status'}</span>
+                      </span>
+                      <span
+                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                          storageHealth?.persisted
+                            ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {storageHealth?.persisted
+                          ? lang === 'bn' ? 'স্থায়ী চালু' : 'Persistent'
+                          : lang === 'bn' ? 'অস্থায়ী ক্যাশ' : 'Temporary'}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNotificationsOpen(false);
-                        navigateTo('students');
-                      }}
-                      className="text-xs font-bold text-[#092C44] hover:underline cursor-pointer shrink-0"
-                    >
-                      {lang === 'bn' ? 'সব তালিকা →' : 'View All →'}
-                    </button>
+
+                    {storageHealth && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-600">
+                          <span>{storageHealth.usageLabel}</span>
+                          <span>
+                            {storageHealth.quotaLabel} ({formatNumber(storageHealth.usagePercent, lang)}%)
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              storageHealth.isLowStorageWarning ? 'bg-red-600' : 'bg-[#136F46]'
+                            }`}
+                            style={{ width: `${Math.max(4, Math.min(100, storageHealth.usagePercent))}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {(notificationPermission !== 'granted' || !storageHealth?.persisted) && (
+                      <button
+                        type="button"
+                        disabled={enablingNotifyStorage}
+                        onClick={() => void handleEnableNotificationsAndStorage()}
+                        className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer active:scale-[0.98] transition-all"
+                      >
+                        <Bell className="w-3.5 h-3.5" />
+                        <span>
+                          {enablingNotifyStorage
+                            ? '...'
+                            : lang === 'bn'
+                              ? 'পুশ নোটিফিকেশন ও স্থায়ী স্টোরেজ চালু করুন'
+                              : 'Enable Push Alerts & Persistent Storage'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Actionable Blank Student Profiles */}
+                {hasMissingProfiles && (notifFilter === 'all' || notifFilter === 'missing') && (
+                  <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                        <ClipboardList className="w-4 h-4 text-amber-700 shrink-0" />
+                        <span>
+                          {lang === 'bn'
+                            ? `ফাঁকা তথ্য বাকি (${formatNumber(incompleteStudentProfiles.length, 'bn')} জন)`
+                            : `Missing Student Details (${incompleteStudentProfiles.length})`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotificationsOpen(false);
+                          navigateTo('students');
+                        }}
+                        className="text-xs font-bold text-[#092C44] hover:underline cursor-pointer shrink-0"
+                      >
+                        {lang === 'bn' ? 'সব দেখুন →' : 'View All →'}
+                      </button>
+                    </div>
+
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                      {incompleteStudentProfiles.slice(0, 30).map((entry) => (
+                        <div
+                          key={entry.student.id}
+                          className="bg-white border border-amber-200/80 rounded-xl p-2.5 flex items-center justify-between gap-2.5"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-bold text-slate-900 truncate">
+                                {entry.student.nameBn}
+                              </span>
+                              <span className="text-xs font-mono-tabular font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                                {entry.classLabel} · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
+                                {formatNumber(entry.student.classRoll ?? '-', lang)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {entry.coreMissing.map((fieldLabel) => (
+                                <span
+                                  key={fieldLabel}
+                                  className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200"
+                                >
+                                  {fieldLabel}
+                                </span>
+                              ))}
+                              {entry.extraMissing.map((fieldLabel) => (
+                                <span
+                                  key={fieldLabel}
+                                  className="text-xs font-medium px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200"
+                                >
+                                  {fieldLabel}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNotificationsOpen(false);
+                              handleOpenEditStudentModal(entry.student);
+                            }}
+                            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] shrink-0 cursor-pointer active:scale-95 transition-all"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>{lang === 'bn' ? 'তথ্য দিন' : 'Edit'}</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Active Alerts Feed */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-slate-500">
+                      {lang === 'bn'
+                        ? `সক্রিয় নোটিফিকেশন (${formatNumber(filteredAlerts.length, 'bn')})`
+                        : `Active Alerts (${filteredAlerts.length})`}
+                    </p>
+                    {dismissedAlertIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={restoreAllRead}
+                        className="text-xs font-semibold text-[#136F46] hover:underline cursor-pointer"
+                      >
+                        {lang === 'bn' ? 'পড়াগুলো আবার দেখান' : 'Show read'}
+                      </button>
+                    )}
                   </div>
 
-                  <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
-                    {incompleteStudentProfiles.slice(0, 30).map((entry) => (
-                      <div
-                        key={entry.student.id}
-                        className="bg-white border border-amber-200/80 rounded-lg p-2.5 flex items-center justify-between gap-2.5"
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-bold text-slate-900 truncate">
-                              {entry.student.nameBn}
-                            </span>
-                            <span className="text-xs font-mono-tabular font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
-                              {entry.classLabel} · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
-                              {formatNumber(entry.student.classRoll ?? '-', lang)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {entry.coreMissing.map((fieldLabel) => (
-                              <span
-                                key={fieldLabel}
-                                className="text-xs font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200"
-                              >
-                                {fieldLabel}
-                              </span>
-                            ))}
-                            {entry.extraMissing.map((fieldLabel) => (
-                              <span
-                                key={fieldLabel}
-                                className="text-xs font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
-                              >
-                                {fieldLabel}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-
+                  {filteredAlerts.length === 0 ? (
+                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-6 text-center space-y-2">
+                      <div className="w-11 h-11 rounded-full bg-emerald-100 text-[#136F46] flex items-center justify-center mx-auto">
+                        <CheckCircle2 className="w-6 h-6" />
+                      </div>
+                      <p className="text-sm font-bold text-[#092C44]">
+                        {lang === 'bn' ? 'সব আপডেট দেখা হয়ে গেছে!' : 'All caught up!'}
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {lang === 'bn'
+                          ? 'এই মুহূর্তে কোনো নতুন জরুরি সতর্কতা বা অপঠিত নোটিফিকেশন নেই।'
+                          : 'No unread alerts or urgent items right now.'}
+                      </p>
+                    </div>
+                  ) : (
+                    filteredAlerts.map((alert) => {
+                      const isWarn = alert.severity === 'warning';
+                      const isOk = alert.severity === 'success';
+                      return (
                         <button
+                          key={alert.id}
                           type="button"
                           onClick={() => {
+                            if (alert.id === 'incomplete-students' && incompleteStudentProfiles[0]) {
+                              setNotificationsOpen(false);
+                              handleOpenEditStudentModal(incompleteStudentProfiles[0].student);
+                              return;
+                            }
                             setNotificationsOpen(false);
-                            handleOpenEditStudentModal(entry.student);
+                            if (alert.targetTab) {
+                              navigateTo(alert.targetTab, {
+                                settingsSec: alert.settingsSec,
+                              });
+                            }
                           }}
-                          className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer"
+                          className={`group w-full text-left rounded-2xl border p-3.5 flex items-start gap-3 transition-all cursor-pointer active:scale-[0.99] ${
+                            isWarn
+                              ? 'bg-amber-50/80 border-amber-200 hover:bg-amber-100/70'
+                              : isOk
+                                ? 'bg-emerald-50/75 border-emerald-200 hover:bg-emerald-100/70'
+                                : 'bg-white border-slate-200 hover:bg-slate-50 shadow-2xs'
+                          }`}
                         >
-                          <Pencil className="w-3 h-3" />
-                          <span>{lang === 'bn' ? 'তথ্য দিন' : 'Complete'}</span>
+                          <div
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                              isWarn
+                                ? 'bg-amber-100 text-amber-800'
+                                : isOk
+                                  ? 'bg-emerald-100 text-[#136F46]'
+                                  : 'bg-[#092C44]/8 text-[#092C44]'
+                            }`}
+                          >
+                            {isWarn ? (
+                              <AlertTriangle className="w-4 h-4" />
+                            ) : isOk ? (
+                              <CheckCircle2 className="w-4 h-4" />
+                            ) : (
+                              <Bell className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-slate-900 leading-snug">{alert.title}</p>
+                            <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 leading-relaxed">
+                              {alert.desc}
+                            </p>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#092C44] shrink-0 mt-2 transition-colors" />
                         </button>
-                      </div>
-                    ))}
-                  </div>
+                      );
+                    })
+                  )}
                 </div>
-              )}
-
-              {/* Active Alerts List (including pending blank setup items, missing docs, holidays, notices) */}
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">
-                  {lang === 'bn'
-                    ? `সক্রিয় নোটিফিকেশন ও বাকি কাজ (${formatNumber(notificationAlerts.length, 'bn')})`
-                    : `Active Alerts & Pending Items (${notificationAlerts.length})`}
-                </p>
-
-                {notificationAlerts.length === 0 ? (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-center text-xs text-[#136F46] font-semibold">
-                    {lang === 'bn'
-                      ? 'সবকিছু পূর্ণাঙ্গ আছে — কোনো ফাঁকা তথ্য বা জরুরি সতর্কতা নেই।'
-                      : 'All complete — no blank items or pending alerts.'}
-                  </div>
-                ) : (
-                  notificationAlerts.map((alert) => (
-                    <button
-                      key={alert.id}
-                      type="button"
-                      onClick={() => {
-                        if (alert.id === 'incomplete-students' && incompleteStudentProfiles[0]) {
-                          setNotificationsOpen(false);
-                          handleOpenEditStudentModal(incompleteStudentProfiles[0].student);
-                          return;
-                        }
-                        setNotificationsOpen(false);
-                        if (alert.targetTab) {
-                          navigateTo(alert.targetTab, {
-                            settingsSec: alert.settingsSec,
-                          });
-                        }
-                      }}
-                      className={`w-full text-left rounded-xl border p-3 transition-colors cursor-pointer ${
-                        alert.severity === 'warning'
-                          ? 'bg-amber-50/70 border-amber-200 hover:bg-amber-100/70'
-                          : alert.severity === 'success'
-                            ? 'bg-emerald-50/70 border-emerald-200 hover:bg-emerald-100/70'
-                            : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <p className="text-xs font-bold text-slate-900">{alert.title}</p>
-                      <p className="text-xs text-slate-600 mt-0.5 line-clamp-2">
-                        {alert.desc}
-                      </p>
-                    </button>
-                  ))
-                )}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Add / Edit Student Modal */}
       <Suspense fallback={null}>
@@ -4175,7 +4449,7 @@ export default function App() {
 
       {/* Save Feedback Toast */}
       {toastMsg && (
-        <div role="status" aria-live="polite" className="no-print fixed bottom-20 lg:bottom-5 right-4 sm:right-5 z-50 inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-[#092C44] border border-[#E5A913]/40 rounded-xl shadow-lg animate-crest-fade-up">
+        <div role="status" aria-live="polite" className="no-print fixed bottom-24 lg:bottom-5 right-4 sm:right-5 z-50 inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-[#092C44] border border-[#E5A913]/40 rounded-xl shadow-lg animate-crest-fade-up">
           <CheckCircle2 className="w-4 h-4 text-[#E5A913] shrink-0" />
           <span>{toastMsg}</span>
         </div>

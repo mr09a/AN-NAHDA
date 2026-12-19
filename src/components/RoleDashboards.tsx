@@ -1010,7 +1010,7 @@ export function RoleDashboards({
             <div className="flex items-start gap-4 min-w-0">
               <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/10 border border-white/20 p-2 flex items-center justify-center shrink-0">
                 <img
-                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain"
@@ -1405,7 +1405,7 @@ export function RoleDashboards({
             <div className="flex items-start gap-4 min-w-0">
               <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/10 border border-[#E5A913]/40 p-2 flex items-center justify-center shrink-0">
                 <img
-                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain"
@@ -1767,7 +1767,7 @@ export function RoleDashboards({
             <div className="flex items-start gap-4 min-w-0">
               <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#092C44]/[0.04] border border-slate-200 p-2 flex items-center justify-center shrink-0">
                 <img
-                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain"
@@ -1999,7 +1999,7 @@ export function RoleDashboards({
             <div className="flex items-start gap-4 min-w-0">
               <div className="w-14 h-14 rounded-2xl bg-white/10 border border-[#E5A913]/40 p-2 flex items-center justify-center shrink-0">
                 <img
-                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain"
@@ -2351,7 +2351,7 @@ export function RoleDashboards({
           <div className="flex items-start gap-4 min-w-0">
             <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/10 border border-[#E5A913]/45 p-2 flex items-center justify-center shrink-0">
               <img
-                src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                src={getAssetUrl('assets/madrasa-logo.png')}
                 alt={madrasaNameEn}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-contain"

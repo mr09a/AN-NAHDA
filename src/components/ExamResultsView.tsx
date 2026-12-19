@@ -1164,7 +1164,7 @@ export function ExamResultsView({
             <div className="p-5 sm:p-8 space-y-6 overflow-y-auto flex-1">
               <div className="text-center border-b-2 border-[#092C44] pb-4">
                 <img
-                  src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                  src={getAssetUrl('assets/madrasa-logo.png')}
                   alt="Madrasa Emblem"
                   referrerPolicy="no-referrer"
                   className="w-16 h-16 object-contain mx-auto mb-2"

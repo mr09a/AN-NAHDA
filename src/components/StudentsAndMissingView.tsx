@@ -285,7 +285,7 @@ export function StudentsAndMissingView({
       <div className={`${anyPrintOverlayOpen ? 'no-print ' : ''}hidden print-only mb-4 pb-3 border-b border-slate-300`}>
         <div className="flex items-center gap-3">
           <img
-            src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+            src={getAssetUrl('assets/madrasa-logo.png')}
             alt={madrasaName}
             className="w-10 h-10 object-contain"
           />
@@ -1240,7 +1240,7 @@ export function StudentsAndMissingView({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
                   <div className="flex items-center gap-3">
                     <img
-                      src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                      src={getAssetUrl('assets/madrasa-logo.png')}
                       alt={madrasaName}
                       referrerPolicy="no-referrer"
                       className="w-14 h-14 object-contain shrink-0"
@@ -1667,7 +1667,7 @@ export function StudentsAndMissingView({
                 <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-4">
                   <div className="flex items-center gap-3.5">
                     <img
-                      src={getAssetUrl('assets/aistudio/favicon_dab5621c.png')}
+                      src={getAssetUrl('assets/madrasa-logo.png')}
                       alt={madrasaName}
                       className="w-16 h-16 object-contain shrink-0"
                     />
