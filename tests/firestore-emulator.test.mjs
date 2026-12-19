@@ -81,6 +81,10 @@ const emails = {
   impostor: 'impostor@demo.invalid',
   phoneGuardian: 'phone-guardian@demo.invalid',
   wrongPhoneGuardian: 'wrong-phone-guardian@demo.invalid',
+  malformedAdmin: 'malformed-admin@demo.invalid',
+  legacyEmailTeacher: 'legacy-email-teacher@demo.invalid',
+  legacyWsAdmin: 'legacy-ws-admin@demo.invalid',
+  suspendedMalformed: 'suspended-malformed@demo.invalid',
 };
 
 const uids = {};
@@ -280,6 +284,31 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     staffEmails: [emails.legacyOwner], staffPin: 'legacy', githubRepo: 'mr09a/AN-NAHDA',
     createdAt: now, updatedAt: now,
   });
+  // Hand-created malformed admin record: no uid/status/timestamps, extra
+  // phone field. Panel showed Admin but Rules used to block saving.
+  await put(`workspaces/${ws}/members/${uids.malformedAdmin}`, {
+    email: emails.malformedAdmin, displayName: 'Malformed Admin',
+    role: 'admin', assignedClassIds: [], phone: '01000000000',
+  });
+  await put(`workspaces/${ws}/members/${uids.suspendedMalformed}`, {
+    email: emails.suspendedMalformed, displayName: 'Suspended',
+    role: 'teacher', assignedClassIds: ['class-5'], status: 'suspended',
+  });
+  // Pre-Phase-1 email-keyed teacher record in this workspace.
+  await put(`workspaces/${ws}/members/legacy-email-teacher_demo_invalid`, {
+    email: emails.legacyEmailTeacher, displayName: 'Legacy Teacher',
+    role: 'teacher', assignedClassIds: ['class-5'], status: 'active',
+    createdAt: now, updatedAt: now,
+  });
+  // Duplicate legacy workspace where the second owner admin was added.
+  await put('workspaces/madrasa-Nw3LEqQaNWc0cX8V', {
+    madrasaNameBn: 'আন-নাহদা', madrasaNameEn: 'An-Nahda',
+    academicYear: '2026', hijriOffsetDays: 0,
+    ownerId: uids.legacyWsAdmin, ownerEmail: emails.legacyWsAdmin,
+    staffEmails: [emails.legacyWsAdmin], createdAt: now, updatedAt: now,
+  });
+  await put(`workspaces/madrasa-Nw3LEqQaNWc0cX8V/members/${uids.legacyWsAdmin}`,
+    member(uids.legacyWsAdmin, emails.legacyWsAdmin, 'admin'));
   for (const [email, role, classes] of [
     [emails.invitee, 'teacher', ['class-6']],
     [emails.wrongInvitee, 'teacher', ['class-5']],
@@ -517,6 +546,48 @@ try {
       status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     }));
   await deny('teacher cannot delete result', deleteDoc(doc(teacher, path('examResults/2026_annual_student-1'))));
+
+  // Login self-repair / legacy claims.
+  const malformedAdmin = ctx('malformedAdmin');
+  await allow('malformed admin record (no uid/status) still counts as admin',
+    list(malformedAdmin, 'members'));
+  await allow('malformed admin self-repairs own record keeping role',
+    setDoc(doc(malformedAdmin, path(`members/${uids.malformedAdmin}`)), {
+      uid: uids.malformedAdmin, email: emails.malformedAdmin,
+      displayName: 'Malformed Admin', role: 'admin', assignedClassIds: [],
+      status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  const suspendedMalformed = ctx('suspendedMalformed');
+  await deny('suspended member cannot self-reactivate via repair',
+    setDoc(doc(suspendedMalformed, path(`members/${uids.suspendedMalformed}`)), {
+      uid: uids.suspendedMalformed, email: emails.suspendedMalformed,
+      displayName: 'Suspended', role: 'teacher', assignedClassIds: ['class-5'],
+      status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await deny('suspended malformed member cannot read directory',
+    getDoc(doc(suspendedMalformed, path('studentDirectory/student-1'))));
+  const legacyEmailTeacher = ctx('legacyEmailTeacher');
+  await deny('legacy email-keyed teacher cannot claim admin role',
+    setDoc(doc(legacyEmailTeacher, path(`members/${uids.legacyEmailTeacher}`)), {
+      uid: uids.legacyEmailTeacher, email: emails.legacyEmailTeacher,
+      displayName: 'Legacy Teacher', role: 'admin', assignedClassIds: [],
+      status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('legacy email-keyed teacher claims exact stored role',
+    setDoc(doc(legacyEmailTeacher, path(`members/${uids.legacyEmailTeacher}`)), {
+      uid: uids.legacyEmailTeacher, email: emails.legacyEmailTeacher,
+      displayName: 'Legacy Teacher', role: 'teacher', assignedClassIds: ['class-5'],
+      status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  const legacyWsAdmin = ctx('legacyWsAdmin');
+  await allow('duplicate-workspace admin claims same admin role here',
+    setDoc(doc(legacyWsAdmin, path(`members/${uids.legacyWsAdmin}`)), {
+      uid: uids.legacyWsAdmin, email: emails.legacyWsAdmin,
+      displayName: 'Legacy WS Admin', role: 'admin', assignedClassIds: [],
+      status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('claimed duplicate-workspace admin lists members',
+    list(legacyWsAdmin, 'members'));
 
   // Admin studentDirectory backfill: office writes only the safe roster copy,
   // teachers can then read it, and sensitive fields are rejected by Rules.

@@ -201,6 +201,61 @@ export function sanitizeMemberRecord(id: string, raw: unknown): WorkspaceMember 
   };
 }
 
+export interface OwnMemberRepairPlan {
+  role: StaffRole;
+  status: MemberStatus;
+  assignedClassIds: string[];
+  displayName: string;
+  /** True when the stored document differs from a valid member record. */
+  needsWrite: boolean;
+}
+
+const VALID_MEMBER_KEYS = [
+  'uid', 'email', 'displayName', 'role', 'assignedClassIds',
+  'status', 'createdAt', 'updatedAt',
+];
+
+/**
+ * Plans a self-repair of the signed-in user's own member document.
+ * Hand-created records may miss uid/status/createdAt or carry extra
+ * fields: the UI sanitizer defaults those to active, while Firestore
+ * Rules used to reject the same record, so the panel showed Admin but
+ * saving failed. Repair never changes a valid role, never reactivates
+ * a suspended member, and only runs when the record's email exactly
+ * matches the verified sign-in email (checked by the caller + Rules).
+ */
+export function ownMemberRepairPlan(
+  raw: unknown,
+  input: { uid: string; email: string; displayName?: string | null }
+): OwnMemberRepairPlan | null {
+  const r = asRecord(raw);
+  const email = normalizeEmail(input.email);
+  if (!email || normalizeEmail(asString(r.email, 160)) !== email) return null;
+  const roleValid =
+    r.role === 'admin' || r.role === 'moderator' ||
+    r.role === 'class_teacher' || r.role === 'teacher';
+  const role = asStaffRole(r.role);
+  const status: MemberStatus = r.status === 'suspended' ? 'suspended' : 'active';
+  // Keep the stored assignment verbatim: Rules require it unchanged.
+  const assignedClassIds = asStringArray(r.assignedClassIds);
+  const displayName =
+    asString(r.displayName, 120) ||
+    (input.displayName || '').trim().slice(0, 120) ||
+    email.split('@')[0];
+  const keys = Object.keys(r);
+  const needsWrite =
+    status !== 'suspended' &&
+    (r.uid !== input.uid ||
+      r.status !== 'active' ||
+      !roleValid ||
+      !Array.isArray(r.assignedClassIds) ||
+      typeof r.displayName !== 'string' ||
+      !asTimestamp(r.createdAt) ||
+      keys.length !== VALID_MEMBER_KEYS.length ||
+      keys.some((k) => !VALID_MEMBER_KEYS.includes(k)));
+  return { role, status, assignedClassIds, displayName, needsWrite };
+}
+
 /** True when a member record is a pre-Phase-1 email-keyed document. */
 export function isLegacyEmailMemberRecord(member: WorkspaceMember): boolean {
   return member.id !== member.uid || member.id === emailToInviteId(member.email);

@@ -1089,7 +1089,7 @@ export function SettingsView({
                 </p>
                 <p className="mt-1">
                   {lang === 'bn'
-                    ? 'অ্যাডমিন, শিক্ষক ও অভিভাবক—সবাই নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকবেন। এখানে কারো পাসওয়ার্ড বসানো বা বদলানো যায় না; পাসওয়ার্ড ভুলে গেলে লগইন পর্দা থেকে নিজে রিসেট করুন।'
+                    ? 'অ্যাডমিন ও শিক্ষক নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকবেন, অভিভাবক ঢুকবেন মোবাইল + রোল দিয়ে। এখানে কারো পাসওয়ার্ড বসানো বা বদলানো যায় না; পাসওয়ার্ড ভুলে গেলে লগইন পর্দা থেকে নিজে রিসেট করুন।'
                     : 'Admins, teachers and guardians each sign in with their own Google / email-password account. Passwords are never set here; use password reset on the sign-in screen if forgotten.'}
                 </p>
               </div>
@@ -1834,7 +1834,7 @@ export function SettingsView({
                     {lang === 'bn' ? 'লগইন তথ্য ব্যাকআপে থাকে না। ' : 'Login credentials are not in the backup. '}
                   </strong>
                   {lang === 'bn'
-                    ? 'নিরাপত্তার জন্য ব্যাকআপ ফাইলে কারো পাসওয়ার্ড, credential বা PIN hash রাখা হয় না। তাই রিস্টোর করলেও লগইন ফিরে আসবে না—অ্যাডমিন, শিক্ষক ও অভিভাবককে নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়েই আবার ঢুকতে হবে, আর দায়িত্ব (role) অ্যাডমিনকে যাচাই করে দিতে হবে।'
+                    ? 'নিরাপত্তার জন্য ব্যাকআপ ফাইলে কারো পাসওয়ার্ড, credential বা PIN hash রাখা হয় না। তাই রিস্টোর করলেও লগইন ফিরে আসবে না—অ্যাডমিন ও শিক্ষককে নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে, অভিভাবককে মোবাইল + রোল দিয়ে আবার ঢুকতে হবে, আর দায়িত্ব (role) অ্যাডমিনকে যাচাই করে দিতে হবে।'
                     : 'For safety, the backup file contains no passwords, credentials or PIN hashes. Restoring it does not restore sign-in access — everyone signs in again with their own Google / email-password account, and an admin re-checks roles.'}
                 </p>
               </div>

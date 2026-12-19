@@ -437,8 +437,8 @@ export function AndroidAppGuideModal({
               </li>
               <li>
                 {lang === 'bn'
-                  ? 'অভিভাবক: নিজের Google / ইমেইল-পাসওয়ার্ড অভিভাবক অ্যাকাউন্ট খুলে সন্তানের সঙ্গে যুক্ত হওয়ার আবেদন করুন। অফিস অনুমোদন দিলে শুধু নিজের সন্তানের তথ্য দেখতে পারবেন।'
-                  : 'Guardians: create your own Google / email-password guardian account and request a link to your child. After office approval you see only your own child\u2019s data.'}
+                  ? 'অভিভাবক: মোবাইল নম্বর + সন্তানের রোল নম্বর দিয়ে ঢুকুন, অ্যাকাউন্ট খোলা লাগবে না। শুধু নিজের সন্তানের তথ্য দেখতে পারবেন।'
+                  : 'Guardians: sign in with mobile number + your child’s roll number, no account needed. You see only your own child’s data.'}
               </li>
               <li>
                 {lang === 'bn'
@@ -463,8 +463,8 @@ export function AndroidAppGuideModal({
               </li>
               <li>
                 {lang === 'bn'
-                  ? 'কোনো ফোনে Google পপআপ লগইন আটকে গেলে একই ইমেইলের ইমেইল-পাসওয়ার্ড লগইন ব্যবহার করুন, অথবা Chrome-এ ওয়েব অ্যাপ খুলে Google দিয়ে ঢুকুন। অভিভাবকরাও একইভাবে নিজের অভিভাবক অ্যাকাউন্ট ব্যবহার করবেন।'
-                  : 'If Google popup sign-in is blocked on a phone, use email-password sign-in with the same email, or open the web app in Chrome and sign in with Google. Guardians likewise use their own guardian account.'}
+                  ? 'কোনো ফোনে Google পপআপ লগইন আটকে গেলে একই ইমেইলের ইমেইল-পাসওয়ার্ড লগইন ব্যবহার করুন, অথবা Chrome-এ ওয়েব অ্যাপ খুলে Google দিয়ে ঢুকুন। অভিভাবকরা মোবাইল + রোল দিয়েই ঢুকবেন, তাদের Google লাগবে না।'
+                  : 'If Google popup sign-in is blocked on a phone, use email-password sign-in with the same email, or open the web app in Chrome and sign in with Google. Guardians use mobile + roll and do not need Google.'}
               </li>
             </ul>
           </div>

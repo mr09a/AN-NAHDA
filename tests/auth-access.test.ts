@@ -3,6 +3,7 @@ import {
   buildStudentDirectoryEntry,
   canPublishResults,
   guardianLinkId,
+  ownMemberRepairPlan,
   resolveAccessFromRecords,
   sanitizeMemberRecord,
   sanitizeStudentDirectoryRecord,
@@ -223,5 +224,38 @@ describe('credential stripping', () => {
     }) as { workspace: Record<string, unknown>; members: Record<string, unknown>[] };
     expect(cleaned.workspace.staffPinHash).toBeUndefined();
     expect(cleaned.members[0].accessPin).toBeUndefined();
+  });
+});
+
+
+describe('own member self-repair plan', () => {
+  const input = { uid: 'uid-9', email: 'admin@example.com', displayName: 'Admin' };
+  test('malformed admin record needs write and keeps admin role', () => {
+    const plan = ownMemberRepairPlan(
+      { email: 'Admin@Example.com', displayName: 'Admin', role: 'admin', assignedClassIds: [], phone: '01' },
+      input,
+    );
+    expect(plan?.role).toBe('admin');
+    expect(plan?.status).toBe('active');
+    expect(plan?.needsWrite).toBe(true);
+  });
+  test('valid record needs no write', () => {
+    const ts = { toDate: () => new Date() };
+    const plan = ownMemberRepairPlan(
+      { uid: 'uid-9', email: 'admin@example.com', displayName: 'Admin', role: 'admin', assignedClassIds: [], status: 'active', createdAt: ts, updatedAt: ts },
+      input,
+    );
+    expect(plan?.needsWrite).toBe(false);
+  });
+  test('suspended member is never reactivated', () => {
+    const plan = ownMemberRepairPlan(
+      { email: 'admin@example.com', role: 'teacher', assignedClassIds: ['class-5'], status: 'suspended' },
+      input,
+    );
+    expect(plan?.status).toBe('suspended');
+    expect(plan?.needsWrite).toBe(false);
+  });
+  test('email mismatch returns null', () => {
+    expect(ownMemberRepairPlan({ email: 'other@example.com', role: 'admin' }, input)).toBeNull();
   });
 });
