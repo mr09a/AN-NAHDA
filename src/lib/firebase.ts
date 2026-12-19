@@ -11,7 +11,6 @@ import {
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signInWithRedirect,
   signOut as firebaseSignOut,
   updateProfile,
   type Auth,
@@ -34,6 +33,7 @@ import {
   nativeGoogleIdToken,
   nativeGoogleSignOut,
 } from './nativeGoogleAuth';
+import { googleIdentityAccessToken } from './googleIdentityWeb';
 
 const app = initializeApp(firebaseConfig);
 
@@ -92,15 +92,18 @@ export async function signInWithGoogle(): Promise<User | null> {
     const code = (err as { code?: string })?.code || '';
     if (
       code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request'
     ) {
-      try {
-        sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
-      } catch {
-        // ignore
-      }
-      await signInWithRedirect(auth, googleProvider);
-      return null;
+      // Never fall back to signInWithRedirect: on mobile Chrome that path
+      // can reach accounts.google.com with a malformed request (Google
+      // "400 ... malformed. It should not be retried."). Google Identity
+      // Services stays on this page and returns a token for Firebase.
+      const accessToken = await googleIdentityAccessToken();
+      const credential = GoogleAuthProvider.credential(null, accessToken);
+      const res = await signInWithCredential(auth, credential);
+      return res.user;
     }
     throw err;
   }
