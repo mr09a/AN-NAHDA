@@ -27,8 +27,9 @@ function getBengaliDayPeriod(hour24: number): string {
 }
 
 /**
- * Isolated 1-second modern digital capsule clock (12h + seconds + period label)
- * styled to match the An-Nahda crest (#092C44 / #136F46 / #E5A913).
+ * Isolated 1-second architectural split timepiece card.
+ * White/ivory face on the left with navy HH:MM + live emerald pulse,
+ * paired with a compact navy+gold seconds & period compartment on the right.
  */
 export function LiveHeaderClock({
   hijriOffsetDays,
@@ -66,28 +67,34 @@ export function LiveHeaderClock({
           ? `বর্তমান সময় ${accessibleTime} (${snap.hijri.fullBn})`
           : `Current time ${accessibleTime}`
       }
-      className="group inline-flex items-center gap-1.5 sm:gap-2 pl-2 pr-1.5 py-1 rounded-full bg-gradient-to-r from-[#092C44] to-[#0D3E5E] text-white shadow-sm ring-1 ring-[#E5A913]/35 hover:ring-[#E5A913]/70 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+      className="group inline-flex items-stretch rounded-xl bg-white border border-[#092C44]/15 shadow-2xs overflow-hidden hover:border-[#092C44]/40 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
     >
-      <span
-        className="relative flex h-2 w-2 shrink-0"
-        aria-hidden="true"
-      >
-        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+      {/* Left Ivory Dial Face: Live Dot + Crisp Navy HH:MM */}
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white">
+        <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#136F46] opacity-70" />
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-[#136F46]" />
+        </span>
+        <span className="font-mono-tabular text-[13px] sm:text-sm font-extrabold tracking-wide text-[#092C44] leading-none flex items-center">
+          <span>{hhDisplay}</span>
+          <span
+            className="mx-[1.5px] font-black text-[#C88A00]"
+            style={{ opacity: tick.getSeconds() % 2 === 0 ? 1 : 0.4 }}
+          >
+            :
+          </span>
+          <span>{mmDisplay}</span>
+        </span>
       </span>
 
-      <span className="font-mono-tabular text-xs sm:text-[13px] font-bold tracking-wider leading-none text-white flex items-center">
-        <span>{hhDisplay}</span>
-        <span className="mx-[1px] text-[#E5A913]/90">:</span>
-        <span>{mmDisplay}</span>
-      </span>
-
-      <span className="font-mono-tabular text-xs font-bold leading-none px-1.5 py-0.5 rounded-full bg-[#E5A913]/20 text-[#F7D154] ring-1 ring-[#E5A913]/40">
-        {ssDisplay}
-      </span>
-
-      <span className="text-xs font-semibold leading-none text-emerald-100/95 pr-0.5">
-        {periodLabel}
+      {/* Right Navy Compartment: Seconds + Day Period */}
+      <span className="inline-flex items-center gap-1 px-2 py-1 bg-[#092C44] border-l-2 border-[#E5A913] text-white">
+        <span className="font-mono-tabular text-xs font-bold leading-none text-[#F7D154]">
+          {ssDisplay}
+        </span>
+        <span className="text-xs font-semibold leading-none text-emerald-200/95">
+          {periodLabel}
+        </span>
       </span>
     </button>
   );

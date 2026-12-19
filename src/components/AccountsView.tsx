@@ -140,15 +140,15 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
       <section className="bg-white border border-slate-200 rounded-xl p-5">
         <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
           <Scale className="w-5 h-5 text-[#092C44]" />
-          <span>{bn ? 'মাদ্রাসার আয়-ব্যয়' : 'Madrasa Income & Expense'}</span>
+          <span>{bn ? 'মাদ্রাসার অফিসিয়াল আয়-ব্যয় নিবন্ধন' : 'Madrasa Income & Expense'}</span>
         </h2>
         <p className="text-sm text-slate-500 mt-1">
           {bn
-            ? 'বেতন, ভর্তি ফি, পরীক্ষা ফি ও ব্যয় আলাদা খাতে লিখুন। নিজের মতো খাতও যোগ করা যাবে। ভুল হলে মুছবেন না — বাতিল করুন।'
+            ? 'বেতন, ভর্তি ফি, পরীক্ষা ফি ও প্রাতিষ্ঠানিক ব্যয় নির্ধারিত খাতে লিপিবদ্ধ করুন। প্রয়োজনে নতুন খাত সংযোজন করা যাবে; কোনো ভুল এন্ট্রি না মুছে সমন্বয়/বাতিল হিসেবে চিহ্নিত করুন।'
             : 'Record tuition, admission and exam fees and expenses by head. You can add your own heads. Void mistakes instead of deleting.'}
         </p>
         <label className="text-sm font-semibold text-slate-700 space-y-1 block mt-4 max-w-xs">
-          <span>{bn ? 'মাস বেছে নিন' : 'Month'}</span>
+          <span>{bn ? 'হিসাবের মাস নির্বাচন' : 'Month'}</span>
           <input
             type="month"
             value={month}
@@ -163,7 +163,7 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
             </p>
             <p className="text-2xl font-bold text-emerald-900 mt-1">{money(summary.income)}</p>
             <p className="text-sm text-emerald-800 mt-1">
-              {bn ? 'বেতন' : 'Tuition'} {money(summary.byCategory.tuition || 0)} ·{' '}
+              {bn ? 'মাসিক বেতন' : 'Tuition'} {money(summary.byCategory.tuition || 0)} ·{' '}
               {bn ? 'ভর্তি ফি' : 'Admission'} {money(summary.byCategory.admission_fee || 0)}
             </p>
           </div>
@@ -175,7 +175,7 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
           </div>
           <div className="rounded-xl border border-slate-300 bg-slate-50 p-4">
             <p className="text-sm font-semibold text-slate-700 flex items-center gap-1.5">
-              <Wallet className="w-4 h-4" /> {bn ? 'জের (আয় − ব্যয়)' : 'Balance'}
+              <Wallet className="w-4 h-4" /> {bn ? 'নিট স্থিতি (আয় − ব্যয়)' : 'Balance'}
             </p>
             <p className={`text-2xl font-bold mt-1 ${summary.balance >= 0 ? 'text-[#092C44]' : 'text-red-700'}`}>
               {money(summary.balance)}
@@ -186,7 +186,7 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
 
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <h3 className="font-display text-base font-bold text-slate-900">
-          {bn ? 'নতুন হিসাব লিখুন' : 'Add an entry'}
+          {bn ? 'নতুন আয়-ব্যয় লিপিবদ্ধ করুন' : 'Add an entry'}
         </h3>
         <div className="flex gap-2" role="group" aria-label={bn ? 'আয় না ব্যয়' : 'Income or expense'}>
           {(
@@ -313,11 +313,11 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
 
       <section className="bg-white border border-slate-200 rounded-xl p-5">
         <h3 className="font-display text-base font-bold text-slate-900">
-          {bn ? 'এই মাসের হিসাব' : 'Entries this month'}
+          {bn ? 'নির্বাচিত মাসের আয়-ব্যয় নিবন্ধন' : 'Entries this month'}
         </h3>
         {monthEntries.length === 0 ? (
           <p className="text-sm text-slate-500 mt-2">
-            {bn ? 'এই মাসে এখনো কোনো হিসাব লেখা হয়নি।' : 'No entries this month yet.'}
+            {bn ? 'নির্বাচিত মাসে এখনো কোনো আয়-ব্যয় লিপিবদ্ধ হয়নি।' : 'No entries this month yet.'}
           </p>
         ) : (
           <ul className="divide-y divide-slate-100 mt-2">

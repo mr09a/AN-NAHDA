@@ -544,7 +544,7 @@ export function StudentsAndMissingView({
                               }`}
                             >
                               <Link2 className="w-2.5 h-2.5" />
-                              {sibInfo.effectiveRole === 'half' ? 'সাবলিংক ৫০%' : 'সাবলিংক ১০০%'}
+                              {sibInfo.effectiveRole === 'half' ? 'সহোদর ৫০%' : 'সহোদর ১০০%'}
                             </span>
                           )}
                         </div>
@@ -789,8 +789,8 @@ export function StudentsAndMissingView({
                               >
                                 <Link2 className="w-2.5 h-2.5" />
                                 {siblingPlan.byStudentId.get(stu.id)?.effectiveRole === 'half'
-                                  ? 'সাবলিংক ৫০%'
-                                  : 'সাবলিংক ১০০%'}
+                                  ? 'সহোদর ৫০%'
+                                  : 'সহোদর ১০০%'}
                               </span>
                             )}
                           </div>

@@ -26,6 +26,7 @@ import {
   Users,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
+import { getFeeHeadLabel } from '../lib/feeLedger';
 import { summarizeAccounts } from '../lib/accounts';
 import { latestPublishedResult, studentDuesTotal } from '../lib/guardianMessages';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
@@ -643,7 +644,7 @@ export function RoleDashboards({
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                     {lang === 'bn'
-                      ? `পারিবারিক মোট জমা: ৳${formatNumber(familyTotalPaid, 'bn')} · মোট বকেয়া: ৳${formatNumber(familyTotalDue, 'bn')}`
+                      ? `পারিবারিক সর্বমোট পরিশোধ: ৳${formatNumber(familyTotalPaid, 'bn')} · সর্বমোট বকেয়া: ৳${formatNumber(familyTotalDue, 'bn')}`
                       : `Family Paid: ৳${familyTotalPaid} · Total Due: ৳${familyTotalDue}`}
                   </p>
                 </div>
@@ -701,7 +702,7 @@ export function RoleDashboards({
                           </p>
                         </div>
                         <div>
-                          <p className="text-slate-500">{lang === 'bn' ? 'জমা' : 'Paid'}</p>
+                          <p className="text-slate-500">{lang === 'bn' ? 'পরিশোধিত' : 'Paid'}</p>
                           <p className="font-bold text-[#092C44]">৳{formatNumber(cPaid, lang)}</p>
                         </div>
                         <div>
@@ -762,7 +763,7 @@ export function RoleDashboards({
           >
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-slate-500">
-                {lang === 'bn' ? 'সেশনে মোট জমা' : 'Total Paid (Session)'}
+                {lang === 'bn' ? 'শিক্ষাবর্ষে মোট পরিশোধিত' : 'Total Paid (Session)'}
               </p>
               <Receipt className="w-4 h-4 text-[#092C44]" />
             </div>
@@ -867,7 +868,10 @@ export function RoleDashboards({
                   <div key={p.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
                     <div className="min-w-0">
                       <p className="font-semibold text-slate-900 truncate">
-                        {lang === 'bn' ? p.periodLabelBn : p.periodLabelEn}
+                        {getFeeHeadLabel(p, lang)} ·{' '}
+                        <span className="text-[#092C44]">
+                          {lang === 'bn' ? p.periodLabelBn : p.periodLabelEn}
+                        </span>
                       </p>
                       <p className="text-xs text-slate-500 font-mono-tabular">
                         {p.dateKey} {p.receiptNo ? `· #${p.receiptNo}` : ''}

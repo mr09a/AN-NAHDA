@@ -1,4 +1,65 @@
-import type { FeePayment } from '../types/madrasa';
+import type { FeePayment, FeeType, LangMode, PaymentMethod } from '../types/madrasa';
+
+export type CollectFeeKind = 'monthly' | 'exam' | 'admission' | 'session' | 'development';
+
+export function resolveFeeKindFromPayment(
+  payment: Pick<FeePayment, 'feeType' | 'periodKey' | 'periodLabelBn'>
+): CollectFeeKind {
+  if (payment.feeType === 'monthly') return 'monthly';
+  if (payment.feeType === 'exam') return 'exam';
+  const pk = (payment.periodKey || '').toLowerCase();
+  if (pk.startsWith('session-')) return 'session';
+  if (pk.startsWith('development-')) return 'development';
+  return 'admission';
+}
+
+export function collectKindToFirestoreFeeType(kind: CollectFeeKind): FeeType {
+  if (kind === 'monthly') return 'monthly';
+  if (kind === 'exam') return 'exam';
+  return 'admission';
+}
+
+export function getFeeHeadLabel(
+  kindOrPayment:
+    | CollectFeeKind
+    | Pick<FeePayment, 'feeType' | 'periodKey' | 'periodLabelBn'>,
+  lang: LangMode
+): string {
+  const kind: CollectFeeKind =
+    typeof kindOrPayment === 'string'
+      ? kindOrPayment
+      : resolveFeeKindFromPayment(kindOrPayment);
+  switch (kind) {
+    case 'monthly':
+      return lang === 'bn' ? 'মাসিক বেতন' : 'Monthly Tuition';
+    case 'exam':
+      return lang === 'bn' ? 'পরীক্ষা ফি' : 'Exam Fee';
+    case 'session':
+      return lang === 'bn' ? 'সেশন ফি' : 'Session Fee';
+    case 'development':
+      return lang === 'bn' ? 'উন্নয়ন ফি' : 'Development Fee';
+    default:
+      return lang === 'bn' ? 'ভর্তি ফি' : 'Admission Fee';
+  }
+}
+
+export function getPaymentMethodLabel(
+  method: PaymentMethod | undefined,
+  lang: LangMode
+): string {
+  switch (method) {
+    case 'bkash':
+      return lang === 'bn' ? 'বিকাশ' : 'bKash';
+    case 'nagad':
+      return lang === 'bn' ? 'নগদ (Nagad)' : 'Nagad';
+    case 'bank':
+      return lang === 'bn' ? 'ব্যাংক' : 'Bank';
+    case 'other':
+      return lang === 'bn' ? 'অন্যান্য' : 'Other';
+    default:
+      return lang === 'bn' ? 'নগদ' : 'Cash';
+  }
+}
 
 export interface FeeLedgerSummary {
   expectedAmount: number;
@@ -53,8 +114,8 @@ export function feeEntryLabelBn(entryType: FeePayment['entryType']): string {
   switch (entryType) {
     case 'void': return 'বাতিল';
     case 'refund': return 'ফেরত';
-    case 'waiver': return 'ছাড়';
-    case 'adjustment': return 'সংশোধন';
-    default: return 'আদায়';
+    case 'waiver': return 'মওকুফ / ছাড়';
+    case 'adjustment': return 'সমন্বয়';
+    default: return 'আদায়';
   }
 }

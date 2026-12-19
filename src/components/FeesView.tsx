@@ -39,14 +39,21 @@ import {
 } from '../lib/i18n';
 import { exportFeePaymentsCsv } from '../lib/workspaceService';
 import { PosterFeeStructureSection } from './MadrasaInfoSections';
-import { feeEntryLabelBn, summarizeFeeLedger } from '../lib/feeLedger';
+import {
+  collectKindToFirestoreFeeType,
+  type CollectFeeKind,
+  feeEntryLabelBn,
+  getFeeHeadLabel,
+  getPaymentMethodLabel,
+  resolveFeeKindFromPayment,
+  summarizeFeeLedger,
+} from '../lib/feeLedger';
 import type {
   AcademicClass,
   ClassLevel,
   FeePayment,
   FeePaymentPayload,
   FeePaymentResult,
-  FeeType,
   PaymentMethod,
   LangMode,
   StudentAdmission,
@@ -83,6 +90,80 @@ interface FeesViewProps {
   onNotify?: (msg: string) => void;
 }
 
+const FEE_HEAD_OPTIONS: Array<{ key: CollectFeeKind; bn: string; en: string }> = [
+  { key: 'monthly', bn: 'মাসিক বেতন', en: 'Monthly Tuition' },
+  { key: 'exam', bn: 'পরীক্ষা ফি', en: 'Exam Fee' },
+  { key: 'admission', bn: 'ভর্তি ফি', en: 'Admission Fee' },
+  { key: 'session', bn: 'সেশন ফি', en: 'Session Fee' },
+  { key: 'development', bn: 'উন্নয়ন ফি', en: 'Development Fee' },
+];
+
+function buildFeePeriodSpec(
+  kind: CollectFeeKind,
+  monthKey: string,
+  examTermKey: string,
+  academicYear: string
+) {
+  const cleanYear = academicYear || String(new Date().getFullYear());
+  const bnYear = formatNumber(cleanYear, 'bn');
+  if (kind === 'monthly') {
+    const m = FEE_MONTH_OPTIONS.find((x) => x.key === monthKey) || FEE_MONTH_OPTIONS[0];
+    return {
+      firestoreFeeType: collectKindToFirestoreFeeType(kind),
+      periodKey: `${cleanYear}-${m.key}`,
+      periodLabelBn: `${m.bn} ${bnYear}`,
+      periodLabelEn: `${m.en} ${cleanYear}`,
+    };
+  }
+  if (kind === 'exam') {
+    const term = EXAM_FEE_TERMS.find((x) => x.key === examTermKey) || EXAM_FEE_TERMS[2];
+    return {
+      firestoreFeeType: collectKindToFirestoreFeeType(kind),
+      periodKey: `${term.key}-${cleanYear}`,
+      periodLabelBn: `${term.bn} ${bnYear}`,
+      periodLabelEn: `${term.en} ${cleanYear}`,
+    };
+  }
+  if (kind === 'session') {
+    return {
+      firestoreFeeType: collectKindToFirestoreFeeType(kind),
+      periodKey: `session-${cleanYear}`,
+      periodLabelBn: `সেশন ফি (শিক্ষাবর্ষ ${bnYear})`,
+      periodLabelEn: `Session Fee (${cleanYear})`,
+    };
+  }
+  if (kind === 'development') {
+    return {
+      firestoreFeeType: collectKindToFirestoreFeeType(kind),
+      periodKey: `development-${cleanYear}`,
+      periodLabelBn: `উন্নয়ন ফি (শিক্ষাবর্ষ ${bnYear})`,
+      periodLabelEn: `Development Fee (${cleanYear})`,
+    };
+  }
+  return {
+    firestoreFeeType: collectKindToFirestoreFeeType(kind),
+    periodKey: `admission-${cleanYear}`,
+    periodLabelBn: `ভর্তি ফি (শিক্ষাবর্ষ ${bnYear})`,
+    periodLabelEn: `Admission Fee (${cleanYear})`,
+  };
+}
+
+function getBaseAmountForKind(cls: AcademicClass | undefined, kind: CollectFeeKind): number {
+  const rates = getClassFeeRates(cls);
+  switch (kind) {
+    case 'monthly':
+      return rates.monthlyFee;
+    case 'exam':
+      return rates.examFee;
+    case 'session':
+      return rates.sessionFee;
+    case 'development':
+      return rates.developmentFee;
+    default:
+      return rates.admissionFee;
+  }
+}
+
 export function FeesView({
   madrasaName,
   academicYear,
@@ -112,7 +193,7 @@ export function FeesView({
 
   const [subTab, setSubTab] = useState<'collection' | 'structure'>('collection');
   const [selectedClassId, setSelectedClassId] = useState<string>('all');
-  const [feeType, setFeeType] = useState<FeeType>('monthly');
+  const [collectKind, setCollectKind] = useState<CollectFeeKind>('monthly');
   const currentMonthKey = String(new Date().getMonth() + 1).padStart(2, '0');
   const [monthKey, setMonthKey] = useState<string>(currentMonthKey);
   const [examTermKey, setExamTermKey] = useState<string>('annual');
@@ -125,8 +206,11 @@ export function FeesView({
     [students, classes]
   );
 
-  // Payment Collection Modal State
+  // Payment Collection Modal State (allows picking exact fee head & month inside modal)
   const [collectingStudent, setCollectingStudent] = useState<StudentAdmission | null>(null);
+  const [modalCollectKind, setModalCollectKind] = useState<CollectFeeKind>('monthly');
+  const [modalMonthKey, setModalMonthKey] = useState<string>(currentMonthKey);
+  const [modalExamTermKey, setModalExamTermKey] = useState<string>('annual');
   const [payAmountDraft, setPayAmountDraft] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [waiverDraft, setWaiverDraft] = useState<string>('0');
@@ -150,6 +234,7 @@ export function FeesView({
     receiptNo: string;
     dateKey: string;
     paidAmount: number;
+    paymentMethod?: PaymentMethod;
     notes: string;
     student: StudentAdmission;
     cls?: AcademicClass;
@@ -174,41 +259,28 @@ export function FeesView({
     setPrintingReceipt(null)
   );
 
-  const activePeriod = useMemo(() => {
-    const cleanYear = academicYear || String(new Date().getFullYear());
-    if (feeType === 'monthly') {
-      const m = FEE_MONTH_OPTIONS.find((x) => x.key === monthKey) || FEE_MONTH_OPTIONS[0];
-      return {
-        periodKey: `${cleanYear}-${m.key}`,
-        periodLabelBn: `${m.bn} ${formatNumber(cleanYear, 'bn')}`,
-        periodLabelEn: `${m.en} ${cleanYear}`,
-      };
-    }
-    if (feeType === 'exam') {
-      const term = EXAM_FEE_TERMS.find((x) => x.key === examTermKey) || EXAM_FEE_TERMS[2];
-      return {
-        periodKey: `${term.key}-${cleanYear}`,
-        periodLabelBn: `${term.bn} ${formatNumber(cleanYear, 'bn')}`,
-        periodLabelEn: `${term.en} ${cleanYear}`,
-      };
-    }
-    return {
-      periodKey: `admission-${cleanYear}`,
-      periodLabelBn: `ভর্তি / সেশন ${formatNumber(cleanYear, 'bn')}`,
-      periodLabelEn: `Admission / Session ${cleanYear}`,
-    };
-  }, [feeType, monthKey, examTermKey, academicYear]);
+  const activePeriod = useMemo(
+    () => buildFeePeriodSpec(collectKind, monthKey, examTermKey, academicYear),
+    [collectKind, monthKey, examTermKey, academicYear]
+  );
+
+  const modalPeriod = useMemo(
+    () => buildFeePeriodSpec(modalCollectKind, modalMonthKey, modalExamTermKey, academicYear),
+    [modalCollectKind, modalMonthKey, modalExamTermKey, academicYear]
+  );
 
   const paymentsByStudentForPeriod = useMemo(() => {
     const map = new Map<string, FeePayment[]>();
     for (const p of feePayments) {
-      if (p.feeType !== feeType || p.periodKey !== activePeriod.periodKey) continue;
+      if (p.feeType !== activePeriod.firestoreFeeType || p.periodKey !== activePeriod.periodKey) {
+        continue;
+      }
       const arr = map.get(p.studentId);
       if (arr) arr.push(p);
       else map.set(p.studentId, [p]);
     }
     return map;
-  }, [feePayments, feeType, activePeriod.periodKey]);
+  }, [feePayments, activePeriod.firestoreFeeType, activePeriod.periodKey]);
 
   const studentFeeRows = useMemo(() => {
     const q = toLatinDigits(searchText).trim().toLowerCase();
@@ -224,13 +296,7 @@ export function FeesView({
     return scopedStudents
       .map((stu) => {
         const cls = classMap.get(stu.classId);
-        const rates = getClassFeeRates(cls);
-        const baseAmount =
-          feeType === 'monthly'
-            ? rates.monthlyFee
-            : feeType === 'exam'
-              ? rates.examFee
-              : rates.admissionFee;
+        const baseAmount = getBaseAmountForKind(cls, collectKind);
         const siblingInfo = siblingPlan.byStudentId.get(stu.id);
         const expectedAmount = siblingInfo
           ? Math.round(baseAmount * siblingInfo.feeFactor)
@@ -273,7 +339,7 @@ export function FeesView({
     students,
     selectedClassId,
     classMap,
-    feeType,
+    collectKind,
     paymentsByStudentForPeriod,
     siblingPlan,
     statusFilter,
@@ -301,6 +367,41 @@ export function FeesView({
   const canModifyClass = (classId: string) =>
     canCollectFees && (!editableClassIds || editableClassIds.includes(classId));
 
+  const getStudentExpectedForKind = (stu: StudentAdmission, kind: CollectFeeKind) => {
+    const cls = classMap.get(stu.classId);
+    const baseAmount = getBaseAmountForKind(cls, kind);
+    const siblingInfo = siblingPlan.byStudentId.get(stu.id);
+    const expectedAmount = siblingInfo ? Math.round(baseAmount * siblingInfo.feeFactor) : baseAmount;
+    const siblingBadge = siblingInfo?.isLinked
+      ? siblingInfo.effectiveRole === 'half'
+        ? lang === 'bn'
+          ? 'সহোদর সুবিধা (৫০% ছাড়)'
+          : 'Sibling (50% Half)'
+        : lang === 'bn'
+          ? 'সহোদর পরিবার (১০০% মূল হার)'
+          : 'Sibling (100% Full)'
+      : undefined;
+    return { cls, baseAmount, expectedAmount, siblingInfo, siblingBadge };
+  };
+
+  const syncModalSuggestedAmount = (
+    stu: StudentAdmission,
+    kind: CollectFeeKind,
+    mKey: string,
+    eKey: string
+  ) => {
+    const spec = buildFeePeriodSpec(kind, mKey, eKey, academicYear);
+    const { expectedAmount } = getStudentExpectedForKind(stu, kind);
+    const existing = feePayments.filter(
+      (p) =>
+        p.studentId === stu.id &&
+        p.feeType === spec.firestoreFeeType &&
+        p.periodKey === spec.periodKey
+    );
+    const summary = summarizeFeeLedger(existing, expectedAmount);
+    setPayAmountDraft(String(summary.dueAmount > 0 ? summary.dueAmount : summary.expectedAmount));
+  };
+
   const openCollectModal = (row: (typeof studentFeeRows)[number]) => {
     if (!canCollectFees) {
       onPromptUnlock();
@@ -308,6 +409,9 @@ export function FeesView({
     }
     setActionError(null);
     setCollectingStudent(row.student);
+    setModalCollectKind(collectKind);
+    setModalMonthKey(monthKey);
+    setModalExamTermKey(examTermKey);
     setPayAmountDraft(String(row.dueAmount > 0 ? row.dueAmount : row.expectedAmount));
     setPaymentMethod('cash');
     setWaiverDraft('0');
@@ -320,36 +424,6 @@ export function FeesView({
     setNotesDraft('');
   };
 
-  const getFeeTypeLabels = (t: FeeType) =>
-    t === 'monthly'
-      ? { bn: 'মাসিক বেতন', en: 'Monthly Tuition' }
-      : t === 'exam'
-        ? { bn: 'পরীক্ষা ফি', en: 'Exam Fee' }
-        : { bn: 'ভর্তি / সেশন ফি', en: 'Admission / Session Fee' };
-
-  const getStudentExpectedForActiveFee = (stu: StudentAdmission) => {
-    const cls = classMap.get(stu.classId);
-    const rates = getClassFeeRates(cls);
-    const baseAmount =
-      feeType === 'monthly'
-        ? rates.monthlyFee
-        : feeType === 'exam'
-          ? rates.examFee
-          : rates.admissionFee;
-    const siblingInfo = siblingPlan.byStudentId.get(stu.id);
-    const expectedAmount = siblingInfo ? Math.round(baseAmount * siblingInfo.feeFactor) : baseAmount;
-    const siblingBadge = siblingInfo?.isLinked
-      ? siblingInfo.effectiveRole === 'half'
-        ? lang === 'bn'
-          ? 'সাবলিংক (৫০% হাফ ফি)'
-          : 'Sibling (50% Half)'
-        : lang === 'bn'
-          ? 'সাবলিংক (১০০% মূল ফি)'
-          : 'Sibling (100% Full)'
-      : undefined;
-    return { cls, baseAmount, expectedAmount, siblingInfo, siblingBadge };
-  };
-
   const openReceiptPreview = (
     payment: FeePayment,
     student: StudentAdmission,
@@ -358,16 +432,17 @@ export function FeesView({
     baseAmount?: number,
     siblingBadge?: string
   ) => {
-    const labels = getFeeTypeLabels(payment.feeType);
+    const kind = resolveFeeKindFromPayment(payment);
     setPrintingReceipt({
       receiptNo: payment.receiptNo || `REC-${payment.dateKey.replace(/-/g, '')}`,
       dateKey: payment.dateKey,
       paidAmount: payment.paidAmount,
+      paymentMethod: payment.paymentMethod,
       notes: payment.notes || '',
       student,
       cls: classMap.get(student.classId),
-      feeTypeLabelBn: labels.bn,
-      feeTypeLabelEn: labels.en,
+      feeTypeLabelBn: getFeeHeadLabel(kind, 'bn'),
+      feeTypeLabelEn: getFeeHeadLabel(kind, 'en'),
       periodLabelBn: payment.periodLabelBn,
       periodLabelEn: payment.periodLabelEn,
       expectedAmount,
@@ -381,17 +456,26 @@ export function FeesView({
   const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!collectingStudent) return;
-    const { cls, baseAmount, expectedAmount, siblingBadge } =
-      getStudentExpectedForActiveFee(collectingStudent);
+    const { cls, baseAmount, expectedAmount, siblingBadge } = getStudentExpectedForKind(
+      collectingStudent,
+      modalCollectKind
+    );
     const paidAmount = Math.max(0, parseInt(toLatinDigits(payAmountDraft), 10) || 0);
     if (paidAmount <= 0) {
       setActionError(
-        lang === 'bn' ? 'অনুগ্রহ করে সঠিক টাকার পরিমাণ লিখুন।' : 'Enter a valid amount greater than 0.'
+        lang === 'bn'
+          ? 'অনুগ্রহ করে শূন্যের অধিক সঠিক টাকার পরিমাণ লিখুন।'
+          : 'Enter a valid amount greater than 0.'
       );
       return;
     }
 
-    const existingForStudent = paymentsByStudentForPeriod.get(collectingStudent.id) || [];
+    const existingForStudent = feePayments.filter(
+      (p) =>
+        p.studentId === collectingStudent.id &&
+        p.feeType === modalPeriod.firestoreFeeType &&
+        p.periodKey === modalPeriod.periodKey
+    );
     const existingSummary = summarizeFeeLedger(existingForStudent, expectedAmount);
     const waiverAmount = Math.max(0, parseInt(toLatinDigits(waiverDraft), 10) || 0);
 
@@ -402,10 +486,10 @@ export function FeesView({
         {
           studentId: collectingStudent.id,
           classId: collectingStudent.classId,
-          feeType,
-          periodKey: activePeriod.periodKey,
-          periodLabelBn: activePeriod.periodLabelBn,
-          periodLabelEn: activePeriod.periodLabelEn,
+          feeType: modalPeriod.firestoreFeeType,
+          periodKey: modalPeriod.periodKey,
+          periodLabelBn: modalPeriod.periodLabelBn,
+          periodLabelEn: modalPeriod.periodLabelEn,
           expectedAmount: existingSummary.expectedAmount,
           baseAmount,
           discountAmount: Math.max(0, baseAmount - expectedAmount),
@@ -418,20 +502,20 @@ export function FeesView({
         },
         collectingStudent.nameBn
       );
-      const labels = getFeeTypeLabels(feeType);
       const savedStudent = collectingStudent;
       setCollectingStudent(null);
       setPrintingReceipt({
         receiptNo: saved.receiptNo,
         dateKey: dateDraft,
         paidAmount,
+        paymentMethod,
         notes: notesDraft.trim() || (siblingBadge ? siblingBadge : ''),
         student: savedStudent,
         cls,
-        feeTypeLabelBn: labels.bn,
-        feeTypeLabelEn: labels.en,
-        periodLabelBn: activePeriod.periodLabelBn,
-        periodLabelEn: activePeriod.periodLabelEn,
+        feeTypeLabelBn: getFeeHeadLabel(modalCollectKind, 'bn'),
+        feeTypeLabelEn: getFeeHeadLabel(modalCollectKind, 'en'),
+        periodLabelBn: modalPeriod.periodLabelBn,
+        periodLabelEn: modalPeriod.periodLabelEn,
         expectedAmount,
         baseAmount,
         siblingBadge,
@@ -477,9 +561,17 @@ export function FeesView({
 
   const levelGroups: ClassLevel[] = ['pre_primary', 'ebtedayee', 'dakhil'];
 
-  const modalExistingPayments = collectingStudent
-    ? paymentsByStudentForPeriod.get(collectingStudent.id) || []
-    : [];
+  const modalExistingPayments = useMemo(() => {
+    if (!collectingStudent) return [];
+    return feePayments.filter(
+      (p) =>
+        p.studentId === collectingStudent.id &&
+        p.feeType === modalPeriod.firestoreFeeType &&
+        p.periodKey === modalPeriod.periodKey
+    );
+  }, [collectingStudent, feePayments, modalPeriod.firestoreFeeType, modalPeriod.periodKey]);
+
+  const activeHeadLabel = getFeeHeadLabel(collectKind, lang);
 
   return (
     <div className="space-y-6">
@@ -493,21 +585,21 @@ export function FeesView({
             <span>
               {readOnlyGuardian
                 ? lang === 'bn'
-                  ? 'সন্তানের বেতন, বকেয়া ও অফিসিয়াল রসিদ'
+                  ? 'শিক্ষার্থীর বেতন, বকেয়া ও অফিসিয়াল রসিদ'
                   : 'Child Tuition, Dues & Official Receipts'
                 : lang === 'bn'
-                  ? 'শ্রেণিভিত্তিক বেতন কাঠামো ও পরীক্ষা ফি'
-                  : 'Class-Wise Tuition & Exam Fees'}
+                  ? 'বেতন ও ফি আদায় নিবন্ধন এবং শ্রেণিভিত্তিক কাঠামো'
+                  : 'Tuition & Fee Collection Register and Structure'}
             </span>
           </h2>
           <p className="text-xs text-slate-500 mt-1">
             {readOnlyGuardian
               ? lang === 'bn'
-                ? `${madrasaName} · মাসিক বেতন, পরীক্ষা ফি ও পরিশোধিত রসিদ দেখুন ও প্রিন্ট করুন`
+                ? `${madrasaName} · মাসিক বেতন, পরীক্ষা ফি ও পরিশোধিত রসিদ দেখুন ও মুদ্রণ করুন`
                 : `${madrasaName} · View and print monthly tuition, exam fees, and payment receipts`
               : lang === 'bn'
-                ? `${madrasaName} · প্রতিটি শ্রেণির আলাদা মাসিক বেতন, ভর্তি ফি, পরীক্ষা ফি নির্ধারণ ও আদায়`
-                : `${madrasaName} · Per-class monthly tuition, admission & exam fee setup and collection`}
+                ? `${madrasaName} · মাসিক বেতন, ভর্তি, সেশন, উন্নয়ন ও পরীক্ষা ফি নির্ধারণ এবং অফিসিয়াল রসিদ প্রদান`
+                : `${madrasaName} · Per-class monthly tuition, admission, session, development & exam fee management`}
           </p>
         </div>
 
@@ -535,7 +627,7 @@ export function FeesView({
               }`}
             >
               <Settings2 className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'বেতন কাঠামো সেট' : 'Fee Structure'}</span>
+              <span>{lang === 'bn' ? 'বেতন কাঠামো নির্ধারণ' : 'Fee Structure'}</span>
             </button>
           </div>
         )}
@@ -587,40 +679,36 @@ export function FeesView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  {lang === 'bn' ? 'ফি-এর ধরন' : 'Fee Type'}
+                  {lang === 'bn' ? 'আদায়ের খাত (কী বাবদ)' : 'Fee Head'}
                 </label>
                 <select
-                  value={feeType}
-                  onChange={(e) => setFeeType(e.target.value as FeeType)}
+                  value={collectKind}
+                  onChange={(e) => setCollectKind(e.target.value as CollectFeeKind)}
                   className="w-full min-h-[48px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
-                  <option value="monthly">
-                    {lang === 'bn' ? 'মাসিক বেতন' : 'Monthly Tuition'}
-                  </option>
-                  <option value="exam">
-                    {lang === 'bn' ? 'পরীক্ষা ফি' : 'Exam Fee'}
-                  </option>
-                  <option value="admission">
-                    {lang === 'bn' ? 'ভর্তি / সেশন ফি' : 'Admission / Session Fee'}
-                  </option>
+                  {FEE_HEAD_OPTIONS.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {lang === 'bn' ? opt.bn : opt.en}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  {feeType === 'monthly'
+                  {collectKind === 'monthly'
                     ? lang === 'bn'
-                      ? 'কোন মাস?'
-                      : 'Month'
-                    : feeType === 'exam'
+                      ? 'বেতনের মাস'
+                      : 'Tuition Month'
+                    : collectKind === 'exam'
                       ? lang === 'bn'
-                        ? 'কোন পরীক্ষা?'
+                        ? 'পরীক্ষার নাম'
                         : 'Exam Term'
                       : lang === 'bn'
                         ? 'শিক্ষাবর্ষ'
-                        : 'Session'}
+                        : 'Academic Session'}
                 </label>
-                {feeType === 'monthly' ? (
+                {collectKind === 'monthly' ? (
                   <select
                     value={monthKey}
                     onChange={(e) => setMonthKey(e.target.value)}
@@ -632,7 +720,7 @@ export function FeesView({
                       </option>
                     ))}
                   </select>
-                ) : feeType === 'exam' ? (
+                ) : collectKind === 'exam' ? (
                   <select
                     value={examTermKey}
                     onChange={(e) => setExamTermKey(e.target.value)}
@@ -653,7 +741,7 @@ export function FeesView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  {lang === 'bn' ? 'অবস্থা ও সাবলিংক ফিল্টার' : 'Status & Sibling Filter'}
+                  {lang === 'bn' ? 'পরিশোধের অবস্থা ও সহোদর সুবিধা' : 'Status & Sibling Benefit'}
                 </label>
                 <select
                   value={statusFilter}
@@ -663,11 +751,11 @@ export function FeesView({
                   className="w-full min-h-[48px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
                   <option value="all">{lang === 'bn' ? 'সকল শিক্ষার্থী' : 'All Students'}</option>
-                  <option value="due">{lang === 'bn' ? 'বকেয়া / আংশিক' : 'Due / Partial'}</option>
-                  <option value="paid">{lang === 'bn' ? 'পরিশোধিত' : 'Fully Paid'}</option>
+                  <option value="due">{lang === 'bn' ? 'বকেয়া / আংশিক পরিশোধ' : 'Due / Partial'}</option>
+                  <option value="paid">{lang === 'bn' ? 'সম্পূর্ণ পরিশোধিত' : 'Fully Paid'}</option>
                   <option value="siblings">
                     {lang === 'bn'
-                      ? `সাবলিংক পরিবার (${formatNumber(siblingPlan.groups.length, 'bn')} পরিবার)`
+                      ? `সহোদর পরিবার (${formatNumber(siblingPlan.groups.length, 'bn')} পরিবার)`
                       : `Sibling Families (${siblingPlan.groups.length})`}
                   </option>
                 </select>
@@ -680,8 +768,8 @@ export function FeesView({
                   <Users className="w-4 h-4 text-[#136F46] shrink-0" />
                   <span>
                     {lang === 'bn'
-                      ? `সাবলিংক নিয়ম সক্রিয় (${formatNumber(siblingPlan.groups.length, 'bn')}টি পরিবার): প্রতিটি পরিবারের ১ জন ১০০% মূল ফি এবং সহোদররা ৫০% হাফ ফি পাবে।`
-                      : `Sibling Rule Active (${siblingPlan.groups.length} families): 1 Full 100%, other siblings 50% Half fee.`}
+                      ? `সহোদর ছাড় নীতিমালা কার্যকর (${formatNumber(siblingPlan.groups.length, 'bn')}টি পরিবার): প্রতিটি পরিবারের একজন শিক্ষার্থী ১০০% নির্ধারিত ফি এবং অন্যান্য সহোদর ৫০% অর্ধ-বেতন সুবিধা পাবেন।`
+                      : `Sibling Concession Active (${siblingPlan.groups.length} families): 1 Full 100%, other siblings 50% concession.`}
                   </span>
                 </div>
                 <button
@@ -697,10 +785,10 @@ export function FeesView({
                 >
                   {statusFilter === 'siblings'
                     ? lang === 'bn'
-                      ? 'সবাই দেখুন'
+                      ? 'সকল শিক্ষার্থী দেখুন'
                       : 'Show All'
                     : lang === 'bn'
-                      ? 'শুধু সাবলিংক দেখুন'
+                      ? 'শুধু সহোদর পরিবার দেখুন'
                       : 'Filter Siblings'}
                 </button>
               </div>
@@ -715,7 +803,7 @@ export function FeesView({
                   onChange={(e) => setSearchText(e.target.value)}
                   placeholder={
                     lang === 'bn'
-                      ? 'নাম, রোল বা অভিভাবকের মোবাইল দিয়ে খুঁজুন...'
+                      ? 'শিক্ষার্থীর নাম, রোল অথবা অভিভাবকের মোবাইল নম্বর দিয়ে অনুসন্ধান করুন...'
                       : 'Search by student name, roll, or phone...'
                   }
                   className="w-full min-h-[48px] pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
@@ -737,7 +825,7 @@ export function FeesView({
                   onClick={() =>
                     triggerSmartPrint({
                       targetElement: feeRegisterRef.current,
-                      title: `${madrasaName} - ${activePeriod.periodLabelBn}`,
+                      title: `${madrasaName} - ${activeHeadLabel} (${activePeriod.periodLabelBn})`,
                       lang,
                       onNotify,
                     })
@@ -745,7 +833,7 @@ export function FeesView({
                   className="min-h-[48px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
+                  <span>{lang === 'bn' ? 'তালিকা মুদ্রণ' : 'Print'}</span>
                 </button>
               </div>
             </div>
@@ -755,44 +843,48 @@ export function FeesView({
           <section className={`${printingReceipt ? 'no-print ' : ''}grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4`}>
             <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
               <p className="text-xs font-medium text-slate-500">
-                {lang === 'bn' ? 'নির্ধারিত মোট ফি' : 'Total Expected'}
+                {lang === 'bn' ? 'নির্ধারিত মোট প্রদেয়' : 'Total Expected'}
               </p>
               <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-[#092C44]">
                 ৳ {formatNumber(totals.expected, lang)}
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {lang === 'bn'
-                  ? `${activePeriod.periodLabelBn} · ${formatNumber(studentFeeRows.length, 'bn')} জন`
-                  : `${activePeriod.periodLabelEn} · ${studentFeeRows.length} students`}
+                  ? `${activeHeadLabel} (${activePeriod.periodLabelBn}) · ${formatNumber(studentFeeRows.length, 'bn')} জন`
+                  : `${activeHeadLabel} (${activePeriod.periodLabelEn}) · ${studentFeeRows.length} students`}
               </p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
               <p className="text-xs font-medium text-slate-500">
-                {lang === 'bn' ? 'মোট আদায়' : 'Total Collected'}
+                {lang === 'bn' ? 'মোট আদায়কৃত অর্থ' : 'Total Collected'}
               </p>
               <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-[#136F46]">
                 ৳ {formatNumber(totals.collected, lang)}
               </p>
               <p className="mt-1 text-xs text-[#136F46] font-medium">
                 {lang === 'bn'
-                  ? `পরিশোধিত: ${formatNumber(totals.paidCount, 'bn')} জন`
+                  ? `সম্পূর্ণ পরিশোধিত: ${formatNumber(totals.paidCount, 'bn')} জন`
                   : `Fully Paid: ${totals.paidCount}`}
               </p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
               <p className="text-xs font-medium text-slate-500">
-                {lang === 'bn' ? 'মোট বকেয়া' : 'Total Remaining Due'}
+                {lang === 'bn' ? 'সর্বমোট বকেয়া' : 'Total Remaining Due'}
               </p>
               <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-red-700">
                 ৳ {formatNumber(totals.due, lang)}
               </p>
               <p className="mt-1 text-xs text-red-700 font-medium">
                 {lang === 'bn'
-                  ? `বকেয়া আছে: ${formatNumber(totals.dueCount, 'bn')} জন`
+                  ? `বকেয়া তালিকাভুক্ত: ${formatNumber(totals.dueCount, 'bn')} জন`
                   : `Pending/Partial: ${totals.dueCount}`}
-                {totals.advance > 0 ? ` · অগ্রিম/পরের পর্বে যাবে: ৳${formatNumber(totals.advance, lang)}` : ''}
+                {totals.advance > 0
+                  ? lang === 'bn'
+                    ? ` · অগ্রিম সমন্বয়যোগ্য: ৳${formatNumber(totals.advance, lang)}`
+                    : ` · Advance Credit: ৳${formatNumber(totals.advance, lang)}`
+                  : ''}
               </p>
             </div>
           </section>
@@ -802,18 +894,23 @@ export function FeesView({
             ref={feeRegisterRef}
             className={`${printingReceipt ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
           >
-            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-slate-900">
                 {lang === 'bn'
-                  ? `${activePeriod.periodLabelBn} — শিক্ষার্থী ফি তালিকা (${formatNumber(studentFeeRows.length, 'bn')} জন)`
-                  : `${activePeriod.periodLabelEn} — Student Fee Register (${studentFeeRows.length})`}
+                  ? `${activeHeadLabel} · ${activePeriod.periodLabelBn} — শিক্ষার্থী ফি নিবন্ধন (${formatNumber(studentFeeRows.length, 'bn')} জন)`
+                  : `${activeHeadLabel} · ${activePeriod.periodLabelEn} — Student Fee Register (${studentFeeRows.length})`}
               </h3>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 text-[#092C44] text-xs font-semibold">
+                {lang === 'bn'
+                  ? `খাত: ${activeHeadLabel} | সময়কাল: ${activePeriod.periodLabelBn}`
+                  : `Head: ${activeHeadLabel} | Period: ${activePeriod.periodLabelEn}`}
+              </span>
             </div>
 
             {studentFeeRows.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
                 {lang === 'bn'
-                  ? 'এই ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি। আগে শিক্ষার্থী ভর্তি বা পূর্ববর্তী রোল যুক্ত করুন।'
+                  ? 'নির্বাচিত শ্রেণি বা অনুসন্ধানে কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি।'
                   : 'No students found for this filter.'}
               </div>
             ) : (
@@ -826,10 +923,10 @@ export function FeesView({
                     const sibBadgeLabel = sib?.isLinked
                       ? sib.effectiveRole === 'half'
                         ? lang === 'bn'
-                          ? 'সাবলিংক · ৫০% হাফ'
+                          ? 'সহোদর সুবিধা (৫০% ছাড়)'
                           : 'Sibling · 50%'
                         : lang === 'bn'
-                          ? 'সাবলিংক · ১০০% ফুল'
+                          ? 'সহোদর পরিবার (১০০%)'
                           : 'Sibling · 100%'
                       : undefined;
                     return (
@@ -851,7 +948,7 @@ export function FeesView({
                                   }`}
                                 >
                                   <Link2 className="w-2.5 h-2.5" />
-                                  {sib.effectiveRole === 'half' ? '৫০% হাফ' : '১০০% ফুল'}
+                                  {sib.effectiveRole === 'half' ? 'সহোদর ৫০%' : 'সহোদর ১০০%'}
                                 </span>
                               )}
                             </div>
@@ -859,6 +956,9 @@ export function FeesView({
                               {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
                               {formatNumber(row.student.classRoll ?? row.student.admissionNo, lang)} ·{' '}
                               {row.cls ? (lang === 'bn' ? row.cls.nameBn : row.cls.nameEn) : row.student.classId}
+                            </p>
+                            <p className="text-xs text-[#092C44] font-semibold mt-0.5">
+                              {activeHeadLabel} · {lang === 'bn' ? activePeriod.periodLabelBn : activePeriod.periodLabelEn}
                             </p>
                           </div>
                           <span
@@ -876,7 +976,7 @@ export function FeesView({
                                 : 'Paid'
                               : row.status === 'partial'
                                 ? lang === 'bn'
-                                  ? 'আংশিক'
+                                  ? 'আংশিক পরিশোধ'
                                   : 'Partial'
                                 : lang === 'bn'
                                   ? 'বকেয়া'
@@ -884,7 +984,7 @@ export function FeesView({
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2 text-center font-mono-tabular text-xs">
+                        <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2 text-center font-mono-tabular text-xs">
                           <div>
                             <p className="text-xs font-sans text-slate-500">
                               {lang === 'bn' ? 'নির্ধারিত' : 'Fee'}
@@ -900,7 +1000,7 @@ export function FeesView({
                           </div>
                           <div>
                             <p className="text-xs font-sans text-slate-500">
-                              {lang === 'bn' ? 'জমা' : 'Paid'}
+                              {lang === 'bn' ? 'পরিশোধিত' : 'Paid'}
                             </p>
                             <p className="font-semibold text-emerald-700 mt-0.5">
                               ৳{formatNumber(row.paidAmount, lang)}
@@ -950,10 +1050,10 @@ export function FeesView({
                               <span>
                                 {row.payments.length > 0
                                   ? lang === 'bn'
-                                    ? 'আরও জমা'
-                                    : 'Add Pay'
+                                    ? 'আরও আদায়'
+                                    : 'Add Payment'
                                   : lang === 'bn'
-                                    ? 'ফি জমা নিন'
+                                    ? 'ফি আদায় করুন'
                                     : 'Collect Fee'}
                               </span>
                             </button>
@@ -972,8 +1072,9 @@ export function FeesView({
                         <th className="py-2.5 pl-6 pr-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
                         <th className="py-2.5 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}</th>
                         <th className="py-2.5 px-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
+                        <th className="py-2.5 px-3">{lang === 'bn' ? 'আদায়ের খাত ও সময়কাল' : 'Fee Head & Period'}</th>
                         <th className="py-2.5 px-3 text-right">{lang === 'bn' ? 'নির্ধারিত (৳)' : 'Fee (৳)'}</th>
-                        <th className="py-2.5 px-3 text-right">{lang === 'bn' ? 'জমা (৳)' : 'Paid (৳)'}</th>
+                        <th className="py-2.5 px-3 text-right">{lang === 'bn' ? 'পরিশোধিত (৳)' : 'Paid (৳)'}</th>
                         <th className="py-2.5 px-3 text-right">{lang === 'bn' ? 'বকেয়া (৳)' : 'Due (৳)'}</th>
                         <th className="py-2.5 px-3">{lang === 'bn' ? 'অবস্থা' : 'Status'}</th>
                         <th className="no-print py-2.5 pl-3 pr-6 text-right">{lang === 'bn' ? 'কার্যক্রম' : 'Action'}</th>
@@ -986,10 +1087,10 @@ export function FeesView({
                         const sibBadgeLabel = sib?.isLinked
                           ? sib.effectiveRole === 'half'
                             ? lang === 'bn'
-                              ? 'সাবলিংক (৫০% হাফ ফি)'
+                              ? 'সহোদর সুবিধা (৫০% ছাড়)'
                               : 'Sibling (50% Half)'
                             : lang === 'bn'
-                              ? 'সাবলিংক (১০০% মূল ফি)'
+                              ? 'সহোদর পরিবার (১০০% মূল হার)'
                               : 'Sibling (100% Full)'
                           : undefined;
                         return (
@@ -1013,7 +1114,7 @@ export function FeesView({
                                     }`}
                                   >
                                     <Link2 className="w-2.5 h-2.5" />
-                                    {sib.effectiveRole === 'half' ? 'সাবলিংক ৫০%' : 'সাবলিংক ১০০%'}
+                                    {sib.effectiveRole === 'half' ? 'সহোদর ৫০%' : 'সহোদর ১০০%'}
                                   </span>
                                 )}
                               </div>
@@ -1024,6 +1125,12 @@ export function FeesView({
                             </td>
                             <td className="py-3 px-3 text-slate-700 whitespace-nowrap">
                               {row.cls ? (lang === 'bn' ? row.cls.nameBn : row.cls.nameEn) : row.student.classId}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <p className="font-semibold text-[#092C44]">{activeHeadLabel}</p>
+                              <p className="text-xs text-slate-500">
+                                {lang === 'bn' ? activePeriod.periodLabelBn : activePeriod.periodLabelEn}
+                              </p>
                             </td>
                             <td className="py-3 px-3 text-right font-mono-tabular text-slate-800">
                               <span>৳{formatNumber(row.expectedAmount, lang)}</span>
@@ -1055,7 +1162,7 @@ export function FeesView({
                                     : 'Paid'
                                   : row.status === 'partial'
                                     ? lang === 'bn'
-                                      ? 'আংশিক জমা'
+                                      ? 'আংশিক পরিশোধ'
                                       : 'Partial'
                                     : lang === 'bn'
                                       ? 'বকেয়া'
@@ -1078,7 +1185,7 @@ export function FeesView({
                                       )
                                     }
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                                    title={lang === 'bn' ? 'অফিসিয়াল রসিদ প্রিন্ট' : 'Print Receipt'}
+                                    title={lang === 'bn' ? 'অফিসিয়াল রসিদ মুদ্রণ' : 'Print Receipt'}
                                   >
                                     <Printer className="w-3.5 h-3.5" />
                                     <span>{lang === 'bn' ? 'রসিদ' : 'Receipt'}</span>
@@ -1098,10 +1205,10 @@ export function FeesView({
                                     <span>
                                       {row.payments.length > 0
                                         ? lang === 'bn'
-                                          ? 'আরও জমা'
+                                          ? 'আরও আদায়'
                                           : 'Pay'
                                         : lang === 'bn'
-                                          ? 'ফি জমা নিন'
+                                          ? 'ফি আদায় করুন'
                                           : 'Collect Fee'}
                                     </span>
                                   </button>
@@ -1446,7 +1553,7 @@ export function FeesView({
                                         onClick={() => void handleSaveClassStructure(cls)}
                                         className="px-3 py-1 text-xs font-semibold text-white bg-[#092C44] rounded disabled:opacity-60 cursor-pointer"
                                       >
-                                        {savingStructure ? '...' : lang === 'bn' ? 'সেভ' : 'Save'}
+                                        {savingStructure ? '...' : lang === 'bn' ? 'সংরক্ষণ' : 'Save'}
                                       </button>
                                       <button
                                         type="button"
@@ -1491,10 +1598,11 @@ export function FeesView({
       {/* COLLECT / RECEIPT MODAL */}
       {collectingStudent && (() => {
         const { baseAmount, expectedAmount, siblingInfo, siblingBadge } =
-          getStudentExpectedForActiveFee(collectingStudent);
+          getStudentExpectedForKind(collectingStudent, modalCollectKind);
         const modalSummary = summarizeFeeLedger(modalExistingPayments, expectedAmount);
         const modalTotalPaid = modalSummary.settledAmount;
         const isAlreadyPaidFull = expectedAmount > 0 && modalTotalPaid >= expectedAmount;
+        const modalHeadLabel = getFeeHeadLabel(modalCollectKind, lang);
 
         return (
           <div
@@ -1506,11 +1614,11 @@ export function FeesView({
               <div className="px-5 py-4 bg-[#092C44] text-white flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="font-display text-sm font-bold truncate">
-                    {lang === 'bn' ? 'বেতন / ফি জমা রসিদ' : 'Collect Student Fee'}
+                    {lang === 'bn' ? 'বেতন ও ফি আদায় রসিদ প্রস্তুত' : 'Collect Student Fee'}
                   </h3>
                   <p className="text-xs text-slate-200 truncate">
-                    {collectingStudent.nameBn} ·{' '}
-                    {lang === 'bn' ? activePeriod.periodLabelBn : activePeriod.periodLabelEn}
+                    {collectingStudent.nameBn} · {modalHeadLabel} ·{' '}
+                    {lang === 'bn' ? modalPeriod.periodLabelBn : modalPeriod.periodLabelEn}
                   </p>
                 </div>
                 <button
@@ -1523,6 +1631,124 @@ export function FeesView({
               </div>
 
               <form onSubmit={handleConfirmPayment} className="p-5 space-y-4 overflow-y-auto flex-1">
+                {/* Explicit Fee Head & Month/Period Selectors */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                  <p className="text-xs font-bold text-[#092C44]">
+                    {lang === 'bn'
+                      ? 'আদায়ের খাত ও মাস / সময়কাল নির্বাচন'
+                      : 'Select Fee Head & Month / Period'}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {lang === 'bn' ? 'আদায়ের খাত (কী বাবদ)' : 'Fee Head'}
+                      </label>
+                      <select
+                        value={modalCollectKind}
+                        onChange={(e) => {
+                          const nextKind = e.target.value as CollectFeeKind;
+                          setModalCollectKind(nextKind);
+                          syncModalSuggestedAmount(
+                            collectingStudent,
+                            nextKind,
+                            modalMonthKey,
+                            modalExamTermKey
+                          );
+                        }}
+                        className="w-full min-h-[44px] px-3 py-2 text-xs font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
+                      >
+                        {FEE_HEAD_OPTIONS.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {lang === 'bn' ? opt.bn : opt.en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {modalCollectKind === 'monthly'
+                          ? lang === 'bn'
+                            ? 'বেতনের মাস'
+                            : 'Tuition Month'
+                          : modalCollectKind === 'exam'
+                            ? lang === 'bn'
+                              ? 'পরীক্ষার নাম'
+                              : 'Exam Term'
+                            : lang === 'bn'
+                              ? 'শিক্ষাবর্ষ'
+                              : 'Academic Session'}
+                      </label>
+                      {modalCollectKind === 'monthly' ? (
+                        <select
+                          value={modalMonthKey}
+                          onChange={(e) => {
+                            const nextMonth = e.target.value;
+                            setModalMonthKey(nextMonth);
+                            syncModalSuggestedAmount(
+                              collectingStudent,
+                              modalCollectKind,
+                              nextMonth,
+                              modalExamTermKey
+                            );
+                          }}
+                          className="w-full min-h-[44px] px-3 py-2 text-xs font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
+                        >
+                          {FEE_MONTH_OPTIONS.map((m) => (
+                            <option key={m.key} value={m.key}>
+                              {lang === 'bn'
+                                ? `${m.bn} ${formatNumber(academicYear, 'bn')}`
+                                : `${m.en} ${academicYear}`}
+                            </option>
+                          ))}
+                        </select>
+                      ) : modalCollectKind === 'exam' ? (
+                        <select
+                          value={modalExamTermKey}
+                          onChange={(e) => {
+                            const nextTerm = e.target.value;
+                            setModalExamTermKey(nextTerm);
+                            syncModalSuggestedAmount(
+                              collectingStudent,
+                              modalCollectKind,
+                              modalMonthKey,
+                              nextTerm
+                            );
+                          }}
+                          className="w-full min-h-[44px] px-3 py-2 text-xs font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
+                        >
+                          {EXAM_FEE_TERMS.map((term) => (
+                            <option key={term.key} value={term.key}>
+                              {lang === 'bn' ? term.bn : term.en}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="min-h-[44px] px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-lg flex items-center text-slate-700">
+                          {lang === 'bn' ? modalPeriod.periodLabelBn : modalPeriod.periodLabelEn}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 text-slate-600">
+                    <span>
+                      {lang === 'bn' ? 'নির্ধারিত ফি:' : 'Payable:'}{' '}
+                      <strong className="font-mono-tabular text-[#092C44]">
+                        ৳{formatNumber(modalSummary.expectedAmount, lang)}
+                      </strong>
+                    </span>
+                    <span>
+                      {lang === 'bn' ? 'বকেয়া:' : 'Remaining Due:'}{' '}
+                      <strong
+                        className={`font-mono-tabular ${
+                          modalSummary.dueAmount > 0 ? 'text-red-700' : 'text-[#136F46]'
+                        }`}
+                      >
+                        ৳{formatNumber(modalSummary.dueAmount, lang)}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
                 {/* Double Payment Guard Banner */}
                 {isAlreadyPaidFull && (
                   <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 flex items-start gap-2.5 text-xs text-amber-950">
@@ -1530,13 +1756,13 @@ export function FeesView({
                     <div>
                       <p className="font-bold">
                         {lang === 'bn'
-                          ? 'সতর্কতা: এই পর্বে পূর্ণ ফি ইতিমধ্যে পরিশোধিত!'
-                          : 'Double-Payment Warning: Already Paid!'}
+                          ? 'সতর্কীকরণ: নির্বাচিত মেয়াদের নির্ধারিত ফি ইতিমধ্যে পরিশোধিত হয়েছে!'
+                          : 'Notice: Fee for the selected period is already paid!'}
                       </p>
                       <p className="text-xs text-amber-800 mt-0.5">
                         {lang === 'bn'
-                          ? `${activePeriod.periodLabelBn}-এর জন্য ৳${formatNumber(modalTotalPaid, 'bn')} ইতিমধ্যে জমা নেওয়া হয়েছে। ভুল করে ডাবল এন্ট্রি এড়াতে নিচের রসিদ দেখে নিশ্চিত হোন।`
-                          : `BDT ${modalTotalPaid} is already recorded for ${activePeriod.periodLabelEn}. Verify receipts below before adding another entry.`}
+                          ? `${modalHeadLabel} (${modalPeriod.periodLabelBn}) বাবদ ৳${formatNumber(modalTotalPaid, 'bn')} ইতিমধ্যে আদায় হয়েছে। দ্বৈত এন্ট্রি এড়াতে নিচের রসিদ তালিকা যাচাই করুন।`
+                          : `BDT ${modalTotalPaid} is already recorded for ${modalHeadLabel} (${modalPeriod.periodLabelEn}). Verify receipts below before adding another entry.`}
                       </p>
                     </div>
                   </div>
@@ -1550,7 +1776,7 @@ export function FeesView({
                         <Users className="w-3.5 h-3.5" />
                         <span>
                           {lang === 'bn'
-                            ? 'সাবলিংক পরিবার (১ জন ফুল · বাকিরা হাফ)'
+                            ? 'সহোদর পরিবার (১ জন ১০০% · সহোদর ৫০% ছাড়)'
                             : 'Sibling Family (1 Full · Others 50%)'}
                         </span>
                       </span>
@@ -1562,13 +1788,18 @@ export function FeesView({
                         }`}
                       >
                         {siblingInfo.effectiveRole === 'half'
-                          ? `৫০% হাফ (৳${formatNumber(expectedAmount, 'bn')})`
-                          : `১০০% ফুল (৳${formatNumber(expectedAmount, 'bn')})`}
+                          ? `৫০% ছাড় (৳${formatNumber(expectedAmount, 'bn')})`
+                          : `১০০% মূল হার (৳${formatNumber(expectedAmount, 'bn')})`}
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {siblingInfo.siblings.map((sib) => {
-                        const sibPayments = paymentsByStudentForPeriod.get(sib.id) || [];
+                        const sibPayments = feePayments.filter(
+                          (p) =>
+                            p.studentId === sib.id &&
+                            p.feeType === modalPeriod.firestoreFeeType &&
+                            p.periodKey === modalPeriod.periodKey
+                        );
                         const sibPaid = sibPayments.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
                         const isFull = sib.id === siblingInfo.fullPayerId || sib.siblingFeeRole === 'full';
                         return (
@@ -1582,7 +1813,7 @@ export function FeesView({
                             </span>
                             {sibPaid > 0 && (
                               <span className="text-emerald-700 font-mono-tabular">
-                                · জমা ৳{formatNumber(sibPaid, lang)}
+                                · পরিশোধ ৳{formatNumber(sibPaid, lang)}
                               </span>
                             )}
                           </span>
@@ -1597,7 +1828,7 @@ export function FeesView({
                     <p className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-[#136F46]" />
                       <span>
-                        {lang === 'bn' ? 'পূর্ববর্তী জমার রসিদসমূহ:' : 'Recorded Payments:'}
+                        {lang === 'bn' ? 'পূর্ববর্তী পরিশোধিত রসিদসমূহ:' : 'Recorded Payments:'}
                       </span>
                     </p>
                     <div className="divide-y divide-emerald-200/70">
@@ -1630,10 +1861,10 @@ export function FeesView({
                                 );
                               }}
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#092C44] bg-white border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
-                              title={lang === 'bn' ? 'রসিদ প্রিন্ট' : 'Print Receipt'}
+                              title={lang === 'bn' ? 'রসিদ মুদ্রণ' : 'Print Receipt'}
                             >
                               <Printer className="w-3 h-3" />
-                              <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
+                              <span>{lang === 'bn' ? 'মুদ্রণ' : 'Print'}</span>
                             </button>
                             {canAdmin && (!p.entryType || p.entryType === 'payment') && (
                               <>
@@ -1643,24 +1874,24 @@ export function FeesView({
                                     type="button"
                                     disabled={deletingPayId === p.id}
                                     onClick={async () => {
-                                      const label = kind === 'void' ? 'বাতিল' : kind === 'refund' ? 'ফেরত' : 'ছাড়';
-                                      const amountText = window.prompt(`${label}ের পরিমাণ (৳)`, String(Math.abs(p.paidAmount)));
+                                      const label = kind === 'void' ? 'বাতিল' : kind === 'refund' ? 'ফেরত' : 'মওকুফ';
+                                      const amountText = window.prompt(`${label}-এর পরিমাণ (৳)`, String(Math.abs(p.paidAmount)));
                                       if (!amountText) return;
-                                      const reason = window.prompt(`${label}ের কারণ লিখুন`);
+                                      const reason = window.prompt(`${label}-এর অফিসিয়াল কারণ লিখুন`);
                                       if (!reason?.trim()) return;
                                       setDeletingPayId(p.id);
                                       try {
                                         await onReverseFeePayment(p, kind, parseInt(amountText, 10) || 0, reason.trim(), collectingStudent.nameBn);
-                                        onNotify?.(`${label}ের নতুন রসিদ তৈরি হয়েছে; মূল রসিদ মুছে ফেলা হয়নি।`);
+                                        onNotify?.(`${label}-এর সমন্বয় রসিদ তৈরি হয়েছে; মূল রসিদ সংরক্ষিত রয়েছে।`);
                                       } catch (err) {
-                                        setActionError(err instanceof Error ? err.message : 'সংরক্ষণ করা যায়নি');
+                                        setActionError(err instanceof Error ? err.message : 'সংরক্ষণ করা যায়নি');
                                       } finally {
                                         setDeletingPayId(null);
                                       }
                                     }}
                                     className="min-h-[48px] px-2 py-1 text-xs font-bold text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
                                   >
-                                    {kind === 'void' ? 'বাতিল' : kind === 'refund' ? 'ফেরত' : 'ছাড়'}
+                                    {kind === 'void' ? 'বাতিল' : kind === 'refund' ? 'ফেরত' : 'ছাড়'}
                                   </button>
                                 ))}
                               </>
@@ -1675,7 +1906,7 @@ export function FeesView({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {lang === 'bn' ? 'জমার পরিমাণ (৳)*' : 'Amount Paid (৳)*'}
+                      {lang === 'bn' ? 'আদায়ের পরিমাণ (৳)*' : 'Amount Paid (৳)*'}
                     </label>
                     <input
                       type="text"
@@ -1688,7 +1919,7 @@ export function FeesView({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {lang === 'bn' ? 'জমার তারিখ' : 'Payment Date'}
+                      {lang === 'bn' ? 'আদায়ের তারিখ' : 'Payment Date'}
                     </label>
                     <input
                       type="date"
@@ -1701,21 +1932,25 @@ export function FeesView({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">টাকা দেওয়ার মাধ্যম</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      {lang === 'bn' ? 'পরিশোধের মাধ্যম' : 'Payment Method'}
+                    </label>
                     <select
                       value={paymentMethod}
                       onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                       className="w-full min-h-[48px] px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
                     >
-                      <option value="cash">নগদ</option>
-                      <option value="bkash">বিকাশ</option>
-                      <option value="nagad">নগদ (Nagad)</option>
-                      <option value="bank">ব্যাংক</option>
-                      <option value="other">অন্যান্য</option>
+                      <option value="cash">{lang === 'bn' ? 'নগদ' : 'Cash'}</option>
+                      <option value="bkash">{lang === 'bn' ? 'বিকাশ' : 'bKash'}</option>
+                      <option value="nagad">{lang === 'bn' ? 'নগদ (Nagad)' : 'Nagad'}</option>
+                      <option value="bank">{lang === 'bn' ? 'ব্যাংক' : 'Bank'}</option>
+                      <option value="other">{lang === 'bn' ? 'অন্যান্য' : 'Other'}</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">ছাড়ের পরিমাণ (৳)</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      {lang === 'bn' ? 'মওকুফ / ছাড়ের পরিমাণ (৳)' : 'Waiver Amount (৳)'}
+                    </label>
                     <input
                       type="text"
                       inputMode="numeric"
@@ -1726,19 +1961,21 @@ export function FeesView({
                   </div>
                 </div>
                 <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-                  রসিদ নম্বর সিস্টেম নিজে তৈরি করবে। একই জমা দুইবার চাপলেও duplicate রসিদ হবে না।
+                  {lang === 'bn'
+                    ? 'অফিসিয়াল রসিদ নম্বর স্বয়ংক্রিয়ভাবে নির্ধারিত হবে। অনিচ্ছাকৃত একাধিক ক্লিকেও দ্বৈত (ডুপ্লিকেট) রসিদ তৈরি হবে না।'
+                    : 'Official receipt numbers are generated automatically with duplicate protection.'}
                 </p>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {lang === 'bn' ? 'মন্তব্য / ছাড়ের বিবরণ (ঐচ্ছিক)' : 'Notes / Discount Note (Optional)'}
+                    {lang === 'bn' ? 'মন্তব্য / ছাড়ের বিবরণ (ঐচ্ছিক)' : 'Notes / Waiver Remarks (Optional)'}
                   </label>
                   <input
                     type="text"
                     maxLength={300}
                     value={notesDraft}
                     onChange={(e) => setNotesDraft(e.target.value)}
-                    placeholder={lang === 'bn' ? 'যেমন: পূর্ণ বেতন আদায় / এতিম ফান্ড ছাড়' : 'e.g. Full tuition received'}
+                    placeholder={lang === 'bn' ? 'যেমন: মাসিক বেতন সম্পূর্ণ আদায় / নির্ধারিত ছাড়' : 'e.g. Full tuition received'}
                     className="w-full min-h-[48px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#092C44]"
                   />
                 </div>
@@ -1764,11 +2001,11 @@ export function FeesView({
                       ? '...'
                       : isAlreadyPaidFull
                         ? lang === 'bn'
-                          ? 'তবুও অতিরিক্ত জমা সেভ করুন'
+                          ? 'অতিরিক্ত আদায় সংরক্ষণ করুন'
                           : 'Save Extra Payment'
                         : lang === 'bn'
-                          ? 'ফি সংরক্ষণ ও রসিদ'
-                          : 'Save & Receipt'}
+                          ? 'আদায় সংরক্ষণ ও রসিদ প্রস্তুত করুন'
+                          : 'Save & Issue Receipt'}
                   </button>
                 </div>
               </form>
@@ -1919,37 +2156,48 @@ export function FeesView({
                   <thead>
                     <tr className="bg-slate-100 border-b border-slate-200 text-xs font-semibold text-slate-700">
                       <th className="py-2.5 px-3 border-r border-slate-200">
-                        {lang === 'bn' ? 'বিবরণ ও মেয়াদ' : 'Fee Description & Period'}
+                        {lang === 'bn' ? 'আদায়ের খাত (কী বাবদ)' : 'Fee Head'}
+                      </th>
+                      <th className="py-2.5 px-3 border-r border-slate-200">
+                        {lang === 'bn' ? 'মাস / সময়কাল ও বিবরণ' : 'Month / Period & Notes'}
                       </th>
                       <th className="py-2.5 px-3 border-r border-slate-200 text-right">
                         {lang === 'bn' ? 'নির্ধারিত ফি' : 'Payable'}
                       </th>
                       <th className="py-2.5 px-3 text-right">
-                        {lang === 'bn' ? 'বর্তমান জমা' : 'Paid Now'}
+                        {lang === 'bn' ? 'অত্র রসিদে আদায়' : 'Paid Now'}
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr className="border-b border-slate-200">
-                      <td className="py-3 px-3 border-r border-slate-200">
-                        <p className="font-semibold text-slate-900">
+                      <td className="py-3 px-3 border-r border-slate-200 align-top">
+                        <p className="font-bold text-[#092C44]">
                           {lang === 'bn'
                             ? printingReceipt.feeTypeLabelBn
                             : printingReceipt.feeTypeLabelEn}
-                          {printingReceipt.siblingBadge && (
-                            <span className="ml-2 px-1.5 py-0.5 bg-emerald-50 text-[#136F46] border border-emerald-200 rounded text-xs font-bold">
-                              {printingReceipt.siblingBadge}
-                            </span>
-                          )}
                         </p>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {lang === 'bn' ? 'মাধ্যম:' : 'Method:'}{' '}
+                          {getPaymentMethodLabel(printingReceipt.paymentMethod, lang)}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 border-r border-slate-200 align-top">
+                        <p className="font-semibold text-slate-900">
                           {lang === 'bn'
                             ? printingReceipt.periodLabelBn
                             : printingReceipt.periodLabelEn}
-                          {printingReceipt.notes ? ` · ${printingReceipt.notes}` : ''}
                         </p>
+                        {printingReceipt.siblingBadge && (
+                          <span className="mt-1 inline-block px-1.5 py-0.5 bg-emerald-50 text-[#136F46] border border-emerald-200 rounded text-xs font-bold">
+                            {printingReceipt.siblingBadge}
+                          </span>
+                        )}
+                        {printingReceipt.notes && (
+                          <p className="text-xs text-slate-500 mt-0.5">{printingReceipt.notes}</p>
+                        )}
                       </td>
-                      <td className="py-3 px-3 border-r border-slate-200 text-right font-mono-tabular text-slate-700">
+                      <td className="py-3 px-3 border-r border-slate-200 text-right font-mono-tabular text-slate-700 align-top">
                         ৳ {formatNumber(printingReceipt.expectedAmount, lang)}
                         {typeof printingReceipt.baseAmount === 'number' &&
                           printingReceipt.expectedAmount < printingReceipt.baseAmount && (
@@ -1958,7 +2206,7 @@ export function FeesView({
                             </span>
                           )}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#136F46] text-sm">
+                      <td className="py-3 px-3 text-right font-mono-tabular font-bold text-[#136F46] text-sm align-top">
                         ৳ {formatNumber(printingReceipt.paidAmount, lang)}
                       </td>
                     </tr>
@@ -1980,7 +2228,7 @@ export function FeesView({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5 font-semibold">
                   <span>
-                    {lang === 'bn' ? 'এই পর্বে মোট জমা:' : 'Total Paid:'}{' '}
+                    {lang === 'bn' ? 'নির্বাচিত মেয়াদে মোট আদায়:' : 'Total Paid for Period:'}{' '}
                     <span className="font-mono-tabular text-[#136F46]">
                       ৳ {formatNumber(printingReceipt.totalPaidForPeriod, lang)}
                     </span>
@@ -2002,7 +2250,7 @@ export function FeesView({
                     {lang === 'bn' ? 'অভিভাবকের স্বাক্ষর' : 'Guardian Signature'}
                   </div>
                   <div className="border-t border-slate-400 pt-1.5 px-4 text-right">
-                    {lang === 'bn' ? 'অফিস আদায়কারীর স্বাক্ষর ও সিল' : 'Collector Signature & Seal'}
+                    {lang === 'bn' ? 'আদায়কারীর স্বাক্ষর ও অফিসিয়াল সিল' : 'Collector Signature & Seal'}
                   </div>
                 </div>
               </div>

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Award, BarChart3, FileText, Printer, Receipt, Users } from 'lucide-react';
 import { formatNumber } from '../lib/i18n';
+import { getFeeHeadLabel } from '../lib/feeLedger';
 import { buildPeriodReport, type ReportPeriodMode } from '../lib/monthlyReport';
 import { triggerSmartPrint } from '../lib/printDocument';
 import type {
@@ -33,12 +34,12 @@ const DOC_LABELS: Record<DocKind, { bn: string; en: string }> = {
 };
 
 const FEE_TYPE_LABELS: Record<string, { bn: string; en: string }> = {
-  monthly: { bn: 'মাসিক বেতন', en: 'Monthly' },
-  admission: { bn: 'ভর্তি ফি', en: 'Admission' },
-  session: { bn: 'সেশন ফি', en: 'Session' },
-  development: { bn: 'উন্নয়ন ফি', en: 'Development' },
-  exam: { bn: 'পরীক্ষা ফি', en: 'Exam' },
-  other: { bn: 'অন্যান্য', en: 'Other' },
+  monthly: { bn: 'মাসিক বেতন', en: 'Monthly Tuition' },
+  admission: { bn: 'ভর্তি ফি', en: 'Admission Fee' },
+  session: { bn: 'সেশন ফি', en: 'Session Fee' },
+  development: { bn: 'উন্নয়ন ফি', en: 'Development Fee' },
+  exam: { bn: 'পরীক্ষা ফি', en: 'Exam Fee' },
+  other: { bn: 'অন্যান্য ফি', en: 'Other' },
 };
 
 const todayKey = () => {
@@ -196,11 +197,11 @@ export function ReportsView({
           <div>
             <h2 className="font-display text-lg sm:text-xl font-bold text-[#092C44] flex items-center gap-2">
               <FileText className="w-5 h-5 text-[#136F46]" />
-              <span>{bn ? 'হিসাব রিপোর্ট, বকেয়া ও রসিদ ইতিহাস' : 'Reports, Dues & Receipt History'}</span>
+              <span>{bn ? 'আর্থিক প্রতিবেদন, বকেয়া তালিকা ও রসিদ নিবন্ধন' : 'Financial Reports, Dues & Receipt Register'}</span>
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
               {bn
-                ? 'দিন, মাস ও বছর অনুযায়ী আদায়-ব্যয় রিপোর্ট, ক্লাসভিত্তিক গ্রাফ এবং প্রিন্টযোগ্য তালিকা'
+                ? 'দৈনিক, মাসিক ও বার্ষিক আয়-ব্যয় প্রতিবেদন, শ্রেণিভিত্তিক তুলনামূলক চিত্র ও মুদ্রণযোগ্য তালিকা'
                 : 'Daily, monthly, and annual collection reports, class-wise chart, and printable lists'}
             </p>
           </div>
@@ -210,9 +211,9 @@ export function ReportsView({
             <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/80">
               {(
                 [
-                  { id: 'day', bn: 'দিন', en: 'Day' },
-                  { id: 'month', bn: 'মাস', en: 'Month' },
-                  { id: 'year', bn: 'বছর', en: 'Year' },
+                  { id: 'day', bn: 'দৈনিক', en: 'Day' },
+                  { id: 'month', bn: 'মাসিক', en: 'Month' },
+                  { id: 'year', bn: 'বার্ষিক', en: 'Year' },
                 ] as Array<{ id: ReportPeriodMode; bn: string; en: string }>
               ).map((opt) => {
                 const active = periodMode === opt.id;
@@ -238,7 +239,7 @@ export function ReportsView({
                 type="date"
                 value={selectedDay}
                 onChange={(e) => setSelectedDay(e.target.value)}
-                aria-label={bn ? 'তারিখ বেছে নিন' : 'Select date'}
+                aria-label={bn ? 'তারিখ নির্বাচন করুন' : 'Select date'}
                 className="min-h-[42px] px-3 py-1.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl"
               />
             )}
@@ -247,7 +248,7 @@ export function ReportsView({
                 type="month"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                aria-label={bn ? 'মাস বেছে নিন' : 'Select month'}
+                aria-label={bn ? 'মাস নির্বাচন করুন' : 'Select month'}
                 className="min-h-[42px] px-3 py-1.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl"
               />
             )}
@@ -255,12 +256,12 @@ export function ReportsView({
               <select
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(e.target.value)}
-                aria-label={bn ? 'বছর বেছে নিন' : 'Select year'}
+                aria-label={bn ? 'বছর নির্বাচন করুন' : 'Select year'}
                 className="min-h-[42px] px-3 py-1.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl"
               >
                 {yearOptions.map((y) => (
                   <option key={y} value={y}>
-                    {bn ? `${formatNumber(y, 'bn')} সাল` : y}
+                    {bn ? `${formatNumber(y, 'bn')} শিক্ষাবর্ষ` : y}
                   </option>
                 ))}
               </select>
@@ -272,7 +273,7 @@ export function ReportsView({
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              { id: 'summary', icon: BarChart3, label: bn ? 'সারসংক্ষেপ ও গ্রাফ' : 'Summary & Chart' },
+              { id: 'summary', icon: BarChart3, label: bn ? 'সারসংক্ষেপ ও পরিসংখ্যান' : 'Summary & Chart' },
               {
                 id: 'dues',
                 icon: Users,
@@ -284,7 +285,7 @@ export function ReportsView({
                 id: 'receipts',
                 icon: Receipt,
                 label: bn
-                  ? `রসিদ ইতিহাস (${formatNumber(report.receipts.length, 'bn')})`
+                  ? `রসিদ নিবন্ধন (${formatNumber(report.receipts.length, 'bn')})`
                   : `Receipts (${report.receipts.length})`,
               },
             ] as const
@@ -325,13 +326,13 @@ export function ReportsView({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 {[
                   { label: bn ? 'বেতন ও ফি আদায়' : 'Fees Collected', value: money(report.feeCollected), tone: 'text-[#136F46]' },
-                  { label: bn ? 'মোট রেকর্ডকৃত বকেয়া' : 'Dues Outstanding', value: money(report.duesOutstanding), tone: 'text-amber-700' },
+                  { label: bn ? 'মোট অনাদায়ী বকেয়া' : 'Dues Outstanding', value: money(report.duesOutstanding), tone: 'text-amber-700' },
                   { label: bn ? 'মোট আয়' : 'Income', value: money(report.income), tone: 'text-[#092C44]' },
                   { label: bn ? 'মোট ব্যয়' : 'Expense', value: money(report.expense), tone: 'text-red-700' },
-                  { label: bn ? 'জের (আয় − ব্যয়)' : 'Net Balance', value: money(report.balance), tone: report.balance >= 0 ? 'text-[#136F46]' : 'text-red-700' },
+                  { label: bn ? 'নিট স্থিতি (আয় − ব্যয়)' : 'Net Balance', value: money(report.balance), tone: report.balance >= 0 ? 'text-[#136F46]' : 'text-red-700' },
                   { label: bn ? 'নতুন ভর্তি' : 'New Admissions', value: num(report.newAdmissions), tone: 'text-[#092C44]' },
-                  { label: bn ? 'মোট সক্রিয় শিক্ষার্থী' : 'Active Students', value: num(report.totalStudents), tone: 'text-[#092C44]' },
-                  { label: bn ? 'মোট রসিদ সংখ্যা' : 'Receipts Issued', value: num(report.receipts.length), tone: 'text-[#092C44]' },
+                  { label: bn ? 'মোট নিয়মিত শিক্ষার্থী' : 'Active Students', value: num(report.totalStudents), tone: 'text-[#092C44]' },
+                  { label: bn ? 'ইস্যুকৃত রসিদ সংখ্যা' : 'Receipts Issued', value: num(report.receipts.length), tone: 'text-[#092C44]' },
                 ].map((card) => (
                   <div key={card.label} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                     <p className="text-xs sm:text-sm font-semibold text-slate-600">{card.label}</p>
@@ -439,7 +440,7 @@ export function ReportsView({
               className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
             >
               <Printer className="w-5 h-5" />
-              {bn ? 'রিপোর্ট ছাপান / PDF সেভ করুন' : 'Print Report / Save PDF'}
+              {bn ? 'আর্থিক প্রতিবেদন মুদ্রণ / PDF সংরক্ষণ' : 'Print Report / Save PDF'}
             </button>
           </div>
         )}
@@ -451,7 +452,7 @@ export function ReportsView({
               <select
                 value={dueClassFilter}
                 onChange={(e) => setDueClassFilter(e.target.value)}
-                aria-label={bn ? 'শ্রেণি অনুযায়ী ছাঁকুন' : 'Filter by class'}
+                aria-label={bn ? 'শ্রেণি অনুযায়ী বাছাই করুন' : 'Filter by class'}
                 className="min-h-[44px] px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-200 rounded-xl"
               >
                 <option value="all">{bn ? 'সকল শ্রেণি' : 'All Classes'}</option>
@@ -474,14 +475,14 @@ export function ReportsView({
                   {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
                 </p>
                 <p className="text-sm text-slate-600">
-                  {bn ? 'বকেয়া ফি তালিকা' : 'Outstanding Dues List'} ·{' '}
+                  {bn ? 'অফিসিয়াল বকেয়া ফি তালিকা' : 'Outstanding Dues List'} ·{' '}
                   {dueClassFilter === 'all' ? (bn ? 'সকল শ্রেণি' : 'All Classes') : classLabel(dueClassFilter)} ·{' '}
                   {today}
                 </p>
               </div>
               {filteredDueStudents.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-500">
-                  {bn ? 'এই তালিকায় কোনো বকেয়া শিক্ষার্থী নেই।' : 'No students with outstanding dues.'}
+                  {bn ? 'নির্বাচিত শ্রেণিতে কোনো শিক্ষার্থীর বকেয়া নেই।' : 'No students with outstanding dues.'}
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -524,7 +525,7 @@ export function ReportsView({
               className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
             >
               <Printer className="w-5 h-5" />
-              {bn ? 'বকেয়া তালিকা ছাপান / PDF সেভ করুন' : 'Print Due List / Save PDF'}
+              {bn ? 'বকেয়া তালিকা মুদ্রণ / PDF সংরক্ষণ' : 'Print Due List / Save PDF'}
             </button>
           </div>
         )}
@@ -539,7 +540,7 @@ export function ReportsView({
                     {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
                   </p>
                   <p className="text-sm text-slate-600">
-                    {bn ? 'রসিদ ইতিহাস' : 'Receipt History'} · {periodTitle}
+                    {bn ? 'অফিসিয়াল রসিদ নিবন্ধন' : 'Official Receipt Register'} · {periodTitle}
                   </p>
                 </div>
                 <p className="text-sm font-bold text-[#136F46] font-mono-tabular">
@@ -558,14 +559,28 @@ export function ReportsView({
                         <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt'}</th>
                         <th className="py-2 pr-3">{bn ? 'তারিখ' : 'Date'}</th>
                         <th className="py-2 pr-3">{bn ? 'শিক্ষার্থী' : 'Student'}</th>
-                        <th className="py-2 pr-3">{bn ? 'খাত' : 'Fee Type'}</th>
-                        <th className="py-2 text-right">{bn ? 'টাকা' : 'Amount'}</th>
+                        <th className="py-2 pr-3">{bn ? 'আদায়ের খাত' : 'Fee Head'}</th>
+                        <th className="py-2 pr-3">{bn ? 'মাস / সময়কাল' : 'Month / Period'}</th>
+                        <th className="py-2 text-right">{bn ? 'পরিমাণ (৳)' : 'Amount'}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {report.receipts.map((p) => {
                         const stu = studentMap.get(p.studentId);
-                        const ft = FEE_TYPE_LABELS[p.feeType] || { bn: p.feeType, en: p.feeType };
+                        const ftFallback = FEE_TYPE_LABELS[p.feeType] || { bn: p.feeType, en: p.feeType };
+                        const feeHeadText =
+                          p.feeType === 'monthly' || p.feeType === 'exam' || p.feeType === 'admission'
+                            ? getFeeHeadLabel(
+                                {
+                                  feeType: p.feeType,
+                                  periodKey: p.periodKey,
+                                  periodLabelBn: p.periodLabelBn,
+                                },
+                                lang
+                              )
+                            : bn
+                              ? ftFallback.bn
+                              : ftFallback.en;
                         return (
                           <tr key={p.id} className="border-b border-slate-100">
                             <td className="py-2 pr-3 font-mono-tabular font-semibold text-[#092C44]">
@@ -578,7 +593,10 @@ export function ReportsView({
                                 ({classLabel(p.classId)})
                               </span>
                             </td>
-                            <td className="py-2 pr-3">{bn ? ft.bn : ft.en}</td>
+                            <td className="py-2 pr-3 font-semibold text-[#092C44]">{feeHeadText}</td>
+                            <td className="py-2 pr-3 text-slate-700">
+                              {(bn ? p.periodLabelBn : p.periodLabelEn) || '—'}
+                            </td>
                             <td className="py-2 text-right font-mono-tabular font-bold text-[#136F46]">
                               {money(p.paidAmount)}
                             </td>
@@ -596,7 +614,7 @@ export function ReportsView({
               onClick={() =>
                 triggerSmartPrint({
                   targetElement: receiptsRef.current,
-                  title: bn ? `রসিদ ইতিহাস - ${periodKey}` : `Receipt History - ${periodKey}`,
+                  title: bn ? `রসিদ নিবন্ধন - ${periodKey}` : `Receipt Register - ${periodKey}`,
                   lang,
                   onNotify,
                 })
@@ -604,7 +622,7 @@ export function ReportsView({
               className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
             >
               <Printer className="w-5 h-5" />
-              {bn ? 'রসিদ ইতিহাস ছাপান / PDF সেভ করুন' : 'Print Receipt History / Save PDF'}
+              {bn ? 'রসিদ নিবন্ধন মুদ্রণ / PDF সংরক্ষণ' : 'Print Receipt Register / Save PDF'}
             </button>
           </div>
         )}
@@ -614,11 +632,11 @@ export function ReportsView({
       <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
         <h2 className="font-display text-lg font-bold text-[#092C44] flex items-center gap-2">
           <Award className="w-5 h-5 text-[#092C44]" />
-          <span>{bn ? 'ভর্তি রসিদ ও সনদ' : 'Admission Receipt & Certificates'}</span>
+          <span>{bn ? 'ভর্তি রসিদ ও অফিসিয়াল সনদপত্র' : 'Admission Receipt & Certificates'}</span>
         </h2>
         <div className="grid sm:grid-cols-2 gap-3">
           <label className="text-sm font-semibold text-slate-700 space-y-1 block">
-            <span>{bn ? 'কাগজের ধরন' : 'Document type'}</span>
+            <span>{bn ? 'প্রত্যয়নপত্র / রসিদের ধরন' : 'Document type'}</span>
             <select
               value={docKind}
               onChange={(e) => setDocKind(e.target.value as DocKind)}
@@ -632,13 +650,13 @@ export function ReportsView({
             </select>
           </label>
           <label className="text-sm font-semibold text-slate-700 space-y-1 block">
-            <span>{bn ? 'শিক্ষার্থী বেছে নিন' : 'Student'}</span>
+            <span>{bn ? 'শিক্ষার্থী নির্বাচন করুন' : 'Student'}</span>
             <select
               value={studentId}
               onChange={(e) => setStudentId(e.target.value)}
               className={inputClass}
             >
-              <option value="">{bn ? '— শিক্ষার্থী বেছে নিন —' : '— Select student —'}</option>
+              <option value="">{bn ? '— শিক্ষার্থী নির্বাচন করুন —' : '— Select student —'}</option>
               {activeStudents.map((s) => (
                 <option key={s.id} value={s.id}>
                   {(bn ? s.nameBn : s.nameEn || s.nameBn)} · {classLabel(s.classId)}

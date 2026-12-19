@@ -1376,12 +1376,12 @@ export function StudentModal({
                   <div>
                     <h4 className="text-xs font-bold text-slate-900">
                       {lang === 'bn'
-                        ? 'সহোদর / সাবলিংক ও ফি নিয়ম (১ জন ফুল · বাকিরা ৫০% হাফ)'
-                        : 'Sibling Sub-Link & Fee Rule (1 Full · Others 50% Half)'}
+                        ? 'সহোদর শিক্ষার্থী ছাড় নীতিমালা (১ জন ১০০% · সহোদর ৫০%)'
+                        : 'Sibling Concession & Fee Rule (1 Full · Others 50% Half)'}
                     </h4>
                     <p className="text-xs text-slate-500">
                       {lang === 'bn'
-                        ? 'পিতার নাম অথবা অভিভাবকের মোবাইল নম্বর মিলে গেলে স্বয়ংক্রিয় সাবলিংক হয়'
+                        ? 'পিতার নাম অথবা অভিভাবকের মোবাইল নম্বর মিলে গেলে স্বয়ংক্রিয়ভাবে সহোদর পরিবার হিসেবে সংযুক্ত হয়'
                         : 'Auto-linked by matching father name or guardian mobile number'}
                     </p>
                   </div>
@@ -1399,10 +1399,10 @@ export function StudentModal({
                     <span>
                       {draftSiblingResolution.effectiveRole === 'full'
                         ? lang === 'bn'
-                          ? '১০০% ফুল ফি'
+                          ? '১০০% নির্ধারিত ফি'
                           : '100% Full Fee'
                         : lang === 'bn'
-                          ? '৫০% হাফ ফি'
+                          ? '৫০% সহোদর ছাড়'
                           : '50% Half Fee'}
                     </span>
                   </span>
@@ -1414,13 +1414,13 @@ export function StudentModal({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-[#136F46]">
                       {lang === 'bn'
-                        ? `সাবলিংক শনাক্ত (${formatNumber(draftSiblingResolution.siblings.length, 'bn')} জন ভাই-বোন) — ${
+                        ? `সহোদর পরিবার শনাক্ত (${formatNumber(draftSiblingResolution.siblings.length, 'bn')} জন) — ${
                             draftSiblingResolution.matchReason === 'phone'
                               ? 'মোবাইল নম্বর মিলেছে'
                               : draftSiblingResolution.matchReason === 'father'
                                 ? 'পিতার নাম মিলেছে'
                                 : draftSiblingResolution.matchReason === 'manual'
-                                  ? 'ম্যানুয়াল লিংক'
+                                  ? 'ম্যানুয়াল সংযোগ'
                                   : 'নম্বর ও নাম মিলেছে'
                           }`
                         : `Linked Family (${draftSiblingResolution.siblings.length} siblings)`}
@@ -1434,7 +1434,7 @@ export function StudentModal({
                       className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 cursor-pointer"
                     >
                       <Unlink className="w-3 h-3" />
-                      <span>{lang === 'bn' ? 'সাবলিংক আলাদা করুন' : 'Unlink'}</span>
+                      <span>{lang === 'bn' ? 'সংযোগ বিচ্ছিন্ন করুন' : 'Unlink'}</span>
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -1472,7 +1472,7 @@ export function StudentModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {lang === 'bn' ? 'সাবলিংক ফি নিয়ম' : 'Sibling Fee Rule'}
+                    {lang === 'bn' ? 'সহোদর ফি নীতিমালা' : 'Sibling Fee Rule'}
                   </label>
                   <select
                     value={siblingFeeRole}
@@ -1481,14 +1481,14 @@ export function StudentModal({
                   >
                     <option value="auto">
                       {lang === 'bn'
-                        ? 'স্বয়ংক্রিয় (১ জন ফুল ১০০%, বাকিরা হাফ ৫০%)'
+                        ? 'স্বয়ংক্রিয় (১ জন ১০০%, সহোদর ৫০%)'
                         : 'Auto (1 Full 100%, Siblings Half 50%)'}
                     </option>
                     <option value="full">
-                      {lang === 'bn' ? 'পূর্ণ ফি নির্ধারণ করুন (১০০%)' : 'Force Full Fee (100%)'}
+                      {lang === 'bn' ? 'পূর্ণ হার নির্ধারণ করুন (১০০%)' : 'Force Full Fee (100%)'}
                     </option>
                     <option value="half">
-                      {lang === 'bn' ? 'হাফ ফি নির্ধারণ করুন (৫০%)' : 'Force Half Fee (50%)'}
+                      {lang === 'bn' ? 'অর্ধ-বেতন ছাড় নির্ধারণ করুন (৫০%)' : 'Force Half Fee (50%)'}
                     </option>
                   </select>
                 </div>
@@ -1496,7 +1496,7 @@ export function StudentModal({
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {lang === 'bn'
-                      ? 'অন্য শিক্ষার্থীর সাথে ম্যানুয়াল সাবলিংক (ঐচ্ছিক)'
+                      ? 'অন্য শিক্ষার্থীর সাথে ম্যানুয়াল সংযোগ (ঐচ্ছিক)'
                       : 'Manual Sibling Link (Optional)'}
                   </label>
                   <input
@@ -1517,7 +1517,7 @@ export function StudentModal({
                 <div className="flex items-center justify-between gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
                   <span>
                     {lang === 'bn'
-                      ? 'এই শিক্ষার্থীকে ম্যানুয়ালি সাবলিংক থেকে আলাদা রাখা হয়েছে।'
+                      ? 'এই শিক্ষার্থীকে স্বয়ংক্রিয় সহোদর সংযোগ থেকে পৃথক রাখা হয়েছে।'
                       : 'Manually unlinked from auto sibling detection.'}
                   </span>
                   <button
@@ -1528,7 +1528,7 @@ export function StudentModal({
                     }}
                     className="font-semibold text-[#092C44] underline cursor-pointer"
                   >
-                    {lang === 'bn' ? 'পুনরায় অটো করুন' : 'Reset Auto'}
+                    {lang === 'bn' ? 'পুনরায় স্বয়ংক্রিয় করুন' : 'Reset Auto'}
                   </button>
                 </div>
               )}

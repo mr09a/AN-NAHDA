@@ -21,10 +21,7 @@ import {
   BellRing,
   Calendar,
   CalendarDays,
-  CheckCheck,
   CheckCircle2,
-  ChevronRight,
-  ClipboardList,
   Clock,
   Database,
   Download,
@@ -32,13 +29,11 @@ import {
   FileText,
   FileWarning,
   GraduationCap,
-  HardDrive,
   KeyRound,
   LayoutDashboard,
   Lock,
   Mail,
   Menu,
-  Pencil,
   RefreshCw,
   Scale,
   Settings,
@@ -51,6 +46,7 @@ import {
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
 import { GlobalSearch } from './components/GlobalSearch';
 import { LiveHeaderClock } from './components/LiveHeaderClock';
+import { NotificationsSheet } from './components/NotificationsSheet';
 import { tabFromHash } from './lib/globalSearch';
 import { dedupeExamResults } from './lib/reportCard';
 import { unreadGuardianMessageCount } from './lib/guardianMessages';
@@ -365,7 +361,6 @@ export default function App() {
   const [emergencyBackupDismissed, setEmergencyBackupDismissed] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
-  const [notifFilter, setNotifFilter] = useState<'all' | 'warning' | 'missing' | 'info'>('all');
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>(() => {
     try {
       const raw = window.localStorage.getItem('annahda_dismissed_alerts_v1');
@@ -1231,14 +1226,14 @@ export default function App() {
         severity: coreCount > 0 ? 'warning' : 'info',
         title:
           lang === 'bn'
-            ? `${formatNumber(incompleteStudentProfiles.length, 'bn')} জন শিক্ষার্থীর তথ্য ফাঁকা / অসম্পূর্ণ`
-            : `${incompleteStudentProfiles.length} students have blank profile fields`,
+            ? `${formatNumber(incompleteStudentProfiles.length, 'bn')} জন শিক্ষার্থীর নথিপত্র অসম্পূর্ণ`
+            : `${incompleteStudentProfiles.length} students have incomplete profile fields`,
         desc:
           lang === 'bn'
             ? coreCount > 0
-              ? `${formatNumber(coreCount, 'bn')} জনের পিতা-মাতা/মোবাইল/ঠিকানা ফাঁকা আছে — নিচের তালিকা থেকে ১ ক্লিকেই পূরণ করুন।`
-              : 'জন্ম তারিখ বা জন্ম নিবন্ধন নম্বর ফাঁকা আছে — নিচের তালিকা থেকে পূরণ করতে পারেন।'
-            : 'Tap any student below to fill in their blank details.',
+              ? `${formatNumber(coreCount, 'bn')} জন শিক্ষার্থীর পিতা-মাতা, মোবাইল বা ঠিকানা সংযোজন প্রয়োজন — তালিকা থেকে সহজেই সম্পন্ন করুন।`
+              : 'জন্ম তারিখ বা জন্ম নিবন্ধন নম্বর সংযোজন বাকি রয়েছে — তালিকা থেকে হালনাগাদ করুন।'
+            : 'Tap any student below to complete their profile details.',
       });
     }
 
@@ -4068,356 +4063,59 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Upgraded Notification Panel (Android Bottom Sheet on mobile, sleek modal on desktop) */}
-      {notificationsOpen && (() => {
-        const unreadAlerts = notificationAlerts.filter((a) => !dismissedAlertIds.includes(a.id));
-        const hasMissingProfiles = canManageStudents && incompleteStudentProfiles.length > 0;
-        const filteredAlerts = unreadAlerts.filter((a) => {
-          if (notifFilter === 'all') return true;
-          if (notifFilter === 'warning') return a.severity === 'warning';
-          if (notifFilter === 'missing') return a.id === 'incomplete-students' || a.id.includes('missing');
-          return a.severity !== 'warning';
-        });
-        const markAllRead = () => {
-          const merged = Array.from(new Set([...dismissedAlertIds, ...notificationAlerts.map((a) => a.id)]));
+      {/* Upgraded Notification Panel */}
+      <NotificationsSheet
+        isOpen={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        lang={lang}
+        isOfficeManager={isOfficeManager}
+        canManageStudents={canManageStudents}
+        alerts={notificationAlerts}
+        dismissedAlertIds={dismissedAlertIds}
+        onDismissAlert={(id) => {
+          const merged = Array.from(new Set([...dismissedAlertIds, id]));
           setDismissedAlertIds(merged);
           try {
             window.localStorage.setItem('annahda_dismissed_alerts_v1', JSON.stringify(merged));
           } catch {
             // ignore quota errors
           }
-          showToast(lang === 'bn' ? 'সব নোটিফিকেশন পড়া হিসেবে চিহ্নিত হয়েছে' : 'All notifications marked read');
-        };
-        const restoreAllRead = () => {
+        }}
+        onMarkAllRead={() => {
+          const merged = Array.from(
+            new Set([...dismissedAlertIds, ...notificationAlerts.map((a) => a.id)])
+          );
+          setDismissedAlertIds(merged);
+          try {
+            window.localStorage.setItem('annahda_dismissed_alerts_v1', JSON.stringify(merged));
+          } catch {
+            // ignore quota errors
+          }
+          showToast(
+            lang === 'bn'
+              ? 'সকল বিজ্ঞপ্তি পঠিত হিসেবে চিহ্নিত হয়েছে'
+              : 'All notifications marked read'
+          );
+        }}
+        onRestoreRead={() => {
           setDismissedAlertIds([]);
           try {
             window.localStorage.removeItem('annahda_dismissed_alerts_v1');
           } catch {
             // ignore
           }
-        };
-
-        return (
-          <div
-            className="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 crest-modal-backdrop"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setNotificationsOpen(false);
-            }}
-          >
-            <div className="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 crest-sheet-enter sm:animate-modal-pop pb-safe">
-              {/* Mobile Drag Handle */}
-              <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#092C44]">
-                <span className="w-10 h-1 rounded-full bg-white/30" />
-              </div>
-
-              {/* Header */}
-              <div className="px-5 py-3.5 bg-[#092C44] text-white flex items-center justify-between gap-2 border-b-2 border-[#E5A913]/60 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-white/10 border border-[#E5A913]/40 flex items-center justify-center shrink-0">
-                    <BellRing className="w-4 h-4 text-[#E5A913]" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="font-display font-bold text-sm truncate flex items-center gap-2">
-                      <span>{lang === 'bn' ? 'নোটিফিকেশন কেন্দ্র' : 'Notifications'}</span>
-                      {unreadAlerts.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-[#E5A913] text-[#092C44] text-xs font-bold font-mono-tabular">
-                          {formatNumber(unreadAlerts.length, lang)}
-                        </span>
-                      )}
-                    </h3>
-                    <p className="text-xs text-slate-300 truncate">
-                      {lang === 'bn'
-                        ? isOfficeManager
-                          ? 'সতর্কতা, ফাঁকা তথ্য ও স্টোরেজ আপডেট'
-                          : 'গুরুত্বপূর্ণ নোটিশ ও আপডেট'
-                        : 'Alerts, updates & pending items'}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {unreadAlerts.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={markAllRead}
-                      title={lang === 'bn' ? 'সব পড়া হয়েছে' : 'Mark all read'}
-                      className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-100 bg-white/10 hover:bg-white/20 rounded-xl cursor-pointer transition-colors"
-                    >
-                      <CheckCheck className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">{lang === 'bn' ? 'সব পড়া হয়েছে' : 'Mark read'}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setNotificationsOpen(false)}
-                    aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
-                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center text-white bg-white/10 hover:bg-white/20 rounded-full cursor-pointer transition-colors"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Filter Chips */}
-              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto shrink-0">
-                {(
-                  [
-                    { id: 'all', bn: 'সব', en: 'All' },
-                    { id: 'warning', bn: 'জরুরি', en: 'Urgent' },
-                    ...(hasMissingProfiles
-                      ? [{ id: 'missing' as const, bn: 'ফাঁকা তথ্য', en: 'Missing' }]
-                      : []),
-                    { id: 'info', bn: 'অন্যান্য', en: 'Updates' },
-                  ] as const
-                ).map((chip) => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => setNotifFilter(chip.id)}
-                    className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-all ${
-                      notifFilter === chip.id
-                        ? 'bg-[#092C44] text-white shadow-xs'
-                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {lang === 'bn' ? chip.bn : chip.en}
-                  </button>
-                ))}
-              </div>
-
-              <div className="p-4 space-y-4 overflow-y-auto flex-1">
-                {/* Storage status (office-only) */}
-                {isOfficeManager && notifFilter === 'all' && (
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
-                        <HardDrive className="w-4 h-4 text-[#092C44]" />
-                        <span>{lang === 'bn' ? 'ডিভাইস স্টোরেজ অবস্থা' : 'Storage Status'}</span>
-                      </span>
-                      <span
-                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
-                          storageHealth?.persisted
-                            ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
-                            : 'bg-amber-50 text-amber-800 border-amber-200'
-                        }`}
-                      >
-                        {storageHealth?.persisted
-                          ? lang === 'bn' ? 'স্থায়ী চালু' : 'Persistent'
-                          : lang === 'bn' ? 'অস্থায়ী ক্যাশ' : 'Temporary'}
-                      </span>
-                    </div>
-
-                    {storageHealth && (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs font-mono-tabular text-slate-600">
-                          <span>{storageHealth.usageLabel}</span>
-                          <span>
-                            {storageHealth.quotaLabel} ({formatNumber(storageHealth.usagePercent, lang)}%)
-                          </span>
-                        </div>
-                        <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              storageHealth.isLowStorageWarning ? 'bg-red-600' : 'bg-[#136F46]'
-                            }`}
-                            style={{ width: `${Math.max(4, Math.min(100, storageHealth.usagePercent))}%` }}
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {(notificationPermission !== 'granted' || !storageHealth?.persisted) && (
-                      <button
-                        type="button"
-                        disabled={enablingNotifyStorage}
-                        onClick={() => void handleEnableNotificationsAndStorage()}
-                        className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer active:scale-[0.98] transition-all"
-                      >
-                        <Bell className="w-3.5 h-3.5" />
-                        <span>
-                          {enablingNotifyStorage
-                            ? '...'
-                            : lang === 'bn'
-                              ? 'পুশ নোটিফিকেশন ও স্থায়ী স্টোরেজ চালু করুন'
-                              : 'Enable Push Alerts & Persistent Storage'}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* Actionable Blank Student Profiles */}
-                {hasMissingProfiles && (notifFilter === 'all' || notifFilter === 'missing') && (
-                  <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
-                        <ClipboardList className="w-4 h-4 text-amber-700 shrink-0" />
-                        <span>
-                          {lang === 'bn'
-                            ? `ফাঁকা তথ্য বাকি (${formatNumber(incompleteStudentProfiles.length, 'bn')} জন)`
-                            : `Missing Student Details (${incompleteStudentProfiles.length})`}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotificationsOpen(false);
-                          navigateTo('students');
-                        }}
-                        className="text-xs font-bold text-[#092C44] hover:underline cursor-pointer shrink-0"
-                      >
-                        {lang === 'bn' ? 'সব দেখুন →' : 'View All →'}
-                      </button>
-                    </div>
-
-                    <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
-                      {incompleteStudentProfiles.slice(0, 30).map((entry) => (
-                        <div
-                          key={entry.student.id}
-                          className="bg-white border border-amber-200/80 rounded-xl p-2.5 flex items-center justify-between gap-2.5"
-                        >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs font-bold text-slate-900 truncate">
-                                {entry.student.nameBn}
-                              </span>
-                              <span className="text-xs font-mono-tabular font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                                {entry.classLabel} · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
-                                {formatNumber(entry.student.classRoll ?? '-', lang)}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1">
-                              {entry.coreMissing.map((fieldLabel) => (
-                                <span
-                                  key={fieldLabel}
-                                  className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200"
-                                >
-                                  {fieldLabel}
-                                </span>
-                              ))}
-                              {entry.extraMissing.map((fieldLabel) => (
-                                <span
-                                  key={fieldLabel}
-                                  className="text-xs font-medium px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200"
-                                >
-                                  {fieldLabel}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setNotificationsOpen(false);
-                              handleOpenEditStudentModal(entry.student);
-                            }}
-                            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] shrink-0 cursor-pointer active:scale-95 transition-all"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            <span>{lang === 'bn' ? 'তথ্য দিন' : 'Edit'}</span>
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Active Alerts Feed */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-slate-500">
-                      {lang === 'bn'
-                        ? `সক্রিয় নোটিফিকেশন (${formatNumber(filteredAlerts.length, 'bn')})`
-                        : `Active Alerts (${filteredAlerts.length})`}
-                    </p>
-                    {dismissedAlertIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={restoreAllRead}
-                        className="text-xs font-semibold text-[#136F46] hover:underline cursor-pointer"
-                      >
-                        {lang === 'bn' ? 'পড়াগুলো আবার দেখান' : 'Show read'}
-                      </button>
-                    )}
-                  </div>
-
-                  {filteredAlerts.length === 0 ? (
-                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-6 text-center space-y-2">
-                      <div className="w-11 h-11 rounded-full bg-emerald-100 text-[#136F46] flex items-center justify-center mx-auto">
-                        <CheckCircle2 className="w-6 h-6" />
-                      </div>
-                      <p className="text-sm font-bold text-[#092C44]">
-                        {lang === 'bn' ? 'সব আপডেট দেখা হয়ে গেছে!' : 'All caught up!'}
-                      </p>
-                      <p className="text-xs text-slate-600">
-                        {lang === 'bn'
-                          ? 'এই মুহূর্তে কোনো নতুন জরুরি সতর্কতা বা অপঠিত নোটিফিকেশন নেই।'
-                          : 'No unread alerts or urgent items right now.'}
-                      </p>
-                    </div>
-                  ) : (
-                    filteredAlerts.map((alert) => {
-                      const isWarn = alert.severity === 'warning';
-                      const isOk = alert.severity === 'success';
-                      return (
-                        <button
-                          key={alert.id}
-                          type="button"
-                          onClick={() => {
-                            if (alert.id === 'incomplete-students' && incompleteStudentProfiles[0]) {
-                              setNotificationsOpen(false);
-                              handleOpenEditStudentModal(incompleteStudentProfiles[0].student);
-                              return;
-                            }
-                            setNotificationsOpen(false);
-                            if (alert.targetTab) {
-                              navigateTo(alert.targetTab, {
-                                settingsSec: alert.settingsSec,
-                              });
-                            }
-                          }}
-                          className={`group w-full text-left rounded-2xl border p-3.5 flex items-start gap-3 transition-all cursor-pointer active:scale-[0.99] ${
-                            isWarn
-                              ? 'bg-amber-50/80 border-amber-200 hover:bg-amber-100/70'
-                              : isOk
-                                ? 'bg-emerald-50/75 border-emerald-200 hover:bg-emerald-100/70'
-                                : 'bg-white border-slate-200 hover:bg-slate-50 shadow-2xs'
-                          }`}
-                        >
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                              isWarn
-                                ? 'bg-amber-100 text-amber-800'
-                                : isOk
-                                  ? 'bg-emerald-100 text-[#136F46]'
-                                  : 'bg-[#092C44]/8 text-[#092C44]'
-                            }`}
-                          >
-                            {isWarn ? (
-                              <AlertTriangle className="w-4 h-4" />
-                            ) : isOk ? (
-                              <CheckCircle2 className="w-4 h-4" />
-                            ) : (
-                              <Bell className="w-4 h-4" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-bold text-slate-900 leading-snug">{alert.title}</p>
-                            <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 leading-relaxed">
-                              {alert.desc}
-                            </p>
-                          </div>
-                          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#092C44] shrink-0 mt-2 transition-colors" />
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+        }}
+        incompleteProfiles={incompleteStudentProfiles}
+        storageHealth={storageHealth}
+        notificationPermission={notificationPermission}
+        notificationPrefs={notificationPrefs}
+        enablingNotifyStorage={enablingNotifyStorage}
+        onEnableNotificationsAndStorage={handleEnableNotificationsAndStorage}
+        onTestNotification={handleTestNotification}
+        onUpdatePrefs={handleUpdateNotificationPrefs}
+        onNavigate={navigateTo}
+        onEditStudent={handleOpenEditStudentModal}
+      />
 
       {/* Add / Edit Student Modal */}
       <Suspense fallback={null}>

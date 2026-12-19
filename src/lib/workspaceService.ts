@@ -3911,6 +3911,7 @@ export function exportFeePaymentsCsv(
   const rows = payments.map((p) => {
     const stu = studentMap.get(p.studentId);
     const cls = classMap.get(p.classId);
+    const pk = (p.periodKey || '').toLowerCase();
     const typeLabel =
       p.feeType === 'monthly'
         ? lang === 'bn'
@@ -3920,9 +3921,17 @@ export function exportFeePaymentsCsv(
           ? lang === 'bn'
             ? 'পরীক্ষা ফি'
             : 'Exam Fee'
-          : lang === 'bn'
-            ? 'ভর্তি/সেশন ফি'
-            : 'Admission Fee';
+          : pk.startsWith('session-')
+            ? lang === 'bn'
+              ? 'সেশন ফি'
+              : 'Session Fee'
+            : pk.startsWith('development-')
+              ? lang === 'bn'
+                ? 'উন্নয়ন ফি'
+                : 'Development Fee'
+              : lang === 'bn'
+                ? 'ভর্তি ফি'
+                : 'Admission Fee';
 
     return [
       p.dateKey,
