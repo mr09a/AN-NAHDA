@@ -326,6 +326,7 @@ export function ReportsView({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 {[
                   { label: bn ? 'বেতন ও ফি আদায়' : 'Fees Collected', value: money(report.feeCollected), tone: 'text-[#136F46]' },
+                  { label: bn ? 'মোট ছাড় (আদায় নয়)' : 'Total Waiver (not collected)', value: money(report.feeWaiver), tone: 'text-[#092C44]' },
                   { label: bn ? 'মোট অনাদায়ী বকেয়া' : 'Dues Outstanding', value: money(report.duesOutstanding), tone: 'text-amber-700' },
                   { label: bn ? 'মোট আয়' : 'Income', value: money(report.income), tone: 'text-[#092C44]' },
                   { label: bn ? 'মোট ব্যয়' : 'Expense', value: money(report.expense), tone: 'text-red-700' },

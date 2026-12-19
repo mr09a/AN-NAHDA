@@ -40,6 +40,7 @@ import {
 import { exportFeePaymentsCsv } from '../lib/workspaceService';
 import { PosterFeeStructureSection } from './MadrasaInfoSections';
 import {
+  collectAmountAfterWaiver,
   collectKindToFirestoreFeeType,
   type CollectFeeKind,
   feeEntryLabelBn,
@@ -246,6 +247,7 @@ export function FeesView({
     baseAmount?: number;
     siblingBadge?: string;
     totalPaidForPeriod: number;
+    totalWaiverForPeriod: number;
     collectedBy?: string;
   } | null>(null);
 
@@ -349,6 +351,7 @@ export function FeesView({
   const totals = useMemo(() => {
     let expected = 0;
     let collected = 0;
+    let waiver = 0;
     let due = 0;
     let paidCount = 0;
     let dueCount = 0;
@@ -356,12 +359,13 @@ export function FeesView({
     for (const r of studentFeeRows) {
       expected += r.expectedAmount;
       collected += r.paidAmount;
+      waiver += r.waiverAmount;
       due += r.dueAmount;
       advance += r.advanceAmount;
       if (r.status === 'paid') paidCount += 1;
       else dueCount += 1;
     }
-    return { expected, collected, due, advance, paidCount, dueCount };
+    return { expected, collected, waiver, due, advance, paidCount, dueCount };
   }, [studentFeeRows]);
 
   const canModifyClass = (classId: string) =>
@@ -430,7 +434,8 @@ export function FeesView({
     expectedAmount: number,
     totalPaidForPeriod: number,
     baseAmount?: number,
-    siblingBadge?: string
+    siblingBadge?: string,
+    totalWaiverForPeriod = 0
   ) => {
     const kind = resolveFeeKindFromPayment(payment);
     setPrintingReceipt({
@@ -449,6 +454,7 @@ export function FeesView({
       baseAmount,
       siblingBadge,
       totalPaidForPeriod,
+      totalWaiverForPeriod,
       collectedBy: payment.collectedBy,
     });
   };
@@ -461,11 +467,12 @@ export function FeesView({
       modalCollectKind
     );
     const paidAmount = Math.max(0, parseInt(toLatinDigits(payAmountDraft), 10) || 0);
-    if (paidAmount <= 0) {
+    const waiverDraftAmount = Math.max(0, parseInt(toLatinDigits(waiverDraft), 10) || 0);
+    if (paidAmount <= 0 && waiverDraftAmount <= 0) {
       setActionError(
         lang === 'bn'
-          ? 'অনুগ্রহ করে শূন্যের অধিক সঠিক টাকার পরিমাণ লিখুন।'
-          : 'Enter a valid amount greater than 0.'
+          ? 'আদায়ের পরিমাণ অথবা ছাড়ের পরিমাণ লিখুন।'
+          : 'Enter an amount paid or a waiver amount.'
       );
       return;
     }
@@ -477,7 +484,7 @@ export function FeesView({
         p.periodKey === modalPeriod.periodKey
     );
     const existingSummary = summarizeFeeLedger(existingForStudent, expectedAmount);
-    const waiverAmount = Math.max(0, parseInt(toLatinDigits(waiverDraft), 10) || 0);
+    const waiverAmount = waiverDraftAmount;
 
     setSavingPayment(true);
     setActionError(null);
@@ -519,7 +526,10 @@ export function FeesView({
         expectedAmount,
         baseAmount,
         siblingBadge,
-        totalPaidForPeriod: existingSummary.settledAmount + paidAmount + waiverAmount,
+        // Cash collected only; the waiver is shown separately and is
+        // subtracted from the due, never added to collections.
+        totalPaidForPeriod: existingSummary.paidAmount + paidAmount,
+        totalWaiverForPeriod: existingSummary.waiverAmount + waiverAmount,
       });
     } catch (err) {
       setActionError(
@@ -866,6 +876,11 @@ export function FeesView({
                 {lang === 'bn'
                   ? `সম্পূর্ণ পরিশোধিত: ${formatNumber(totals.paidCount, 'bn')} জন`
                   : `Fully Paid: ${totals.paidCount}`}
+                {totals.waiver > 0
+                  ? lang === 'bn'
+                    ? ` · মোট ছাড় (আদায় নয়): ৳${formatNumber(totals.waiver, 'bn')}`
+                    : ` · Total waiver (not collected): ৳${formatNumber(totals.waiver, lang)}`
+                  : ''}
               </p>
             </div>
 
@@ -1027,7 +1042,8 @@ export function FeesView({
                                   row.expectedAmount,
                                   row.paidAmount,
                                   row.baseAmount,
-                                  sibBadgeLabel
+                                  sibBadgeLabel,
+                                  row.waiverAmount
                                 )
                               }
                               className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -1181,7 +1197,8 @@ export function FeesView({
                                         row.expectedAmount,
                                         row.paidAmount,
                                         row.baseAmount,
-                                        sibBadgeLabel
+                                        sibBadgeLabel,
+                                        row.waiverAmount
                                       )
                                     }
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -1600,8 +1617,8 @@ export function FeesView({
         const { baseAmount, expectedAmount, siblingInfo, siblingBadge } =
           getStudentExpectedForKind(collectingStudent, modalCollectKind);
         const modalSummary = summarizeFeeLedger(modalExistingPayments, expectedAmount);
-        const modalTotalPaid = modalSummary.settledAmount;
-        const isAlreadyPaidFull = expectedAmount > 0 && modalTotalPaid >= expectedAmount;
+        const modalTotalPaid = modalSummary.paidAmount;
+        const isAlreadyPaidFull = expectedAmount > 0 && modalSummary.dueAmount === 0;
         const modalHeadLabel = getFeeHeadLabel(modalCollectKind, lang);
 
         return (
@@ -1857,7 +1874,8 @@ export function FeesView({
                                   expectedAmount,
                                   modalTotalPaid,
                                   baseAmount,
-                                  siblingBadge
+                                  siblingBadge,
+                                  modalSummary.waiverAmount
                                 );
                               }}
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#092C44] bg-white border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
@@ -1955,7 +1973,18 @@ export function FeesView({
                       type="text"
                       inputMode="numeric"
                       value={waiverDraft}
-                      onChange={(e) => setWaiverDraft(e.target.value)}
+                      onChange={(e) => {
+                        setWaiverDraft(e.target.value);
+                        // Giving a waiver immediately reduces the cash to
+                        // collect: due 1000 - waiver 200 = collect 800.
+                        const waiverNow = Math.max(
+                          0,
+                          parseInt(toLatinDigits(e.target.value), 10) || 0
+                        );
+                        setPayAmountDraft(
+                          String(collectAmountAfterWaiver(modalSummary.dueAmount, waiverNow))
+                        );
+                      }}
                       className="w-full min-h-[48px] px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -2019,7 +2048,9 @@ export function FeesView({
         const cal = getDualCalendarSnapshot(parseDateKeyToLocalNoon(printingReceipt.dateKey), 0);
         const remainingDue = Math.max(
           0,
-          printingReceipt.expectedAmount - printingReceipt.totalPaidForPeriod
+          printingReceipt.expectedAmount -
+            printingReceipt.totalWaiverForPeriod -
+            printingReceipt.totalPaidForPeriod
         );
         return (
           <div
@@ -2233,6 +2264,14 @@ export function FeesView({
                       ৳ {formatNumber(printingReceipt.totalPaidForPeriod, lang)}
                     </span>
                   </span>
+                  {printingReceipt.totalWaiverForPeriod > 0 && (
+                    <span>
+                      {lang === 'bn' ? 'মোট ছাড়:' : 'Total Waiver:'}{' '}
+                      <span className="font-mono-tabular text-[#092C44]">
+                        ৳ {formatNumber(printingReceipt.totalWaiverForPeriod, lang)}
+                      </span>
+                    </span>
+                  )}
                   <span>
                     {lang === 'bn' ? 'অবশিষ্ট বকেয়া:' : 'Remaining Due:'}{' '}
                     <span
