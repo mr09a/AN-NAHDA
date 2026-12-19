@@ -242,3 +242,13 @@ export async function sendDeviceNotification(
     return false;
   }
 }
+
+/**
+ * Device-local storage usage in megabytes, from navigator.storage.estimate().
+ * This measures this device/browser's local (offline cache) storage only —
+ * it is NOT Firestore server usage, which cannot be measured from the app.
+ */
+export function formatMegabytes(bytes: number): string {
+  const mb = Math.max(0, Number(bytes) || 0) / (1024 * 1024);
+  return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(2)} MB`;
+}

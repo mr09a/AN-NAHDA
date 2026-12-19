@@ -1051,6 +1051,19 @@ export default function App() {
   useBackLayer(notificationsOpen, 'header-notifications-drawer', () =>
     setNotificationsOpen(false)
   );
+
+  // Refresh the device storage meter every time the notification area opens,
+  // so the MB figure is current rather than from app start.
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    let active = true;
+    void getStorageHealthSnapshot(lang).then((snap) => {
+      if (active) setStorageHealth(snap);
+    });
+    return () => {
+      active = false;
+    };
+  }, [notificationsOpen, lang]);
   useBackLayer(pinModalOpen, 'unlock-pin-modal', () => setPinModalOpen(false));
   useBackLayer(mobileMenuOpen, 'mobile-sidebar-drawer', () =>
     setMobileMenuOpen(false)
