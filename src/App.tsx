@@ -148,6 +148,7 @@ import {
   claimLegacyWorkspaceOwnership,
   claimWorkspaceMemberInvite,
   createStaffAccountWithMember,
+  repairOwnMemberRecord,
   reverseFeePayment,
   deleteHolidayEntry,
   deleteNoticeEntry,
@@ -506,6 +507,10 @@ export default function App() {
             // resolution below will surface a clear pending state.
           }
         }
+        // Repair a malformed own member record / claim a legacy
+        // email-keyed or duplicate-workspace staff record before
+        // resolving access, so panel role and Rules permission agree.
+        await repairOwnMemberRecord(ws.id, authUser).catch(() => null);
         let claimErrorMsg: string | null = null;
         await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
           claimErrorMsg = err instanceof Error ? err.message : null;

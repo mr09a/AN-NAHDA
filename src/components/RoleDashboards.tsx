@@ -475,20 +475,20 @@ export function RoleDashboards({
         <div className="bg-white border border-emerald-200 rounded-2xl p-8 text-center space-y-4">
           <p className="text-base sm:text-lg font-bold text-[#092C44] leading-relaxed">
             {lang === 'bn'
-              ? 'আপনার অভিভাবক অ্যাকাউন্টের সঙ্গে এখনো কোনো সন্তানের তথ্য যুক্ত হয়নি'
-              : 'No student is linked to your guardian account yet'}
+              ? 'আপনার মোবাইল নম্বরের সঙ্গে এখনো কোনো সন্তানের তথ্য যুক্ত হয়নি'
+              : 'No student is linked to your mobile number yet'}
           </p>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl mx-auto">
             {lang === 'bn'
-              ? 'নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট দিয়ে ঢুকে সন্তানের সঙ্গে যুক্ত হওয়ার আবেদন করুন। মাদ্রাসা অফিস যাচাই করে অনুমোদন দিলে বেতন, রেজাল্ট ও রুটিন দেখতে পারবেন। অনুমোদন বাকি থাকলে অফিসে যোগাযোগ করুন।'
-              : 'Sign in with your own Google / email-password guardian account and request a link to your child. After the office approves it, you can see fees, results and routine.'}
+              ? 'অভিভাবক লগইনে নিজের মোবাইল নম্বর আর সন্তানের রোল নম্বর দিয়ে ঢুকুন — ইমেইল বা পাসওয়ার্ড লাগবে না। ঢুকতে না পারলে অফিসে মোবাইল নম্বরটা ঠিক আছে কিনা যাচাই করুন।'
+              : 'Use guardian sign-in with your mobile number and your child’s roll number — no email or password needed. If it fails, ask the office to check the mobile number on record.'}
           </p>
           <button
             type="button"
             onClick={() => onOpenLoginModal('guardian')}
             className="min-h-[52px] px-6 py-3 text-base font-bold text-white bg-[#136F46] rounded-xl cursor-pointer"
           >
-            {lang === 'bn' ? 'অভিভাবক অ্যাকাউন্টে লগইন' : 'Guardian Account Sign In'}
+            {lang === 'bn' ? 'মোবাইল + রোল দিয়ে লগইন' : 'Sign in with Mobile + Roll'}
           </button>
         </div>
       );
@@ -1654,8 +1654,8 @@ export function RoleDashboards({
                 </h1>
                 <p className="text-sm sm:text-base text-slate-600 mt-1.5 leading-relaxed">
                   {lang === 'bn'
-                    ? 'সবাই নিজের অ্যাকাউন্ট দিয়ে ঢুকবেন—অভিভাবক নিজের অভিভাবক অ্যাকাউন্টে, শিক্ষক ও অফিস সদস্য নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্টে। পাসওয়ার্ড কাউকে দেবেন না।'
-                    : 'Everyone signs in with their own account — guardians with a guardian account, teachers and office staff with their Google / email-password account. Never share your password.'}
+                    ? 'অভিভাবক ঢুকবেন মোবাইল নম্বর + সন্তানের রোল দিয়ে। শিক্ষক ও অফিস সদস্য ঢুকবেন নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্টে। পাসওয়ার্ড কাউকে দেবেন না।'
+                    : 'Guardians sign in with mobile number + child’s roll. Teachers and office staff use their own Google / email-password account. Never share your password.'}
                 </p>
               </div>
             </div>
@@ -1695,8 +1695,8 @@ export function RoleDashboards({
             </div>
             <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
               {lang === 'bn'
-                ? 'নিজের Google / ইমেইল-পাসওয়ার্ড অভিভাবক অ্যাকাউন্ট খুলুন। অফিস অনুমোদন দিলে শুধু নিজের সন্তানের বেতন রসিদ, রেজাল্ট ও রুটিন দেখতে পারবেন।'
-                : 'Create your own Google / email-password guardian account. After office approval you can see only your own child’s receipts, results and routine.'}
+                ? 'মোবাইল নম্বর + সন্তানের রোল নম্বর দিয়েই ঢুকুন, অ্যাকাউন্ট খোলা লাগবে না। শুধু নিজের সন্তানের বেতন রসিদ, রেজাল্ট ও রুটিন দেখতে পারবেন।'
+                : 'Sign in with your mobile number + your child’s roll number, no account needed. You will see only your own child’s receipts, results and routine.'}
             </p>
             <p className="text-sm sm:text-base font-bold text-[#136F46]">
               {lang === 'bn' ? 'অভিভাবক লগইন →' : 'Guardian Sign In →'}

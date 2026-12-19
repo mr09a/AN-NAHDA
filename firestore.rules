@@ -111,16 +111,23 @@ service cloud.firestore {
       return get(memberPath(workspaceId)).data;
     }
 
+    // The document id is the uid (memberPath), so a hand-created record
+    // missing the uid field still belongs to its owner; a present uid
+    // that differs blocks. Missing status means active, matching the
+    // UI sanitizer — only an explicit 'suspended' blocks. This keeps
+    // the panel role and Rules permission in agreement.
     function isActiveMember(workspaceId) {
       let data = hasMemberDoc(workspaceId) ? memberData(workspaceId) : {};
-      return data.get('uid', '') == authUid()
-        && data.get('status', 'suspended') == 'active';
+      return data.get('email', '') != ''
+        && data.get('uid', authUid()) == authUid()
+        && data.get('status', 'active') == 'active';
     }
 
     function memberRole(workspaceId) {
       let data = hasMemberDoc(workspaceId) ? memberData(workspaceId) : {};
-      return data.get('uid', '') == authUid()
-        && data.get('status', 'suspended') == 'active'
+      return data.get('email', '') != ''
+        && data.get('uid', authUid()) == authUid()
+        && data.get('status', 'active') == 'active'
         ? data.get('role', '')
         : '';
     }
@@ -189,8 +196,8 @@ service cloud.firestore {
     function isActiveGuardian(workspaceId) {
       return isSignedIn()
         && exists(guardianPath(workspaceId))
-        && get(guardianPath(workspaceId)).data.get('uid', '') == authUid()
-        && get(guardianPath(workspaceId)).data.get('status', 'suspended') == 'active';
+        && get(guardianPath(workspaceId)).data.get('uid', authUid()) == authUid()
+        && get(guardianPath(workspaceId)).data.get('status', 'active') == 'active';
     }
 
     // Approved link check via the deterministic doc id; no query needed.
@@ -749,6 +756,38 @@ service cloud.firestore {
         && get(invitePath(workspaceId, data.email)).data.get('assignedClassIds', []) == data.assignedClassIds;
     }
 
+    // Legacy staff-record claim: a verified user may create their own
+    // members/{uid} copying role/classes from (a) a pre-Phase-1
+    // email-keyed member record in this workspace, or (b) their active
+    // staff record in the duplicate legacy workspace where both owner
+    // admins were originally added. Email alone grants nothing: the
+    // source record must exist, match the verified email, be active,
+    // and the copied role/classes must equal the source.
+    function legacyEmailMemberId() {
+      return authEmail().replace('[^a-zA-Z0-9_-]', '_');
+    }
+
+    function claimableLegacyMember(workspaceId, data) {
+      let emailKeyed = /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(legacyEmailMemberId());
+      let legacyWs = /databases/$(database)/documents/workspaces/madrasa-Nw3LEqQaNWc0cX8V/members/$(authUid());
+      let emailKeyedData = exists(emailKeyed) ? get(emailKeyed).data : {};
+      let legacyWsData = exists(legacyWs) ? get(legacyWs).data : {};
+      return emailVerified()
+        && data.email == authEmail()
+        && data.status == 'active'
+        && (
+          (emailKeyedData.get('email', '') == data.email
+            && emailKeyedData.get('status', 'active') == 'active'
+            && emailKeyedData.get('role', '') == data.role
+            && emailKeyedData.get('assignedClassIds', []) == data.assignedClassIds)
+          || (workspaceId != 'madrasa-Nw3LEqQaNWc0cX8V'
+            && legacyWsData.get('email', '') == data.email
+            && legacyWsData.get('status', 'active') == 'active'
+            && legacyWsData.get('role', '') == data.role
+            && legacyWsData.get('assignedClassIds', []) == data.assignedClassIds)
+        );
+    }
+
     // ---- workspace ---------------------------------------------------------
     match /workspaces/{workspaceId} {
       // Private: owner/staff fields must not be public. Public screens use a
@@ -810,6 +849,10 @@ service cloud.firestore {
             )
             || (
               memberId == authUid()
+              && claimableLegacyMember(workspaceId, incoming())
+            )
+            || (
+              memberId == authUid()
               && incoming().role == 'admin'
               && incoming().status == 'active'
               && incoming().email == authEmail()
@@ -822,13 +865,13 @@ service cloud.firestore {
         // only their own displayName (no self-promotion, no status change).
         allow update: if isValidId(workspaceId) && isValidId(memberId)
           && isValidMember(incoming())
-          && incoming().uid == existing().uid
           && incoming().uid == memberId
-          && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
             (
               isAdmin(workspaceId)
+              && incoming().uid == existing().get('uid', memberId)
+              && incoming().createdAt == existing().get('createdAt', incoming().createdAt)
               && (
                 memberId != workspaceData(workspaceId).get('ownerId', '')
                 || (incoming().role == 'admin' && incoming().status == 'active')
@@ -837,7 +880,25 @@ service cloud.firestore {
             || (
               memberId == authUid()
               && isActiveMember(workspaceId)
+              && incoming().uid == existing().get('uid', memberId)
+              && incoming().createdAt == existing().get('createdAt', incoming().createdAt)
               && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            )
+            // Self-repair of a malformed own record (missing uid/status/
+            // createdAt, extra fields): verified email must match the
+            // record, role and class assignment cannot change, and a
+            // suspended member can never reactivate themselves.
+            || (
+              memberId == authUid()
+              && emailVerified()
+              && existing().get('email', '') == authEmail()
+              && incoming().email == existing().get('email', '')
+              && incoming().role == existing().get('role', 'teacher')
+              && incoming().assignedClassIds == existing().get('assignedClassIds', [])
+              && existing().get('status', 'active') == 'active'
+              && incoming().status == 'active'
+              && (incoming().createdAt == existing().get('createdAt', incoming().createdAt)
+                  || incoming().createdAt == request.time)
             )
           );
 

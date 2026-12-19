@@ -49,6 +49,7 @@ import {
   memberInviteId,
   guardianLinkId,
   normalizeEmail,
+  ownMemberRepairPlan,
   buildStudentDirectoryEntry,
   resolveAccessFromRecords,
   sanitizeGuardianLinkRecord,
@@ -991,6 +992,129 @@ export async function claimWorkspaceMemberInvite(
       OperationType.WRITE,
       `workspaces/${workspaceId}/memberInvites/${inviteId}`
     );
+  }
+}
+
+/**
+ * Duplicate workspace created before the app settled on
+ * DEFAULT_WORKSPACE_ID. Both owner Gmail accounts were added as admins
+ * there, while the app reads/writes the default workspace — so a
+ * verified staff member of the legacy workspace may claim the same
+ * role in the default workspace. Firestore Rules enforce the same
+ * check; no role is granted from email alone.
+ */
+export const LEGACY_WORKSPACE_ID = 'madrasa-Nw3LEqQaNWc0cX8V';
+
+/**
+ * Self-repair on sign-in, in order:
+ * 1. Own members/{uid} record exists but is malformed (missing
+ *    uid/status/createdAt, extra fields): rewrite it valid, keeping
+ *    the stored role. Suspended members are never reactivated.
+ * 2. No own record, but a legacy email-keyed record in this workspace
+ *    matches the verified email: claim it as members/{uid}.
+ * 3. No record here, but an active staff record in the legacy
+ *    duplicate workspace matches UID + verified email: claim the
+ *    same role here (this is how the second owner admin gets in).
+ * Returns the member record, or null when nothing applies. Failures
+ * are non-fatal: normal access resolution still runs afterwards.
+ */
+export async function repairOwnMemberRecord(
+  workspaceId: string,
+  user: AuthUser
+): Promise<WorkspaceMember | null> {
+  const email = normalizeEmail(user.email || '');
+  if (!email || !user.emailVerified) return null;
+  const memberRef = doc(db, 'workspaces', workspaceId, 'members', user.uid);
+  try {
+    const ownSnap = await getDoc(memberRef);
+    if (ownSnap.exists()) {
+      const raw = ownSnap.data() as Record<string, unknown>;
+      const plan = ownMemberRepairPlan(raw, {
+        uid: user.uid,
+        email,
+        displayName: user.displayName,
+      });
+      if (!plan) return sanitizeMemberRecord(ownSnap.id, raw);
+      if (plan.needsWrite) {
+        await setDoc(memberRef, {
+          uid: user.uid,
+          email,
+          displayName: plan.displayName,
+          role: plan.role,
+          assignedClassIds: plan.assignedClassIds,
+          status: plan.status,
+          createdAt:
+            raw.createdAt && typeof raw.createdAt === 'object'
+              ? raw.createdAt
+              : serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return {
+        id: user.uid,
+        uid: user.uid,
+        email,
+        displayName: plan.displayName,
+        role: plan.role,
+        assignedClassIds: plan.assignedClassIds,
+        status: plan.status,
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+
+    // Legacy email-keyed record in this workspace, then the duplicate
+    // legacy workspace's UID-keyed record.
+    const candidates: Array<{ ws: string; id: string }> = [
+      { ws: workspaceId, id: emailToInviteId(email) },
+      { ws: workspaceId, id: email },
+      ...(workspaceId !== LEGACY_WORKSPACE_ID
+        ? [{ ws: LEGACY_WORKSPACE_ID, id: user.uid }]
+        : []),
+    ];
+    for (const cand of candidates) {
+      if (cand.ws === workspaceId && cand.id === user.uid) continue;
+      let snap;
+      try {
+        snap = await getDoc(
+          doc(db, 'workspaces', cand.ws, 'members', cand.id)
+        );
+      } catch {
+        continue; // Rules may hide records that are not ours to read.
+      }
+      if (!snap.exists()) continue;
+      const plan = ownMemberRepairPlan(snap.data(), {
+        uid: user.uid,
+        email,
+        displayName: user.displayName,
+      });
+      if (!plan || plan.status !== 'active') continue;
+      await setDoc(memberRef, {
+        uid: user.uid,
+        email,
+        displayName: plan.displayName,
+        role: plan.role,
+        assignedClassIds: plan.assignedClassIds,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        id: user.uid,
+        uid: user.uid,
+        email,
+        displayName: plan.displayName,
+        role: plan.role,
+        assignedClassIds: plan.assignedClassIds,
+        status: 'active',
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+    return null;
+  } catch (error) {
+    console.warn('Member self-repair unavailable', error);
+    return null;
   }
 }
 
