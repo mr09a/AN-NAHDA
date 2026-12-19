@@ -16,9 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import { formatNumber } from '../lib/i18n';
-import type {
-  NotificationPrefs,
-  StorageHealthSnapshot,
+import {
+  formatMegabytes,
+  type NotificationPrefs,
+  type StorageHealthSnapshot,
 } from '../lib/notificationsAndStorage';
 import type { ActiveTab, LangMode, StudentAdmission } from '../types/madrasa';
 import type { SettingsSection } from './SettingsView';
@@ -302,6 +303,44 @@ export function NotificationsSheet({
         <div className="p-4 space-y-3.5 overflow-y-auto flex-1">
           {resolvedSection === 'alerts' && (
             <>
+              {/* Device storage meter: always visible at the top of the
+                  notification area for Admin/accountant. This is this
+                  device's local offline storage (navigator.storage),
+                  not Firestore server usage. */}
+              {isOfficeManager && storageHealth && (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                      <HardDrive className="w-4 h-4 text-[#092C44]" />
+                      <span>
+                        {bn
+                          ? 'ডিভাইসের লোকাল স্টোরেজ ব্যবহৃত'
+                          : 'Device Local Storage Used'}
+                      </span>
+                    </span>
+                    <span className="font-mono-tabular font-bold text-[#092C44]">
+                      {formatMegabytes(storageHealth.usageBytes)}
+                      {storageHealth.quotaBytes > 0
+                        ? ` / ${formatMegabytes(storageHealth.quotaBytes)}`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        storageHealth.isLowStorageWarning ? 'bg-red-600' : 'bg-[#136F46]'
+                      }`}
+                      style={{ width: `${Math.max(4, Math.min(100, storageHealth.usagePercent))}%` }}
+                    />
+                  </div>
+                  <p className="text-slate-500 leading-relaxed">
+                    {bn
+                      ? `এই ডিভাইসের অফলাইন ক্যাশের হিসাব (${formatNumber(storageHealth.usagePercent, 'bn')}%)। Firestore সার্ভারের ফ্রি সীমা ১ GB — সেটা সার্ভারের হিসাব, অ্যাপ থেকে মাপা যায় না।`
+                      : `This device's offline cache (${storageHealth.usagePercent}%). Firestore's free server limit is 1 GB; server usage cannot be measured from the app.`}
+                  </p>
+                </div>
+              )}
+
               {/* Filter Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
