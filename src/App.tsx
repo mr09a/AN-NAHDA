@@ -2517,6 +2517,20 @@ export default function App() {
               <div className="hidden md:inline-flex">
                 <PWAInstallButton lang={lang} compact />
               </div>
+              <GlobalSearch
+                compact
+                students={students}
+                classes={classes}
+                routines={routines}
+                notices={notices}
+                holidays={holidays}
+                allowedTabs={allowedTabsForRole}
+                lang={lang}
+                onSelect={(result) => {
+                  if (result.dayOfWeek) setRoutineDay(result.dayOfWeek);
+                  navigateTo(result.tab, { classId: result.classId });
+                }}
+              />
               <button
                 type="button"
                 onClick={() => setNotificationsOpen(true)}
@@ -2592,45 +2606,34 @@ export default function App() {
             )}
           </div>
 
-          {/* Slim Live Clock (with Seconds) + Gregorian / Arabic Calendar Strip + Corner Search */}
-          <div className="px-3 sm:px-8 py-1.5 bg-[#F6F8FA] border-t border-slate-200/80 flex items-center justify-between gap-3 text-xs text-slate-600">
-            <div className="flex items-center gap-2 min-w-0 truncate">
-              <span className="font-medium text-slate-800 truncate">
+          {/* Unified Official Madrasa Date, Arabic Weekday, Hijri & 24H Live Clock Strip */}
+          <div className="px-3 sm:px-8 py-2 bg-gradient-to-r from-[#EEF5F1] via-[#FAF7EE] to-[#E8F3ED] border-t border-[#136F46]/20 border-b border-[#C59B38]/35 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <span className="font-bold text-[#092C44] whitespace-nowrap">
                 {lang === 'bn' ? dualCalendar.gregorian.fullBn : dualCalendar.gregorian.fullEn}
               </span>
-              <span className="text-slate-300 shrink-0 hidden md:inline" aria-hidden="true">
+              <span className="text-[#C59B38] font-bold shrink-0" aria-hidden="true">
                 ·
               </span>
-              <span className="font-semibold text-[#136F46] truncate hidden md:inline">
-                {lang === 'bn' ? dualCalendar.hijri.fullBn : dualCalendar.hijri.fullEn}
+              <span className="font-semibold text-[#8A5E10] whitespace-nowrap">
+                {lang === 'bn'
+                  ? `${dualCalendar.hijri.weekdayArBn} (${dualCalendar.hijri.weekdayArScript})`
+                  : dualCalendar.hijri.weekdayArScript}
+              </span>
+              <span className="text-[#C59B38] font-bold shrink-0" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-semibold text-[#136F46] whitespace-nowrap">
+                {lang === 'bn'
+                  ? `${formatNumber(dualCalendar.hijri.day, 'bn')} ${dualCalendar.hijri.monthBn} ${formatNumber(dualCalendar.hijri.year, 'bn')} হিজরি`
+                  : `${dualCalendar.hijri.day} ${dualCalendar.hijri.monthEn} ${dualCalendar.hijri.year} AH`}
               </span>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center justify-end shrink-0">
               <LiveHeaderClock
                 hijriOffsetDays={hijriOffsetDays}
                 lang={lang}
                 onClick={() => navigateTo('daily_log')}
-              />
-            </div>
-          </div>
-
-          {/* Dedicated Corner-Aligned Search Bar */}
-          <div className="px-3 sm:px-8 py-2 border-t border-slate-100 bg-white flex items-center justify-between gap-3">
-            <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 whitespace-nowrap">
-              <span className="font-semibold text-[#092C44]">{activeNavTitle}</span>
-              <span aria-hidden="true">·</span>
-              <span>{displayRoleMeta.shortLabel}</span>
-            </div>
-            <div className="w-full lg:max-w-md lg:ml-auto">
-              <GlobalSearch
-                students={students}
-                classes={classes}
-                routines={routines}
-                notices={notices}
-                holidays={holidays}
-                allowedTabs={allowedTabsForRole}
-                lang={lang}
-                onSelect={(result) => { if (result.dayOfWeek) setRoutineDay(result.dayOfWeek); navigateTo(result.tab, { classId: result.classId }); }}
               />
             </div>
           </div>
@@ -2665,27 +2668,6 @@ export default function App() {
               </b>{' '}
               {lang === 'bn' ? 'পড়তে এখানে চাপ দিন।' : 'Tap to read.'}
             </button>
-          )}
-          {activeTab === 'overview' && !dataLoading && (
-            <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mb-4 rounded-2xl border border-slate-200 bg-white p-4">
-              <h2 className="text-lg font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {(portalRole === 'subject_teacher' || portalRole === 'class_teacher'
-                  ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
-                      .map((id) => navItems.find((item) => item.id === id))
-                      .filter((item): item is NonNullable<typeof item> => Boolean(item))
-                  : navItems.filter((item) => item.id !== 'overview').slice(0, 4)
-                ).map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button key={item.id} type="button" onClick={() => navigateTo(item.id)} className="flex min-h-[56px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-base font-bold text-slate-800 hover:bg-emerald-50 cursor-pointer">
-                      <Icon className="h-5 w-5 shrink-0 text-[#136F46]" aria-hidden="true" />
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
           )}
           {authUser && !accessLoading && (!access || access.kind === 'none') && (
             <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950 space-y-2.5">
@@ -2977,51 +2959,6 @@ export default function App() {
             </div>
           ) : activeTab === 'overview' || activeTab === 'classes' ? (
             <>
-              {canAdmin && activeTab === 'overview' && (
-                <div className="no-print mb-4 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2 text-xs text-slate-700">
-                    <Eye className="w-3.5 h-3.5 text-[#092C44] shrink-0" />
-                    <span className="font-bold text-[#092C44]">
-                      {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ:' : 'Dashboard Preview:'}
-                    </span>
-                    <span className="text-xs text-slate-500 hidden sm:inline">
-                      {lang === 'bn'
-                        ? 'অন্যান্য রোলের ইউজাররা অ্যাপে কেমন দেখবেন তা যাচাই করুন'
-                        : 'Inspect how each user role sees their dedicated dashboard'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(
-                      [
-                        { id: 'admin', bn: 'অ্যাডমিন', en: 'Admin' },
-                        { id: 'moderator', bn: 'অ্যাকাউন্ট্যান্ট', en: 'Accountant' },
-                        { id: 'class_teacher', bn: 'শ্রেণী শিক্ষক', en: 'Class Teacher' },
-                        { id: 'subject_teacher', bn: 'শিক্ষক', en: 'Teacher' },
-                        { id: 'guardian', bn: 'অভিভাবক', en: 'Guardian' },
-                        { id: 'viewer', bn: 'সাধারণ', en: 'General' },
-                      ] as Array<{ id: ActivePortalRole; bn: string; en: string }>
-                    ).map((opt) => {
-                      const active = displayRole === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            setPreviewRole(opt.id === portalRole ? null : opt.id)
-                          }
-                          className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#092C44] text-white border-[#092C44]'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
-                          }`}
-                        >
-                          {lang === 'bn' ? opt.bn : opt.en}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
               <OverviewAndClassesView
                 mode={activeTab}
                 portalRole={displayRole}
@@ -3096,6 +3033,72 @@ export default function App() {
               pendingGuardianLinkCount={guardianLinks.filter((l) => l.status === 'pending').length}
               onOpenLoginModal={(tab) => openUnlockModal(tab || 'guardian')}
             />
+              {activeTab === 'overview' && (
+                <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mt-5 rounded-2xl border border-slate-200 bg-white p-4">
+                  <h2 className="text-base font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {(portalRole === 'subject_teacher' || portalRole === 'class_teacher'
+                      ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
+                          .map((id) => navItems.find((item) => item.id === id))
+                          .filter((item): item is NonNullable<typeof item> => Boolean(item))
+                      : navItems.filter((item) => item.id !== 'overview').slice(0, 4)
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button key={item.id} type="button" onClick={() => navigateTo(item.id)} className="flex min-h-[52px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm sm:text-base font-bold text-slate-800 hover:bg-emerald-50 cursor-pointer">
+                          <Icon className="h-5 w-5 shrink-0 text-[#136F46]" aria-hidden="true" />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+              {canAdmin && activeTab === 'overview' && (
+                <div className="no-print mt-4 bg-white border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 text-xs text-slate-700">
+                    <Eye className="w-4 h-4 text-[#092C44] shrink-0" />
+                    <span className="font-bold text-[#092C44]">
+                      {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ:' : 'Dashboard Preview:'}
+                    </span>
+                    <span className="text-xs text-slate-500 hidden sm:inline">
+                      {lang === 'bn'
+                        ? 'অন্যান্য রোলের ইউজাররা অ্যাপে কেমন দেখবেন তা যাচাই করুন'
+                        : 'Inspect how each user role sees their dedicated dashboard'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'admin', bn: 'অ্যাডমিন', en: 'Admin' },
+                        { id: 'moderator', bn: 'অ্যাকাউন্ট্যান্ট', en: 'Accountant' },
+                        { id: 'class_teacher', bn: 'শ্রেণী শিক্ষক', en: 'Class Teacher' },
+                        { id: 'subject_teacher', bn: 'শিক্ষক', en: 'Teacher' },
+                        { id: 'guardian', bn: 'অভিভাবক', en: 'Guardian' },
+                        { id: 'viewer', bn: 'সাধারণ', en: 'General' },
+                      ] as Array<{ id: ActivePortalRole; bn: string; en: string }>
+                    ).map((opt) => {
+                      const active = displayRole === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setPreviewRole(opt.id === portalRole ? null : opt.id)
+                          }
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#092C44] text-white border-[#092C44]'
+                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                          }`}
+                        >
+                          {lang === 'bn' ? opt.bn : opt.en}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </>
           ) : activeTab === 'routine' ? (
             <RoutineView
