@@ -3845,15 +3845,13 @@ export default function App() {
                 </div>
               )}
 
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-sm text-emerald-950 leading-relaxed">
-                {unlockModalTab === 'guardian'
-                  ? lang === 'bn'
+              {unlockModalTab === 'guardian' && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-sm text-emerald-950 leading-relaxed">
+                  {lang === 'bn'
                     ? 'অফিসে দেওয়া অভিভাবকের মোবাইল নম্বর ও শিক্ষার্থীর রোল নম্বর দিয়ে প্রবেশ করুন। শুধু নিজের সন্তানের ফি, বার্তা ও ফলাফল দেখতে পারবেন।'
-                    : 'Sign in with the guardian mobile number given to the office and the student roll number. You will see only your child’s fees, messages and results.'
-                  : lang === 'bn'
-                    ? 'Google অথবা ইমেইল ও পাসওয়ার্ড — যেটা সুবিধা সেটা দিয়ে প্রবেশ করুন। দুটোই সমানভাবে চলবে।'
-                    : 'Sign in with Google or email/password — whichever you prefer. Both work equally.'}
-              </div>
+                    : 'Sign in with the guardian mobile number given to the office and the student roll number. You will see only your child’s fees, messages and results.'}
+                </div>
+              )}
 
               {unlockModalTab === 'guardian' ? (
               <form onSubmit={(e) => void handleGuardianPhoneRollSubmit(e)} className="space-y-3">

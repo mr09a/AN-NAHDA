@@ -86,6 +86,15 @@ export function getGithubLatestApkUrl(repoSlug: string): string {
   return `https://github.com/${clean}/releases/latest/download/An-Nahda-Madrasa.apk`;
 }
 
+/**
+ * The one official APK download link used everywhere (update banner,
+ * settings, share/invite messages, guide): GitHub's direct
+ * latest-release download for the real release asset
+ * `An-Nahda-Madrasa.apk`. Never invent or guess another download URL.
+ */
+export const OFFICIAL_APK_DOWNLOAD_URL =
+  'https://github.com/mr09a/AN-NAHDA/releases/latest/download/An-Nahda-Madrasa.apk';
+
 export function parseVersionBuildNumber(tagOrVersion: string): number {
   const cleaned = tagOrVersion.trim().replace(/^v/i, '');
   const parts = cleaned.split('.');
@@ -349,8 +358,9 @@ export async function checkGithubLatestRelease(
     const apkAsset =
       assets.find((a) => a.name === 'An-Nahda-Madrasa.apk') ||
       assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
-    const apkDownloadUrl =
-      apkAsset?.browser_download_url || getGithubLatestApkUrl(clean);
+    // Always the direct latest-release download link, never a guessed or
+    // version-pinned URL (the asset name is verified before publishing).
+    const apkDownloadUrl = getGithubLatestApkUrl(clean);
     const version = tagName.replace(/^v/i, '');
     const publishedEpoch = data.published_at ? Date.parse(data.published_at) : 0;
     const remoteVersionCode = parseReleaseVersionCode(data.body || '');

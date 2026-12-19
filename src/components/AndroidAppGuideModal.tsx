@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { generateAndroidApkProjectZip } from '../lib/androidApkProjectZip';
+import { OFFICIAL_APK_DOWNLOAD_URL } from '../lib/appVersion';
 import { useBackLayer } from '../lib/backNavigation';
 import { isSafeHttpsUrl } from '../lib/security';
 import { usePWAInstall } from '../lib/usePWAInstall';
@@ -427,6 +428,21 @@ export function AndroidAppGuideModal({
         </div>
 
         <div className="p-5 sm:p-6 space-y-5 max-h-[78vh] overflow-y-auto text-sm sm:text-base text-slate-700 leading-relaxed">
+          {/* Direct official APK download: GitHub latest release asset */}
+          <a
+            href={OFFICIAL_APK_DOWNLOAD_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full min-h-[56px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base sm:text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A]"
+          >
+            <Download className="w-5 h-5 sm:w-6 sm:h-6" />
+            <span>
+              {lang === 'bn'
+                ? 'Android অ্যাপ ডাউনলোড করুন'
+                : 'Download the Android App'}
+            </span>
+          </a>
+
           {/* Account guidance: own Google / email-password account for everyone */}
           <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-4 sm:p-5 space-y-2.5 text-sm sm:text-base">
             <p className="font-bold text-base sm:text-lg text-slate-900">
