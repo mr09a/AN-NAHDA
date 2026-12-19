@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Web OAuth client ID of Firebase project articulate-script-4g33w
+         (same value as oAuthClientId in firebase-applet-config.json).
+         This is a public client identifier, not a secret. The ID token
+         Google returns is issued for this client, which is what Firebase
+         Auth verifies. If Firebase Console ever shows a different Web
+         client ID after registering the Android app, update this value. -->
+    <string name="annahda_web_client_id">834964887792-qh7jn86bl30iq81o72gcph4r4jh37qa0.apps.googleusercontent.com</string>
+</resources>

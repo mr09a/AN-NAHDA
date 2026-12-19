@@ -1,0 +1,1 @@
+{"capacitor":{"android":{"src":"android"}},"description":"Native Google sign-in for the An-Nahda Android APK (returns a Google ID token to the web layer).","license":"MIT","main":"index.js","name":"annahda-google-auth","version":"1.0.0"}

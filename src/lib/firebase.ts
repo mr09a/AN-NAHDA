@@ -8,6 +8,7 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   signInAnonymously,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -28,6 +29,11 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { isNativeAndroidApp } from './appVersion';
+import {
+  formatNativeGoogleError,
+  nativeGoogleIdToken,
+  nativeGoogleSignOut,
+} from './nativeGoogleAuth';
 
 const app = initializeApp(firebaseConfig);
 
@@ -69,13 +75,14 @@ export function getCurrentAuthUser(): User | null {
  */
 export async function signInWithGoogle(): Promise<User | null> {
   if (isNativeAndroidApp()) {
-    try {
-      sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
-    } catch {
-      // ignore
-    }
-    await signInWithRedirect(auth, googleProvider);
-    return null;
+    // Inside the APK, Google OAuth popup/redirect is blocked in the
+    // WebView. Use the bundled native plugin: real Android account picker
+    // -> Google ID token -> Firebase credential. Same auth state and role
+    // resolution as web afterwards.
+    const idToken = await nativeGoogleIdToken();
+    const credential = GoogleAuthProvider.credential(idToken);
+    const res = await signInWithCredential(auth, credential);
+    return res.user;
   }
 
   try {
@@ -255,6 +262,9 @@ export async function reloadCurrentUser(): Promise<User | null> {
 /** Real Firebase sign-out. UI state must follow subscribeAuthState. */
 export async function signOutUser(): Promise<void> {
   await firebaseSignOut(auth);
+  // Also clear the native Google session so the next sign-in shows the
+  // account picker instead of silently reusing the previous account.
+  await nativeGoogleSignOut();
 }
 
 function authErrorCode(err: unknown): string {
@@ -271,20 +281,8 @@ export function formatAuthError(err: unknown, lang: 'bn' | 'en'): string {
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
   const bn = lang === 'bn';
 
-  if (isNativeAndroidApp() && code.startsWith('auth/') && code !== 'auth/invalid-credential') {
-    // Google OAuth popups/redirects are blocked inside Android WebViews;
-    // email/password accounts are the supported path in the APK until a
-    // native Google sign-in plugin is added.
-    if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment' ||
-      code === 'auth/unauthorized-domain'
-    ) {
-      return bn
-        ? 'Android অ্যাপের ভেতরে Google লগইন কাজ করে না। অনুগ্রহ করে আপনার ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন; পাসওয়ার্ড না থাকলে মাদ্রাসা অফিস থেকে অ্যাকাউন্ট তৈরি করে নিন।'
-        : 'Google sign-in does not work inside the Android app. Please sign in with your email and password; ask the madrasa office to create an account if you do not have one.';
-    }
-  }
+  const nativeGoogleMessage = formatNativeGoogleError(err, lang);
+  if (nativeGoogleMessage) return nativeGoogleMessage;
 
   switch (code) {
     case 'auth/unauthorized-domain':

@@ -40,6 +40,7 @@ import {
   BUILT_GIT_SHA,
   DEFAULT_GITHUB_REPO,
   getGithubLatestApkUrl,
+  OFFICIAL_APK_DOWNLOAD_URL,
   getGithubPagesDomain,
   getGithubPagesUrl,
   getRememberedGithubRepo,
@@ -348,7 +349,8 @@ export function SettingsView({
   // APK/web update downloads.
   const officialGithubRepo =
     normalizeGithubRepo(BUILT_GITHUB_REPO) ||
-    normalizeGithubRepo(inferGithubRepoFromLocation());
+    normalizeGithubRepo(inferGithubRepoFromLocation()) ||
+    DEFAULT_GITHUB_REPO;
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [selfCheckReport, setSelfCheckReport] = useState<UpdateSafetySelfCheckReport | null>(null);
@@ -400,14 +402,10 @@ export function SettingsView({
   } | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [copiedInviteEmail, setCopiedInviteEmail] = useState<string | null>(null);
-  const [officialInviteUrl, setOfficialInviteUrl] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('annahda_official_invite_url_v1') || '';
-      return /^https:\/\//i.test(saved.trim()) ? saved.trim() : '';
-    } catch {
-      return '';
-    }
-  });
+  // Quick Admin: name + email + one button (see handleQuickAdminSubmit).
+  const [quickAdminName, setQuickAdminName] = useState('');
+  const [quickAdminEmail, setQuickAdminEmail] = useState('');
+  const [savingQuickAdmin, setSavingQuickAdmin] = useState(false);
   const [revokingInviteEmail, setRevokingInviteEmail] = useState<string | null>(null);
   const [resettingMemberEmail, setResettingMemberEmail] = useState<string | null>(null);
   const [resetMemberMsg, setResetMemberMsg] = useState<string | null>(null);
@@ -620,17 +618,19 @@ export function SettingsView({
     const defaultPublicUrl = isGithubPagesHost
       ? `${rawOrigin}${rawPath}`
       : officialGithubUrl || 'https://mr09a.github.io/AN-NAHDA/';
-    const trimmedCustom = officialInviteUrl.trim();
-    const appUrl = /^https:\/\//i.test(trimmedCustom) ? trimmedCustom : defaultPublicUrl;
+    // Only the official app link and the direct GitHub Release APK link
+    // ever go into invite/share messages — never a typed-in/guessed URL.
+    const appUrl = defaultPublicUrl;
+    const apkUrl = OFFICIAL_APK_DOWNLOAD_URL;
 
     if (mode === 'direct' && password) {
       return lang === 'bn'
-        ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনার ${roleLabelBn} অ্যাকাউন্ট চালু করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📧 ইমেইল: ${email}\n🔑 পাসওয়ার্ড: ${password}\n\nলগইন নিয়ম: অ্যাপটি খুলে "অফিস / শিক্ষক" ট্যাবে গিয়ে উপরের ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।`
-        : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYour ${roleLabelEn} account is now active in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📧 Email: ${email}\n🔑 Password: ${password}\n\nOpen the app, go to "Office / Teacher", and sign in right away.`;
+        ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনার ${roleLabelBn} অ্যাকাউন্ট চালু করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📱 Android অ্যাপ ডাউনলোড:\n${apkUrl}\n\n📧 ইমেইল: ${email}\n🔑 পাসওয়ার্ড: ${password}\n\nলগইন নিয়ম: অ্যাপটি খুলে "অফিস / শিক্ষক" ট্যাবে গিয়ে উপরের ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।`
+        : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYour ${roleLabelEn} account is now active in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📱 Android app download:\n${apkUrl}\n\n📧 Email: ${email}\n🔑 Password: ${password}\n\nOpen the app, go to "Office / Teacher", and sign in right away.`;
     }
     return lang === 'bn'
-      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনাকে ${roleLabelBn} হিসেবে যুক্ত করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📧 অনুমোদিত ইমেইল: ${email}\n\nলগইন নিয়ম: উপরের লিংকে ঢুকে এই ইমেইল দিয়ে Google অথবা ইমেইল-পাসওয়ার্ডে লগইন করলেই আপনার প্যানেল চালু হবে।`
-      : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYou have been invited as ${roleLabelEn} in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📧 Authorized Email: ${email}\n\nOpen the link and sign in with this email to activate your panel.`;
+      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনাকে ${roleLabelBn} হিসেবে যুক্ত করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📱 Android অ্যাপ ডাউনলোড:\n${apkUrl}\n\n📧 অনুমোদিত ইমেইল: ${email}\n\nলগইন নিয়ম: উপরের লিংকে ঢুকে এই ইমেইল দিয়ে Google অথবা ইমেইল-পাসওয়ার্ডে লগইন করলেই আপনার প্যানেল চালু হবে।`
+      : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYou have been invited as ${roleLabelEn} in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📱 Android app download:\n${apkUrl}\n\n📧 Authorized Email: ${email}\n\nOpen the link and sign in with this email to activate your panel.`;
   };
 
   const buildInviteMailtoHref = (
@@ -677,6 +677,70 @@ export function SettingsView({
           ? 'কপি করা যায়নি। নিচের বার্তাটি নিজে কপি করে পাঠান।'
           : 'Copy failed. Please copy the message below manually.'
       );
+    }
+  };
+
+  /**
+   * Easiest possible Admin creation: name + email + one "Admin বানাও"
+   * button. This saves a pending Admin invite only — the person becomes
+   * Admin solely by signing in with that exact verified email (Google or
+   * verified email/password), which the existing claim flow and Firestore
+   * Rules enforce. Only a signed-in Admin sees this card (roles section is
+   * Admin-only) and Rules reject member writes from anyone else.
+   */
+  const handleQuickAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = quickAdminEmail.trim().toLowerCase();
+    const cleanName = quickAdminName.trim();
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(cleanEmail)) {
+      setActionError(
+        lang === 'bn'
+          ? 'ইমেইলটা ঠিক মনে হচ্ছে না। যেমন: name@gmail.com — এই ইমেইল দিয়েই তিনি Admin হিসেবে লগইন করবেন, তাই বানান মিলিয়ে লিখুন।'
+          : 'That email looks incorrect (e.g. name@gmail.com). They will sign in as Admin with it, so please check the spelling.'
+      );
+      return;
+    }
+    if (
+      cleanEmail === workspace.ownerEmail.toLowerCase() ||
+      members.some((m) => m.email.toLowerCase() === cleanEmail)
+    ) {
+      setActionError(
+        lang === 'bn'
+          ? 'এই ইমেইল আগেই যোগ করা আছে। নিচের তালিকা থেকে তাঁর নামের পাশে “বদলান” চাপ দিয়ে Admin করে দিন।'
+          : 'This email is already added. Use Edit next to their name below to make them Admin.'
+      );
+      return;
+    }
+    setSavingQuickAdmin(true);
+    setActionError(null);
+    try {
+      await onSaveMember({
+        email: cleanEmail,
+        displayName: cleanName,
+        role: 'admin',
+        assignedClassIds: [],
+        status: 'active',
+        inviteState: 'pending',
+      });
+      setInviteSuccess({
+        email: cleanEmail,
+        name: cleanName,
+        role: 'admin',
+        mode: 'invite',
+      });
+      setInviteCopied(false);
+      setQuickAdminName('');
+      setQuickAdminEmail('');
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'Admin যোগ করা যায়নি'
+            : 'Could not add Admin'
+      );
+    } finally {
+      setSavingQuickAdmin(false);
     }
   };
 
@@ -2415,6 +2479,57 @@ export function SettingsView({
             );
           })()}
 
+          <form
+            onSubmit={handleQuickAdminSubmit}
+            className="bg-[#092C44] rounded-xl p-4 sm:p-5 space-y-3 border-b-4 border-[#E5A913]"
+          >
+            <h3 className="text-base sm:text-lg font-bold text-white">
+              {lang === 'bn' ? '👑 নতুন Admin বানাও' : '👑 Make a New Admin'}
+            </h3>
+            <p className="text-sm text-slate-200 leading-relaxed">
+              {lang === 'bn'
+                ? 'শুধু নাম আর ইমেইল লিখে বোতামে চাপ দিন। তিনি ওই ইমেইল দিয়ে Google বা ইমেইল-পাসওয়ার্ডে লগইন করলেই Admin প্যানেল চালু হবে।'
+                : 'Just enter a name and email, then tap the button. Their Admin panel activates when they sign in with that email.'}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={quickAdminName}
+                onChange={(e) => setQuickAdminName(e.target.value)}
+                placeholder={lang === 'bn' ? 'নাম' : 'Name'}
+                aria-label={lang === 'bn' ? 'নতুন Admin-এর নাম' : 'New Admin name'}
+                autoComplete="off"
+                className="w-full min-h-[52px] px-3.5 py-2.5 text-base bg-white border border-slate-300 rounded-lg"
+              />
+              <input
+                type="email"
+                required
+                value={quickAdminEmail}
+                onChange={(e) => setQuickAdminEmail(e.target.value)}
+                placeholder="name@gmail.com"
+                aria-label={lang === 'bn' ? 'নতুন Admin-এর ইমেইল' : 'New Admin email'}
+                autoComplete="off"
+                className="w-full min-h-[52px] px-3.5 py-2.5 text-base bg-white border border-slate-300 rounded-lg"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingQuickAdmin}
+              className="w-full min-h-[56px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base sm:text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A] disabled:opacity-60 cursor-pointer"
+            >
+              <UserPlus className="w-5 h-5 sm:w-6 sm:h-6" />
+              <span>
+                {savingQuickAdmin
+                  ? lang === 'bn'
+                    ? 'অপেক্ষা করুন…'
+                    : 'Please wait…'
+                  : lang === 'bn'
+                    ? 'Admin বানাও'
+                    : 'Make Admin'}
+              </span>
+            </button>
+          </form>
+
           <button
             type="button"
             onClick={() => {
@@ -2463,36 +2578,6 @@ export function SettingsView({
                     ? `তাঁর অনুমতি অ্যাপে সংরক্ষিত হয়েছে। এই অ্যাপ থেকে স্বয়ংক্রিয়ভাবে Google-এ মেইল যায় না — নিচের "Gmail / ইমেইলে পাঠান" অথবা "WhatsApp-এ পাঠান" বাটনে চাপ দিয়ে বার্তাটি পাঠিয়ে দিন। তিনি ${inviteSuccess.email} দিয়ে লগইন করলেই প্যানেল চালু হবে।`
                     : `Permission is saved in the app. No background email is auto-sent — tap "Send via Email" or "WhatsApp" below to deliver it. Their panel activates once they sign in with ${inviteSuccess.email}.`}
               </p>
-              <div className="bg-white border border-emerald-200 rounded-lg p-3 space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">
-                  {lang === 'bn'
-                    ? 'অফিশিয়াল অ্যাপ লিংক (পাবলিশ করা লিংক থাকলে এখানে বসান)'
-                    : 'Official App Link (paste your published URL here)'}
-                </label>
-                <input
-                  type="url"
-                  value={officialInviteUrl}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setOfficialInviteUrl(next);
-                    try {
-                      if (/^https:\/\//i.test(next.trim())) {
-                        localStorage.setItem('annahda_official_invite_url_v1', next.trim());
-                      } else if (!next.trim()) {
-                        localStorage.removeItem('annahda_official_invite_url_v1');
-                      }
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  placeholder={
-                    lang === 'bn'
-                      ? 'ফাঁকা থাকলে GitHub Pages লিংক যাবে: https://mr09a.github.io/AN-NAHDA/'
-                      : 'Defaults to GitHub Pages: https://mr09a.github.io/AN-NAHDA/'
-                  }
-                  className="w-full min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#136F46]"
-                />
-              </div>
               <pre className="whitespace-pre-wrap break-words bg-white border border-emerald-200 rounded-lg p-3.5 text-sm text-slate-800 leading-relaxed">
                 {inviteMessageFor(
                   inviteSuccess.email,

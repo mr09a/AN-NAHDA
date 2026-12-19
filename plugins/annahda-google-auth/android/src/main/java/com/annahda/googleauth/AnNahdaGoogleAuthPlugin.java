@@ -1,0 +1,94 @@
+package com.annahda.googleauth;
+
+import android.content.Intent;
+
+import androidx.activity.result.ActivityResult;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.android.gms.auth.api.signin.GoogleSignIn;
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.auth.api.signin.GoogleSignInClient;
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.tasks.Task;
+
+/**
+ * Native Google sign-in for the An-Nahda APK.
+ *
+ * Firebase JS popup/redirect OAuth cannot run inside a Capacitor WebView,
+ * so this plugin opens the real Android Google account picker and returns
+ * the Google ID token to the web layer, which signs in to Firebase with
+ * signInWithCredential. No native Firebase SDK and no google-services.json
+ * are needed; the only one-time setup is registering this Android app
+ * (package com.annahda.madrasa.portal + release SHA-1/SHA-256) in the
+ * Firebase Console. Until then Google returns DEVELOPER_ERROR (status 10),
+ * which is reported to JS as code "google/setup-pending".
+ */
+@CapacitorPlugin(name = "AnNahdaGoogleAuth")
+public class AnNahdaGoogleAuthPlugin extends Plugin {
+
+    private GoogleSignInClient buildClient() {
+        String webClientId = getContext().getString(R.string.annahda_web_client_id);
+        GoogleSignInOptions options = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestIdToken(webClientId)
+            .requestEmail()
+            .build();
+        return GoogleSignIn.getClient(getActivity(), options);
+    }
+
+    @PluginMethod
+    public void signIn(PluginCall call) {
+        // Sign out first so the account picker always appears and a stale
+        // cached account is never silently reused for a different person.
+        GoogleSignInClient client = buildClient();
+        client.signOut().addOnCompleteListener(task -> {
+            Intent intent = client.getSignInIntent();
+            startActivityForResult(call, intent, "handleGoogleSignInResult");
+        });
+    }
+
+    @ActivityCallback
+    private void handleGoogleSignInResult(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            return;
+        }
+        Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+        try {
+            GoogleSignInAccount account = task.getResult(ApiException.class);
+            String idToken = account.getIdToken();
+            if (idToken == null || idToken.isEmpty()) {
+                call.reject("Google sign-in returned no ID token.", "google/no-id-token");
+                return;
+            }
+            JSObject ret = new JSObject();
+            ret.put("idToken", idToken);
+            ret.put("email", account.getEmail());
+            ret.put("displayName", account.getDisplayName());
+            call.resolve(ret);
+        } catch (ApiException e) {
+            int status = e.getStatusCode();
+            if (status == 10) { // DEVELOPER_ERROR
+                call.reject(
+                    "Google sign-in is not configured for this Android app yet (DEVELOPER_ERROR).",
+                    "google/setup-pending"
+                );
+            } else if (status == 12501) { // SIGN_IN_CANCELLED
+                call.reject("Google sign-in was cancelled.", "google/cancelled");
+            } else if (status == 7) { // NETWORK_ERROR
+                call.reject("Network error during Google sign-in.", "google/network");
+            } else {
+                call.reject("Google sign-in failed (status " + status + ").", "google/failed");
+            }
+        }
+    }
+
+    @PluginMethod
+    public void signOut(PluginCall call) {
+        buildClient().signOut().addOnCompleteListener(task -> call.resolve());
+    }
+}
