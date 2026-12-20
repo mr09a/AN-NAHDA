@@ -198,6 +198,11 @@ import {
   type BatchExistingStudentInput,
   type FullWorkspaceBackup,
 } from './lib/workspaceService';
+import {
+  claimFailureDiagnostic,
+  effectiveAuthEmail,
+  resolveAccessFromRecords,
+} from './lib/authAccess';
 import type {
   AcademicClass,
   AccessProfile,
@@ -499,7 +504,11 @@ export default function App() {
         if (needsOwnerBootstrap) {
           await bootstrapFirstAdmin(ws.id, authUser).catch(() => null);
           resolved = await resolveWorkspaceAccess(ws.id, authUser);
-        } else if (
+        }
+        // Not else-if: a failed owner bootstrap must fall through to
+        // the verified-email claim below instead of silently landing
+        // on the permission screen with no diagnostic (2026-12-20).
+        if (
           resolved.kind !== 'admin' && resolved.kind !== 'guardian' &&
           !authUser.isAnonymous && !isAlreadyActiveOwnerAdmin
         ) {
@@ -508,7 +517,7 @@ export default function App() {
           // path must still run. Rules decide; a suspended SOURCE
           // record still claims nothing.
           let changed = false;
-          const userEmail = (authUser.email || '').trim().toLowerCase();
+          const userEmail = effectiveAuthEmail(authUser);
           const wsOwnerEmail = (ws.ownerEmail || '').trim().toLowerCase();
 
           if (!ws.ownerId) {
@@ -543,17 +552,24 @@ export default function App() {
             (prov) => prov.providerId === 'google.com'
           );
           let repairDiagnostic: string | null = null;
+          let repairAttempted = false;
+          let repairedMember: Awaited<ReturnType<typeof repairOwnMemberRecord>> = null;
           if (authUser.emailVerified || isGoogleAccount) {
-            const repaired = await repairOwnMemberRecord(ws.id, authUser, {
+            repairAttempted = true;
+            // Fresh ID token so Rules see the current email_verified
+            // claim, not a stale pre-Google-link token.
+            await authUser.getIdToken(true).catch(() => null);
+            repairedMember = await repairOwnMemberRecord(ws.id, authUser, {
               onDiagnostic: (d) => {
                 repairDiagnostic = `${d.stage} (${d.code})`;
               },
             }).catch((err) => {
               console.warn('[member-claim] repair crashed', err);
+              repairDiagnostic = `repair-crashed (${(err as { code?: string })?.code || 'unknown'})`;
               return null;
             });
-            if (repaired && repaired.role !== resolved.kind) changed = true;
-            if (repaired && resolved.kind === 'none') changed = true;
+            if (repairedMember && repairedMember.role !== resolved.kind) changed = true;
+            if (repairedMember && resolved.kind === 'none') changed = true;
           }
 
           let claimErrorMsg: string | null = null;
@@ -568,12 +584,30 @@ export default function App() {
           if (changed) {
             resolved = await resolveWorkspaceAccess(ws.id, authUser);
           }
-          if (resolved.kind === 'none' && active && (claimErrorMsg || repairDiagnostic)) {
+          // Claim write succeeded (Rules verified the source) but a
+          // stale-cache re-read still says none: trust the repaired
+          // record instead of locking the admin out silently.
+          if (resolved.kind === 'none' && repairedMember) {
+            resolved = resolveAccessFromRecords({
+              uid: authUser.uid,
+              email: userEmail,
+              displayName: authUser.displayName,
+              member: repairedMember,
+              guardian: null,
+              guardianLinks: [],
+            });
+          }
+          if (resolved.kind === 'none' && active) {
+            const diagnostic = claimFailureDiagnostic({
+              repairAttempted,
+              repairDiagnostic,
+              claimError: claimErrorMsg,
+            });
             setAccessError(
               claimErrorMsg ||
                 (lang === 'bn'
-                  ? `আপনার ইমেইলের সঙ্গে মিলিয়ে অনুমতি চালু করা যায়নি (${repairDiagnostic})। "আবার যাচাই করুন" চাপুন; তবু না হলে এই লেখাটা অ্যাডমিনকে জানান।`
-                  : `Access could not be activated for your email (${repairDiagnostic}). Tap Recheck access; if it persists, tell the admin this message.`)
+                  ? `আপনার ইমেইলের সঙ্গে মিলিয়ে অনুমতি চালু করা যায়নি (${diagnostic})। "আবার যাচাই করুন" চাপুন; তবু না হলে এই লেখাটা অ্যাডমিনকে জানান।`
+                  : `Access could not be activated for your email (${diagnostic}). Tap Recheck access; if it persists, tell the admin this message.`)
             );
           }
         }
@@ -1870,6 +1904,60 @@ export default function App() {
   const roleMeta = getPortalRoleMeta(portalRole, lang);
   const displayRole: ActivePortalRole = canAdmin && previewRole ? previewRole : portalRole;
   const isPreviewingOtherRole = canAdmin && previewRole !== null && previewRole !== portalRole;
+  const dashboardPreviewBar = canAdmin ? (
+  <div className="no-print bg-amber-50/60 border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+    <div className="flex items-center gap-2 text-xs text-slate-700">
+      <Eye className="w-4 h-4 text-[#092C44] shrink-0" />
+      <span className="font-bold text-[#092C44]">
+        {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ:' : 'Dashboard Preview:'}
+      </span>
+      <span className="text-xs text-slate-500 hidden sm:inline">
+        {lang === 'bn'
+          ? 'অন্যান্য রোলের ইউজাররা অ্যাপে কেমন দেখবেন তা যাচাই করুন'
+          : 'Inspect how each user role sees their dedicated dashboard'}
+      </span>
+    </div>
+    <div className="flex flex-wrap items-center gap-1.5">
+      {(
+        [
+          { id: 'admin', bn: 'অ্যাডমিন', en: 'Admin' },
+          { id: 'moderator', bn: 'অ্যাকাউন্ট্যান্ট', en: 'Accountant' },
+          { id: 'class_teacher', bn: 'শ্রেণী শিক্ষক', en: 'Class Teacher' },
+          { id: 'subject_teacher', bn: 'শিক্ষক', en: 'Teacher' },
+          { id: 'guardian', bn: 'অভিভাবক', en: 'Guardian' },
+          { id: 'viewer', bn: 'সাধারণ', en: 'General' },
+        ] as Array<{ id: ActivePortalRole; bn: string; en: string }>
+      ).map((opt) => {
+        const active = displayRole === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() =>
+              setPreviewRole(opt.id === portalRole ? null : opt.id)
+            }
+            className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+              active
+                ? 'bg-[#092C44] text-white border-[#092C44]'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            {lang === 'bn' ? opt.bn : opt.en}
+          </button>
+        );
+      })}
+    </div>
+    {isPreviewingOtherRole && (
+      <button
+        type="button"
+        onClick={() => setPreviewRole(null)}
+        className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
+      >
+        {lang === 'bn' ? '↩ অ্যাডমিনে ফিরুন' : '↩ Back to Admin'}
+      </button>
+    )}
+  </div>
+  ) : null;
   const displayRoleMeta = getPortalRoleMeta(displayRole, lang);
 
   const activeNavTitle = navItems.find((n) => n.id === activeTab)?.label || t.navOverview;
@@ -2713,6 +2801,10 @@ export default function App() {
             <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950 space-y-2.5">
               <div>
                 <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
+                <p className="mt-1 font-semibold break-all">
+                  {lang === 'bn' ? 'সাইন-ইন করা ইমেইল: ' : 'Signed in as: '}
+                  {effectiveAuthEmail(authUser) || (lang === 'bn' ? '(ইমেইল পাওয়া যায়নি)' : '(no email found)')}
+                </p>
                 <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'নিচ থেকে অ্যাডমিনের কাছে অনুমোদনের অনুরোধ পাঠান — অ্যাডমিন ১ ক্লিকে চালু করে দিলেই আপনার পর্দা খুলবে (ইমেইল ভেরিফিকেশনের অপেক্ষা করতে হবে না)।' : 'Send an approval request below — once the admin approves in 1 tap, your dashboard opens immediately.')}</p>
               </div>
               {!authUser.isAnonymous && (
@@ -3003,6 +3095,7 @@ export default function App() {
                 mode={activeTab}
                 portalRole={displayRole}
                 isPreviewMode={isPreviewingOtherRole}
+                dashboardPreview={activeTab === 'overview' ? dashboardPreviewBar : null}
                 activeMember={activeMember}
                 verifiedEmail={verifiedEmail}
               madrasaNameBn={workspace.madrasaNameBn}
@@ -3073,60 +3166,6 @@ export default function App() {
               pendingGuardianLinkCount={guardianLinks.filter((l) => l.status === 'pending').length}
               onOpenLoginModal={(tab) => openUnlockModal(tab || 'guardian')}
             />
-              {canAdmin && activeTab === 'overview' && (
-                <div className="no-print mt-4 bg-amber-50/60 border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2 text-xs text-slate-700">
-                    <Eye className="w-4 h-4 text-[#092C44] shrink-0" />
-                    <span className="font-bold text-[#092C44]">
-                      {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ:' : 'Dashboard Preview:'}
-                    </span>
-                    <span className="text-xs text-slate-500 hidden sm:inline">
-                      {lang === 'bn'
-                        ? 'অন্যান্য রোলের ইউজাররা অ্যাপে কেমন দেখবেন তা যাচাই করুন'
-                        : 'Inspect how each user role sees their dedicated dashboard'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(
-                      [
-                        { id: 'admin', bn: 'অ্যাডমিন', en: 'Admin' },
-                        { id: 'moderator', bn: 'অ্যাকাউন্ট্যান্ট', en: 'Accountant' },
-                        { id: 'class_teacher', bn: 'শ্রেণী শিক্ষক', en: 'Class Teacher' },
-                        { id: 'subject_teacher', bn: 'শিক্ষক', en: 'Teacher' },
-                        { id: 'guardian', bn: 'অভিভাবক', en: 'Guardian' },
-                        { id: 'viewer', bn: 'সাধারণ', en: 'General' },
-                      ] as Array<{ id: ActivePortalRole; bn: string; en: string }>
-                    ).map((opt) => {
-                      const active = displayRole === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            setPreviewRole(opt.id === portalRole ? null : opt.id)
-                          }
-                          className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#092C44] text-white border-[#092C44]'
-                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
-                          }`}
-                        >
-                          {lang === 'bn' ? opt.bn : opt.en}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {isPreviewingOtherRole && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewRole(null)}
-                      className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
-                    >
-                      {lang === 'bn' ? '↩ অ্যাডমিনে ফিরুন' : '↩ Back to Admin'}
-                    </button>
-                  )}
-                </div>
-              )}
               {activeTab === 'overview' && !isPreviewingOtherRole && (
                 <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mt-5 rounded-2xl border border-slate-200 bg-white p-4">
                   <h2 className="text-base font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>

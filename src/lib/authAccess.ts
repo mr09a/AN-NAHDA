@@ -100,6 +100,44 @@ export function normalizeEmail(email: string): string {
 }
 
 /**
+ * Email to match member records against. A Google account created via an
+ * access-token credential can have user.email empty while providerData
+ * still carries the Google email — the claim silently returned null on
+ * the empty email (live failure 2026-12-20), so fall back to the
+ * provider email. Rules still verify the token email server-side.
+ */
+export function effectiveAuthEmail(user: {
+  email?: string | null;
+  providerData?: Array<{ providerId?: string; email?: string | null }> | null;
+}): string {
+  const direct = normalizeEmail(user.email || '');
+  if (direct) return direct;
+  for (const prov of user.providerData || []) {
+    const email = normalizeEmail(prov.email || '');
+    if (email) return email;
+  }
+  return '';
+}
+
+/**
+ * Diagnostic that must ALWAYS be shown on the permission screen when
+ * access resolves to none — silent claim failure (no stage/code on
+ * screen) hid the 2026-12-20 Google lockout. Returns the claim error,
+ * the repair stage diagnostic, or an explicit not-run/no-result marker.
+ */
+export function claimFailureDiagnostic(input: {
+  repairAttempted: boolean;
+  repairDiagnostic?: string | null;
+  claimError?: string | null;
+}): string {
+  if (input.claimError) return input.claimError;
+  if (input.repairDiagnostic) return input.repairDiagnostic;
+  return input.repairAttempted
+    ? 'claim-no-result (unknown)'
+    : 'claim-not-run (unknown)';
+}
+
+/**
  * Legacy email-derived document id. Used ONLY for memberInvites documents
  * and for locating pre-Phase-1 email-keyed member records during
  * migration — never as a members/{uid} document id.
