@@ -2966,7 +2966,17 @@ export async function saveBatchExistingStudents(
   existingStudentsInClass: StudentAdmission[],
   rows: BatchExistingStudentInput[],
   hijriOffsetDays: number,
-  options?: { academicYear?: string }
+  options?: {
+    academicYear?: string;
+    /**
+     * False for subject/class teachers: updating an existing student then
+     * writes only basic academic fields, so blank (or any) sensitive
+     * fields in the batch row can never overwrite guardian phone/address/
+     * parents/notes on the real record. New students are still created
+     * with the full row. Defaults to true (admin/accountant).
+     */
+    canEditSensitiveFields?: boolean;
+  }
 ): Promise<number> {
   if (rows.length === 0) return 0;
 
@@ -3004,40 +3014,70 @@ export async function saveBatchExistingStudents(
     const stuId = matchedExisting ? matchedExisting.id : generateCleanId(`old-${cls.id}-r${roll}`);
     const stuRef = doc(db, 'workspaces', workspaceId, 'students', stuId);
 
+    // A blank batch field never erases real data already on the record:
+    // teachers see only the basic directory, so their rows are blank for
+    // sensitive fields even when the office record is complete.
+    const keep = (incoming: string, existingValue?: string) =>
+      incoming.trim() ? incoming : existingValue || '';
     const recordFields = {
       admissionNo: matchedExisting?.admissionNo || `OLD-${cls.order}-${String(roll).padStart(3, '0')}`,
       classRoll: roll,
       studentType: 'existing' as const,
       nameBn: sanitizeText(r.nameBn, FIELD_LIMITS.STUDENT_NAME_MAX),
-      nameEn: sanitizeText(r.nameBn, FIELD_LIMITS.STUDENT_NAME_MAX),
-      fatherName: sanitizeText(r.fatherName, FIELD_LIMITS.FATHER_NAME_MAX),
-      motherName: sanitizeText(r.motherName, FIELD_LIMITS.MOTHER_NAME_MAX),
-      birthDate: sanitizeText(r.birthDate || '', FIELD_LIMITS.BIRTH_DATE_MAX),
+      nameEn: matchedExisting?.nameEn || sanitizeText(r.nameBn, FIELD_LIMITS.STUDENT_NAME_MAX),
+      fatherName: sanitizeText(keep(r.fatherName, matchedExisting?.fatherName), FIELD_LIMITS.FATHER_NAME_MAX),
+      motherName: sanitizeText(keep(r.motherName, matchedExisting?.motherName), FIELD_LIMITS.MOTHER_NAME_MAX),
+      birthDate: sanitizeText(keep(r.birthDate || '', matchedExisting?.birthDate), FIELD_LIMITS.BIRTH_DATE_MAX),
       birthRegNo: matchedExisting?.birthRegNo || '',
       bloodGroup: matchedExisting?.bloodGroup || '',
       classId: cls.id,
       section: matchedExisting?.section || '',
-      guardianName: sanitizeText(r.guardianName, FIELD_LIMITS.GUARDIAN_NAME_MAX),
-      guardianRelation: sanitizeText(r.guardianRelation, FIELD_LIMITS.GUARDIAN_RELATION_MAX) || 'পিতা',
-      guardianPhone: sanitizeText(toLatinDigits(r.guardianPhone), FIELD_LIMITS.GUARDIAN_PHONE_MAX),
+      guardianName: sanitizeText(keep(r.guardianName, matchedExisting?.guardianName), FIELD_LIMITS.GUARDIAN_NAME_MAX),
+      // The batch form defaults relation to 'পিতা'; never let that default
+      // overwrite a relation already recorded for an existing student.
+      guardianRelation:
+        matchedExisting?.guardianRelation ||
+        sanitizeText(r.guardianRelation, FIELD_LIMITS.GUARDIAN_RELATION_MAX) ||
+        'পিতা',
+      guardianPhone: sanitizeText(
+        keep(toLatinDigits(r.guardianPhone), matchedExisting?.guardianPhone),
+        FIELD_LIMITS.GUARDIAN_PHONE_MAX
+      ),
       guardianPhone2: matchedExisting?.guardianPhone2 || '',
-      address: sanitizeText(r.address, FIELD_LIMITS.ADDRESS_MAX),
+      address: sanitizeText(keep(r.address, matchedExisting?.address), FIELD_LIMITS.ADDRESS_MAX),
       admissionDate: matchedExisting?.admissionDate || cal.dateKey,
       hijriDateLabel: matchedExisting?.hijriDateLabel || cal.hijri.fullBn,
       entryTime24: matchedExisting?.entryTime24 || cal.time24,
       submittedDocIds: matchedExisting?.submittedDocIds || [],
-      docStatus: 'complete' as const,
+      docStatus: matchedExisting?.docStatus || ('complete' as const),
       notes: matchedExisting?.notes || 'পূর্ববর্তী শ্রেণির যাচাইকৃত শিক্ষার্থী',
       updatedAt: serverTimestamp(),
     };
 
-    if (matchedExisting && matchedExisting.createdAt && matchedExisting.createdBy) {
-      batch.update(stuRef, recordFields);
-    } else if (!matchedExisting) {
+    if (!matchedExisting) {
       batch.set(stuRef, {
         ...recordFields,
         createdBy: sanitizeText(actorName, 128) || 'office',
         createdAt: serverTimestamp(),
+      });
+    } else if (options?.canEditSensitiveFields === false) {
+      // Teacher update of an existing student: basic academic fields only
+      // (mirrors the Rules allowlist). Sensitive fields are not sent at
+      // all, so the real office record stays untouched.
+      batch.update(stuRef, {
+        admissionNo: recordFields.admissionNo,
+        classRoll: recordFields.classRoll,
+        studentType: recordFields.studentType,
+        nameBn: recordFields.nameBn,
+        nameEn: recordFields.nameEn,
+        classId: recordFields.classId,
+        section: recordFields.section,
+        admissionDate: recordFields.admissionDate,
+        hijriDateLabel: recordFields.hijriDateLabel,
+        entryTime24: recordFields.entryTime24,
+        submittedDocIds: recordFields.submittedDocIds,
+        docStatus: recordFields.docStatus,
+        updatedAt: recordFields.updatedAt,
       });
     } else {
       batch.update(stuRef, recordFields);
@@ -3065,7 +3105,7 @@ export async function saveBatchExistingStudents(
           classId: cls.id,
           section: recordFields.section,
           classRoll: roll,
-          studentType: 'existing',
+          studentType: recordFields.studentType,
           status: currentEnrollment.enrollmentStatus,
           eventType: matchedExisting?.currentEnrollmentId ? 'class_change' : 'backfill',
           startDate: recordFields.admissionDate,
@@ -3435,6 +3475,11 @@ export async function saveExamSubject(
   subjectId: string | null,
   payload: Omit<ExamSubject, 'id' | 'updatedAt'>
 ): Promise<void> {
+  if (payload.passMarks > payload.fullMarks) {
+    throw new Error(
+      `পাস নম্বর (${payload.passMarks}) পূর্ণমানের (${payload.fullMarks}) বেশি হতে পারে না। পাস নম্বর ঠিক করে আবার সেভ করুন।`
+    );
+  }
   const id = subjectId || generateCleanId('subj');
   const path = `workspaces/${workspaceId}/examSubjects/${id}`;
   const data = {
@@ -3511,8 +3556,10 @@ export async function saveExamResult(
       classId: result.classId,
       studentId: result.studentId,
       studentName,
-      summaryBn: `${studentName}-এর ${result.examTitle} রেজাল্ট সেভ হয়েছে (${result.letterGrade} · GPA ${result.gpa.toFixed(2)})`,
-      summaryEn: `Saved ${result.examTitle} result for ${studentName} (${result.letterGrade} · GPA ${result.gpa.toFixed(2)})`,
+      // No grade/GPA here: daily logs are office-readable (accountant
+      // included) and results are not the accountant's area.
+      summaryBn: `${studentName}-এর ${result.examTitle} রেজাল্ট সেভ হয়েছে`,
+      summaryEn: `Saved ${result.examTitle} result for ${studentName}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -4186,9 +4233,9 @@ export async function saveRoutineEntry(
     subjectBn: sanitizeText(payload.subjectBn, FIELD_LIMITS.SUBJECT_NAME_MAX),
     subjectEn: sanitizeText(payload.subjectEn || payload.subjectBn, FIELD_LIMITS.SUBJECT_NAME_MAX),
     teacherName: sanitizeText(payload.teacherName, FIELD_LIMITS.STUDENT_NAME_MAX),
-    teacherEmail: sanitizeText(payload.teacherEmail.toLowerCase(), 160),
+    // No teacherEmail/updatedBy: routines are publicly readable, so staff
+    // emails must not be stored here. Full setDoc also drops legacy fields.
     room: sanitizeText(payload.room, FIELD_LIMITS.ROOM_MAX),
-    updatedBy: sanitizeText(actorName, 160),
     updatedAt: serverTimestamp(),
   };
 
@@ -4246,9 +4293,7 @@ export async function seedDefaultRoutineForClass(
       subjectBn: tpl.subjectBn,
       subjectEn: tpl.subjectEn,
       teacherName: tpl.teacherName,
-      teacherEmail: '',
       room: derivedRoom || tpl.room,
-      updatedBy: sanitizeText(actorName, 160),
       updatedAt: serverTimestamp(),
     });
     count += 1;
@@ -4267,7 +4312,7 @@ export async function standardizeAllRoutineTimes(
   routines: RoutineEntry[],
   actorName: string
 ): Promise<number> {
-  const safeActor = sanitizeText(actorName, 160) || 'স্টাফ (অফিস)';
+  void actorName; // routine docs no longer store who updated them (public read)
   const targets = routines.filter((r) => {
     const slot = STANDARD_ROUTINE_TIME_SLOTS[r.periodOrder];
     if (!slot) return false;
@@ -4285,7 +4330,9 @@ export async function standardizeAllRoutineTimes(
       batch.update(doc(db, 'workspaces', workspaceId, 'routines', r.id), {
         startTime,
         endTime,
-        updatedBy: safeActor,
+        // Clear legacy staff emails from the public routine document.
+        teacherEmail: deleteField(),
+        updatedBy: deleteField(),
         updatedAt: serverTimestamp(),
       });
       updated += 1;

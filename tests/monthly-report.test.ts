@@ -151,3 +151,51 @@ describe('monthly report', () => {
     expect(report.duesOutstanding).toBe(0);
   });
 });
+
+describe('report dues include current month with no entry', () => {
+  const classes = [
+    {
+      id: 'class-5',
+      nameBn: 'পঞ্চম',
+      nameEn: 'Five',
+      order: 5,
+      level: 'ebtedayee',
+      monthlyFee: 1000,
+      admissionFee: 1000,
+      sessionFee: 500,
+      developmentFee: 500,
+      examFee: 450,
+    },
+  ] as AcademicClass[];
+
+  test('monthly report: never-paid student shows the month fee as due', () => {
+    const report = buildMonthlyReport({
+      monthKey: '2026-12',
+      students: [student({ id: 's1' }), student({ id: 's2' })],
+      classes,
+      feePayments: [payment({ studentId: 's1', paidAmount: 1000 })],
+      accountEntries: [],
+    });
+    // s1 paid in full, s2 has no entry at all -> 1000 due, not 0.
+    expect(report.duesOutstanding).toBe(1000);
+    expect(report.byClass[0].dues).toBe(1000);
+  });
+
+  test('period dues list includes the never-paid student, advance netted', () => {
+    const report = buildPeriodReport({
+      periodMode: 'month',
+      periodKey: '2026-12',
+      students: [student({ id: 's1', nameBn: 'করিম' }), student({ id: 's2', nameBn: 'রহিম' })],
+      classes,
+      feePayments: [
+        // s2 overpaid November by 400 -> December due 1000-400=600.
+        payment({ id: 'p9', studentId: 's2', periodKey: '2026-11', dateKey: '2026-11-10', paidAmount: 1400 }),
+      ],
+      accountEntries: [],
+    });
+    expect(report.dueStudents.map((d) => [d.studentId, d.dueAmount])).toEqual([
+      ['s1', 1000],
+      ['s2', 600],
+    ]);
+  });
+});

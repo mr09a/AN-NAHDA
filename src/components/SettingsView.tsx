@@ -1065,6 +1065,14 @@ export function SettingsView({
     const o = Math.max(0, parseInt(toLatinDigits(subjOral), 10) || 0);
     const fullMarks = Math.max(10, w + m + o);
     const passMarks = Math.max(1, parseInt(toLatinDigits(subjPass), 10) || 33);
+    if (passMarks > fullMarks) {
+      setActionError(
+        lang === 'bn'
+          ? `পাস নম্বর (${formatNumber(passMarks, 'bn')}) পূর্ণমানের (${formatNumber(fullMarks, 'bn')}) বেশি হতে পারে না। পাস নম্বর ঠিক করে আবার সেভ করুন।`
+          : `Pass marks (${passMarks}) cannot exceed full marks (${fullMarks}). Correct the pass marks and save again.`
+      );
+      return;
+    }
 
     setSavingSubj(true);
     setActionError(null);

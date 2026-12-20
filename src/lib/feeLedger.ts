@@ -131,3 +131,96 @@ export function feeEntryLabelBn(entryType: FeePayment['entryType']): string {
 export function collectAmountAfterWaiver(dueAmount: number, waiverAmount: number): number {
   return Math.max(0, amount(dueAmount) - Math.max(0, amount(waiverAmount)));
 }
+
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+
+/**
+ * Parse a money amount typed by office staff. Bengali digits (৫০০),
+ * thousands commas and a ৳ sign are accepted; anything unusable or
+ * negative reads as 0 so callers can reject it as "no amount".
+ */
+export function parseFeeAmountInput(text: string | number | null | undefined): number {
+  if (typeof text === 'number') {
+    return Number.isFinite(text) ? Math.max(0, Math.round(text)) : 0;
+  }
+  const latin = (text || '').replace(/[০-৯]/g, (ch) => String(BN_DIGITS.indexOf(ch)));
+  const cleaned = latin.replace(/[৳,\s]/g, '');
+  if (!/^\d+$/.test(cleaned)) return 0;
+  return Math.max(0, parseInt(cleaned, 10) || 0);
+}
+
+/** Waiver shown to guardians/office never exceeds the fee itself. */
+export function cappedWaiverAmount(waiverAmount: number, expectedAmount: number): number {
+  return Math.min(Math.max(0, amount(waiverAmount)), Math.max(0, amount(expectedAmount)));
+}
+
+type FeeEntryTime = Pick<FeePayment, 'createdAt' | 'dateKey' | 'receiptNumber'>;
+
+function feeEntryMillis(entry: FeeEntryTime): number {
+  const ts = entry.createdAt as { toMillis?: () => number } | null | undefined;
+  return typeof ts?.toMillis === 'function' ? ts.toMillis() : 0;
+}
+
+/**
+ * Newest ledger entry first. Firestore rows arrive in document-id order,
+ * so array position says nothing about which receipt is the latest.
+ */
+export function sortFeeEntriesNewestFirst<T extends FeeEntryTime>(entries: T[]): T[] {
+  return [...entries].sort((a, b) => {
+    const byTime = feeEntryMillis(b) - feeEntryMillis(a);
+    if (byTime !== 0) return byTime;
+    const byReceipt = (b.receiptNumber || 0) - (a.receiptNumber || 0);
+    if (byReceipt !== 0) return byReceipt;
+    return (b.dateKey || '').localeCompare(a.dateKey || '');
+  });
+}
+
+export function latestFeeEntry<T extends FeeEntryTime>(entries: T[]): T | null {
+  return sortFeeEntriesNewestFirst(entries)[0] ?? null;
+}
+
+export type FeeReversalKind = 'void' | 'refund' | 'waiver';
+
+export interface FeeReversalCheck {
+  ok: boolean;
+  amount: number;
+  /** Largest amount still allowed for this reversal right now. */
+  cap: number;
+  reason?: 'zero' | 'exceeds-cap';
+}
+
+/**
+ * Guard for void/refund/waiver entries against one original payment.
+ * Cash reversals can never exceed what that receipt actually took in
+ * (counting reversals already recorded against it, so pressing refund
+ * twice cannot refund more than was paid), and a waiver can never
+ * exceed the period's remaining due. Zero never saves.
+ */
+export function validateFeeReversal(input: {
+  kind: FeeReversalKind;
+  amount: number;
+  original: Pick<FeePayment, 'id' | 'paidAmount' | 'expectedAmount'>;
+  periodEntries: FeePayment[];
+}): FeeReversalCheck {
+  const requested = Math.max(0, amount(input.amount));
+  const summary = summarizeFeeLedger(input.periodEntries, input.original.expectedAmount);
+  let cap: number;
+  if (input.kind === 'waiver') {
+    cap = summary.dueAmount;
+  } else {
+    const alreadyReversed = input.periodEntries
+      .filter(
+        (e) =>
+          (e.entryType === 'void' || e.entryType === 'refund') &&
+          e.originalPaymentId === input.original.id
+      )
+      .reduce((sum, e) => sum + Math.max(0, -amount(e.paidAmount)), 0);
+    const originalRemaining = Math.max(0, amount(input.original.paidAmount) - alreadyReversed);
+    // Period cash still held also bounds legacy reversals that carry no
+    // originalPaymentId link.
+    cap = Math.min(originalRemaining, Math.max(0, summary.paidAmount));
+  }
+  if (requested <= 0) return { ok: false, amount: requested, cap, reason: 'zero' };
+  if (requested > cap) return { ok: false, amount: requested, cap, reason: 'exceeds-cap' };
+  return { ok: true, amount: requested, cap };
+}

@@ -34,12 +34,57 @@ export function guardianMessageTypeLabel(type: GuardianMessageType, lang: 'bn' |
 const bnNumber = (value: number): string =>
   Math.round(value).toLocaleString('bn-BD', { maximumFractionDigits: 0 });
 
+export interface CurrentMonthDue {
+  /** Monthly period key, e.g. "2026-12". */
+  periodKey: string;
+  /** This student's monthly fee for that month (sibling factor applied). */
+  expectedAmount: number;
+}
+
 /**
- * Outstanding dues for one student across every fee period present in the
- * ledger. Periods with no ledger entry are not invented, so the figure in
- * a dues message always matches recorded expected/paid/waiver amounts.
+ * Chronological order of fee periods so an advance from an earlier
+ * period can be carried into a later due. Monthly keys are YYYY-MM;
+ * admission/session/development sit at the start of their year and exam
+ * terms at their rough place in the year.
  */
-export function studentDuesTotal(studentId: string, feePayments: FeePayment[]): number {
+function periodOrderKey(feeType: string, periodKey: string): string {
+  const monthly = /^(\d{4})-(\d{2})$/.exec(periodKey);
+  if (feeType === 'monthly' && monthly) return `${monthly[1]}-${monthly[2]}-2`;
+  const year = /(\d{4})/.exec(periodKey)?.[1] || '0000';
+  if (feeType === 'exam') {
+    const month = periodKey.startsWith('first-term')
+      ? '03'
+      : periodKey.startsWith('half-yearly')
+        ? '06'
+        : periodKey.startsWith('pre-test')
+          ? '10'
+          : '12';
+    return `${year}-${month}-3`;
+  }
+  return `${year}-00-1`;
+}
+
+interface PeriodDueNet {
+  key: string;
+  /** Due left after earlier advance has been spent on this period. */
+  netDue: number;
+}
+
+/**
+ * Per-period dues with advance carry-forward: overpayment in an earlier
+ * period is spent on the next period's due (once, in order), so a
+ * guardian is never asked for money the office already holds. Ledger
+ * entries themselves are never changed. When `currentMonth` is given
+ * and that month has no ledger entry at all, the month's fee counts as
+ * due — a student who never paid must still appear in dues lists and
+ * reminders. If an entry exists, the ledger snapshot alone decides, so
+ * nothing is double-counted.
+ */
+function studentPeriodDuesNet(
+  studentId: string,
+  feePayments: FeePayment[],
+  currentMonth?: CurrentMonthDue
+): PeriodDueNet[] {
   const byPeriod = new Map<string, FeePayment[]>();
   for (const payment of feePayments) {
     if (payment.studentId !== studentId) continue;
@@ -48,11 +93,83 @@ export function studentDuesTotal(studentId: string, feePayments: FeePayment[]): 
     rows.push(payment);
     byPeriod.set(key, rows);
   }
-  let total = 0;
-  for (const rows of byPeriod.values()) {
-    total += summarizeFeeLedger(rows, 0).dueAmount;
+  const periods = [...byPeriod.entries()].map(([key, rows]) => {
+    const summary = summarizeFeeLedger(rows, 0);
+    return {
+      key,
+      order: periodOrderKey(rows[0].feeType, rows[0].periodKey),
+      due: summary.dueAmount,
+      advance: summary.advanceAmount,
+    };
+  });
+  if (
+    currentMonth &&
+    currentMonth.expectedAmount > 0 &&
+    !byPeriod.has(`monthly:${currentMonth.periodKey}`)
+  ) {
+    periods.push({
+      key: `monthly:${currentMonth.periodKey}`,
+      order: periodOrderKey('monthly', currentMonth.periodKey),
+      due: Math.max(0, Math.round(currentMonth.expectedAmount)),
+      advance: 0,
+    });
   }
-  return total;
+  periods.sort((a, b) => a.order.localeCompare(b.order) || a.key.localeCompare(b.key));
+  let carryAdvance = 0;
+  return periods.map((period) => {
+    const spent = Math.min(carryAdvance, period.due);
+    carryAdvance = carryAdvance - spent + period.advance;
+    return { key: period.key, netDue: period.due - spent };
+  });
+}
+
+/**
+ * Outstanding dues for one student across every fee period, net of
+ * advance carried forward from earlier periods. Pass `currentMonth`
+ * where the student's class fee is known so a month with no entry yet
+ * still counts; without it only recorded periods are summed.
+ */
+export function studentDuesTotal(
+  studentId: string,
+  feePayments: FeePayment[],
+  currentMonth?: CurrentMonthDue
+): number {
+  return studentPeriodDuesNet(studentId, feePayments, currentMonth).reduce(
+    (sum, period) => sum + period.netDue,
+    0
+  );
+}
+
+/**
+ * One month's due after earlier advance has been spent on it — what a
+ * guardian dashboard shows for the current month.
+ */
+export function studentMonthlyDueNet(
+  studentId: string,
+  feePayments: FeePayment[],
+  periodKey: string,
+  expectedAmount: number
+): number {
+  const periods = studentPeriodDuesNet(studentId, feePayments, {
+    periodKey,
+    expectedAmount,
+  });
+  return periods.find((p) => p.key === `monthly:${periodKey}`)?.netDue ?? 0;
+}
+
+export interface CurrentMonthDuesByStudent {
+  periodKey: string;
+  expectedByStudentId: Map<string, number>;
+}
+
+function currentMonthFor(
+  studentId: string,
+  currentMonth?: CurrentMonthDuesByStudent
+): CurrentMonthDue | undefined {
+  if (!currentMonth) return undefined;
+  const expectedAmount = currentMonth.expectedByStudentId.get(studentId);
+  if (!expectedAmount || expectedAmount <= 0) return undefined;
+  return { periodKey: currentMonth.periodKey, expectedAmount };
 }
 
 /** Latest published result for a student (unpublished marks never leak). */
@@ -149,11 +266,13 @@ export function resolveGuardianMessageRecipients(input: {
   titleBn: string;
   bodyBn: string;
   personalize: boolean;
+  /** Current month fee per student, so never-paid students are reached too. */
+  currentMonth?: CurrentMonthDuesByStudent;
 }): GuardianMessageRecipient[] {
   const recipients: GuardianMessageRecipient[] = [];
   for (const student of input.students) {
     if (input.type === 'dues') {
-      const duesTotal = studentDuesTotal(student.id, input.feePayments);
+      const duesTotal = studentDuesTotal(student.id, input.feePayments, currentMonthFor(student.id, input.currentMonth));
       if (duesTotal <= 0) continue;
       const template = guardianMessageTemplate('dues', student, { duesTotal });
       recipients.push({
@@ -231,6 +350,8 @@ export function duesReminderPlan(input: {
   messages: GuardianMessage[];
   dateKey: string;
   classId?: string;
+  /** Current month fee per student, so never-paid students are reminded too. */
+  currentMonth?: CurrentMonthDuesByStudent;
 }): DuesReminderPlan {
   const remindedToday = new Set(
     input.messages
@@ -251,7 +372,7 @@ export function duesReminderPlan(input: {
     ) {
       continue;
     }
-    const duesTotal = studentDuesTotal(student.id, input.feePayments);
+    const duesTotal = studentDuesTotal(student.id, input.feePayments, currentMonthFor(student.id, input.currentMonth));
     if (duesTotal <= 0) continue;
     totalDues += duesTotal;
     if (remindedToday.has(student.id)) {

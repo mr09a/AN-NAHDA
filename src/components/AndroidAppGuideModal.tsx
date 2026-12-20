@@ -10,7 +10,6 @@ import {
   Globe,
   RefreshCw,
   Smartphone,
-  Terminal,
   X,
 } from 'lucide-react';
 import { generateAndroidApkProjectZip } from '../lib/androidApkProjectZip';
@@ -28,8 +27,6 @@ interface AndroidAppGuideModalProps {
 
 const OFFICIAL_GITHUB_PAGES_URL = 'https://mr09a.github.io/AN-NAHDA/';
 const GITHUB_PAGES_MANIFEST_URL = 'https://mr09a.github.io/AN-NAHDA/manifest.webmanifest';
-const FIREBASE_DEPLOY_CMD =
-  'npm install -g firebase-tools && firebase login && npm run build && firebase deploy --only hosting';
 
 const FIXED_GITHUB_WORKFLOW_YAML = `name: Build An-Nahda Android APK
 
@@ -271,7 +268,7 @@ export function AndroidAppGuideModal({
   const isPrivatePreview = isPrivatePreviewUrl(currentOrigin);
   const defaultPublicUrl = isPrivatePreview ? OFFICIAL_GITHUB_PAGES_URL : `${currentOrigin}${(import.meta.env.BASE_URL || '/').replace(/\/?$/, '/')}`;
 
-  const [copiedKey, setCopiedKey] = useState<'url' | 'cmd' | 'public' | 'yml' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'url' | 'public' | 'yml' | null>(null);
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [apkProjectUrl, setApkProjectUrl] = useState(defaultPublicUrl);
   const [publicDeployUrl, setPublicDeployUrl] = useState(defaultPublicUrl);
@@ -283,7 +280,7 @@ export function AndroidAppGuideModal({
 
   if (!isOpen) return null;
 
-  const copyText = async (text: string, key: 'url' | 'cmd' | 'public' | 'yml') => {
+  const copyText = async (text: string, key: 'url' | 'public' | 'yml') => {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -412,8 +409,8 @@ export function AndroidAppGuideModal({
               </h2>
               <p className="text-xs text-slate-300 truncate">
                 {lang === 'bn'
-                  ? 'Firebase পাবলিক লিংক + PWABuilder ১-ক্লিক .APK এবং GitHub ক্লাউড বিল্ডার'
-                  : 'Firebase Hosting + PWABuilder 1-Click .APK & GitHub Cloud Builder'}
+                  ? 'GitHub Pages পাবলিক লিংক + PWABuilder ১-ক্লিক .APK এবং GitHub ক্লাউড বিল্ডার'
+                  : 'GitHub Pages public link + PWABuilder 1-Click .APK & GitHub Cloud Builder'}
               </p>
             </div>
           </div>
@@ -584,42 +581,12 @@ export function AndroidAppGuideModal({
               </div>
             </div>
 
-            {/* Copyable Deploy Command */}
-            <div className="bg-[#092C44] text-slate-100 rounded-lg p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs text-amber-300 font-semibold">
-                <span className="inline-flex items-center gap-1.5">
-                  <Terminal className="w-3.5 h-3.5" />
-                  <span>
-                    {lang === 'bn'
-                      ? 'পাবলিক ডিপ্লয় কমান্ড (একবার চালালেই হবে):'
-                      : 'One-Time Public Deploy Command:'}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void copyText(FIREBASE_DEPLOY_CMD, 'cmd')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-white/15 text-white rounded hover:bg-white/25 cursor-pointer"
-                >
-                  {copiedKey === 'cmd' ? (
-                    <Check className="w-3 h-3 text-emerald-300" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                  <span>
-                    {copiedKey === 'cmd'
-                      ? lang === 'bn'
-                        ? 'কপি হয়েছে'
-                        : 'Copied'
-                      : lang === 'bn'
-                        ? 'কমান্ড কপি'
-                        : 'Copy'}
-                  </span>
-                </button>
-              </div>
-              <code className="block text-xs font-mono-tabular text-slate-100 break-all select-all">
-                {FIREBASE_DEPLOY_CMD}
-              </code>
-            </div>
+            {/* পাবলিক লিংক GitHub Pages থেকে আসে; Firebase deploy লাগে না */}
+            <p className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2.5">
+              {lang === 'bn'
+                ? 'এই পাবলিক লিংকটি GitHub Pages থেকে চলে এবং GitHub-এ আপডেট গেলেই নিজে থেকে হালনাগাদ হয় — আলাদা কোনো deploy কমান্ড চালাতে হবে না।'
+                : 'This public link runs on GitHub Pages and updates itself whenever GitHub is updated — no separate deploy command is needed.'}
+            </p>
 
             {/* Public URL + Live Manifest Probe + PWABuilder */}
             <div className="space-y-2">
@@ -664,8 +631,8 @@ export function AndroidAppGuideModal({
               {liveStatus === 'not_ready' && !pwabuilderWarning && (
                 <p className="text-xs font-medium text-amber-800">
                   {lang === 'bn'
-                    ? 'এই পাবলিক লিংকটি এখনো Deploy করা হয়নি। উপরের কমান্ড চালিয়ে Deploy করুন, অথবা নিচের ২ নম্বর GitHub বিল্ডার ব্যবহার করুন।'
-                    : 'Not deployed publicly yet. Run the deploy command above, or use Method 2 (GitHub Builder) below.'}
+                    ? 'এই পাবলিক লিংকটি এখনো লাইভ দেখাচ্ছে না। অফিসিয়াল GitHub Pages লিংকটি ঠিক আছে কি না দেখুন, অথবা নিচের ২ নম্বর GitHub বিল্ডার ব্যবহার করুন।'
+                    : 'This public link does not look live yet. Check the official GitHub Pages link, or use Method 2 (GitHub Builder) below.'}
                 </p>
               )}
               {pwabuilderWarning && (

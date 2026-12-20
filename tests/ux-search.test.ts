@@ -1,14 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { normalizeSearchText, searchWorkspace, tabFromHash } from '../src/lib/globalSearch';
+import { isSearchableQuery, normalizeSearchText, searchWorkspace, tabFromHash } from '../src/lib/globalSearch';
 import type { AcademicClass, NoticeEntry, RoutineEntry, StudentAdmission } from '../src/types/madrasa';
 
 const classes = [{ id: 'c5', nameBn: 'পঞ্চম শ্রেণি', nameEn: 'Class Five', level: 'primary', order: 5, targetSeats: 40, updatedAt: null }] as AcademicClass[];
-const students = [{
-  id: 's1', admissionNo: 'A-101', classRoll: 3, nameBn: 'আরিফুল ইসলাম', nameEn: 'Ariful Islam',
+const mkStudent = (id: string, roll: number, nameBn: string, admissionNo: string) => ({
+  id, admissionNo, classRoll: roll, nameBn, nameEn: '',
   classId: 'c5', section: 'A', guardianName: 'গোপন অভিভাবক', guardianPhone: '01700000000',
   address: 'গোপন ঠিকানা', birthRegNo: 'SECRET123', admissionDate: '2026-01-01',
   submittedDocIds: [], docStatus: 'complete', notes: '', createdBy: 'admin', createdAt: null, updatedAt: null,
-}] as StudentAdmission[];
+}) as StudentAdmission;
+const students = [
+  mkStudent('s1', 3, 'আরিফুল ইসলাম', 'A-101'),
+  mkStudent('s5', 5, 'রফিকুল ইসলাম', 'A-105'),
+  mkStudent('s15', 15, 'শফিকুল ইসলাম', 'A-115'),
+];
 const routines = [{
   id: 'r1', dayOfWeek: 'sun', periodOrder: 1, startTime: '09:00', endTime: '09:45', classId: 'c5',
   subjectBn: 'কুরআন', subjectEn: 'Quran', teacherName: 'মাওলানা রহিম', teacherEmail: 'secret@example.com',
@@ -22,11 +27,70 @@ const notices = [{
 const base = { students, classes, routines, notices, lang: 'bn' as const };
 
 describe('global search', () => {
-  test('finds student by Bengali name and Bengali-digit roll', () => {
+  test('finds student by Bengali name and admission number', () => {
     expect(searchWorkspace('আরিফুল', { ...base, allowedTabs: ['students'] })[0]?.kind).toBe('student');
-    expect(searchWorkspace('৩', { ...base, allowedTabs: ['students'] })).toHaveLength(0); // minimum 2 chars
-    expect(searchWorkspace('রোল ৩', { ...base, allowedTabs: ['students'] })).toHaveLength(0);
     expect(searchWorkspace('A-101', { ...base, allowedTabs: ['students'] })[0]?.title).toContain('আরিফুল');
+  });
+
+  test('single-digit roll (1-9) is searchable in Bengali and Latin digits, exact only', () => {
+    const byBn = searchWorkspace('৫', { ...base, allowedTabs: ['students', 'routine', 'holidays'] });
+    expect(byBn.map((r) => r.id)).toEqual(['student:s5']); // রোল ১৫ আসবে না
+    expect(searchWorkspace('5', { ...base, allowedTabs: ['students'] }).map((r) => r.id)).toEqual(['student:s5']);
+    expect(searchWorkspace('৩', { ...base, allowedTabs: ['students'] }).map((r) => r.id)).toEqual(['student:s1']);
+    expect(isSearchableQuery('৫')).toBe(true);
+    expect(isSearchableQuery('5')).toBe(true);
+    expect(isSearchableQuery('ক')).toBe(false);
+    expect(searchWorkspace('ক', { ...base, allowedTabs: ['students'] })).toHaveLength(0);
+  });
+
+  test('"রোল ৫" / "রোল৫" / "roll 5" matches the exact roll', () => {
+    for (const q of ['রোল ৫', 'রোল৫', 'roll 5', 'রোল ১৫']) {
+      const expected = q.includes('১৫') ? ['student:s15'] : ['student:s5'];
+      expect(searchWorkspace(q, { ...base, allowedTabs: ['students', 'routine', 'holidays'] }).map((r) => r.id)).toEqual(expected);
+    }
+    // নামের সাথে রোল মিলিয়ে খোঁজা
+    expect(searchWorkspace('রফিকুল রোল ৫', { ...base, allowedTabs: ['students'] }).map((r) => r.id)).toEqual(['student:s5']);
+    expect(searchWorkspace('রফিকুল রোল ৩', { ...base, allowedTabs: ['students'] })).toHaveLength(0);
+  });
+
+  test('routine duplicates are limited so notices and students are not pushed out', () => {
+    // একই শ্রেণিতে একই বিষয়+শিক্ষক ২০ দিন/পিরিয়ডে, সাথে মিলতি নোটিশ ও ছাত্র।
+    const manyRoutines = Array.from({ length: 20 }, (_, i) => ({
+      id: `rd${i}`, dayOfWeek: 'sat', periodOrder: (i % 8) + 1, startTime: '09:00', endTime: '09:45',
+      classId: 'c5', subjectBn: 'কুরআন', subjectEn: 'Quran', teacherName: 'মাওলানা রহিম',
+      teacherEmail: '', room: '', updatedBy: 'admin', updatedAt: null,
+    })) as RoutineEntry[];
+    const quranNotice = [{
+      id: 'nq', titleBn: 'কুরআন প্রতিযোগিতা', titleEn: '', bodyBn: 'কুরআন তিলাওয়াত', audience: 'all',
+      dateKey: '2026-12-15', isPinned: false, postedBy: 'admin', createdAt: null, updatedAt: null,
+    }] as NoticeEntry[];
+    const quranStudent = [mkStudent('sq', 7, 'কুরআন হাফেজ', 'A-107')];
+    const results = searchWorkspace('কুরআন', {
+      students: quranStudent, classes, routines: manyRoutines, notices: quranNotice,
+      allowedTabs: ['students', 'routine', 'holidays', 'classes'], lang: 'bn',
+    });
+    expect(results.filter((r) => r.kind === 'routine')).toHaveLength(1);
+    expect(results.some((r) => r.kind === 'notice')).toBe(true);
+    expect(results.some((r) => r.kind === 'student')).toBe(true);
+  });
+
+  test('many distinct routine matches still leave room for a notice', () => {
+    const distinctRoutines = Array.from({ length: 20 }, (_, i) => ({
+      id: `rx${i}`, dayOfWeek: 'sat', periodOrder: (i % 8) + 1, startTime: '09:00', endTime: '09:45',
+      classId: 'c5', subjectBn: `কুরআন পাঠ ${i}`, subjectEn: 'Quran', teacherName: `শিক্ষক ${i}`,
+      teacherEmail: '', room: '', updatedBy: 'admin', updatedAt: null,
+    })) as RoutineEntry[];
+    const quranNotice = [{
+      id: 'nq', titleBn: 'কুরআন প্রতিযোগিতা', titleEn: '', bodyBn: 'কুরআন', audience: 'all',
+      dateKey: '2026-12-15', isPinned: false, postedBy: 'admin', createdAt: null, updatedAt: null,
+    }] as NoticeEntry[];
+    const results = searchWorkspace('কুরআন', {
+      students: [], classes, routines: distinctRoutines, notices: quranNotice,
+      allowedTabs: ['routine', 'holidays'], lang: 'bn',
+    });
+    expect(results.length).toBeLessThanOrEqual(12);
+    expect(results.filter((r) => r.kind === 'routine').length).toBeLessThanOrEqual(5);
+    expect(results.some((r) => r.kind === 'notice')).toBe(true);
   });
 
   test('does not match or reveal sensitive guardian fields', () => {

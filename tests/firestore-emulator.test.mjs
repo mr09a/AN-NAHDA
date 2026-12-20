@@ -418,9 +418,23 @@ try {
   await allow('teacher lists all subjects', list(teacher, 'examSubjects'));
   await allow('teacher lists all results', list(teacher, 'examResults'));
   await allow('teacher reads teacher notice', getDoc(doc(teacher, path('notices/notice-teachers'))));
-  await allow('teacher updates assigned-class result', updateDoc(doc(teacher, path('examResults/2026_annual_student-1')), {
-    totalObtained: 91, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
-  }));
+  // Published result: a subject teacher cannot edit it in place (guardians
+  // would see the change instantly); the edit must unpublish it, and the
+  // class teacher republishes after checking.
+  await deny('subject teacher cannot edit published result keeping it published',
+    updateDoc(doc(teacher, path('examResults/2026_annual_student-1')), {
+      totalObtained: 91, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
+    }));
+  await allow('subject teacher edits published result by unpublishing it',
+    updateDoc(doc(teacher, path('examResults/2026_annual_student-1')), {
+      totalObtained: 91, published: false, publishedAt: null,
+      meritPosition: null, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
+    }));
+  await allow('class teacher republishes after checking',
+    updateDoc(doc(classTeacher, path('examResults/2026_annual_student-1')), {
+      published: true, publishedAt: serverTimestamp(), meritPosition: 1,
+      updatedBy: uids.classTeacher, updatedAt: serverTimestamp(),
+    }));
   await deny('teacher cannot update another class result', updateDoc(doc(teacher, path('examResults/2026_annual_student-2')), {
     totalObtained: 91, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
   }));
@@ -446,6 +460,32 @@ try {
     ...student('student-guardian-entry', 'class-5', 24), createdBy: uids.guardian,
     createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   }));
+  // Teacher student update: basic academic fields only, never the
+  // guardian phone/address/notes that control guardian access.
+  await allow('subject teacher updates student name/roll (safe fields)',
+    updateDoc(doc(teacher, path('students/student-1')), {
+      nameBn: 'শিক্ষার্থী ১ (ঠিক করা)', classRoll: 1, updatedAt: serverTimestamp(),
+    }));
+  await deny('subject teacher cannot change guardian phone',
+    updateDoc(doc(teacher, path('students/student-1')), {
+      guardianPhone: '01999999999', updatedAt: serverTimestamp(),
+    }));
+  await deny('subject teacher cannot blank guardian phone/address',
+    updateDoc(doc(teacher, path('students/student-1')), {
+      guardianPhone: '', address: '', updatedAt: serverTimestamp(),
+    }));
+  await deny('class teacher cannot change student notes',
+    updateDoc(doc(classTeacher, path('students/student-1')), {
+      notes: 'teacher note', updatedAt: serverTimestamp(),
+    }));
+  await allow('class teacher updates own-class student safe fields',
+    updateDoc(doc(classTeacher, path('students/student-1')), {
+      section: 'A', updatedAt: serverTimestamp(),
+    }));
+  await deny('class teacher cannot update other-class student',
+    updateDoc(doc(classTeacher, path('students/student-2')), {
+      nameBn: 'অন্য শ্রেণি', updatedAt: serverTimestamp(),
+    }));
   await deny('teacher cannot read sensitive student record', getDoc(doc(teacher, path('students/student-1'))));
   await deny('teacher cannot read payment/dues', getDoc(doc(teacher, path('feePayments/payment-1'))));
   await deny('teacher cannot list members/settings access', list(teacher, 'members'));
@@ -503,6 +543,66 @@ try {
     status: 'pending', invitedByUid: uids.moderator,
     createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   }));
+  // Accountant must not reach results through guardian management, nor
+  // write classes/routines/holidays/notices/document types (admin UI only).
+  await deny('moderator cannot list guardian access hashes',
+    list(moderator, 'guardianAccess'));
+  await deny('moderator cannot write guardian access doc',
+    setDoc(doc(moderator, path(`guardianAccess/${'d'.repeat(64)}`)), {
+      studentIds: ['student-1'],
+      students: [{ studentId: 'student-1', nameBn: 'x', nameEn: 'x', classId: 'class-5', classRoll: 1 }],
+      status: 'active', updatedByUid: uids.moderator,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await deny('moderator cannot delete guardian access doc',
+    deleteDoc(doc(moderator, path(`guardianAccess/${'a'.repeat(64)}`))));
+  await deny('moderator cannot list guardian sessions',
+    list(moderator, 'guardianSessions'));
+  await deny('moderator cannot create approved guardian link for self',
+    setDoc(doc(moderator, path(`guardianLinks/${uids.moderator}_student-1`)), {
+      guardianUid: uids.moderator, studentId: 'student-1', relation: 'পিতা',
+      status: 'approved', approvedBy: uids.moderator,
+      approvedAt: serverTimestamp(),
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await deny('moderator cannot approve guardian link',
+    updateDoc(doc(moderator, path(`guardianLinks/${uids.pendingGuardian}_student-2`)), {
+      status: 'approved', approvedBy: uids.moderator,
+      approvedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await deny('moderator cannot read exam result',
+    getDoc(doc(moderator, path('examResults/2026_annual_student-1'))));
+  await deny('moderator cannot edit class fee structure',
+    updateDoc(doc(moderator, path('classes/class-5')), {
+      monthlyFee: 1300, updatedAt: serverTimestamp(),
+    }));
+  await deny('moderator cannot create routine',
+    setDoc(doc(moderator, path('routines/routine-mod')), {
+      dayOfWeek: 'sat', periodOrder: 2, startTime: '09:45', endTime: '10:30',
+      classId: 'class-5', subjectBn: 'বাংলা', subjectEn: 'Bangla',
+      teacherName: 'Teacher', room: '201', updatedAt: serverTimestamp(),
+    }));
+  await deny('moderator cannot edit routine',
+    updateDoc(doc(moderator, path('routines/routine-1')), {
+      room: '202', updatedAt: serverTimestamp(),
+    }));
+  await deny('moderator cannot create holiday',
+    setDoc(doc(moderator, path('holidays/holiday-mod')), {
+      titleBn: 'ছুটি', titleEn: 'Holiday', startDate: '2026-12-26',
+      endDate: '2026-12-26', category: 'madrasa', notes: '',
+      updatedBy: emails.moderator, updatedAt: serverTimestamp(),
+    }));
+  await deny('moderator cannot create notice',
+    setDoc(doc(moderator, path('notices/notice-mod')), {
+      titleBn: 'নোটিশ', titleEn: 'Notice', bodyBn: 'ডেমো', audience: 'all',
+      dateKey: '2026-12-15', isPinned: false, postedBy: emails.moderator,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await deny('moderator cannot create document type',
+    setDoc(doc(moderator, path('documentTypes/mod-doc')), {
+      nameBn: 'কাগজ', nameEn: 'Paper', isRequired: false,
+      applicableClassIds: ['class-5'], order: 2, updatedAt: serverTimestamp(),
+    }));
 
   // Guardian isolation.
   await allow('approved guardian reads linked student', getDoc(doc(guardianDb, path('students/student-1'))));
@@ -560,6 +660,23 @@ try {
 
   // Admin management.
   await allow('admin lists members', list(admin, 'members'));
+  await allow('admin creates routine without staff email fields',
+    setDoc(doc(admin, path('routines/routine-admin')), {
+      dayOfWeek: 'sun', periodOrder: 1, startTime: '09:00', endTime: '09:45',
+      classId: 'class-5', subjectBn: 'বাংলা', subjectEn: 'Bangla',
+      teacherName: 'Teacher', room: '201', updatedAt: serverTimestamp(),
+    }));
+  await allow('admin clears legacy routine email fields',
+    updateDoc(doc(admin, path('routines/routine-1')), {
+      teacherEmail: deleteField(), updatedBy: deleteField(),
+      updatedAt: serverTimestamp(),
+    }));
+  await deny('admin cannot create subject with pass marks above full marks',
+    setDoc(doc(admin, path('examSubjects/subject-bad-pass')), {
+      classId: 'class-5', code: 'BAD', nameBn: 'বিষয়', nameEn: 'Subject',
+      fullMarks: 50, writtenMarks: 30, mcqMarks: 20, oralPracticalMarks: 0,
+      passMarks: 60, order: 9, updatedAt: serverTimestamp(),
+    }));
   await allow('admin approves guardian link',
     updateDoc(doc(admin, path(`guardianLinks/${uids.pendingGuardian}_student-2`)), {
       status: 'approved', approvedBy: uids.admin,

@@ -133,6 +133,60 @@ export function subjectEntryFromParts(
   return { written, mcq, oral, total: written + mcq + oral };
 }
 
+/**
+ * Switch a draft entry to parts mode without losing the total: an existing
+ * part breakdown that already sums to the total is kept as-is; a direct
+ * total is distributed written -> MCQ -> oral within each part's full
+ * marks. If the parts' full marks sum below the total (misconfigured
+ * subject), the total itself is still preserved on the entry.
+ */
+export function subjectEntryToParts(
+  subj: Pick<ExamSubject, 'fullMarks' | 'writtenMarks' | 'mcqMarks' | 'oralPracticalMarks'>,
+  entry: SubjectMarkEntry
+): SubjectMarkEntry {
+  const total = Math.max(0, Math.min(subj.fullMarks, Math.round(entry.total) || 0));
+  const partsSum = (entry.written || 0) + (entry.mcq || 0) + (entry.oral || 0);
+  if (!entry.directTotal && partsSum === total) {
+    return { written: entry.written || 0, mcq: entry.mcq || 0, oral: entry.oral || 0, total };
+  }
+  if (partsSum === total && total > 0) {
+    // Breakdown already matches the direct total; just drop the flag.
+    return { written: entry.written || 0, mcq: entry.mcq || 0, oral: entry.oral || 0, total };
+  }
+  let remaining = total;
+  const written = Math.min(subj.writtenMarks, remaining);
+  remaining -= written;
+  const mcq = Math.min(subj.mcqMarks, remaining);
+  remaining -= mcq;
+  const oral = Math.min(subj.oralPracticalMarks, remaining);
+  remaining -= oral;
+  return {
+    written,
+    mcq,
+    oral,
+    total,
+    ...(remaining > 0 ? { directTotal: true } : {}),
+  };
+}
+
+/**
+ * Switch a draft entry to direct-total mode without losing the total (or
+ * the part breakdown, so switching back restores it unchanged).
+ */
+export function subjectEntryToTotal(
+  subj: Pick<ExamSubject, 'fullMarks'>,
+  entry: SubjectMarkEntry
+): SubjectMarkEntry {
+  const total = Math.max(0, Math.min(subj.fullMarks, Math.round(entry.total) || 0));
+  return {
+    written: entry.written || 0,
+    mcq: entry.mcq || 0,
+    oral: entry.oral || 0,
+    total,
+    directTotal: true,
+  };
+}
+
 export function calculateStudentExamSummary(
   subjects: ExamSubject[],
   marksBySubject: Record<string, SubjectMarkEntry>

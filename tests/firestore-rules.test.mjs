@@ -99,12 +99,15 @@ check('workspace create/update restricted to owner/admin, delete denied', () => 
   assert.ok(/allow delete: if false;/.test(ws));
 });
 
-check('guardian link: deterministic id, pending-only self request, staff approval', () => {
+check('guardian link: deterministic id, pending-only self request, admin approval', () => {
   has("authUid() + '_' + studentId");
   const links = block('match /guardianLinks/{linkId}');
   assert.ok(links.includes("linkId == incoming().guardianUid + '_' + incoming().studentId"));
   assert.ok(links.includes("incoming().status == 'pending'"));
-  assert.ok(/allow update:[^]*?isStaff\(workspaceId\)/.test(links));
+  // Accountant (moderator) must not approve/create guardian links: that
+  // was a path to reading published results as a fake guardian.
+  assert.ok(/allow update:[^]*?isAdmin\(workspaceId\)/.test(links));
+  assert.ok(!/allow (create|update):[^;]*isStaff\(workspaceId\)/.test(links));
   assert.ok(links.includes('incoming().approvedBy == authUid()'));
   // guardian read scoped to own links
   assert.ok(links.includes("existing().get('guardianUid', '') == authUid()"));
@@ -308,11 +311,13 @@ check('report cards: term-scoped id, guardian published-only', () => {
   has("data.term in ['first', 'second', 'annual']");
 });
 
-check('guardian mobile+roll: hash access doc, session subset, staff write only', () => {
+check('guardian mobile+roll: hash access doc, session subset, admin write only', () => {
   const access = block('match /guardianAccess/{accessId}');
-  assert.ok(access.includes('isStaff(workspaceId)'));
+  assert.ok(!access.includes('isStaff(workspaceId)'));
   assert.ok(access.includes('isValidGuardianAccess(incoming())'));
-  assert.ok(/allow list:[^;]*isStaff\(workspaceId\)/.test(access));
+  assert.ok(/allow list:[^;]*isAdmin\(workspaceId\)/.test(access));
+  assert.ok(/allow create, update:[^;]*isAdmin\(workspaceId\)/.test(access));
+  assert.ok(/allow delete:[^;]*isAdmin\(workspaceId\)/.test(access));
   const sessions = block('match /guardianSessions/{sessionUid}');
   assert.ok(sessions.includes('sessionUid == authUid()'));
   assert.ok(sessions.includes('isValidGuardianSession(incoming())'));
@@ -340,6 +345,59 @@ check('accounts: office-only immutable income/expense, admin void', () => {
   assert.ok(categories.includes('incoming().createdByUid == authUid()'));
   assert.ok(/allow update: if false;/.test(categories));
   assert.ok(/allow delete: if false;/.test(categories));
+});
+
+check('moderator excess power removed: classes/routines/holidays/notices/documentTypes admin-write', () => {
+  for (const header of [
+    'match /classes/{classId}',
+    'match /documentTypes/{docId}',
+    'match /routines/{routineId}',
+    'match /holidays/{holidayId}',
+    'match /notices/{noticeId}',
+  ]) {
+    const b = block(header);
+    assert.ok(!/allow (create|update)[^;]*isStaff\(workspaceId\)/.test(b), `${header} write must not be isStaff`);
+    assert.ok(/allow (create|update)[^;]*isAdmin\(workspaceId\)/.test(b), `${header} write must be admin`);
+  }
+  const sessions = block('match /guardianSessions/{sessionUid}');
+  assert.ok(!sessions.includes('isStaff(workspaceId)'));
+});
+
+check('teacher student update limited to safe academic fields', () => {
+  has('function canUpdateStudent(workspaceId)');
+  has('incoming().diff(existing()).affectedKeys().hasOnly([');
+  const start = code.indexOf('function canUpdateStudent(workspaceId)');
+  const helper = code.slice(start, code.indexOf('function isAnyMember', start));
+  for (const field of ['guardianPhone', 'guardianPhone2', 'address', 'birthRegNo', 'fatherName', 'motherName', 'guardianName', 'notes', 'siblingGroupId', 'siblingFeeRole', 'bloodGroup', 'birthDate']) {
+    assert.ok(!helper.includes(`'${field}'`), `teacher update must not allow ${field}`);
+  }
+  for (const field of ['nameBn', 'classRoll', 'classId', 'section', 'updatedAt']) {
+    assert.ok(helper.includes(`'${field}'`), `teacher update must allow ${field}`);
+  }
+  const students = block('match /students/{studentId}');
+  assert.ok(students.includes('canUpdateStudent(workspaceId)'));
+});
+
+check('subject teacher result edit must unpublish; class teacher publishes', () => {
+  const results = block('match /examResults/{resultId}');
+  assert.ok(results.includes("incoming().get('published', false) == false"));
+  assert.ok(results.includes('isClassTeacher(workspaceId)'));
+  // Accountant has no result read path in Rules.
+  assert.ok(!/allow (get|list):[^;]*isStaff\(workspaceId\)/.test(results));
+  assert.ok(!results.includes('isModerator'));
+});
+
+check('routine validator: staff email fields optional legacy-only', () => {
+  const start = code.indexOf('function isValidRoutineEntry(data)');
+  const validator = code.slice(start, code.indexOf('function isValidHolidayEntry', start));
+  assert.ok(validator.includes("!('teacherEmail' in data)"));
+  assert.ok(validator.includes("!('updatedBy' in data)"));
+  const hasAll = validator.match(/hasAll\(\[([\s\S]*?)\]\)/);
+  assert.ok(hasAll && !hasAll[1].includes('teacherEmail') && !hasAll[1].includes('updatedBy'));
+});
+
+check('exam subject pass marks cannot exceed full marks', () => {
+  has('data.passMarks <= data.fullMarks');
 });
 
 console.log(`\n${passed} static rules checks passed.`);

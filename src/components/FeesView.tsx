@@ -40,14 +40,18 @@ import {
 import { exportFeePaymentsCsv } from '../lib/workspaceService';
 import { PosterFeeStructureSection } from './MadrasaInfoSections';
 import {
+  cappedWaiverAmount,
   collectAmountAfterWaiver,
   collectKindToFirestoreFeeType,
   type CollectFeeKind,
   feeEntryLabelBn,
   getFeeHeadLabel,
   getPaymentMethodLabel,
+  latestFeeEntry,
+  parseFeeAmountInput,
   resolveFeeKindFromPayment,
   summarizeFeeLedger,
+  validateFeeReversal,
 } from '../lib/feeLedger';
 import type {
   AcademicClass,
@@ -359,7 +363,7 @@ export function FeesView({
     for (const r of studentFeeRows) {
       expected += r.expectedAmount;
       collected += r.paidAmount;
-      waiver += r.waiverAmount;
+      waiver += cappedWaiverAmount(r.waiverAmount, r.expectedAmount);
       due += r.dueAmount;
       advance += r.advanceAmount;
       if (r.status === 'paid') paidCount += 1;
@@ -404,6 +408,8 @@ export function FeesView({
     );
     const summary = summarizeFeeLedger(existing, expectedAmount);
     setPayAmountDraft(String(summary.dueAmount > 0 ? summary.dueAmount : summary.expectedAmount));
+    // A waiver typed for one head/month must not leak into another.
+    setWaiverDraft('0');
   };
 
   const openCollectModal = (row: (typeof studentFeeRows)[number]) => {
@@ -438,6 +444,10 @@ export function FeesView({
     totalWaiverForPeriod = 0
   ) => {
     const kind = resolveFeeKindFromPayment(payment);
+    // Snapshot fee from the entry itself; today's class rate must not
+    // rewrite an old receipt.
+    const snapshotExpected =
+      payment.expectedAmount > 0 ? payment.expectedAmount : expectedAmount;
     setPrintingReceipt({
       receiptNo: payment.receiptNo || `REC-${payment.dateKey.replace(/-/g, '')}`,
       dateKey: payment.dateKey,
@@ -450,11 +460,11 @@ export function FeesView({
       feeTypeLabelEn: getFeeHeadLabel(kind, 'en'),
       periodLabelBn: payment.periodLabelBn,
       periodLabelEn: payment.periodLabelEn,
-      expectedAmount,
-      baseAmount,
+      expectedAmount: snapshotExpected,
+      baseAmount: payment.baseAmount ?? baseAmount,
       siblingBadge,
       totalPaidForPeriod,
-      totalWaiverForPeriod,
+      totalWaiverForPeriod: cappedWaiverAmount(totalWaiverForPeriod, snapshotExpected),
       collectedBy: payment.collectedBy,
     });
   };
@@ -484,7 +494,18 @@ export function FeesView({
         p.periodKey === modalPeriod.periodKey
     );
     const existingSummary = summarizeFeeLedger(existingForStudent, expectedAmount);
-    const waiverAmount = waiverDraftAmount;
+    const waiverAmount = Math.min(
+      waiverDraftAmount,
+      Math.max(0, existingSummary.dueAmount - paidAmount)
+    );
+    if (paidAmount <= 0 && waiverAmount <= 0) {
+      setActionError(
+        lang === 'bn'
+          ? 'এই মেয়াদে আর বকেয়া নেই — ছাড় দেওয়ার জায়গা নেই।'
+          : 'Nothing is due for this period — no waiver room left.'
+      );
+      return;
+    }
 
     setSavingPayment(true);
     setActionError(null);
@@ -523,13 +544,16 @@ export function FeesView({
         feeTypeLabelEn: getFeeHeadLabel(modalCollectKind, 'en'),
         periodLabelBn: modalPeriod.periodLabelBn,
         periodLabelEn: modalPeriod.periodLabelEn,
-        expectedAmount,
-        baseAmount,
+        expectedAmount: existingSummary.expectedAmount,
+        baseAmount: existingForStudent[0]?.baseAmount ?? baseAmount,
         siblingBadge,
         // Cash collected only; the waiver is shown separately and is
         // subtracted from the due, never added to collections.
         totalPaidForPeriod: existingSummary.paidAmount + paidAmount,
-        totalWaiverForPeriod: existingSummary.waiverAmount + waiverAmount,
+        totalWaiverForPeriod: cappedWaiverAmount(
+          existingSummary.waiverAmount + waiverAmount,
+          existingSummary.expectedAmount
+        ),
       });
     } catch (err) {
       setActionError(
@@ -1037,7 +1061,7 @@ export function FeesView({
                               type="button"
                               onClick={() =>
                                 openReceiptPreview(
-                                  row.payments[row.payments.length - 1],
+                                  latestFeeEntry(row.payments) || row.payments[0],
                                   row.student,
                                   row.expectedAmount,
                                   row.paidAmount,
@@ -1192,7 +1216,7 @@ export function FeesView({
                                     type="button"
                                     onClick={() =>
                                       openReceiptPreview(
-                                        row.payments[row.payments.length - 1],
+                                        latestFeeEntry(row.payments) || row.payments[0],
                                         row.student,
                                         row.expectedAmount,
                                         row.paidAmount,
@@ -1895,11 +1919,29 @@ export function FeesView({
                                       const label = kind === 'void' ? 'বাতিল' : kind === 'refund' ? 'ফেরত' : 'মওকুফ';
                                       const amountText = window.prompt(`${label}-এর পরিমাণ (৳)`, String(Math.abs(p.paidAmount)));
                                       if (!amountText) return;
+                                      const check = validateFeeReversal({
+                                        kind,
+                                        amount: parseFeeAmountInput(amountText),
+                                        original: p,
+                                        periodEntries: modalExistingPayments,
+                                      });
+                                      if (!check.ok) {
+                                        window.alert(
+                                          check.cap <= 0
+                                            ? kind === 'waiver'
+                                              ? 'এই মেয়াদে আর বকেয়া নেই — ছাড় দেওয়া যাবে না।'
+                                              : 'এই রসিদের টাকা ইতিমধ্যে পুরোটা বাতিল/ফেরত হয়ে গেছে।'
+                                            : check.reason === 'zero'
+                                              ? 'পরিমাণ লিখুন — ০ টাকায় সংরক্ষণ হবে না।'
+                                              : `${label} সর্বোচ্চ ৳${formatNumber(check.cap, 'bn')} পর্যন্ত করা যাবে।`
+                                        );
+                                        return;
+                                      }
                                       const reason = window.prompt(`${label}-এর অফিসিয়াল কারণ লিখুন`);
                                       if (!reason?.trim()) return;
                                       setDeletingPayId(p.id);
                                       try {
-                                        await onReverseFeePayment(p, kind, parseInt(amountText, 10) || 0, reason.trim(), collectingStudent.nameBn);
+                                        await onReverseFeePayment(p, kind, check.amount, reason.trim(), collectingStudent.nameBn);
                                         onNotify?.(`${label}-এর সমন্বয় রসিদ তৈরি হয়েছে; মূল রসিদ সংরক্ষিত রয়েছে।`);
                                       } catch (err) {
                                         setActionError(err instanceof Error ? err.message : 'সংরক্ষণ করা যায়নি');
