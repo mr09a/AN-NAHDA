@@ -1,5 +1,6 @@
 // Universal Print + Mobile WebView / APK Printable HTML & PDF Export Helper
 import type { LangMode } from '../types/madrasa';
+import { getAssetUrl } from './appVersion';
 import { escapeHtml, sanitizeStylesheetUrl, stripUnsafeDomNodes } from './security';
 
 export interface SmartPrintOptions {
@@ -11,6 +12,125 @@ export interface SmartPrintOptions {
   onNotify?: (msg: string) => void;
   /** Force standalone printable HTML export directly (instead of attempting window.print first) */
   forceDownloadHtml?: boolean;
+}
+
+let cachedMadrasaLogoDataUrl: string | null = null;
+let logoPreloadStarted = false;
+
+function imageElementToDataUrl(img: HTMLImageElement): string | null {
+  try {
+    if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+      return null;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+export function warmPrintableLogo(): void {
+  if (typeof window === 'undefined' || cachedMadrasaLogoDataUrl || logoPreloadStarted) {
+    return;
+  }
+  logoPreloadStarted = true;
+
+  const existingLogo = document.querySelector<HTMLImageElement>('img[src*="madrasa-logo"]');
+  if (existingLogo) {
+    const encoded = imageElementToDataUrl(existingLogo);
+    if (encoded) {
+      cachedMadrasaLogoDataUrl = encoded;
+      return;
+    }
+  }
+
+  const probe = new Image();
+  probe.crossOrigin = 'anonymous';
+  probe.onload = () => {
+    const encoded = imageElementToDataUrl(probe);
+    if (encoded) cachedMadrasaLogoDataUrl = encoded;
+  };
+  probe.src = getAssetUrl('assets/madrasa-logo.png');
+}
+
+function resolvePrintableLogoSrc(): string {
+  if (cachedMadrasaLogoDataUrl) return cachedMadrasaLogoDataUrl;
+
+  const domLogo = document.querySelector<HTMLImageElement>('img[src*="madrasa-logo"]');
+  if (domLogo) {
+    const encoded = imageElementToDataUrl(domLogo);
+    if (encoded) {
+      cachedMadrasaLogoDataUrl = encoded;
+      return encoded;
+    }
+  }
+
+  try {
+    return new URL(getAssetUrl('assets/madrasa-logo.png'), window.location.href).href;
+  } catch {
+    return getAssetUrl('assets/madrasa-logo.png');
+  }
+}
+
+function inlinePrintableImages(sourceEl: HTMLElement, cloneEl: HTMLElement): boolean {
+  const sourceImgs = Array.from(sourceEl.querySelectorAll<HTMLImageElement>('img'));
+  const cloneImgs = Array.from(cloneEl.querySelectorAll<HTMLImageElement>('img'));
+  let hasLogoImg = false;
+
+  cloneImgs.forEach((cloneImg, idx) => {
+    const rawSrc = cloneImg.getAttribute('src') || '';
+    const isLogo = /madrasa-logo/i.test(rawSrc);
+    if (isLogo) hasLogoImg = true;
+
+    const liveImg = sourceImgs[idx];
+    const encoded =
+      (liveImg ? imageElementToDataUrl(liveImg) : null) ||
+      (isLogo ? resolvePrintableLogoSrc() : null);
+
+    if (encoded) {
+      cloneImg.setAttribute('src', encoded);
+    } else if (rawSrc && !rawSrc.startsWith('data:')) {
+      try {
+        cloneImg.setAttribute('src', new URL(rawSrc, window.location.href).href);
+      } catch {
+        // leave src as-is
+      }
+    }
+
+    cloneImg.removeAttribute('loading');
+    cloneImg.style.display = cloneImg.style.display || 'inline-block';
+    cloneImg.style.visibility = 'visible';
+    cloneImg.style.opacity = '1';
+  });
+
+  return hasLogoImg || cloneImgs.length > 0;
+}
+
+function hydrateDomPrintLogos(scope?: HTMLElement | null): void {
+  const logoSrc = resolvePrintableLogoSrc();
+  if (!logoSrc) return;
+  const root = scope || document;
+  root.querySelectorAll<HTMLImageElement>('img[src*="madrasa-logo"]').forEach((img) => {
+    if (!img.complete || img.naturalWidth === 0 || logoSrc.startsWith('data:')) {
+      if (img.src !== logoSrc && logoSrc.startsWith('data:')) {
+        img.src = logoSrc;
+      }
+    }
+    img.loading = 'eager';
+  });
+}
+
+if (typeof window !== 'undefined') {
+  if (document.readyState === 'complete') {
+    warmPrintableLogo();
+  } else {
+    window.addEventListener('load', warmPrintableLogo, { once: true });
+  }
 }
 
 function sanitizeFilename(name: string): string {
@@ -27,6 +147,8 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
   const clone = sourceEl.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('.no-print').forEach((el) => el.remove());
   stripUnsafeDomNodes(clone);
+  const hasAnyImage = inlinePrintableImages(sourceEl, clone);
+  const fallbackLogoSrc = !hasAnyImage ? resolvePrintableLogoSrc() : '';
 
   // Collect inline styles, accessible CSSOM rules (for Tailwind v4 external chunks), & verified linked stylesheets
   const styleTags = Array.from(
@@ -58,6 +180,15 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
     .join('\n');
 
   const safeTitle = escapeHtml(title.slice(0, 140));
+  const fallbackLetterhead = fallbackLogoSrc
+    ? `<div class="ah-fallback-letterhead">
+         <img src="${escapeHtml(fallbackLogoSrc)}" alt="An-Nahda Global Model Madrasa" />
+         <div>
+           <strong>আন-নাহদা গ্লোবাল মডেল মাদ্রাসা</strong>
+           <span>${safeTitle}</span>
+         </div>
+       </div>`
+    : '';
 
   return `<!doctype html>
 <html lang="bn">
@@ -108,6 +239,33 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
       overflow: hidden;
       border: 1px solid #cbd5e1;
     }
+    .ah-fallback-letterhead {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 20px;
+      border-bottom: 2px solid #092C44;
+      background: #f8fafc;
+    }
+    .ah-fallback-letterhead img {
+      width: 44px;
+      height: 44px;
+      object-fit: contain;
+    }
+    .ah-fallback-letterhead strong {
+      display: block;
+      font-size: 16px;
+      color: #092C44;
+    }
+    .ah-fallback-letterhead span {
+      display: block;
+      font-size: 12px;
+      color: #136F46;
+      font-weight: 600;
+    }
+    .print-only {
+      display: block !important;
+    }
     @media print {
       body {
         background: #ffffff !important;
@@ -120,6 +278,10 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
         border: none !important;
         max-width: 100% !important;
       }
+      img {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
     }
   </style>
 </head>
@@ -129,6 +291,7 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
     <button class="ah-export-btn" onclick="window.print()">প্রিন্ট / PDF সেভ করুন</button>
   </div>
   <div class="ah-sheet-wrap">
+    ${fallbackLetterhead}
     ${clone.outerHTML}
   </div>
   <script>
@@ -194,6 +357,8 @@ export function exportPrintableHtmlFile(
 export function triggerSmartPrint(options: SmartPrintOptions): void {
   const { targetElement, title, lang, onNotify, forceDownloadHtml } = options;
 
+  warmPrintableLogo();
+
   if (forceDownloadHtml) {
     exportPrintableHtmlFile(targetElement || null, title, lang, onNotify);
     return;
@@ -216,6 +381,8 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
   }
 
   const activeEl = targetElement || null;
+  hydrateDomPrintLogos(activeEl);
+
   const cleanupPrintMarker = () => {
     document.body.classList.remove('has-active-print-target');
     if (activeEl) activeEl.removeAttribute('data-print-active');

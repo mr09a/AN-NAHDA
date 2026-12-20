@@ -70,7 +70,14 @@ export async function buildGuardianAccessDocs(
 ): Promise<Map<string, GuardianAccessDoc>> {
   const docs = new Map<string, GuardianAccessDoc>();
   for (const student of students) {
-    if (!student.id || student.enrollmentStatus === 'archived') continue;
+    if (
+      !student.id ||
+      student.enrollmentStatus === 'archived' ||
+      student.enrollmentStatus === 'dropped' ||
+      student.enrollmentStatus === 'transferred'
+    ) {
+      continue;
+    }
     const roll = normalizeRoll(student.classRoll ?? 0);
     if (!roll) continue;
     const phones = Array.from(

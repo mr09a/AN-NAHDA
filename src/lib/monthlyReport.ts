@@ -5,8 +5,7 @@ import type {
   StudentAdmission,
 } from '../types/madrasa';
 import { summarizeAccounts } from './accounts';
-import { studentDuesTotal, type CurrentMonthDue } from './guardianMessages';
-import { getClassFeeRates, resolveSiblingFeePlan } from './i18n';
+import { studentDuesTotal } from './guardianMessages';
 
 /**
  * Monthly office report (মাসিক রিপোর্ট). Pure aggregation over records
@@ -28,8 +27,6 @@ export interface MonthlyReport {
   newAdmissions: number;
   totalStudents: number;
   feeCollected: number;
-  /** Waivers/discounts granted in the period — never counted as collected cash. */
-  feeWaiver: number;
   duesOutstanding: number;
   income: number;
   expense: number;
@@ -37,61 +34,41 @@ export interface MonthlyReport {
   byClass: MonthlyClassRow[];
 }
 
-const isActive = (s: StudentAdmission) => s.enrollmentStatus !== 'archived';
-
-/**
- * Current-month fee per student (class rate, sibling factor applied) so
- * a student with no ledger entry for the report month still shows that
- * month's fee as due instead of vanishing from the dues list.
- */
-function currentMonthDueByStudent(
-  monthKey: string,
-  students: StudentAdmission[],
-  classes: AcademicClass[]
-): Map<string, CurrentMonthDue> {
-  const classMap = new Map(classes.map((c) => [c.id, c]));
-  const siblingPlan = resolveSiblingFeePlan(students, classes);
-  const map = new Map<string, CurrentMonthDue>();
-  for (const student of students) {
-    const base = getClassFeeRates(classMap.get(student.classId)).monthlyFee;
-    const factor = siblingPlan.byStudentId.get(student.id)?.feeFactor ?? 1;
-    const expectedAmount = Math.round(base * factor);
-    if (expectedAmount > 0) map.set(student.id, { periodKey: monthKey, expectedAmount });
-  }
-  return map;
-}
+const isActive = (s: StudentAdmission) =>
+  s.enrollmentStatus !== 'archived' &&
+  s.enrollmentStatus !== 'dropped' &&
+  s.enrollmentStatus !== 'transferred';
 
 export function buildMonthlyReport(input: {
   monthKey: string; // YYYY-MM
+  academicYear?: string;
   students: StudentAdmission[];
   classes: AcademicClass[];
   feePayments: FeePayment[];
   accountEntries: AccountEntry[];
 }): MonthlyReport {
   const { monthKey } = input;
+  const targetYear = input.academicYear || (/^\d{4}/.test(monthKey) ? monthKey.slice(0, 4) : undefined);
   const active = input.students.filter(isActive);
   const activeIds = new Set(active.map((s) => s.id));
   const inMonth = (dateKey?: string) => !!dateKey && dateKey.startsWith(monthKey);
 
   const feeCollectedByClass = new Map<string, number>();
   let feeCollected = 0;
-  let feeWaiver = 0;
   for (const payment of input.feePayments) {
     if (!inMonth(payment.dateKey)) continue;
     const amount = Math.round(Number(payment.paidAmount) || 0);
     feeCollected += amount;
-    feeWaiver += Math.max(0, Math.round(Number(payment.waiverAmount) || 0));
     feeCollectedByClass.set(
       payment.classId,
       (feeCollectedByClass.get(payment.classId) || 0) + amount
     );
   }
 
-  const currentMonthDues = currentMonthDueByStudent(monthKey, active, input.classes);
   const duesByStudent = new Map<string, number>();
   let duesOutstanding = 0;
   for (const student of active) {
-    const due = studentDuesTotal(student.id, input.feePayments, currentMonthDues.get(student.id));
+    const due = studentDuesTotal(student.id, input.feePayments, targetYear);
     duesByStudent.set(student.id, due);
     duesOutstanding += due;
   }
@@ -117,7 +94,6 @@ export function buildMonthlyReport(input: {
     newAdmissions: active.filter((s) => inMonth(s.admissionDate)).length,
     totalStudents: activeIds.size,
     feeCollected,
-    feeWaiver,
     duesOutstanding,
     income: accounts.income,
     expense: accounts.expense,
@@ -148,12 +124,15 @@ export interface PeriodReport extends MonthlyReport {
 export function buildPeriodReport(input: {
   periodMode: ReportPeriodMode;
   periodKey: string; // YYYY-MM-DD | YYYY-MM | YYYY
+  academicYear?: string;
   students: StudentAdmission[];
   classes: AcademicClass[];
   feePayments: FeePayment[];
   accountEntries: AccountEntry[];
 }): PeriodReport {
   const { periodMode, periodKey } = input;
+  const targetYear =
+    input.academicYear || (/^\d{4}/.test(periodKey) ? periodKey.slice(0, 4) : undefined);
   const active = input.students.filter(isActive);
   const matchesPeriod = (dateKey?: string) => {
     if (!dateKey || !periodKey) return false;
@@ -164,13 +143,11 @@ export function buildPeriodReport(input: {
   const feeCollectedByClass = new Map<string, number>();
   const receipts: FeePayment[] = [];
   let feeCollected = 0;
-  let feeWaiver = 0;
 
   for (const payment of input.feePayments) {
     if (!matchesPeriod(payment.dateKey)) continue;
     const amount = Math.round(Number(payment.paidAmount) || 0);
     feeCollected += amount;
-    feeWaiver += Math.max(0, Math.round(Number(payment.waiverAmount) || 0));
     feeCollectedByClass.set(
       payment.classId,
       (feeCollectedByClass.get(payment.classId) || 0) + amount
@@ -184,18 +161,12 @@ export function buildPeriodReport(input: {
     return (b.receiptNumber || 0) - (a.receiptNumber || 0);
   });
 
-  // Day/month reports carry that month's fee as due when no entry exists
-  // yet; a year report invents no single month.
-  const reportMonthKey = periodMode === 'year' ? null : periodKey.slice(0, 7);
-  const currentMonthDues = reportMonthKey
-    ? currentMonthDueByStudent(reportMonthKey, active, input.classes)
-    : new Map<string, CurrentMonthDue>();
   const duesByStudent = new Map<string, number>();
   const dueStudents: DueStudentRow[] = [];
   let duesOutstanding = 0;
 
   for (const student of active) {
-    const due = studentDuesTotal(student.id, input.feePayments, currentMonthDues.get(student.id));
+    const due = studentDuesTotal(student.id, input.feePayments, targetYear);
     duesByStudent.set(student.id, due);
     duesOutstanding += due;
     if (due > 0) {
@@ -236,7 +207,6 @@ export function buildPeriodReport(input: {
     newAdmissions: active.filter((s) => matchesPeriod(s.admissionDate)).length,
     totalStudents: active.length,
     feeCollected,
-    feeWaiver,
     duesOutstanding,
     income: accounts.income,
     expense: accounts.expense,

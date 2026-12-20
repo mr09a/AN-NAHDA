@@ -2327,6 +2327,35 @@ export function SettingsView({
             </p>
           </div>
 
+          <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="font-bold text-sm text-amber-950">
+                {lang === 'bn' ? '👑 ১ ক্লিকে নতুন অ্যাডমিন যুক্ত করুন' : '👑 1-Tap Add New Admin'}
+              </p>
+              <p className="text-xs text-amber-900 mt-0.5">
+                {lang === 'bn'
+                  ? 'অন্য কাউকে সর্বময় নিয়ন্ত্রণ দেওয়ার জন্য তাৎক্ষণিকভাবে ইমেইল ও পাসওয়ার্ডসহ অ্যাডমিন অ্যাকাউন্ট তৈরি করুন।'
+                  : 'Instantly create an admin account with email & password for supreme control.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                resetMemberForm(true);
+                setMemberRole('admin');
+                setMemberCreateMode('direct');
+                setInviteSuccess(null);
+                setActionError(null);
+                setShowMemberForm(true);
+                const el = document.getElementById('member-invite-form');
+                if (el) el.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {lang === 'bn' ? 'অ্যাডমিন তৈরি করুন' : 'Create Admin'}
+            </button>
+          </div>
+
           {resetMemberMsg && (
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 text-sm font-medium text-emerald-950 flex items-center justify-between gap-2" role="status">
               <span>{resetMemberMsg}</span>

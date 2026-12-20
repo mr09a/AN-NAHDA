@@ -101,6 +101,8 @@ interface OverviewAndClassesViewProps {
   pendingAccessCount?: number;
   pendingGuardianLinkCount?: number;
   onOpenLoginModal: (tab?: 'admin_pin' | 'staff_pin' | 'google' | 'guardian') => void;
+  onSwitchRolePreview?: (role: ActivePortalRole) => void;
+  afterDashboardSlot?: React.ReactNode;
 }
 
 const MONTH_NAMES_BN = [
@@ -192,6 +194,8 @@ export function OverviewAndClassesView({
   pendingAccessCount = 0,
   pendingGuardianLinkCount = 0,
   onOpenLoginModal,
+  onSwitchRolePreview,
+  afterDashboardSlot,
 }: OverviewAndClassesViewProps) {
   const t = UI_TEXT[lang];
   const sortedClasses = useMemo(
@@ -552,6 +556,7 @@ export function OverviewAndClassesView({
           onOpenBatchPrevModal={() => openBatchModalForClass()}
           onOpenAndroidGuide={onOpenAndroidGuide}
           onOpenLoginModal={onOpenLoginModal}
+          onSwitchRolePreview={onSwitchRolePreview}
         />
       )}
 
@@ -561,6 +566,8 @@ export function OverviewAndClassesView({
           <PosterFeeStructureSection classes={classes} lang={lang} />
         </>
       )}
+
+      {mode === 'overview' && afterDashboardSlot}
 
       {/* DEDICATED CLASSES OPTION PAGE (mode === 'classes') */}
       {mode === 'classes' && (
@@ -1251,6 +1258,12 @@ export function OverviewAndClassesView({
                     {lang === 'bn' ? 'পূর্বের রোল অনুযায়ী' : 'Sort by Old Roll'}
                   </button>
                 </div>
+              </div>
+
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs text-emerald-950 font-medium">
+                {lang === 'bn'
+                  ? 'নতুন শিক্ষাবর্ষের হিসাব নীতি: পরবর্তী শিক্ষাবর্ষে পূর্ববর্তী বছরের কোনো বকেয়া টাকা যুক্ত হবে না — উত্তীর্ণ ও সব শিক্ষার্থীর জন্য নতুন বছরে নতুন হিসাব (৳০ থেকে) শুরু হবে।'
+                  : 'New Academic Year Accounting: Prior-year unpaid fee dues never carry forward into the next academic year — every student starts with a fresh ৳0 ledger.'}
               </div>
 
               {promoRows.length === 0 ? (

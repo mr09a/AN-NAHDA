@@ -3,6 +3,7 @@ import { Award, BarChart3, FileText, Printer, Receipt, Users } from 'lucide-reac
 import { formatNumber } from '../lib/i18n';
 import { getFeeHeadLabel } from '../lib/feeLedger';
 import { buildPeriodReport, type ReportPeriodMode } from '../lib/monthlyReport';
+import { getAssetUrl } from '../lib/appVersion';
 import { triggerSmartPrint } from '../lib/printDocument';
 import type {
   AcademicClass,
@@ -78,7 +79,12 @@ export function ReportsView({
   const activeStudents = useMemo(
     () =>
       students
-        .filter((s) => s.enrollmentStatus !== 'archived')
+        .filter(
+          (s) =>
+            s.enrollmentStatus !== 'archived' &&
+            s.enrollmentStatus !== 'dropped' &&
+            s.enrollmentStatus !== 'transferred'
+        )
         .sort((a, b) => a.nameBn.localeCompare(b.nameBn, 'bn')),
     [students]
   );
@@ -128,12 +134,13 @@ export function ReportsView({
       buildPeriodReport({
         periodMode,
         periodKey,
+        academicYear: periodMode === 'year' ? selectedYear : academicYear,
         students,
         classes,
         feePayments,
         accountEntries,
       }),
-    [periodMode, periodKey, students, classes, feePayments, accountEntries]
+    [periodMode, periodKey, selectedYear, academicYear, students, classes, feePayments, accountEntries]
   );
 
   const filteredDueStudents = useMemo(() => {
@@ -314,13 +321,21 @@ export function ReportsView({
         {reportTab === 'summary' && (
           <div className="space-y-4">
             <div ref={reportRef} className="print-clean-container bg-white text-slate-900 space-y-5">
-              <div className="border-b border-slate-200 pb-3">
-                <p className="font-display text-xl font-bold text-[#092C44]">
-                  {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
-                </p>
-                <p className="text-sm text-slate-600">
-                  {periodTitle} · {bn ? 'শিক্ষাবর্ষ' : 'Academic year'} {bn ? formatNumber(academicYear, 'bn') : academicYear}
-                </p>
+              <div className="border-b border-slate-200 pb-3 flex items-center gap-3">
+                <img
+                  src={getAssetUrl('assets/madrasa-logo.png')}
+                  alt={madrasaNameBn}
+                  referrerPolicy="no-referrer"
+                  className="w-11 h-11 object-contain shrink-0"
+                />
+                <div>
+                  <p className="font-display text-lg sm:text-xl font-bold text-[#092C44]">
+                    {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-600">
+                    {periodTitle} · {bn ? 'শিক্ষাবর্ষ' : 'Academic year'} {bn ? formatNumber(academicYear, 'bn') : academicYear}
+                  </p>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -471,15 +486,23 @@ export function ReportsView({
             </div>
 
             <div ref={duesRef} className="print-clean-container bg-white text-slate-900 space-y-3">
-              <div className="border-b border-slate-200 pb-2.5">
-                <p className="font-display text-lg font-bold text-[#092C44]">
-                  {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
-                </p>
-                <p className="text-sm text-slate-600">
-                  {bn ? 'অফিসিয়াল বকেয়া ফি তালিকা' : 'Outstanding Dues List'} ·{' '}
-                  {dueClassFilter === 'all' ? (bn ? 'সকল শ্রেণি' : 'All Classes') : classLabel(dueClassFilter)} ·{' '}
-                  {today}
-                </p>
+              <div className="border-b border-slate-200 pb-2.5 flex items-center gap-3">
+                <img
+                  src={getAssetUrl('assets/madrasa-logo.png')}
+                  alt={madrasaNameBn}
+                  referrerPolicy="no-referrer"
+                  className="w-10 h-10 object-contain shrink-0"
+                />
+                <div>
+                  <p className="font-display text-base sm:text-lg font-bold text-[#092C44]">
+                    {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-600">
+                    {bn ? 'অফিসিয়াল বকেয়া ফি তালিকা' : 'Outstanding Dues List'} ·{' '}
+                    {dueClassFilter === 'all' ? (bn ? 'সকল শ্রেণি' : 'All Classes') : classLabel(dueClassFilter)} ·{' '}
+                    {today}
+                  </p>
+                </div>
               </div>
               {filteredDueStudents.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-500">
@@ -536,13 +559,21 @@ export function ReportsView({
           <div className="space-y-4">
             <div ref={receiptsRef} className="print-clean-container bg-white text-slate-900 space-y-3">
               <div className="border-b border-slate-200 pb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="font-display text-lg font-bold text-[#092C44]">
-                    {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
-                  </p>
-                  <p className="text-sm text-slate-600">
-                    {bn ? 'অফিসিয়াল রসিদ নিবন্ধন' : 'Official Receipt Register'} · {periodTitle}
-                  </p>
+                <div className="flex items-center gap-3">
+                  <img
+                    src={getAssetUrl('assets/madrasa-logo.png')}
+                    alt={madrasaNameBn}
+                    referrerPolicy="no-referrer"
+                    className="w-10 h-10 object-contain shrink-0"
+                  />
+                  <div>
+                    <p className="font-display text-base sm:text-lg font-bold text-[#092C44]">
+                      {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
+                    </p>
+                    <p className="text-xs sm:text-sm text-slate-600">
+                      {bn ? 'অফিসিয়াল রসিদ নিবন্ধন' : 'Official Receipt Register'} · {periodTitle}
+                    </p>
+                  </div>
                 </div>
                 <p className="text-sm font-bold text-[#136F46] font-mono-tabular">
                   {bn ? `মোট আদায়: ${money(report.feeCollected)}` : `Total Collected: ${money(report.feeCollected)}`}
@@ -675,7 +706,13 @@ export function ReportsView({
               className="print-clean-container border-2 border-[#092C44] rounded-xl p-6 bg-white text-slate-900"
             >
               <div className="text-center border-b border-slate-300 pb-4">
-                <p className="font-display text-2xl font-bold text-[#092C44]">
+                <img
+                  src={getAssetUrl('assets/madrasa-logo.png')}
+                  alt={madrasaNameBn}
+                  referrerPolicy="no-referrer"
+                  className="w-14 h-14 object-contain mx-auto mb-2"
+                />
+                <p className="font-display text-xl sm:text-2xl font-bold text-[#092C44]">
                   {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
                 </p>
                 <p className="text-sm text-slate-600 mt-1">

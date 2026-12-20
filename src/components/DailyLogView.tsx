@@ -6,6 +6,7 @@ import {
   toLocalDateKey,
 } from '../lib/calendar';
 import { formatNumber } from '../lib/i18n';
+import { getAssetUrl } from '../lib/appVersion';
 import { triggerSmartPrint } from '../lib/printDocument';
 import type {
   AcademicClass,
@@ -84,6 +85,22 @@ export function DailyLogView({
 
   return (
     <div ref={dailyReportRef} className="space-y-6">
+      <div className="hidden print-only pb-3 border-b border-slate-300">
+        <div className="flex items-center gap-3">
+          <img
+            src={getAssetUrl('assets/madrasa-logo.png')}
+            alt={madrasaName}
+            referrerPolicy="no-referrer"
+            className="w-11 h-11 object-contain shrink-0"
+          />
+          <div>
+            <h1 className="text-lg font-bold text-[#092C44]">{madrasaName}</h1>
+            <p className="text-xs text-slate-600">
+              {lang === 'bn' ? 'দৈনিক কার্যক্রম ও রেজিস্টার প্রতিবেদন' : 'Daily Activity & Register Report'} · {selectedDateKey}
+            </p>
+          </div>
+        </div>
+      </div>
       {/* Dual Calendar Date Selector Banner */}
       <section className="bg-white border border-slate-200 rounded-xl p-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-200">

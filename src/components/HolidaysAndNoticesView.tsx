@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useBackLayer } from '../lib/backNavigation';
 import { toLocalDateKey } from '../lib/calendar';
+import { getAssetUrl } from '../lib/appVersion';
 import { triggerSmartPrint } from '../lib/printDocument';
 import {
   formatNumber,
@@ -515,6 +516,22 @@ export function HolidaysAndNoticesView({
           ref={holidaysListRef}
           className="bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container"
         >
+          <div className="hidden print-only px-6 py-4 border-b border-slate-300">
+            <div className="flex items-center gap-3">
+              <img
+                src={getAssetUrl('assets/madrasa-logo.png')}
+                alt={madrasaName}
+                referrerPolicy="no-referrer"
+                className="w-11 h-11 object-contain shrink-0"
+              />
+              <div>
+                <h1 className="text-lg font-bold text-[#092C44]">{madrasaName}</h1>
+                <p className="text-xs text-slate-600">
+                  {lang === 'bn' ? `বার্ষিক ছুটির তালিকা · শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')}` : `Annual Holiday Calendar · Session ${academicYear}`}
+                </p>
+              </div>
+            </div>
+          </div>
           <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
             <h3 className="font-display text-sm font-bold text-slate-900">
               {lang === 'bn'

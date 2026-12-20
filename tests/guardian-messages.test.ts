@@ -80,6 +80,27 @@ describe('guardian message dues', () => {
     expect(recipients[0].bodyBn).toContain('৭০০');
     expect(recipients[0].bodyBn).not.toContain('করিম');
   });
+
+  test('prior academic year unpaid dues never carry over into the next year', () => {
+    const rows2026 = [
+      payment({ id: 'old-1', periodKey: '2026-12', expectedAmount: 1200, paidAmount: 400 }),
+      payment({ id: 'old-2', feeType: 'exam', periodKey: 'annual-2026', expectedAmount: 500, paidAmount: 0 }),
+    ];
+    expect(studentDuesTotal('student-1', rows2026, '2026')).toBe(1300);
+    expect(studentDuesTotal('student-1', rows2026, '2027')).toBe(0);
+
+    const recipientsNextYear = resolveGuardianMessageRecipients({
+      type: 'dues',
+      students: [student('student-1', 'রহিম')],
+      feePayments: rows2026,
+      examResults: [],
+      academicYear: '2027',
+      titleBn: '',
+      bodyBn: '',
+      personalize: false,
+    });
+    expect(recipientsNextYear).toHaveLength(0);
+  });
 });
 
 describe('guardian message results', () => {

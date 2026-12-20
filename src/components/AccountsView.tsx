@@ -52,6 +52,10 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
   const [newCategoryName, setNewCategoryName] = useState('');
   const [addingCategory, setAddingCategory] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [voidTarget, setVoidTarget] = useState<AccountEntry | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidError, setVoidError] = useState<string | null>(null);
+  const [voiding, setVoiding] = useState(false);
 
   const summary = useMemo(() => summarizeAccounts(entries, month), [entries, month]);
   const voided = useMemo(() => voidedAccountEntryIds(entries), [entries]);
@@ -119,16 +123,31 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
     }
   };
 
-  const handleVoid = async (entry: AccountEntry) => {
-    const reason = window.prompt(
-      bn ? 'বাতিলের কারণ লিখুন:' : 'Reason for voiding this entry:'
-    );
-    if (!reason || reason.trim().length < 3) return;
+  const handleVoid = (entry: AccountEntry) => {
+    setVoidTarget(entry);
+    setVoidReason('');
+    setVoidError(null);
+  };
+
+  const confirmVoid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidTarget) return;
+    const reason = voidReason.trim();
+    if (reason.length < 3) {
+      setVoidError(bn ? 'কমপক্ষে ৩ অক্ষরের বাতিলের কারণ লিখুন।' : 'Enter a reason (at least 3 characters).');
+      return;
+    }
+    setVoiding(true);
+    setVoidError(null);
     try {
-      await onVoid(entry, reason.trim());
+      await onVoid(voidTarget, reason);
+      setVoidTarget(null);
+      setVoidReason('');
       onNotify?.(bn ? 'রেকর্ড বাতিল করা হয়েছে' : 'Entry voided');
     } catch (err) {
-      setError(err instanceof Error ? err.message : bn ? 'বাতিল করা যায়নি' : 'Could not void');
+      setVoidError(err instanceof Error ? err.message : bn ? 'বাতিল করা যায়নি' : 'Could not void');
+    } finally {
+      setVoiding(false);
     }
   };
 
@@ -359,8 +378,8 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
                     {isAdmin && !isVoid && !isVoided && (
                       <button
                         type="button"
-                        onClick={() => void handleVoid(entry)}
-                        className="mt-1 inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1 text-sm font-semibold text-red-700 border border-red-200 rounded-lg cursor-pointer"
+                        onClick={() => handleVoid(entry)}
+                        className="mt-1 inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1 text-sm font-semibold text-red-700 border border-red-200 rounded-lg cursor-pointer hover:bg-red-50"
                       >
                         <Ban className="w-4 h-4" /> {bn ? 'বাতিল করুন' : 'Void'}
                       </button>
@@ -372,6 +391,72 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
           </ul>
         )}
       </section>
+
+      {voidTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="accounts-void-title"
+          onClick={() => {
+            if (!voiding) setVoidTarget(null);
+          }}
+        >
+          <form
+            onSubmit={confirmVoid}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl p-5 space-y-4"
+          >
+            <div>
+              <h3 id="accounts-void-title" className="text-base font-bold text-slate-900">
+                {bn ? 'আয়-ব্যয়ের রেকর্ড বাতিল করুন' : 'Void Income/Expense Entry'}
+              </h3>
+              <p className="text-xs text-slate-600 mt-1">
+                {bn
+                  ? `মূল রেকর্ড সংরক্ষিত থাকবে এবং ${money(voidTarget.amount)}-এর বিপরীতে বাতিলের রেকর্ড যুক্ত হবে।`
+                  : `Original entry stays in audit history; a void entry for ${money(voidTarget.amount)} will be recorded.`}
+              </p>
+            </div>
+            <label className="block text-xs font-semibold text-slate-700 space-y-1">
+              <span>{bn ? 'বাতিলের কারণ*' : 'Reason for voiding*'}</span>
+              <input
+                type="text"
+                autoFocus
+                required
+                minLength={3}
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                placeholder={bn ? 'যেমন: ভুল অঙ্ক লিপিবদ্ধ হয়েছে' : 'e.g. Wrong amount entered'}
+                className={inputClass}
+              />
+            </label>
+            {voidError && (
+              <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2" role="alert">
+                {voidError}
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={voiding}
+                onClick={() => setVoidTarget(null)}
+                className="min-h-[42px] px-4 py-2 text-sm font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+              >
+                {bn ? 'বন্ধ করুন' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={voiding}
+                className="min-h-[42px] px-4 py-2 text-sm font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
+              >
+                {voiding
+                  ? bn ? 'বাতিল হচ্ছে...' : 'Voiding...'
+                  : bn ? 'বাতিল নিশ্চিত করুন' : 'Confirm Void'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

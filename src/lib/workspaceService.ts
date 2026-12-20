@@ -2780,14 +2780,16 @@ export async function saveStudentAdmission(
   payload: StudentFormPayload,
   docTypes: DocumentType[],
   hijriOffsetDays: number,
-  options?: { academicYear?: string; reason?: string }
+  options?: { academicYear?: string; reason?: string; canEditSensitiveFields?: boolean }
 ): Promise<void> {
   const isExisting = payload.studentType === 'existing';
   const cleanPhone = toLatinDigits(payload.guardianPhone).replace(/\D/g, '');
   if (!payload.admissionNo.trim() || !payload.nameBn.trim() || !payload.classId) {
     throw new Error('শিক্ষার্থীর নাম, ভর্তি নং এবং শ্রেণি দেওয়া বাধ্যতামূলক।');
   }
+  const canEditSensitive = options?.canEditSensitiveFields !== false;
   if (
+    canEditSensitive &&
     !isExisting &&
     (!payload.fatherName.trim() ||
       !payload.motherName.trim() ||
@@ -2852,25 +2854,44 @@ export async function saveStudentAdmission(
 
     const batch = writeBatch(db);
     if (studentId) {
-      const existingSnap = await getDoc(stuRef);
-      if (existingSnap.exists()) {
-        existingData = existingSnap.data() as Partial<StudentAdmission>;
-        previousClassId = existingData.classId || null;
-        if (existingData.createdAt && existingData.createdBy) {
-          batch.update(stuRef, baseData);
+      if (!canEditSensitive) {
+        // Teachers cannot read /students/{id} or modify sensitive office fields.
+        batch.update(stuRef, {
+          admissionNo: baseData.admissionNo,
+          classRoll: baseData.classRoll,
+          studentType: baseData.studentType,
+          nameBn: baseData.nameBn,
+          nameEn: baseData.nameEn,
+          classId: baseData.classId,
+          section: baseData.section,
+          admissionDate: baseData.admissionDate,
+          hijriDateLabel: baseData.hijriDateLabel,
+          entryTime24: baseData.entryTime24,
+          submittedDocIds: baseData.submittedDocIds,
+          docStatus: baseData.docStatus,
+          updatedAt: baseData.updatedAt,
+        });
+      } else {
+        const existingSnap = await getDoc(stuRef);
+        if (existingSnap.exists()) {
+          existingData = existingSnap.data() as Partial<StudentAdmission>;
+          previousClassId = existingData.classId || null;
+          if (existingData.createdAt && existingData.createdBy) {
+            batch.update(stuRef, baseData);
+          } else {
+            batch.set(stuRef, {
+              ...baseData,
+              createdBy: existingData.createdBy || sanitizeText(actorName, 128) || 'office',
+              createdAt: existingData.createdAt || serverTimestamp(),
+            });
+          }
         } else {
           batch.set(stuRef, {
             ...baseData,
-            createdBy: existingData.createdBy || sanitizeText(actorName, 128) || 'office',
-            createdAt: existingData.createdAt || serverTimestamp(),
+            createdBy: sanitizeText(actorName, 128) || 'office',
+            createdAt: serverTimestamp(),
           });
         }
-      } else {
-        batch.set(stuRef, {
-          ...baseData,
-          createdBy: sanitizeText(actorName, 128) || 'office',
-          createdAt: serverTimestamp(),
-        });
       }
     } else {
       batch.set(stuRef, {
@@ -2923,11 +2944,12 @@ export async function saveStudentAdmission(
       studentDirectoryWriteData({ id, ...baseData, ...currentEnrollment, updatedAt: null })
     );
     await batch.commit();
-    await syncGuardianAccessQuietly(workspaceId);
-
-    await syncClassExistingCount(workspaceId, payload.classId);
-    if (previousClassId && previousClassId !== payload.classId) {
-      await syncClassExistingCount(workspaceId, previousClassId);
+    if (canEditSensitive) {
+      await syncGuardianAccessQuietly(workspaceId);
+      await syncClassExistingCount(workspaceId, payload.classId);
+      if (previousClassId && previousClassId !== payload.classId) {
+        await syncClassExistingCount(workspaceId, previousClassId);
+      }
     }
 
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {

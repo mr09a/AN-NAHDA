@@ -16,9 +16,10 @@ import type { LangMode } from '../types/madrasa';
 interface PWAInstallButtonProps {
   lang: LangMode;
   compact?: boolean;
+  darkSurface?: boolean;
 }
 
-export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProps) {
+export function PWAInstallButton({ lang, compact = false, darkSurface = false }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [openGuide, setOpenGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -94,10 +95,12 @@ export function PWAInstallButton({ lang, compact = false }: PWAInstallButtonProp
       <button
         type="button"
         onClick={() => void handlePrimaryClick()}
-        className={`inline-flex items-center gap-1.5 font-semibold border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-          compact
-            ? 'px-2.5 py-1.5 text-xs text-[#092C44] bg-slate-50 hover:bg-slate-100'
-            : 'px-3 py-1.5 text-xs text-[#092C44] bg-slate-50 hover:bg-slate-100'
+        className={`inline-flex items-center gap-1.5 font-semibold border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          darkSurface
+            ? 'text-slate-100 bg-white/10 border-white/20 hover:bg-white/20'
+            : 'text-[#092C44] bg-slate-50 border-slate-200 hover:bg-slate-100'
+        } ${
+          compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-1.5 text-xs'
         }`}
         title={
           lang === 'bn'

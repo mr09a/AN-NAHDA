@@ -66,32 +66,62 @@
         }
         .ah-boot-emblem {
           position: relative;
-          width: 84px;
-          height: 84px;
-          margin: 0 auto 16px;
+          width: 96px;
+          height: 96px;
+          margin: 0 auto 18px;
           display: flex;
           align-items: center;
           justify-content: center;
         }
-        .ah-boot-ring {
+        .ah-boot-pulse {
           position: absolute;
           inset: 0;
           border-radius: 9999px;
-          border: 2.5px solid rgba(9, 44, 68, 0.1);
+          border: 2px solid #136F46;
+          animation: ahPulse 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+        }
+        .ah-boot-pulse-2 {
+          border-color: #E5A913;
+          animation-delay: 0.7s;
+        }
+        .ah-boot-ring {
+          position: absolute;
+          inset: 4px;
+          border-radius: 9999px;
+          border: 2.5px solid rgba(9, 44, 68, 0.08);
           border-top-color: #E5A913;
           border-right-color: #136F46;
-          animation: ahSpin 1.15s linear infinite;
+          animation: ahSpin 1.2s linear infinite;
+        }
+        .ah-boot-orbit {
+          position: absolute;
+          inset: 0;
+          animation: ahSpin 2.4s linear infinite;
+        }
+        .ah-boot-orbit::before {
+          content: "";
+          position: absolute;
+          top: -2px;
+          left: 50%;
+          transform: translateX(-50%);
+          width: 8px;
+          height: 8px;
+          border-radius: 9999px;
+          background: #E5A913;
+          box-shadow: 0 0 10px rgba(229, 169, 19, 0.85);
         }
         .ah-boot-logo-wrap {
-          width: 68px;
-          height: 68px;
+          position: relative;
+          width: 70px;
+          height: 70px;
           border-radius: 20px;
-          background: rgba(9, 44, 68, 0.04);
-          border: 1px solid rgba(9, 44, 68, 0.1);
+          background: #FFFFFF;
+          border: 1.5px solid rgba(201, 164, 73, 0.55);
           padding: 8px;
           display: flex;
           align-items: center;
           justify-content: center;
+          box-shadow: 0 10px 24px -10px rgba(9, 44, 68, 0.25);
         }
         .ah-boot-logo {
           width: 100%;
@@ -100,7 +130,7 @@
         }
         .ah-boot-bismillah {
           font-size: 11px;
-          font-weight: 600;
+          font-weight: 700;
           color: #136F46;
           letter-spacing: 0.02em;
           margin: 0 0 4px;
@@ -108,42 +138,83 @@
         .ah-boot-title {
           font-size: 17px;
           font-weight: 700;
-          color: #092C44;
           margin: 0;
           line-height: 1.35;
+          background: linear-gradient(90deg, #092C44 0%, #136F46 38%, #C59B38 52%, #092C44 100%);
+          background-size: 220% 100%;
+          -webkit-background-clip: text;
+          background-clip: text;
+          color: transparent;
+          animation: ahShimmer 2.5s linear infinite;
         }
         .ah-boot-sub {
-          font-size: 11.5px;
-          color: #64748B;
-          margin: 4px 0 18px;
+          font-size: 12px;
+          color: #526173;
+          margin: 5px 0 16px;
         }
         .ah-boot-track {
-          height: 4px;
+          height: 5px;
           width: 100%;
-          background: #E2E8F0;
+          background: rgba(9, 44, 68, 0.08);
           border-radius: 9999px;
           overflow: hidden;
         }
         .ah-boot-bar {
           height: 100%;
-          width: 45%;
+          width: 48%;
           border-radius: 9999px;
           background: linear-gradient(90deg, #092C44, #136F46, #E5A913);
           animation: ahSweep 1.2s ease-in-out infinite;
         }
+        .ah-boot-dots {
+          display: flex;
+          justify-content: center;
+          gap: 6px;
+          margin-top: 12px;
+        }
+        .ah-boot-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 9999px;
+          background: #092C44;
+          animation: ahBounce 1.15s ease-in-out infinite;
+        }
+        .ah-boot-dot:nth-child(2) {
+          background: #136F46;
+          animation-delay: 0.16s;
+        }
+        .ah-boot-dot:nth-child(3) {
+          background: #E5A913;
+          animation-delay: 0.32s;
+        }
         @keyframes ahSpin {
           to { transform: rotate(360deg); }
         }
+        @keyframes ahPulse {
+          0% { transform: scale(0.78); opacity: 0.7; }
+          75%, 100% { transform: scale(1.18); opacity: 0; }
+        }
         @keyframes ahSweep {
           0% { transform: translateX(-100%); }
-          100% { transform: translateX(260%); }
+          100% { transform: translateX(250%); }
+        }
+        @keyframes ahBounce {
+          0%, 80%, 100% { transform: translateY(0) scale(0.85); opacity: 0.55; }
+          40% { transform: translateY(-5px) scale(1.12); opacity: 1; }
+        }
+        @keyframes ahShimmer {
+          0% { background-position: -220% 0; }
+          100% { background-position: 220% 0; }
         }
       </style>
       <div class="ah-boot">
         <div class="ah-boot-card">
           <div class="ah-boot-ribbon"></div>
           <div class="ah-boot-emblem">
+            <div class="ah-boot-pulse"></div>
+            <div class="ah-boot-pulse ah-boot-pulse-2"></div>
             <div class="ah-boot-ring"></div>
+            <div class="ah-boot-orbit"></div>
             <div class="ah-boot-logo-wrap">
               <img src="./assets/madrasa-logo.png" alt="An-Nahda" class="ah-boot-logo" />
             </div>
@@ -152,6 +223,11 @@
           <h1 class="ah-boot-title">আন-নাহদা গ্লোবাল মডেল মাদ্রাসা</h1>
           <p class="ah-boot-sub">ডিজিটাল অফিস পোর্টাল চালু হচ্ছে...</p>
           <div class="ah-boot-track"><div class="ah-boot-bar"></div></div>
+          <div class="ah-boot-dots" aria-hidden="true">
+            <span class="ah-boot-dot"></span>
+            <span class="ah-boot-dot"></span>
+            <span class="ah-boot-dot"></span>
+          </div>
           <div id="ah-boot-help" style="display:none;margin-top:16px;padding-top:12px;border-top:1px solid #E2E8F0;">
             <p style="font-size:12px;color:#475569;margin:0 0 10px;">নেটওয়ার্ক ধীর আছে অথবা পুরনো ক্যাশ আটকে আছে।</p>
             <button

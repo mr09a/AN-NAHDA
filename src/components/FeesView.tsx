@@ -40,18 +40,13 @@ import {
 import { exportFeePaymentsCsv } from '../lib/workspaceService';
 import { PosterFeeStructureSection } from './MadrasaInfoSections';
 import {
-  cappedWaiverAmount,
-  collectAmountAfterWaiver,
   collectKindToFirestoreFeeType,
   type CollectFeeKind,
   feeEntryLabelBn,
   getFeeHeadLabel,
   getPaymentMethodLabel,
-  latestFeeEntry,
-  parseFeeAmountInput,
   resolveFeeKindFromPayment,
   summarizeFeeLedger,
-  validateFeeReversal,
 } from '../lib/feeLedger';
 import type {
   AcademicClass,
@@ -224,6 +219,13 @@ export function FeesView({
   const [notesDraft, setNotesDraft] = useState<string>('');
   const [savingPayment, setSavingPayment] = useState<boolean>(false);
   const [deletingPayId, setDeletingPayId] = useState<string | null>(null);
+  const [reversalDialog, setReversalDialog] = useState<{
+    payment: FeePayment;
+    kind: 'void' | 'refund' | 'waiver';
+    amountText: string;
+    reason: string;
+    error: string | null;
+  } | null>(null);
 
   // Class Fee Structure Editor State
   const [editingClassId, setEditingClassId] = useState<string | null>(null);
@@ -251,7 +253,6 @@ export function FeesView({
     baseAmount?: number;
     siblingBadge?: string;
     totalPaidForPeriod: number;
-    totalWaiverForPeriod: number;
     collectedBy?: string;
   } | null>(null);
 
@@ -355,7 +356,6 @@ export function FeesView({
   const totals = useMemo(() => {
     let expected = 0;
     let collected = 0;
-    let waiver = 0;
     let due = 0;
     let paidCount = 0;
     let dueCount = 0;
@@ -363,13 +363,12 @@ export function FeesView({
     for (const r of studentFeeRows) {
       expected += r.expectedAmount;
       collected += r.paidAmount;
-      waiver += cappedWaiverAmount(r.waiverAmount, r.expectedAmount);
       due += r.dueAmount;
       advance += r.advanceAmount;
       if (r.status === 'paid') paidCount += 1;
       else dueCount += 1;
     }
-    return { expected, collected, waiver, due, advance, paidCount, dueCount };
+    return { expected, collected, due, advance, paidCount, dueCount };
   }, [studentFeeRows]);
 
   const canModifyClass = (classId: string) =>
@@ -408,8 +407,6 @@ export function FeesView({
     );
     const summary = summarizeFeeLedger(existing, expectedAmount);
     setPayAmountDraft(String(summary.dueAmount > 0 ? summary.dueAmount : summary.expectedAmount));
-    // A waiver typed for one head/month must not leak into another.
-    setWaiverDraft('0');
   };
 
   const openCollectModal = (row: (typeof studentFeeRows)[number]) => {
@@ -440,14 +437,9 @@ export function FeesView({
     expectedAmount: number,
     totalPaidForPeriod: number,
     baseAmount?: number,
-    siblingBadge?: string,
-    totalWaiverForPeriod = 0
+    siblingBadge?: string
   ) => {
     const kind = resolveFeeKindFromPayment(payment);
-    // Snapshot fee from the entry itself; today's class rate must not
-    // rewrite an old receipt.
-    const snapshotExpected =
-      payment.expectedAmount > 0 ? payment.expectedAmount : expectedAmount;
     setPrintingReceipt({
       receiptNo: payment.receiptNo || `REC-${payment.dateKey.replace(/-/g, '')}`,
       dateKey: payment.dateKey,
@@ -460,11 +452,10 @@ export function FeesView({
       feeTypeLabelEn: getFeeHeadLabel(kind, 'en'),
       periodLabelBn: payment.periodLabelBn,
       periodLabelEn: payment.periodLabelEn,
-      expectedAmount: snapshotExpected,
-      baseAmount: payment.baseAmount ?? baseAmount,
+      expectedAmount,
+      baseAmount,
       siblingBadge,
       totalPaidForPeriod,
-      totalWaiverForPeriod: cappedWaiverAmount(totalWaiverForPeriod, snapshotExpected),
       collectedBy: payment.collectedBy,
     });
   };
@@ -477,12 +468,11 @@ export function FeesView({
       modalCollectKind
     );
     const paidAmount = Math.max(0, parseInt(toLatinDigits(payAmountDraft), 10) || 0);
-    const waiverDraftAmount = Math.max(0, parseInt(toLatinDigits(waiverDraft), 10) || 0);
-    if (paidAmount <= 0 && waiverDraftAmount <= 0) {
+    if (paidAmount <= 0) {
       setActionError(
         lang === 'bn'
-          ? 'আদায়ের পরিমাণ অথবা ছাড়ের পরিমাণ লিখুন।'
-          : 'Enter an amount paid or a waiver amount.'
+          ? 'অনুগ্রহ করে শূন্যের অধিক সঠিক টাকার পরিমাণ লিখুন।'
+          : 'Enter a valid amount greater than 0.'
       );
       return;
     }
@@ -494,18 +484,7 @@ export function FeesView({
         p.periodKey === modalPeriod.periodKey
     );
     const existingSummary = summarizeFeeLedger(existingForStudent, expectedAmount);
-    const waiverAmount = Math.min(
-      waiverDraftAmount,
-      Math.max(0, existingSummary.dueAmount - paidAmount)
-    );
-    if (paidAmount <= 0 && waiverAmount <= 0) {
-      setActionError(
-        lang === 'bn'
-          ? 'এই মেয়াদে আর বকেয়া নেই — ছাড় দেওয়ার জায়গা নেই।'
-          : 'Nothing is due for this period — no waiver room left.'
-      );
-      return;
-    }
+    const waiverAmount = Math.max(0, parseInt(toLatinDigits(waiverDraft), 10) || 0);
 
     setSavingPayment(true);
     setActionError(null);
@@ -544,16 +523,10 @@ export function FeesView({
         feeTypeLabelEn: getFeeHeadLabel(modalCollectKind, 'en'),
         periodLabelBn: modalPeriod.periodLabelBn,
         periodLabelEn: modalPeriod.periodLabelEn,
-        expectedAmount: existingSummary.expectedAmount,
-        baseAmount: existingForStudent[0]?.baseAmount ?? baseAmount,
+        expectedAmount,
+        baseAmount,
         siblingBadge,
-        // Cash collected only; the waiver is shown separately and is
-        // subtracted from the due, never added to collections.
-        totalPaidForPeriod: existingSummary.paidAmount + paidAmount,
-        totalWaiverForPeriod: cappedWaiverAmount(
-          existingSummary.waiverAmount + waiverAmount,
-          existingSummary.expectedAmount
-        ),
+        totalPaidForPeriod: existingSummary.settledAmount + paidAmount + waiverAmount,
       });
     } catch (err) {
       setActionError(
@@ -629,11 +602,11 @@ export function FeesView({
           <p className="text-xs text-slate-500 mt-1">
             {readOnlyGuardian
               ? lang === 'bn'
-                ? `${madrasaName} · মাসিক বেতন, পরীক্ষা ফি ও পরিশোধিত রসিদ দেখুন ও মুদ্রণ করুন`
-                : `${madrasaName} · View and print monthly tuition, exam fees, and payment receipts`
+                ? `${madrasaName} · শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')}-এর নতুন হিসাব — পূর্ববর্তী বছরের বকেয়া যুক্ত নয়`
+                : `${madrasaName} · Fresh ledger for ${academicYear} (no prior-year due carryover)`
               : lang === 'bn'
-                ? `${madrasaName} · মাসিক বেতন, ভর্তি, সেশন, উন্নয়ন ও পরীক্ষা ফি নির্ধারণ এবং অফিসিয়াল রসিদ প্রদান`
-                : `${madrasaName} · Per-class monthly tuition, admission, session, development & exam fee management`}
+                ? `${madrasaName} · শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')}-এর স্বতন্ত্র হিসাব (পরবর্তী বছরে পূর্বের বকেয়া যুক্ত হবে না)`
+                : `${madrasaName} · Independent ledger for session ${academicYear} (zero prior-year due carryover)`}
           </p>
         </div>
 
@@ -900,11 +873,6 @@ export function FeesView({
                 {lang === 'bn'
                   ? `সম্পূর্ণ পরিশোধিত: ${formatNumber(totals.paidCount, 'bn')} জন`
                   : `Fully Paid: ${totals.paidCount}`}
-                {totals.waiver > 0
-                  ? lang === 'bn'
-                    ? ` · মোট ছাড় (আদায় নয়): ৳${formatNumber(totals.waiver, 'bn')}`
-                    : ` · Total waiver (not collected): ৳${formatNumber(totals.waiver, lang)}`
-                  : ''}
               </p>
             </div>
 
@@ -1061,13 +1029,12 @@ export function FeesView({
                               type="button"
                               onClick={() =>
                                 openReceiptPreview(
-                                  latestFeeEntry(row.payments) || row.payments[0],
+                                  row.payments[row.payments.length - 1],
                                   row.student,
                                   row.expectedAmount,
                                   row.paidAmount,
                                   row.baseAmount,
-                                  sibBadgeLabel,
-                                  row.waiverAmount
+                                  sibBadgeLabel
                                 )
                               }
                               className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -1216,13 +1183,12 @@ export function FeesView({
                                     type="button"
                                     onClick={() =>
                                       openReceiptPreview(
-                                        latestFeeEntry(row.payments) || row.payments[0],
+                                        row.payments[row.payments.length - 1],
                                         row.student,
                                         row.expectedAmount,
                                         row.paidAmount,
                                         row.baseAmount,
-                                        sibBadgeLabel,
-                                        row.waiverAmount
+                                        sibBadgeLabel
                                       )
                                     }
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -1641,8 +1607,8 @@ export function FeesView({
         const { baseAmount, expectedAmount, siblingInfo, siblingBadge } =
           getStudentExpectedForKind(collectingStudent, modalCollectKind);
         const modalSummary = summarizeFeeLedger(modalExistingPayments, expectedAmount);
-        const modalTotalPaid = modalSummary.paidAmount;
-        const isAlreadyPaidFull = expectedAmount > 0 && modalSummary.dueAmount === 0;
+        const modalTotalPaid = modalSummary.settledAmount;
+        const isAlreadyPaidFull = expectedAmount > 0 && modalTotalPaid >= expectedAmount;
         const modalHeadLabel = getFeeHeadLabel(modalCollectKind, lang);
 
         return (
@@ -1898,8 +1864,7 @@ export function FeesView({
                                   expectedAmount,
                                   modalTotalPaid,
                                   baseAmount,
-                                  siblingBadge,
-                                  modalSummary.waiverAmount
+                                  siblingBadge
                                 );
                               }}
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#092C44] bg-white border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
@@ -1915,39 +1880,14 @@ export function FeesView({
                                     key={kind}
                                     type="button"
                                     disabled={deletingPayId === p.id}
-                                    onClick={async () => {
-                                      const label = kind === 'void' ? 'বাতিল' : kind === 'refund' ? 'ফেরত' : 'মওকুফ';
-                                      const amountText = window.prompt(`${label}-এর পরিমাণ (৳)`, String(Math.abs(p.paidAmount)));
-                                      if (!amountText) return;
-                                      const check = validateFeeReversal({
+                                    onClick={() => {
+                                      setReversalDialog({
+                                        payment: p,
                                         kind,
-                                        amount: parseFeeAmountInput(amountText),
-                                        original: p,
-                                        periodEntries: modalExistingPayments,
+                                        amountText: String(Math.abs(p.paidAmount)),
+                                        reason: '',
+                                        error: null,
                                       });
-                                      if (!check.ok) {
-                                        window.alert(
-                                          check.cap <= 0
-                                            ? kind === 'waiver'
-                                              ? 'এই মেয়াদে আর বকেয়া নেই — ছাড় দেওয়া যাবে না।'
-                                              : 'এই রসিদের টাকা ইতিমধ্যে পুরোটা বাতিল/ফেরত হয়ে গেছে।'
-                                            : check.reason === 'zero'
-                                              ? 'পরিমাণ লিখুন — ০ টাকায় সংরক্ষণ হবে না।'
-                                              : `${label} সর্বোচ্চ ৳${formatNumber(check.cap, 'bn')} পর্যন্ত করা যাবে।`
-                                        );
-                                        return;
-                                      }
-                                      const reason = window.prompt(`${label}-এর অফিসিয়াল কারণ লিখুন`);
-                                      if (!reason?.trim()) return;
-                                      setDeletingPayId(p.id);
-                                      try {
-                                        await onReverseFeePayment(p, kind, check.amount, reason.trim(), collectingStudent.nameBn);
-                                        onNotify?.(`${label}-এর সমন্বয় রসিদ তৈরি হয়েছে; মূল রসিদ সংরক্ষিত রয়েছে।`);
-                                      } catch (err) {
-                                        setActionError(err instanceof Error ? err.message : 'সংরক্ষণ করা যায়নি');
-                                      } finally {
-                                        setDeletingPayId(null);
-                                      }
                                     }}
                                     className="min-h-[48px] px-2 py-1 text-xs font-bold text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
                                   >
@@ -2015,18 +1955,7 @@ export function FeesView({
                       type="text"
                       inputMode="numeric"
                       value={waiverDraft}
-                      onChange={(e) => {
-                        setWaiverDraft(e.target.value);
-                        // Giving a waiver immediately reduces the cash to
-                        // collect: due 1000 - waiver 200 = collect 800.
-                        const waiverNow = Math.max(
-                          0,
-                          parseInt(toLatinDigits(e.target.value), 10) || 0
-                        );
-                        setPayAmountDraft(
-                          String(collectAmountAfterWaiver(modalSummary.dueAmount, waiverNow))
-                        );
-                      }}
+                      onChange={(e) => setWaiverDraft(e.target.value)}
                       className="w-full min-h-[48px] px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg"
                     />
                   </div>
@@ -2090,9 +2019,7 @@ export function FeesView({
         const cal = getDualCalendarSnapshot(parseDateKeyToLocalNoon(printingReceipt.dateKey), 0);
         const remainingDue = Math.max(
           0,
-          printingReceipt.expectedAmount -
-            printingReceipt.totalWaiverForPeriod -
-            printingReceipt.totalPaidForPeriod
+          printingReceipt.expectedAmount - printingReceipt.totalPaidForPeriod
         );
         return (
           <div
@@ -2306,14 +2233,6 @@ export function FeesView({
                       ৳ {formatNumber(printingReceipt.totalPaidForPeriod, lang)}
                     </span>
                   </span>
-                  {printingReceipt.totalWaiverForPeriod > 0 && (
-                    <span>
-                      {lang === 'bn' ? 'মোট ছাড়:' : 'Total Waiver:'}{' '}
-                      <span className="font-mono-tabular text-[#092C44]">
-                        ৳ {formatNumber(printingReceipt.totalWaiverForPeriod, lang)}
-                      </span>
-                    </span>
-                  )}
                   <span>
                     {lang === 'bn' ? 'অবশিষ্ট বকেয়া:' : 'Remaining Due:'}{' '}
                     <span
@@ -2336,6 +2255,140 @@ export function FeesView({
                 </div>
               </div>
             </div>
+          </div>
+        );
+      })()}
+
+      {reversalDialog && collectingStudent && (() => {
+        const { payment, kind, amountText, reason, error } = reversalDialog;
+        const label = kind === 'void' ? 'বাতিল' : kind === 'refund' ? 'ফেরত' : 'মওকুফ';
+        const labelEn = kind === 'void' ? 'Void' : kind === 'refund' ? 'Refund' : 'Waiver';
+        const maxAmt = Math.max(0, Math.abs(payment.paidAmount || 0));
+        const submitReversal = async (e: React.FormEvent) => {
+          e.preventDefault();
+          const latin = amountText.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).replace(/[^\d]/g, '');
+          const parsedAmt = parseInt(latin, 10) || 0;
+          if (parsedAmt <= 0) {
+            setReversalDialog((prev) =>
+              prev ? { ...prev, error: lang === 'bn' ? 'সঠিক পরিমাণ লিখুন (০-এর বেশি)।' : 'Enter a valid amount above 0.' } : null
+            );
+            return;
+          }
+          if (maxAmt > 0 && kind !== 'waiver' && parsedAmt > maxAmt) {
+            setReversalDialog((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    error:
+                      lang === 'bn'
+                        ? `${label} সর্বোচ্চ ৳${formatNumber(maxAmt, 'bn')} পর্যন্ত করা যাবে।`
+                        : `${labelEn} cannot exceed ৳${maxAmt}.`,
+                  }
+                : null
+            );
+            return;
+          }
+          if (reason.trim().length < 2) {
+            setReversalDialog((prev) =>
+              prev ? { ...prev, error: lang === 'bn' ? `${label}-এর অফিসিয়াল কারণ লিখুন।` : 'Please enter an official reason.' } : null
+            );
+            return;
+          }
+          setDeletingPayId(payment.id);
+          setReversalDialog((prev) => (prev ? { ...prev, error: null } : null));
+          try {
+            await onReverseFeePayment(payment, kind, parsedAmt, reason.trim(), collectingStudent.nameBn);
+            onNotify?.(
+              lang === 'bn'
+                ? `${label}-এর সমন্বয় রসিদ তৈরি হয়েছে; মূল রসিদ সংরক্ষিত রয়েছে।`
+                : `${labelEn} adjustment receipt saved; original receipt preserved.`
+            );
+            setReversalDialog(null);
+          } catch (err) {
+            setReversalDialog((prev) =>
+              prev ? { ...prev, error: err instanceof Error ? err.message : lang === 'bn' ? 'সংরক্ষণ করা যায়নি' : 'Could not save' } : null
+            );
+          } finally {
+            setDeletingPayId(null);
+          }
+        };
+        return (
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-[1px]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="fee-reversal-title"
+            onClick={() => {
+              if (!deletingPayId) setReversalDialog(null);
+            }}
+          >
+            <form
+              onSubmit={submitReversal}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl p-5 space-y-4"
+            >
+              <div>
+                <h3 id="fee-reversal-title" className="text-base font-bold text-slate-900">
+                  {lang === 'bn' ? `${label}-এর সমন্বয় রসিদ` : `${labelEn} Adjustment Receipt`}
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  {lang === 'bn'
+                    ? `${collectingStudent.nameBn} · মূল রসিদ সংরক্ষিত থাকবে (সর্বোচ্চ ৳${formatNumber(maxAmt, 'bn')})।`
+                    : `${collectingStudent.nameEn || collectingStudent.nameBn} · Original receipt stays preserved (max ৳${maxAmt}).`}
+                </p>
+              </div>
+              <label className="block text-xs font-semibold text-slate-700 space-y-1">
+                <span>{lang === 'bn' ? `${label}-এর পরিমাণ (৳)*` : `${labelEn} Amount (৳)*`}</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoFocus
+                  required
+                  value={amountText}
+                  onChange={(e) =>
+                    setReversalDialog((prev) => (prev ? { ...prev, amountText: e.target.value } : null))
+                  }
+                  className="w-full min-h-[44px] px-3 py-2 text-base font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg"
+                />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700 space-y-1">
+                <span>{lang === 'bn' ? `${label}-এর অফিসিয়াল কারণ*` : `Official Reason for ${labelEn}*`}</span>
+                <input
+                  type="text"
+                  required
+                  value={reason}
+                  onChange={(e) =>
+                    setReversalDialog((prev) => (prev ? { ...prev, reason: e.target.value } : null))
+                  }
+                  placeholder={lang === 'bn' ? 'যেমন: ডুপ্লিকেট এন্ট্রি / অভিভাবকের অনুরোধ' : 'e.g. Duplicate entry / guardian request'}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                />
+              </label>
+              {error && (
+                <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={Boolean(deletingPayId)}
+                  onClick={() => setReversalDialog(null)}
+                  className="min-h-[42px] px-4 py-2 text-sm font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(deletingPayId)}
+                  className="min-h-[42px] px-4 py-2 text-sm font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
+                >
+                  {deletingPayId
+                    ? lang === 'bn' ? 'সংরক্ষণ হচ্ছে...' : 'Saving...'
+                    : lang === 'bn' ? `${label} নিশ্চিত করুন` : `Confirm ${labelEn}`}
+                </button>
+              </div>
+            </form>
           </div>
         );
       })()}

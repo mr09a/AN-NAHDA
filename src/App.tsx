@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import {
   collection,
   doc,
@@ -46,25 +46,43 @@ import {
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
 import { GlobalSearch } from './components/GlobalSearch';
 import { LiveHeaderClock } from './components/LiveHeaderClock';
+import { MadrasaLoader } from './components/MadrasaLoader';
 import { NotificationsSheet } from './components/NotificationsSheet';
 import { tabFromHash } from './lib/globalSearch';
 import { dedupeExamResults } from './lib/reportCard';
 import { unreadGuardianMessageCount } from './lib/guardianMessages';
 import type { SettingsSection } from './components/SettingsView';
 
-const DailyLogView = lazy(() => import('./components/DailyLogView').then((m) => ({ default: m.DailyLogView })));
-const ExamResultsView = lazy(() => import('./components/ExamResultsView').then((m) => ({ default: m.ExamResultsView })));
-const AccountsView = lazy(() => import('./components/AccountsView').then((m) => ({ default: m.AccountsView })));
-const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
-const FeesView = lazy(() => import('./components/FeesView').then((m) => ({ default: m.FeesView })));
-const GuardianMessagesView = lazy(() => import('./components/GuardianMessagesView').then((m) => ({ default: m.GuardianMessagesView })));
-const HolidaysAndNoticesView = lazy(() => import('./components/HolidaysAndNoticesView').then((m) => ({ default: m.HolidaysAndNoticesView })));
-const OverviewAndClassesView = lazy(() => import('./components/OverviewAndClassesView').then((m) => ({ default: m.OverviewAndClassesView })));
-const RoutineView = lazy(() => import('./components/RoutineView').then((m) => ({ default: m.RoutineView })));
-const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
-const StudentModal = lazy(() => import('./components/StudentModal').then((m) => ({ default: m.StudentModal })));
-const StudentsAndMissingView = lazy(() => import('./components/StudentsAndMissingView').then((m) => ({ default: m.StudentsAndMissingView })));
-const AndroidAppGuideModal = lazy(() => import('./components/AndroidAppGuideModal').then((m) => ({ default: m.AndroidAppGuideModal })));
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await factory();
+    } catch (err) {
+      await new Promise((r) => window.setTimeout(r, 450));
+      try {
+        return await factory();
+      } catch {
+        throw err;
+      }
+    }
+  });
+}
+
+const DailyLogView = lazyWithRetry(() => import('./components/DailyLogView').then((m) => ({ default: m.DailyLogView })));
+const ExamResultsView = lazyWithRetry(() => import('./components/ExamResultsView').then((m) => ({ default: m.ExamResultsView })));
+const AccountsView = lazyWithRetry(() => import('./components/AccountsView').then((m) => ({ default: m.AccountsView })));
+const ReportsView = lazyWithRetry(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
+const FeesView = lazyWithRetry(() => import('./components/FeesView').then((m) => ({ default: m.FeesView })));
+const GuardianMessagesView = lazyWithRetry(() => import('./components/GuardianMessagesView').then((m) => ({ default: m.GuardianMessagesView })));
+const HolidaysAndNoticesView = lazyWithRetry(() => import('./components/HolidaysAndNoticesView').then((m) => ({ default: m.HolidaysAndNoticesView })));
+import { OverviewAndClassesView } from './components/OverviewAndClassesView';
+const RoutineView = lazyWithRetry(() => import('./components/RoutineView').then((m) => ({ default: m.RoutineView })));
+const SettingsView = lazyWithRetry(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const StudentModal = lazyWithRetry(() => import('./components/StudentModal').then((m) => ({ default: m.StudentModal })));
+const StudentsAndMissingView = lazyWithRetry(() => import('./components/StudentsAndMissingView').then((m) => ({ default: m.StudentsAndMissingView })));
+const AndroidAppGuideModal = lazyWithRetry(() => import('./components/AndroidAppGuideModal').then((m) => ({ default: m.AndroidAppGuideModal })));
 import {
   applyCleanWebUpdateAndReload,
   BUILT_GITHUB_REPO,
@@ -85,7 +103,7 @@ import {
   type GithubReleaseInfo,
   type LiveWebUpdateInfo,
 } from './lib/appVersion';
-import { getDualCalendarSnapshot } from './lib/calendar';
+import { getSolarAmbience } from './lib/solarTheme';
 import {
   ensureBackHistoryGuard,
   getBackStackDepth,
@@ -198,13 +216,6 @@ import {
   type BatchExistingStudentInput,
   type FullWorkspaceBackup,
 } from './lib/workspaceService';
-import {
-  authEmailVerified,
-  claimFailureDiagnostic,
-  effectiveAuthEmail,
-  resolveAuthEmail,
-  resolveAccessFromRecords,
-} from './lib/authAccess';
 import type {
   AcademicClass,
   AccessProfile,
@@ -235,37 +246,6 @@ import type {
   Workspace,
   WorkspaceMember,
 } from './types/madrasa';
-
-function tabsForRole(role: ActivePortalRole): ActiveTab[] {
-  switch (role) {
-    case 'admin':
-      return [
-        'overview', 'routine', 'holidays', 'fees', 'accounts', 'reports',
-        'daily_log', 'classes', 'students', 'missing_docs', 'results',
-        'messages', 'settings',
-      ];
-    case 'moderator':
-      // অ্যাকাউন্ট্যান্ট: হিসাব + শিক্ষার্থী; রেজাল্ট নয়।
-      return [
-        'overview', 'fees', 'accounts', 'reports', 'students',
-        'missing_docs', 'classes', 'daily_log', 'routine', 'holidays',
-        'messages',
-      ];
-    case 'class_teacher':
-    case 'subject_teacher':
-      // Teachers can view every class/student roster/result/routine.
-      // Fee details, daily logs, settings, and student-record editing
-      // remain office/admin work.
-      return [
-        'overview', 'classes', 'students', 'missing_docs', 'results',
-        'messages', 'routine', 'holidays',
-      ];
-    case 'guardian':
-      return ['overview', 'messages', 'fees', 'results', 'routine', 'holidays'];
-    default:
-      return ['overview', 'routine', 'holidays'];
-  }
-}
 
 export default function App() {
   const [lang, setLang] = useState<LangMode>(() => {
@@ -537,21 +517,9 @@ export default function App() {
         if (needsOwnerBootstrap) {
           await bootstrapFirstAdmin(ws.id, authUser).catch(() => null);
           resolved = await resolveWorkspaceAccess(ws.id, authUser);
-        }
-        // Not else-if: a failed owner bootstrap must fall through to
-        // the verified-email claim below instead of silently landing
-        // on the permission screen with no diagnostic (2026-12-20).
-        if (
-          resolved.kind !== 'admin' && resolved.kind !== 'guardian' &&
-          !authUser.isAnonymous && !isAlreadyActiveOwnerAdmin
-        ) {
-          // Includes stale suspended/pending own records and staff
-          // resolved below an active same-email Admin source: the claim
-          // path must still run. Rules decide; a suspended SOURCE
-          // record still claims nothing.
+        } else if (resolved.kind === 'none' && !isSuspended && !authUser.isAnonymous && !isAlreadyActiveOwnerAdmin) {
           let changed = false;
-          const userEmail = await resolveAuthEmail(authUser);
-          const tokenEmailVerified = await authEmailVerified(authUser);
+          const userEmail = (authUser.email || '').trim().toLowerCase();
           const wsOwnerEmail = (ws.ownerEmail || '').trim().toLowerCase();
 
           if (!ws.ownerId) {
@@ -564,7 +532,7 @@ export default function App() {
             }
           }
 
-          if (tokenEmailVerified && (!ws.ownerId || (wsOwnerEmail && wsOwnerEmail === userEmail))) {
+          if (authUser.emailVerified && (!ws.ownerId || (wsOwnerEmail && wsOwnerEmail === userEmail))) {
             try {
               const claimed = await claimLegacyWorkspaceOwnership(ws.id, authUser);
               if (claimed) {
@@ -579,40 +547,14 @@ export default function App() {
 
           // Verified-email self-repair/claim (Google or password): copies
           // role only from an existing active record matching the verified
-          // email. A Google account whose client emailVerified flag is
-          // stale-false still attempts: the ID token claim in Rules is
-          // authoritative, and failures are logged/shown, never silent.
-          const isGoogleAccount = authUser.providerData?.some(
-            (prov) => prov.providerId === 'google.com'
-          );
-          let repairDiagnostic: string | null = null;
-          let repairAttempted = false;
-          let repairedMember: Awaited<ReturnType<typeof repairOwnMemberRecord>> = null;
-          if (authUser.emailVerified || isGoogleAccount) {
-            repairAttempted = true;
-            // Fresh ID token so Rules see the current email_verified
-            // claim, not a stale pre-Google-link token.
-            await authUser.getIdToken(true).catch(() => null);
-            repairedMember = await repairOwnMemberRecord(ws.id, authUser, {
-              onDiagnostic: (d) => {
-                repairDiagnostic = `${d.stage} (${d.code})`;
-              },
-            }).catch((err) => {
-              console.warn('[member-claim] repair crashed', err);
-              repairDiagnostic = `repair-crashed (${(err as { code?: string })?.code || 'unknown'})`;
-              return null;
-            });
-            if (repairedMember && repairedMember.role !== resolved.kind) changed = true;
-            if (repairedMember && resolved.kind === 'none') changed = true;
+          // email (own malformed, email-keyed, or legacy workspace).
+          if (authUser.emailVerified) {
+            const repaired = await repairOwnMemberRecord(ws.id, authUser).catch(() => null);
+            if (repaired) changed = true;
           }
 
           let claimErrorMsg: string | null = null;
-          // Invite claim runs whenever a pending admin invite might be
-          // waiting: Google accounts count as verified even when the
-          // client flag is stale, and a stale pending/lesser own record
-          // (teacher signed in before being added) must not block it.
-          // Rules + claim fn still deny suspended/unverified/wrong email.
-          if ((tokenEmailVerified || isGoogleAccount) && !isSuspended) {
+          if (authUser.emailVerified && !changed) {
             const claimedMember = await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
               claimErrorMsg = err instanceof Error ? err.message : null;
               return null;
@@ -622,32 +564,8 @@ export default function App() {
 
           if (changed) {
             resolved = await resolveWorkspaceAccess(ws.id, authUser);
-          }
-          // Claim write succeeded (Rules verified the source) but a
-          // stale-cache re-read still says none: trust the repaired
-          // record instead of locking the admin out silently.
-          if (resolved.kind === 'none' && repairedMember) {
-            resolved = resolveAccessFromRecords({
-              uid: authUser.uid,
-              email: userEmail,
-              displayName: authUser.displayName,
-              member: repairedMember,
-              guardian: null,
-              guardianLinks: [],
-            });
-          }
-          if (resolved.kind === 'none' && active) {
-            const diagnostic = claimFailureDiagnostic({
-              repairAttempted,
-              repairDiagnostic,
-              claimError: claimErrorMsg,
-            });
-            setAccessError(
-              claimErrorMsg ||
-                (lang === 'bn'
-                  ? `আপনার ইমেইলের সঙ্গে মিলিয়ে অনুমতি চালু করা যায়নি (${diagnostic})। "আবার যাচাই করুন" চাপুন; তবু না হলে এই লেখাটা অ্যাডমিনকে জানান।`
-                  : `Access could not be activated for your email (${diagnostic}). Tap Recheck access; if it persists, tell the admin this message.`)
-            );
+          } else if (claimErrorMsg && active) {
+            setAccessError(claimErrorMsg);
           }
         }
 
@@ -740,15 +658,7 @@ export default function App() {
 
     // Public: class/fee structure, routine, holidays, public notices.
     listen<AcademicClass>(query(col('classes'), orderBy('order', 'asc')), 'classes', setClasses);
-    listen<RoutineEntry>(query(col('routines')), 'routines', (rows) =>
-      setRoutines(
-        rows.map((r) => ({
-          ...r,
-          teacherEmail: r.teacherEmail || '',
-          updatedBy: r.updatedBy || '',
-        }))
-      )
-    );
+    listen<RoutineEntry>(query(col('routines')), 'routines', setRoutines);
     listen<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc')), 'holidays', setHolidays);
     const noticeAudiences =
       kind === 'guardian'
@@ -784,16 +694,7 @@ export default function App() {
       } else {
         setExamResults([]);
       }
-      // Accountant (moderator) never loads result-type guardian messages:
-      // they carry grade/GPA summaries, which are not the accountant's area.
-      listen<GuardianMessage>(
-        query(col('guardianMessages'), orderBy('createdAt', 'desc')),
-        'guardianMessages',
-        (rows) =>
-          setGuardianMessages(
-            kind === 'moderator' ? rows.filter((m) => m.type !== 'result') : rows
-          )
-      );
+      listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc')), 'guardianMessages', setGuardianMessages);
       listen<GuardianMessageRead>(query(col('guardianMessageReads')), 'guardianMessageReads', setGuardianMessageReads);
       listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments);
       listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries);
@@ -1144,10 +1045,7 @@ export default function App() {
         : [];
 
   const hijriOffsetDays = workspace?.hijriOffsetDays ?? 0;
-  const dualCalendar = useMemo(
-    () => getDualCalendarSnapshot(now, hijriOffsetDays),
-    [now, hijriOffsetDays]
-  );
+  const solar = useMemo(() => getSolarAmbience(now, lang), [now, lang]);
 
   const missingDocsCount = useMemo(() => {
     let count = 0;
@@ -1168,19 +1066,6 @@ export default function App() {
   useBackLayer(notificationsOpen, 'header-notifications-drawer', () =>
     setNotificationsOpen(false)
   );
-
-  // Refresh the device storage meter every time the notification area opens,
-  // so the MB figure is current rather than from app start.
-  useEffect(() => {
-    if (!notificationsOpen) return;
-    let active = true;
-    void getStorageHealthSnapshot(lang).then((snap) => {
-      if (active) setStorageHealth(snap);
-    });
-    return () => {
-      active = false;
-    };
-  }, [notificationsOpen, lang]);
   useBackLayer(pinModalOpen, 'unlock-pin-modal', () => setPinModalOpen(false));
   useBackLayer(mobileMenuOpen, 'mobile-sidebar-drawer', () =>
     setMobileMenuOpen(false)
@@ -1598,10 +1483,60 @@ export default function App() {
 
   // allowedTabsForRole & auto-tab guard moved above splash early-return to preserve hook order
 
-  const allowedTabsForRole = useMemo<ActiveTab[]>(
-    () => tabsForRole(portalRole),
-    [portalRole]
-  );
+  const allowedTabsForRole = useMemo<ActiveTab[]>(() => {
+    switch (portalRole) {
+      case 'admin':
+        return [
+          'overview',
+          'routine',
+          'holidays',
+          'fees',
+          'accounts',
+          'reports',
+          'daily_log',
+          'classes',
+          'students',
+          'missing_docs',
+          'results',
+          'messages',
+          'settings',
+        ];
+      case 'moderator':
+        // অ্যাকাউন্ট্যান্ট: হিসাব + শিক্ষার্থী; রেজাল্ট নয়।
+        return [
+          'overview',
+          'fees',
+          'accounts',
+          'reports',
+          'students',
+          'missing_docs',
+          'classes',
+          'daily_log',
+          'routine',
+          'holidays',
+          'messages',
+        ];
+      case 'class_teacher':
+      case 'subject_teacher':
+        // Teachers can view every class/student roster/result/routine.
+        // Fee details, daily logs, settings, and student-record editing
+        // remain office/admin work.
+        return [
+          'overview',
+          'classes',
+          'students',
+          'missing_docs',
+          'results',
+          'messages',
+          'routine',
+          'holidays',
+        ];
+      case 'guardian':
+        return ['overview', 'messages', 'fees', 'results', 'routine', 'holidays'];
+      default:
+        return ['overview', 'routine', 'holidays'];
+    }
+  }, [portalRole]);
 
   useEffect(() => {
     if (!allowedTabsForRole.includes(activeTab)) {
@@ -1811,13 +1746,11 @@ export default function App() {
             ? `GitHub-এ নতুন কমিট (${commit.shortSha}) পাওয়া গেছে!`
             : `New GitHub commit (${commit.shortSha}) detected!`
         );
-      } else if (!info || !webInfo || !commit) {
-        // কোনো একটি যাচাই ব্যর্থ হলে "সর্বশেষ ভার্সনে আছে" বলা যাবে না —
-        // আপডেট আছে কি না সেটাই জানা যায়নি।
+      } else if (!info && !webInfo && !commit) {
         showToast(
           lang === 'bn'
             ? 'আপডেট যাচাই করা যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন'
-            : 'Could not check for updates — check your internet connection and try again'
+            : 'Could not check for updates — check your connection and try again'
         );
       } else {
         showToast(
@@ -1830,7 +1763,7 @@ export default function App() {
       showToast(
         lang === 'bn'
           ? 'আপডেট যাচাই করা যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন'
-          : 'Could not check for updates — check your internet connection and try again'
+          : 'Could not check for updates — check your connection and try again'
       );
     } finally {
       setCheckingUpdate(false);
@@ -1924,93 +1857,6 @@ export default function App() {
   const roleMeta = getPortalRoleMeta(portalRole, lang);
   const displayRole: ActivePortalRole = canAdmin && previewRole ? previewRole : portalRole;
   const isPreviewingOtherRole = canAdmin && previewRole !== null && previewRole !== portalRole;
-  // Preview must look like the previewed role, not like Admin: teacher/
-  // guardian/general previews get student rows without guardian mobile,
-  // address, birth-registration, parents or notes (mirrors what those
-  // roles actually load), and search stays inside the previewed role's
-  // tabs and data scope.
-  const previewHidesSensitiveStudents =
-    isPreviewingOtherRole && displayRole !== 'admin' && displayRole !== 'moderator';
-  const overviewStudents = previewHidesSensitiveStudents
-    ? students.map((stu) => ({
-        ...stu,
-        guardianPhone: '',
-        guardianPhone2: '',
-        address: '',
-        birthRegNo: '',
-        fatherName: '',
-        motherName: '',
-        notes: '',
-      }))
-    : students;
-  const searchStudents = !isPreviewingOtherRole
-    ? students
-    : displayRole === 'guardian'
-      ? overviewStudents.slice(0, 2)
-      : displayRole === 'viewer'
-        ? []
-        : overviewStudents;
-  const searchNotices = !isPreviewingOtherRole
-    ? notices
-    : displayRole === 'viewer'
-      ? notices.filter((n) => n.audience === 'all')
-      : displayRole === 'guardian'
-        ? notices.filter((n) => n.audience === 'all' || n.audience === 'guardians')
-        : notices;
-  const dashboardPreviewBar = canAdmin ? (
-  <div className="no-print bg-amber-50/60 border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
-    <div className="flex items-center gap-2 text-xs text-slate-700">
-      <Eye className="w-4 h-4 text-[#092C44] shrink-0" />
-      <span className="font-bold text-[#092C44]">
-        {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ:' : 'Dashboard Preview:'}
-      </span>
-      <span className="text-xs text-slate-500 hidden sm:inline">
-        {lang === 'bn'
-          ? 'অন্যান্য রোলের ইউজাররা অ্যাপে কেমন দেখবেন তা যাচাই করুন'
-          : 'Inspect how each user role sees their dedicated dashboard'}
-      </span>
-    </div>
-    <div className="flex flex-wrap items-center gap-1.5">
-      {(
-        [
-          { id: 'admin', bn: 'অ্যাডমিন', en: 'Admin' },
-          { id: 'moderator', bn: 'অ্যাকাউন্ট্যান্ট', en: 'Accountant' },
-          { id: 'class_teacher', bn: 'শ্রেণী শিক্ষক', en: 'Class Teacher' },
-          { id: 'subject_teacher', bn: 'শিক্ষক', en: 'Teacher' },
-          { id: 'guardian', bn: 'অভিভাবক', en: 'Guardian' },
-          { id: 'viewer', bn: 'সাধারণ', en: 'General' },
-        ] as Array<{ id: ActivePortalRole; bn: string; en: string }>
-      ).map((opt) => {
-        const active = displayRole === opt.id;
-        return (
-          <button
-            key={opt.id}
-            type="button"
-            onClick={() =>
-              setPreviewRole(opt.id === portalRole ? null : opt.id)
-            }
-            className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
-              active
-                ? 'bg-[#092C44] text-white border-[#092C44]'
-                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
-            }`}
-          >
-            {lang === 'bn' ? opt.bn : opt.en}
-          </button>
-        );
-      })}
-    </div>
-    {isPreviewingOtherRole && (
-      <button
-        type="button"
-        onClick={() => setPreviewRole(null)}
-        className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
-      >
-        {lang === 'bn' ? '↩ অ্যাডমিনে ফিরুন' : '↩ Back to Admin'}
-      </button>
-    )}
-  </div>
-  ) : null;
   const displayRoleMeta = getPortalRoleMeta(displayRole, lang);
 
   const activeNavTitle = navItems.find((n) => n.id === activeTab)?.label || t.navOverview;
@@ -2247,7 +2093,10 @@ export default function App() {
       payload,
       docTypes,
       hijriOffsetDays,
-      { academicYear: workspace.academicYear }
+      {
+        academicYear: workspace.academicYear,
+        canEditSensitiveFields: portalRole === 'admin' || portalRole === 'moderator',
+      }
     );
     showToast(
       lang === 'bn'
@@ -2419,7 +2268,11 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#F6F8FA] flex flex-col lg:flex-row">
+    <div className={`relative min-h-[100dvh] flex flex-col lg:flex-row transition-colors duration-700 ${solar.shellBgClass} ${solar.surfaceClass}`}>
+      <div
+        className={`pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 solar-glow-${solar.phase}`}
+        aria-hidden="true"
+      />
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
@@ -2427,17 +2280,17 @@ export default function App() {
         />
       )}
 
-      {/* Light Academic Left Sidebar matched to Madrasa Crest (#092C44 / #136F46 / #E5A913) */}
+      {/* Light/Solar Adaptive Left Sidebar matched to Madrasa Crest (#092C44 / #136F46 / #E5A913) */}
       <aside
-        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-[100dvh] pb-safe w-64 bg-white text-slate-800 border-r border-slate-200 flex flex-col justify-between transition-transform duration-150 lg:translate-x-0 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-[100dvh] pb-safe w-64 border-r flex flex-col justify-between transition-all duration-300 lg:translate-x-0 ${
+          solar.sidebarClass
+        } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
         <div className="h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] shrink-0" />
         <div className="flex-1 overflow-y-auto overscroll-contain">
-          <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between gap-2.5">
+          <div className={`px-4 py-4 border-b flex items-center justify-between gap-2.5 ${solar.headerDarkSurface ? 'border-[#1E3A54]' : 'border-slate-200'}`}>
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#092C44]/5 border border-slate-200 p-1.5 flex items-center justify-center shrink-0">
+              <div className={`w-10 h-10 rounded-xl border p-1.5 flex items-center justify-center shrink-0 ${solar.headerDarkSurface ? 'bg-[#071828] border-[#D4AF37]/45' : 'bg-[#092C44]/5 border-slate-200'}`}>
                 <img
                   src={getAssetUrl('assets/madrasa-logo.png')}
                   alt="An-Nahda Global Model Madrasa"
@@ -2446,10 +2299,10 @@ export default function App() {
                 />
               </div>
               <div className="min-w-0">
-                <p className="font-display font-bold text-[13px] text-[#092C44] leading-snug truncate">
+                <p className={`font-display font-bold text-[13px] leading-snug truncate ${solar.headerDarkSurface ? 'text-white' : 'text-[#092C44]'}`}>
                   {madrasaTitle}
                 </p>
-                <p className="text-xs font-mono-tabular font-semibold text-[#136F46] mt-0.5">
+                <p className={`text-xs font-mono-tabular font-semibold mt-0.5 ${solar.headerDarkSurface ? 'text-[#7CE5BA]' : 'text-[#136F46]'}`}>
                   {lang === 'bn'
                     ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
                     : `Session ${workspace.academicYear}`}
@@ -2459,7 +2312,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
+              className={`lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg cursor-pointer ${solar.headerDarkSurface ? 'text-slate-300 hover:text-white hover:bg-white/10' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'}`}
               aria-label="Close menu"
             >
               <X className="w-5 h-5" />
@@ -2476,16 +2329,26 @@ export default function App() {
                   type="button"
                   onClick={() => navigateTo(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`w-full min-h-[48px] text-base flex items-center justify-between px-3 py-2 rounded-xl transition-colors cursor-pointer active:scale-[0.99] border-l-[3px] ${
+                  className={`w-full min-h-[44px] text-sm flex items-center justify-between px-3 py-2 rounded-xl transition-colors cursor-pointer active:scale-[0.99] border-l-[3px] ${
                     isActive
-                      ? 'bg-[#092C44]/[0.07] text-[#092C44] font-bold border-[#136F46]'
-                      : 'border-transparent text-slate-600 font-medium hover:bg-slate-100/80 hover:text-slate-900'
+                      ? solar.headerDarkSurface
+                        ? 'bg-[#136F46]/25 text-white font-bold border-[#E8C97A]'
+                        : 'bg-[#092C44]/[0.07] text-[#092C44] font-bold border-[#136F46]'
+                      : solar.headerDarkSurface
+                        ? 'border-transparent text-slate-300 font-medium hover:bg-white/10 hover:text-white'
+                        : 'border-transparent text-slate-600 font-medium hover:bg-slate-100/80 hover:text-slate-900'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 truncate">
                     <Icon
                       className={`w-4 h-4 shrink-0 ${
-                        isActive ? 'text-[#092C44]' : 'text-slate-400'
+                        isActive
+                          ? solar.headerDarkSurface
+                            ? 'text-[#E8C97A]'
+                            : 'text-[#092C44]'
+                          : solar.headerDarkSurface
+                            ? 'text-slate-400'
+                            : 'text-slate-400'
                       }`}
                     />
                     <span className="truncate">{item.label}</span>
@@ -2494,10 +2357,14 @@ export default function App() {
                     <span
                       className={`font-mono-tabular text-xs ${
                         isActive
-                          ? 'text-[#092C44] font-bold'
+                          ? solar.headerDarkSurface
+                            ? 'text-[#E8C97A] font-bold'
+                            : 'text-[#092C44] font-bold'
                           : item.id === 'missing_docs' && item.count > 0
-                            ? 'text-[#B45309] font-bold'
-                            : 'text-slate-400'
+                            ? 'text-[#D97706] font-bold'
+                            : solar.headerDarkSurface
+                              ? 'text-slate-400'
+                              : 'text-slate-400'
                       }`}
                     >
                       {formatNumber(item.count, lang)}
@@ -2509,16 +2376,16 @@ export default function App() {
           </nav>
         </div>
 
-        <div className="p-3.5 border-t border-slate-200 space-y-2.5 shrink-0 bg-slate-50/70">
-          <div className="min-w-0 bg-white p-3 rounded-xl border border-slate-200">
+        <div className={`p-3.5 border-t space-y-2.5 shrink-0 ${solar.headerDarkSurface ? 'border-[#1E3A54] bg-[#081523]' : 'border-slate-200 bg-slate-50/70'}`}>
+          <div className={`min-w-0 p-3 rounded-xl border ${solar.headerDarkSurface ? 'bg-[#102235] border-[#213F5C]' : 'bg-white border-slate-200'}`}>
             <div className="flex items-center justify-between gap-1.5 mb-0.5">
               <div className="flex items-center gap-1.5 min-w-0">
                 {displayRole !== 'viewer' ? (
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#136F46] shrink-0" />
+                  <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${solar.headerDarkSurface ? 'text-[#7CE5BA]' : 'text-[#136F46]'}`} />
                 ) : (
                   <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 )}
-                <span className="text-xs font-bold text-slate-900 truncate">
+                <span className={`text-xs font-bold truncate ${solar.headerDarkSurface ? 'text-white' : 'text-slate-900'}`}>
                   {displayRoleMeta.label}
                 </span>
               </div>
@@ -2528,7 +2395,7 @@ export default function App() {
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 leading-tight truncate">
+            <p className={`text-xs leading-tight truncate ${solar.headerDarkSurface ? 'text-slate-300' : 'text-slate-500'}`}>
               {isPreviewingOtherRole
                 ? displayRoleMeta.description
                 : activeMember?.displayName ||
@@ -2540,7 +2407,7 @@ export default function App() {
           </div>
 
           <div className="lg:hidden">
-            <PWAInstallButton lang={lang} />
+            <PWAInstallButton lang={lang} darkSurface={solar.headerDarkSurface} />
           </div>
 
           {portalRole !== 'viewer' ? (
@@ -2558,7 +2425,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleLockSession()}
-                className="w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                className={`w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold border rounded-lg transition-colors cursor-pointer ${
+                  solar.headerDarkSurface
+                    ? 'text-slate-100 bg-[#13293F] border-[#264768] hover:bg-[#193550]'
+                    : 'text-slate-700 bg-white border-slate-200 hover:bg-slate-100'
+                }`}
               >
                 <Lock className="w-3.5 h-3.5" />
                 <span>{lang === 'bn' ? 'লগআউট করুন' : 'Sign Out'}</span>
@@ -2578,9 +2449,9 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean Institutional Top Bar + Global Back Button + Slim Dual Calendar Strip */}
-        <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200 pt-safe">
+      <div className="relative z-10 flex-1 min-w-0 flex flex-col">
+        {/* Clean Institutional Top Bar + Global Back Button + Solar Illumination & Clock Strip */}
+        <header className={`no-print sticky top-0 z-30 backdrop-blur-sm border-b pt-safe transition-colors duration-500 ${solar.headerBarClass}`}>
           {/* Mobile: collision-free 2-zone top bar. Desktop (md+): true 3-column grid so centered crest never overlaps. */}
           <div className="px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-2 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-4">
             {/* Left Zone */}
@@ -2588,7 +2459,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden min-h-[38px] min-w-[38px] flex items-center justify-center -ml-1 text-slate-700 hover:text-[#092C44] rounded-xl hover:bg-slate-100 shrink-0 cursor-pointer active:scale-95 transition-all"
+                className={`lg:hidden min-h-[38px] min-w-[38px] flex items-center justify-center -ml-1 rounded-xl shrink-0 cursor-pointer active:scale-95 transition-all ${
+                  solar.headerDarkSurface
+                    ? 'text-slate-200 hover:text-white hover:bg-white/10'
+                    : 'text-slate-700 hover:text-[#092C44] hover:bg-slate-100'
+                }`}
                 aria-label="Open menu"
               >
                 <Menu className="w-5 h-5" />
@@ -2598,7 +2473,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleGlobalBack(false)}
-                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center gap-1.5 px-2 md:px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-[#092C44]/[0.06] border border-[#092C44]/15 rounded-xl hover:bg-[#092C44]/12 transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
+                  className={`min-h-[36px] min-w-[36px] inline-flex items-center justify-center gap-1.5 px-2 md:px-2.5 py-1.5 text-xs font-bold border rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
+                    solar.headerDarkSurface
+                      ? 'text-[#F3D98B] bg-white/10 border-[#D4AF37]/30 hover:bg-white/20'
+                      : 'text-[#092C44] bg-[#092C44]/[0.06] border-[#092C44]/15 hover:bg-[#092C44]/12'
+                  }`}
                   aria-label={lang === 'bn' ? 'পেছনে যান' : 'Go Back'}
                 >
                   <ArrowLeft className="w-4 h-4 shrink-0" />
@@ -2619,18 +2498,18 @@ export default function App() {
                   referrerPolicy="no-referrer"
                   className="w-8 h-8 object-contain shrink-0"
                 />
-                <span className="font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate">
+                <span className={`font-display text-sm font-bold whitespace-nowrap truncate ${solar.headerDarkSurface ? 'text-white' : 'text-[#092C44]'}`}>
                   {lang === 'bn' ? 'আন-নাহদা' : 'An-Nahda'}
                 </span>
               </button>
 
               {/* Desktop Active Page Title */}
               <div className="hidden md:block min-w-0">
-                <p className="font-display text-sm font-bold text-[#092C44] leading-tight whitespace-nowrap truncate">
+                <p className={`font-display text-sm font-bold leading-tight whitespace-nowrap truncate ${solar.headerDarkSurface ? 'text-white' : 'text-[#092C44]'}`}>
                   {activeNavTitle}
                 </p>
                 {!showGlobalBackButton && (
-                  <p className="text-xs text-slate-500 truncate leading-tight">
+                  <p className={`text-xs truncate leading-tight ${solar.headerDarkSurface ? 'text-slate-300' : 'text-slate-500'}`}>
                     {lang === 'bn'
                       ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
                       : `Session ${workspace.academicYear}`}
@@ -2643,7 +2522,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateTo('overview')}
-              className="hidden md:flex items-center gap-2.5 min-w-0 justify-self-center cursor-pointer px-2 py-0.5 rounded-xl hover:bg-slate-50 transition-colors"
+              className={`hidden md:flex items-center gap-2.5 min-w-0 justify-self-center cursor-pointer px-2 py-0.5 rounded-xl transition-colors ${solar.headerDarkSurface ? 'hover:bg-white/5' : 'hover:bg-slate-50'}`}
               aria-label={madrasaTitle}
             >
               <img
@@ -2653,10 +2532,10 @@ export default function App() {
                 className="w-11 h-11 object-contain shrink-0 drop-shadow-sm"
               />
               <div className="text-left min-w-0">
-                <span className="block font-display text-base font-bold text-[#092C44] leading-tight whitespace-nowrap truncate max-w-[260px] lg:max-w-[320px]">
+                <span className={`block font-display text-base font-bold leading-tight whitespace-nowrap truncate max-w-[260px] lg:max-w-[320px] ${solar.headerDarkSurface ? 'text-white' : 'text-[#092C44]'}`}>
                   {madrasaTitle}
                 </span>
-                <span className="block text-xs text-[#136F46] font-medium leading-tight whitespace-nowrap">
+                <span className={`block text-xs font-medium leading-tight whitespace-nowrap ${solar.headerDarkSurface ? 'text-[#7CE5BA]' : 'text-[#136F46]'}`}>
                   {lang === 'bn'
                     ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
                     : `Academic Year ${workspace.academicYear}`}
@@ -2673,12 +2552,14 @@ export default function App() {
                   className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 border active:scale-95 ${
                     isPreviewingOtherRole
                       ? 'text-amber-900 bg-amber-50 border-amber-300 hover:bg-amber-100'
-                      : 'text-[#136F46] bg-emerald-50 border-[#136F46]/25 hover:bg-emerald-100'
+                      : solar.headerDarkSurface
+                        ? 'text-[#7CE5BA] bg-[#0B2D24] border-[#136F46]/60 hover:bg-[#0F3C30]'
+                        : 'text-[#136F46] bg-emerald-50 border-[#136F46]/25 hover:bg-emerald-100'
                   }`}
                   title={lang === 'bn' ? 'লগআউট করতে চাপুন' : 'Click to sign out'}
                   aria-label={displayRoleMeta.shortLabel}
                 >
-                  <Unlock className={`w-4 h-4 ${isPreviewingOtherRole ? 'text-amber-700' : 'text-[#136F46]'}`} />
+                  <Unlock className={`w-4 h-4 ${isPreviewingOtherRole ? 'text-amber-700' : solar.headerDarkSurface ? 'text-[#7CE5BA]' : 'text-[#136F46]'}`} />
                   <span className="hidden lg:inline">
                     {isPreviewingOtherRole
                       ? `${displayRoleMeta.shortLabel} (${lang === 'bn' ? 'প্রিভিউ' : 'Preview'})`
@@ -2696,16 +2577,17 @@ export default function App() {
                 </button>
               )}
               <div className="hidden md:inline-flex">
-                <PWAInstallButton lang={lang} compact />
+                <PWAInstallButton lang={lang} compact darkSurface={solar.headerDarkSurface} />
               </div>
               <GlobalSearch
                 compact
-                students={searchStudents}
+                darkSurface={solar.headerDarkSurface}
+                students={students}
                 classes={classes}
                 routines={routines}
-                notices={searchNotices}
+                notices={notices}
                 holidays={holidays}
-                allowedTabs={tabsForRole(displayRole)}
+                allowedTabs={allowedTabsForRole}
                 lang={lang}
                 onSelect={(result) => {
                   if (result.dayOfWeek) setRoutineDay(result.dayOfWeek);
@@ -2715,7 +2597,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setNotificationsOpen(true)}
-                className="relative min-h-[38px] min-w-[38px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 transition-all shrink-0 cursor-pointer active:scale-95"
+                className={`relative min-h-[38px] min-w-[38px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
+                  solar.headerDarkSurface
+                    ? 'text-slate-200 border-white/20 hover:bg-white/10'
+                    : 'text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
                 aria-label={lang === 'bn' ? 'নোটিফিকেশন ও স্টোরেজ' : 'Notifications & Storage'}
               >
                 {(() => {
@@ -2723,9 +2609,9 @@ export default function App() {
                   return (
                     <>
                       {unreadCount > 0 ? (
-                        <BellRing className="w-4 h-4 text-[#092C44]" />
+                        <BellRing className={`w-4 h-4 ${solar.headerDarkSurface ? 'text-[#F3D98B]' : 'text-[#092C44]'}`} />
                       ) : (
-                        <Bell className="w-4 h-4 text-slate-600" />
+                        <Bell className={`w-4 h-4 ${solar.headerDarkSurface ? 'text-slate-300' : 'text-slate-600'}`} />
                       )}
                       {unreadCount > 0 && (
                         <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-xs font-bold font-mono-tabular flex items-center justify-center shadow-sm ring-2 ring-white">
@@ -2739,7 +2625,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={toggleLang}
-                className="min-h-[38px] px-2.5 py-1.5 text-xs font-bold text-[#092C44] border border-slate-200 rounded-xl hover:bg-slate-50 transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
+                className={`min-h-[38px] px-2.5 py-1.5 text-xs font-bold border rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
+                  solar.headerDarkSurface
+                    ? 'text-[#F3D98B] border-white/20 hover:bg-white/10'
+                    : 'text-[#092C44] border-slate-200 hover:bg-slate-50'
+                }`}
               >
                 {lang === 'bn' ? 'EN' : 'বাং'}
               </button>
@@ -2747,7 +2637,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleOpenAddModal()}
-                  className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+                  className="hidden md:inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] border border-[#D4AF37]/40 rounded-xl hover:bg-[#0E3D5E] transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>{t.newAdmission}</span>
@@ -2765,8 +2655,8 @@ export default function App() {
             </div>
           </div>
 
-          <div className="md:hidden px-3 py-1.5 border-t border-slate-100 bg-slate-50/90 flex items-center justify-between gap-2">
-            <h1 className="font-display text-sm font-bold text-[#092C44] whitespace-nowrap truncate">
+          <div className={`md:hidden px-3 py-1.5 border-t flex items-center justify-between gap-2 ${solar.headerDarkSurface ? 'border-white/10 bg-[#0D2134]' : 'border-slate-100 bg-slate-50/90'}`}>
+            <h1 className={`font-display text-sm font-bold whitespace-nowrap truncate ${solar.headerDarkSurface ? 'text-white' : 'text-[#092C44]'}`}>
               {activeNavTitle}
             </h1>
             {canManageStudents ? (
@@ -2779,7 +2669,7 @@ export default function App() {
                 <span>{lang === 'bn' ? 'নতুন ভর্তি' : 'Admit'}</span>
               </button>
             ) : (
-              <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+              <span className={`text-xs font-medium whitespace-nowrap shrink-0 ${solar.headerDarkSurface ? 'text-slate-300' : 'text-slate-500'}`}>
                 {lang === 'bn'
                   ? `শিক্ষাবর্ষ ${formatNumber(workspace.academicYear, 'bn')}`
                   : `Session ${workspace.academicYear}`}
@@ -2787,36 +2677,13 @@ export default function App() {
             )}
           </div>
 
-          {/* Unified Official Madrasa Date, Arabic Weekday, Hijri & 24H Live Clock Strip */}
-          <div className="px-3 sm:px-8 py-2 bg-gradient-to-r from-[#EEF5F1] via-[#FAF7EE] to-[#E8F3ED] border-t border-[#136F46]/20 border-b border-[#C59B38]/35 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 text-xs">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-              <span className="font-bold text-[#092C44] whitespace-nowrap">
-                {lang === 'bn' ? dualCalendar.gregorian.fullBn : dualCalendar.gregorian.fullEn}
-              </span>
-              <span className="text-[#C59B38] font-bold shrink-0" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-semibold text-[#8A5E10] whitespace-nowrap">
-                {lang === 'bn'
-                  ? `${dualCalendar.hijri.weekdayArBn} (${dualCalendar.hijri.weekdayArScript})`
-                  : dualCalendar.hijri.weekdayArScript}
-              </span>
-              <span className="text-[#C59B38] font-bold shrink-0" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-semibold text-[#136F46] whitespace-nowrap">
-                {lang === 'bn'
-                  ? `${formatNumber(dualCalendar.hijri.day, 'bn')} ${dualCalendar.hijri.monthBn} ${formatNumber(dualCalendar.hijri.year, 'bn')} হিজরি`
-                  : `${dualCalendar.hijri.day} ${dualCalendar.hijri.monthEn} ${dualCalendar.hijri.year} AH`}
-              </span>
-            </div>
-            <div className="flex items-center justify-end shrink-0">
-              <LiveHeaderClock
-                hijriOffsetDays={hijriOffsetDays}
-                lang={lang}
-                onClick={() => navigateTo('daily_log')}
-              />
-            </div>
+          {/* Unified Official Madrasa Date, Solar Illumination, Center Clock, Seconds+Time & Far-Right Day/Night Strip */}
+          <div className={`px-3 sm:px-8 py-2 transition-colors duration-700 ${solar.solarStripClass}`}>
+            <LiveHeaderClock
+              hijriOffsetDays={hijriOffsetDays}
+              lang={lang}
+              onClick={() => navigateTo('daily_log')}
+            />
           </div>
         </header>
 
@@ -2854,16 +2721,7 @@ export default function App() {
             <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950 space-y-2.5">
               <div>
                 <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
-                <p className="mt-1 font-semibold break-all">
-                  {lang === 'bn' ? 'সাইন-ইন করা ইমেইল: ' : 'Signed in as: '}
-                  {effectiveAuthEmail(authUser) || access?.email || (lang === 'bn' ? '(ইমেইল পাওয়া যায়নি)' : '(no email found)')}
-                </p>
                 <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'নিচ থেকে অ্যাডমিনের কাছে অনুমোদনের অনুরোধ পাঠান — অ্যাডমিন ১ ক্লিকে চালু করে দিলেই আপনার পর্দা খুলবে (ইমেইল ভেরিফিকেশনের অপেক্ষা করতে হবে না)।' : 'Send an approval request below — once the admin approves in 1 tap, your dashboard opens immediately.')}</p>
-                <p className="mt-1 leading-relaxed font-semibold">
-                  {lang === 'bn'
-                    ? 'মনে রাখুন: অ্যাডমিন ঠিক যে ইমেইলটা যোগ করেছেন, সেই ইমেইল দিয়েই ঢুকতে হবে। উপরে দেখানো ইমেইলটা অন্য হলে লগআউট করে সঠিক Google অ্যাকাউন্টটা বেছে আবার ঢুকুন। অ্যাডমিন যোগ করার পর শুধু আবার ঢুকলেই প্যানেল খুলবে।'
-                    : 'You must sign in with the exact email the admin added. If the email above is different, sign out and choose the correct Google account.'}
-                </p>
               </div>
               {!authUser.isAnonymous && (
                 <div className="flex flex-wrap items-center gap-2 bg-white/80 border border-amber-200 rounded-xl p-2.5">
@@ -2929,7 +2787,7 @@ export default function App() {
                     ? lang === 'bn' ? '⏳ যাচাই হচ্ছে…' : '⏳ Checking…'
                     : lang === 'bn' ? '🔄 আবার যাচাই করুন' : '🔄 Recheck access'}
                 </button>
-                {!authUser.isAnonymous && !authUser.emailVerified && !authUser.providerData?.some((prov) => prov.providerId === 'google.com') && (
+                {!authUser.isAnonymous && !authUser.emailVerified && (
                   <>
                     <button
                       type="button"
@@ -3130,30 +2988,34 @@ export default function App() {
             </div>
           )}
 
-          <Suspense fallback={<div className="rounded-2xl border border-slate-200 bg-white p-6 text-base font-semibold text-slate-700 animate-crest-fade-up" role="status">{lang === 'bn' ? 'পর্দা খুলছে, একটু অপেক্ষা করুন…' : 'Opening this page…'}</div>}>
+          <Suspense
+            fallback={
+              <MadrasaLoader
+                variant="panel"
+                lang={lang}
+                messageBn="পর্দা খুলছে..."
+                messageEn="Opening page..."
+                subtextBn="মাদ্রাসার নির্ধারিত বিভাগ প্রস্তুত করা হচ্ছে"
+                subtextEn="Preparing your madrasa module"
+              />
+            }
+          >
           <div key={activeTab} className="crest-tab-enter">
           {dataLoading ? (
-            <div className="space-y-4 animate-crest-fade-up">
-              <div className="h-24 bg-white border border-slate-200 rounded-2xl relative overflow-hidden">
-                <div className="h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
-              </div>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {[1, 2, 3, 4].map((n) => (
-                  <div
-                    key={n}
-                    className="h-28 bg-white border border-slate-200 rounded-2xl animate-pulse"
-                  />
-                ))}
-              </div>
-              <div className="h-56 bg-white border border-slate-200 rounded-2xl animate-pulse" />
-            </div>
+            <MadrasaLoader
+              variant="skeleton"
+              lang={lang}
+              messageBn={workspace.madrasaNameBn || 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা'}
+              messageEn={workspace.madrasaNameEn || 'An-Nahda Global Model Madrasa'}
+              subtextBn="ক্লাউড থেকে সর্বশেষ তথ্য লোড হচ্ছে..."
+              subtextEn="Loading latest cloud records..."
+            />
           ) : activeTab === 'overview' || activeTab === 'classes' ? (
             <>
               <OverviewAndClassesView
                 mode={activeTab}
                 portalRole={displayRole}
                 isPreviewMode={isPreviewingOtherRole}
-                dashboardPreview={activeTab === 'overview' ? dashboardPreviewBar : null}
                 activeMember={activeMember}
                 verifiedEmail={verifiedEmail}
               madrasaNameBn={workspace.madrasaNameBn}
@@ -3161,7 +3023,7 @@ export default function App() {
               academicYear={workspace.academicYear}
               classes={classes}
               docTypes={docTypes}
-              students={overviewStudents}
+              students={students}
               enrollmentHistory={enrollmentHistory}
               guardianStudents={guardianStudents}
               feePayments={feePayments}
@@ -3172,8 +3034,8 @@ export default function App() {
               holidays={holidays}
               notices={notices}
               hijriOffsetDays={hijriOffsetDays}
-              canEditClasses={['admin', 'moderator', 'subject_teacher', 'class_teacher'].includes(displayRole)}
-              editableClassIds={displayRole === 'guardian' || displayRole === 'viewer' ? [] : studentEntryClassIds}
+              canEditClasses={displayRole === 'admin' || displayRole === 'moderator'}
+              editableClassIds={studentEntryClassIds}
               lang={lang}
               onSelectClassForStudents={(classId, onlyMissing, missingDocId) => {
                 navigateTo(onlyMissing ? 'missing_docs' : 'students', {
@@ -3201,11 +3063,7 @@ export default function App() {
                   inClass,
                   rows,
                   hijriOffsetDays,
-                  {
-                    academicYear: workspace.academicYear,
-                    canEditSensitiveFields:
-                      portalRole === 'admin' || portalRole === 'moderator',
-                  }
+                  { academicYear: workspace.academicYear }
                 );
                 if (created > 0) {
                   showToast(
@@ -3227,28 +3085,211 @@ export default function App() {
               pendingAccessCount={accessRequests.filter((r) => r.status === 'pending').length}
               pendingGuardianLinkCount={guardianLinks.filter((l) => l.status === 'pending').length}
               onOpenLoginModal={(tab) => openUnlockModal(tab || 'guardian')}
-            />
-              {activeTab === 'overview' && !isPreviewingOtherRole && (
-                <section aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'} className="no-print mt-5 rounded-2xl border border-slate-200 bg-white p-4">
-                  <h2 className="text-base font-bold text-[#092C44]">{lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}</h2>
-                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(portalRole === 'subject_teacher' || portalRole === 'class_teacher'
-                      ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
-                          .map((id) => navItems.find((item) => item.id === id))
-                          .filter((item): item is NonNullable<typeof item> => Boolean(item))
-                      : navItems.filter((item) => item.id !== 'overview').slice(0, 4)
-                    ).map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button key={item.id} type="button" onClick={() => navigateTo(item.id)} className="flex min-h-[52px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm sm:text-base font-bold text-slate-800 hover:bg-emerald-50 cursor-pointer">
-                          <Icon className="h-5 w-5 shrink-0 text-[#136F46]" aria-hidden="true" />
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      );
-                    })}
+              onSwitchRolePreview={(role) => {
+                setPreviewRole(role === portalRole ? null : role);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              afterDashboardSlot={
+                activeTab === 'overview' ? (
+                  <div className="space-y-4">
+                    {/* Compact 4-Tile Quick Actions ("আজকের কাজ") */}
+                    <section
+                      aria-label={lang === 'bn' ? 'দ্রুত কাজ' : 'Quick actions'}
+                      className="no-print rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4"
+                    >
+                      <h2 className="text-sm font-bold text-[#092C44]">
+                        {lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}
+                      </h2>
+                      <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {(portalRole === 'subject_teacher' || portalRole === 'class_teacher'
+                          ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
+                              .map((id) => navItems.find((item) => item.id === id))
+                              .filter((item): item is NonNullable<typeof item> => Boolean(item))
+                          : navItems.filter((item) => item.id !== 'overview').slice(0, 4)
+                        ).map((item) => {
+                          const Icon = item.icon;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => navigateTo(item.id)}
+                              className="flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs sm:text-sm font-bold text-slate-800 hover:bg-emerald-50 hover:border-[#136F46]/40 cursor-pointer transition-colors"
+                            >
+                              <Icon className="h-4 w-4 shrink-0 text-[#136F46]" aria-hidden="true" />
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+
+                    {/* 6 Distinct Role Dashboards Selector (Directly beneath Quick Actions) */}
+                    {canAdmin && (
+                      <section
+                        aria-label={lang === 'bn' ? '৬টি মূল ড্যাশবোর্ড প্রিভিউ' : 'Six Role Dashboards'}
+                        className="no-print rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Eye className="w-4 h-4 text-[#092C44] shrink-0" />
+                            <h2 className="text-sm font-bold text-[#092C44]">
+                              {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ (৬টি আলাদা স্টাইল)' : 'Dashboard Preview (6 Styles)'}
+                            </h2>
+                          </div>
+                          <span className="text-xs text-slate-500">
+                            {lang === 'bn'
+                              ? 'প্রতিটি রোলের আলাদা ডিজাইন ও ড্যাশবোর্ড দেখতে ক্লিক করুন'
+                              : 'Select any role card to preview its dedicated dashboard'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                          {(
+                            [
+                              {
+                                id: 'admin',
+                                bn: 'প্রধান অ্যাডমিন ড্যাশবোর্ড',
+                                en: 'Principal Admin Dashboard',
+                                descBn: 'সর্বময় নিয়ন্ত্রণ, ৩ বিভাগ, অনুমোদন ও সার্বিক হিসাব',
+                                descEn: 'Supreme institutional control & all 3 wings',
+                                icon: ShieldCheck,
+                                cardClass:
+                                  'bg-gradient-to-br from-[#031322] via-[#07233B] to-[#0C3859] text-white border-[#D4AF37]/75',
+                                activeRing: 'ring-2 ring-[#D4AF37]',
+                                badgeClass: 'bg-[#F1D583] text-[#04182B]',
+                                iconWrap: 'bg-[#04182B] border border-[#D4AF37]/50 text-[#F1D583]',
+                                descClass: 'text-slate-200',
+                              },
+                              {
+                                id: 'moderator',
+                                bn: 'হিসাব ব্যবস্থাপক ড্যাশবোর্ড',
+                                en: 'Accounts Manager Dashboard',
+                                descBn: 'বেতন আদায়, রসিদ, বকেয়া ও আয়-ব্যয় খাতা',
+                                descEn: 'Fees, receipts, dues & ledger desk',
+                                icon: Banknote,
+                                cardClass:
+                                  'bg-gradient-to-br from-[#062B20] to-[#136F46] text-white border-[#C9A449]/60',
+                                activeRing: 'ring-2 ring-[#136F46]',
+                                badgeClass: 'bg-[#E8C97A] text-[#051829]',
+                                iconWrap: 'bg-white/12 text-[#E8C97A]',
+                                descClass: 'text-emerald-100',
+                              },
+                              {
+                                id: 'class_teacher',
+                                bn: 'শ্রেণি শিক্ষক ড্যাশবোর্ড',
+                                en: 'Class Teacher Dashboard',
+                                descBn: 'নির্ধারিত শ্রেণির রোল, নথি ও ফলাফল প্রকাশ',
+                                descEn: 'Homeroom roster, docs & result publishing',
+                                icon: Users,
+                                cardClass:
+                                  'bg-gradient-to-br from-[#093235] to-[#115E59] text-white border-teal-400/40',
+                                activeRing: 'ring-2 ring-teal-500',
+                                badgeClass: 'bg-[#E8C97A] text-[#093235]',
+                                iconWrap: 'bg-white/12 text-[#5EEAD4]',
+                                descClass: 'text-teal-100',
+                              },
+                              {
+                                id: 'subject_teacher',
+                                bn: 'প্রধান ও বিষয় শিক্ষক ড্যাশবোর্ড',
+                                en: 'Head & Subject Teacher',
+                                descBn: 'ক্লাস রুটিন, পরীক্ষা মূল্যায়ন ও নম্বর এন্ট্রি',
+                                descEn: 'Academic routine, exams & marks entry',
+                                icon: Award,
+                                cardClass:
+                                  'bg-gradient-to-br from-[#161542] to-[#2E2D7A] text-white border-indigo-400/40',
+                                activeRing: 'ring-2 ring-indigo-500',
+                                badgeClass: 'bg-[#E8C97A] text-[#161542]',
+                                iconWrap: 'bg-white/12 text-[#E8C97A]',
+                                descClass: 'text-indigo-100',
+                              },
+                              {
+                                id: 'guardian',
+                                bn: 'অভিভাবক ড্যাশবোর্ড',
+                                en: 'Guardian Dashboard',
+                                descBn: 'সন্তানের বেতন রসিদ, রুটিন ও রিপোর্ট কার্ড',
+                                descEn: 'Child receipts, routine & report cards',
+                                icon: GraduationCap,
+                                cardClass:
+                                  'bg-gradient-to-br from-[#FFFDF5] via-[#F7FBF8] to-[#ECFDF5] text-[#092C44] border-[#C59B38]/60',
+                                activeRing: 'ring-2 ring-[#C59B38]',
+                                badgeClass: 'bg-[#136F46] text-white',
+                                iconWrap: 'bg-[#C59B38]/15 text-[#8A5E10]',
+                                descClass: 'text-slate-600',
+                              },
+                              {
+                                id: 'viewer',
+                                bn: 'সাধারণ তথ্য পোর্টাল',
+                                en: 'Public Portal',
+                                descBn: 'মাদ্রাসা পরিচিতি, ছুটি, নোটিশ ও লগইন',
+                                descEn: 'Madrasa overview, holidays & sign in',
+                                icon: Eye,
+                                cardClass:
+                                  'bg-gradient-to-br from-slate-50 to-white text-slate-900 border-slate-300',
+                                activeRing: 'ring-2 ring-[#092C44]',
+                                badgeClass: 'bg-[#092C44] text-white',
+                                iconWrap: 'bg-slate-200/80 text-slate-700',
+                                descClass: 'text-slate-600',
+                              },
+                            ] as Array<{
+                              id: ActivePortalRole;
+                              bn: string;
+                              en: string;
+                              descBn: string;
+                              descEn: string;
+                              icon: typeof ShieldCheck;
+                              cardClass: string;
+                              activeRing: string;
+                              badgeClass: string;
+                              iconWrap: string;
+                              descClass: string;
+                            }>
+                          ).map((opt) => {
+                            const active = displayRole === opt.id;
+                            const Icon = opt.icon;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  setPreviewRole(opt.id === portalRole ? null : opt.id);
+                                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                                className={`flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer hover:opacity-95 ${opt.cardClass} ${
+                                  active ? opt.activeRing : ''
+                                }`}
+                              >
+                                <span
+                                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${opt.iconWrap}`}
+                                >
+                                  <Icon className="w-4 h-4" aria-hidden="true" />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex items-center justify-between gap-1.5">
+                                    <span className="text-xs sm:text-sm font-bold truncate">
+                                      {lang === 'bn' ? opt.bn : opt.en}
+                                    </span>
+                                    {active && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[11px] font-bold shrink-0 ${opt.badgeClass}`}
+                                      >
+                                        {lang === 'bn' ? 'সক্রিয়' : 'Active'}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className={`block text-xs mt-0.5 line-clamp-1 ${opt.descClass}`}>
+                                    {lang === 'bn' ? opt.descBn : opt.descEn}
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
                   </div>
-                </section>
-              )}
+                ) : undefined
+              }
+            />
             </>
           ) : activeTab === 'routine' ? (
             <RoutineView
@@ -3609,6 +3650,7 @@ export default function App() {
           ) : activeTab === 'messages' ? (
             <GuardianMessagesView
               lang={lang}
+              academicYear={workspace.academicYear}
               classes={classes}
               students={portalRole === 'guardian' ? guardianStudents : students}
               feePayments={isOfficeManager ? feePayments : []}
@@ -3885,80 +3927,6 @@ export default function App() {
           </div>
           </Suspense>
         </main>
-
-        {/* Mobile Quick Bottom Navigation Bar (Role-Scoped) */}
-        {(() => {
-          const mobileQuickItems =
-            portalRole === 'guardian'
-              ? [
-                  { id: 'overview' as const, icon: LayoutDashboard, label: lang === 'bn' ? 'হোম' : 'Home' },
-                  { id: 'fees' as const, icon: Banknote, label: lang === 'bn' ? 'বেতন' : 'Fees' },
-                  { id: 'results' as const, icon: Award, label: lang === 'bn' ? 'ফলাফল' : 'Results' },
-                  {
-                    id: 'messages' as const,
-                    icon: Mail,
-                    label:
-                      unreadMessageCount > 0
-                        ? lang === 'bn'
-                          ? `বার্তা (${formatNumber(unreadMessageCount, 'bn')})`
-                          : `Messages (${unreadMessageCount})`
-                        : lang === 'bn'
-                          ? 'বার্তা'
-                          : 'Messages',
-                  },
-                ]
-              : portalRole === 'subject_teacher' || portalRole === 'class_teacher'
-                ? [
-                    { id: 'overview' as const, icon: LayoutDashboard, label: lang === 'bn' ? 'হোম' : 'Home' },
-                    { id: 'routine' as const, icon: Calendar, label: lang === 'bn' ? 'রুটিন' : 'Routine' },
-                    { id: 'students' as const, icon: Users, label: lang === 'bn' ? 'শিক্ষার্থী' : 'Students' },
-                    { id: 'results' as const, icon: Award, label: lang === 'bn' ? 'ফলাফল' : 'Results' },
-                  ]
-                : portalRole === 'viewer'
-                  ? [
-                      { id: 'overview' as const, icon: LayoutDashboard, label: lang === 'bn' ? 'হোম' : 'Home' },
-                      { id: 'routine' as const, icon: Calendar, label: lang === 'bn' ? 'রুটিন' : 'Routine' },
-                      { id: 'holidays' as const, icon: CalendarDays, label: lang === 'bn' ? 'নোটিশ' : 'Notices' },
-                    ]
-                  : [
-                      { id: 'overview' as const, icon: LayoutDashboard, label: lang === 'bn' ? 'হোম' : 'Home' },
-                      { id: 'routine' as const, icon: Calendar, label: lang === 'bn' ? 'রুটিন' : 'Routine' },
-                      { id: 'students' as const, icon: Users, label: lang === 'bn' ? 'শিক্ষার্থী' : 'Students' },
-                      { id: 'fees' as const, icon: Banknote, label: lang === 'bn' ? 'বেতন' : 'Fees' },
-                    ];
-          const gridCls = mobileQuickItems.length === 3 ? 'grid-cols-4' : 'grid-cols-5';
-          return (
-            <nav aria-label={lang === 'bn' ? 'প্রধান মেনু' : 'Main menu'} className={`no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid ${gridCls} pb-safe`}>
-              {mobileQuickItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateTo(item.id)}
-                    aria-current={active ? 'page' : undefined}
-                    aria-label={item.label}
-                    className={`min-h-[56px] py-1.5 text-sm flex flex-col items-center justify-center gap-0.5 font-semibold cursor-pointer active:scale-[0.97] transition-transform ${
-                      active ? 'text-[#092C44]' : 'text-slate-500'
-                    }`}
-                  >
-                    <Icon className={`w-4 h-4 ${active ? 'text-[#136F46]' : ''}`} />
-                    <span className="truncate max-w-full px-1">{item.label}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-0.5 text-xs font-semibold text-slate-500 cursor-pointer active:scale-[0.97] transition-transform"
-              >
-                <Menu className="w-4 h-4" />
-                <span>{lang === 'bn' ? 'মেনু' : 'Menu'}</span>
-              </button>
-            </nav>
-          );
-        })()}
       </div>
 
       {/* Secure account login: staff or guardian, each with their own account */}
@@ -3995,13 +3963,15 @@ export default function App() {
                 </div>
               )}
 
-              {unlockModalTab === 'guardian' && (
-                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-sm text-emerald-950 leading-relaxed">
-                  {lang === 'bn'
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-sm text-emerald-950 leading-relaxed">
+                {unlockModalTab === 'guardian'
+                  ? lang === 'bn'
                     ? 'অফিসে দেওয়া অভিভাবকের মোবাইল নম্বর ও শিক্ষার্থীর রোল নম্বর দিয়ে প্রবেশ করুন। শুধু নিজের সন্তানের ফি, বার্তা ও ফলাফল দেখতে পারবেন।'
-                    : 'Sign in with the guardian mobile number given to the office and the student roll number. You will see only your child’s fees, messages and results.'}
-                </div>
-              )}
+                    : 'Sign in with the guardian mobile number given to the office and the student roll number. You will see only your child’s fees, messages and results.'
+                  : lang === 'bn'
+                    ? 'Google অথবা ইমেইল ও পাসওয়ার্ড — যেটা সুবিধা সেটা দিয়ে প্রবেশ করুন। দুটোই সমানভাবে চলবে।'
+                    : 'Sign in with Google or email/password — whichever you prefer. Both work equally.'}
+              </div>
 
               {unlockModalTab === 'guardian' ? (
               <form onSubmit={(e) => void handleGuardianPhoneRollSubmit(e)} className="space-y-3">
@@ -4110,7 +4080,7 @@ export default function App() {
       {/* Android-Style Material 3 Bottom Navigation Bar (mobile & tablet) */}
       <nav
         aria-label={lang === 'bn' ? 'প্রধান নেভিগেশন' : 'Bottom navigation'}
-        className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-6px_24px_rgba(9,44,68,0.08)] pb-safe"
+        className={`no-print lg:hidden fixed bottom-0 inset-x-0 z-30 backdrop-blur-md border-t shadow-[0_-6px_24px_rgba(9,44,68,0.08)] pb-safe transition-colors duration-500 ${solar.mobileNavClass}`}
       >
         <div className="grid grid-cols-5 h-[64px] px-1 max-w-xl mx-auto">
           {(() => {
@@ -4165,20 +4135,34 @@ export default function App() {
                       <span
                         className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-colors ${
                           isActive
-                            ? 'bg-[#092C44]/12 text-[#092C44]'
-                            : 'text-slate-500 hover:text-slate-800'
+                            ? solar.headerDarkSurface
+                              ? 'bg-[#D4AF37]/20 text-[#F3D98B]'
+                              : 'bg-[#092C44]/12 text-[#092C44]'
+                            : solar.headerDarkSurface
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-500 hover:text-slate-800'
                         }`}
                       >
                         <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
                         {badge > 0 && (
-                          <span className="absolute -top-1 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-xs font-bold font-mono-tabular flex items-center justify-center ring-2 ring-white">
+                          <span
+                            className={`absolute -top-1 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-xs font-bold font-mono-tabular flex items-center justify-center ring-2 ${
+                              solar.headerDarkSurface ? 'ring-[#0A1827]' : 'ring-white'
+                            }`}
+                          >
                             {formatNumber(badge, lang)}
                           </span>
                         )}
                       </span>
                       <span
                         className={`text-xs leading-tight truncate max-w-[68px] ${
-                          isActive ? 'font-bold text-[#092C44]' : 'font-medium text-slate-500'
+                          isActive
+                            ? solar.headerDarkSurface
+                              ? 'font-bold text-[#F3D98B]'
+                              : 'font-bold text-[#092C44]'
+                            : solar.headerDarkSurface
+                              ? 'font-medium text-slate-300'
+                              : 'font-medium text-slate-500'
                         }`}
                       >
                         {shortLabel(tabId)}
@@ -4194,20 +4178,32 @@ export default function App() {
                   <span
                     className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-colors ${
                       !picked.includes(activeTab)
-                        ? 'bg-[#136F46]/12 text-[#136F46]'
-                        : 'text-slate-500 hover:text-slate-800'
+                        ? solar.headerDarkSurface
+                          ? 'bg-[#10B981]/20 text-[#6EE7B7]'
+                          : 'bg-[#136F46]/12 text-[#136F46]'
+                        : solar.headerDarkSurface
+                          ? 'text-slate-300 hover:text-white'
+                          : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
                     <Menu className="w-5 h-5 stroke-[2]" />
                     {moreHasBadge && (
-                      <span className="absolute top-0.5 right-2.5 w-2 h-2 rounded-full bg-red-600 ring-2 ring-white" />
+                      <span
+                        className={`absolute top-0.5 right-2.5 w-2 h-2 rounded-full bg-red-600 ring-2 ${
+                          solar.headerDarkSurface ? 'ring-[#0A1827]' : 'ring-white'
+                        }`}
+                      />
                     )}
                   </span>
                   <span
                     className={`text-xs leading-tight ${
                       !picked.includes(activeTab)
-                        ? 'font-bold text-[#136F46]'
-                        : 'font-medium text-slate-500'
+                        ? solar.headerDarkSurface
+                          ? 'font-bold text-[#6EE7B7]'
+                          : 'font-bold text-[#136F46]'
+                        : solar.headerDarkSurface
+                          ? 'font-medium text-slate-300'
+                          : 'font-medium text-slate-500'
                     }`}
                   >
                     {lang === 'bn' ? 'আরও' : 'More'}

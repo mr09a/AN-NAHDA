@@ -222,6 +222,14 @@
     display: block !important;
   }
 
+  img {
+    display: inline-block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .crest-tab-enter {
     animation: none !important;
     transform: none !important;
@@ -260,13 +268,13 @@
   }
 }
 
-/* Easy-use accessibility layer: larger Bengali text, touch targets and focus. */
+/* Balanced accessibility layer: crisp readable Bengali text without oversized inflation */
 @layer base {
-  html { font-size: 16px; line-height: 1.55; }
-  body { font-size: 1rem; }
-  button, [role="button"] { min-height: 44px; }
-  input, select, textarea { min-height: 44px; font-size: 16px; }
-  label { font-size: 0.9375rem; line-height: 1.45; }
+  html { font-size: 16px; line-height: 1.5; }
+  body { font-size: 0.9375rem; }
+  button, [role="button"] { min-height: 38px; }
+  input, select, textarea { min-height: 40px; font-size: 15px; }
+  label { font-size: 0.875rem; line-height: 1.45; }
   label:has(+ input:required)::after,
   label:has(+ select:required)::after,
   label:has(+ textarea:required)::after {
@@ -278,11 +286,161 @@
     outline: 3px solid #136F46;
     outline-offset: 2px;
   }
-  .text-xs { font-size: 0.875rem !important; line-height: 1.45 !important; }
+  .text-xs { font-size: 0.78125rem !important; line-height: 1.42 !important; }
   [class*="text-[9px]"], [class*="text-[10px]"], [class*="text-[11px]"] {
-    font-size: 0.8125rem !important;
-    line-height: 1.45 !important;
+    font-size: 0.75rem !important;
+    line-height: 1.4 !important;
   }
   .text-slate-400 { color: #64748b !important; }
   .text-slate-500 { color: #526173 !important; }
+}
+
+/* Solar time-of-day ambient illumination & eye-balanced card luminance */
+.solar-glow-dawn {
+  background-image: radial-gradient(900px circle at 12% 16%, rgba(251, 191, 36, 0.14), rgba(20, 83, 45, 0.05) 68%, transparent 100%);
+}
+
+.solar-glow-morning {
+  background-image: radial-gradient(1020px circle at 24% 8%, rgba(245, 198, 66, 0.13), rgba(19, 111, 70, 0.06) 46%, transparent 78%);
+}
+
+.solar-glow-noon {
+  background-image: radial-gradient(1080px circle at 52% 2%, rgba(234, 179, 8, 0.09), rgba(14, 116, 144, 0.05) 48%, transparent 80%);
+}
+
+.solar-glow-afternoon {
+  background-image: radial-gradient(960px circle at 78% 10%, rgba(217, 119, 6, 0.11), rgba(245, 158, 11, 0.05) 44%, transparent 78%);
+}
+
+.solar-glow-dusk {
+  background-image: radial-gradient(900px circle at 88% 16%, rgba(217, 119, 6, 0.14), rgba(99, 102, 241, 0.08) 45%, rgba(15, 23, 42, 0.12) 80%);
+}
+
+.solar-glow-night {
+  background-image: radial-gradient(880px circle at 84% 10%, rgba(203, 213, 225, 0.09), rgba(19, 111, 70, 0.07) 44%, rgba(5, 16, 28, 0.3) 85%);
+}
+
+/* Soften pure #fff cards at noon/afternoon against glare, and soften evening/night white surfaces so they never blind against dark night canvas */
+.solar-surface-noon main section.bg-white,
+.solar-surface-noon main .bg-white {
+  background-color: #fafcfe;
+}
+
+.solar-surface-afternoon main section.bg-white,
+.solar-surface-afternoon main .bg-white {
+  background-color: #fcfaf4;
+}
+
+.solar-surface-dusk main section.bg-white,
+.solar-surface-dusk main .bg-white,
+.solar-surface-dawn main section.bg-white,
+.solar-surface-dawn main .bg-white {
+  background-color: #f3f6fa;
+}
+
+.solar-surface-night main section.bg-white,
+.solar-surface-night main .bg-white {
+  background-color: #eaf0f6;
+  border-color: #cbd5e1;
+}
+
+/* Ensure crisp dark ink inside softened cards regardless of outer night canvas */
+.solar-surface-night main .bg-white .text-slate-400,
+.solar-surface-dusk main .bg-white .text-slate-400 {
+  color: #475569 !important;
+}
+
+.solar-surface-night main .bg-white .text-slate-500,
+.solar-surface-dusk main .bg-white .text-slate-500 {
+  color: #334155 !important;
+}
+
+/* Madrasa branded loading animations */
+@keyframes loaderPulseRing {
+  0% {
+    transform: scale(0.76);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+
+@keyframes loaderOrbitSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes loaderDotBounce {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0) scale(0.85);
+    opacity: 0.55;
+  }
+  40% {
+    transform: translateY(-6px) scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes loaderShimmerMove {
+  0% {
+    background-position: -220% 0;
+  }
+  100% {
+    background-position: 220% 0;
+  }
+}
+
+.loader-pulse-ring {
+  border: 2px solid #136F46;
+  animation: loaderPulseRing 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.loader-pulse-ring-delay {
+  animation-delay: 0.7s;
+}
+
+.loader-orbit-spin {
+  animation: loaderOrbitSpin 2.4s linear infinite;
+}
+
+.loader-dot-bounce {
+  animation: loaderDotBounce 1.15s ease-in-out infinite;
+}
+
+.loader-shimmer-block {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.16) 25%,
+    rgba(229, 169, 19, 0.22) 50%,
+    rgba(148, 163, 184, 0.16) 75%
+  );
+  background-size: 220% 100%;
+  animation: loaderShimmerMove 1.45s ease-in-out infinite;
+}
+
+.loader-text-shimmer {
+  background: linear-gradient(90deg, #092C44 0%, #136F46 38%, #C59B38 52%, #092C44 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: loaderShimmerMove 2.6s linear infinite;
+}
+
+.loader-text-shimmer-dark {
+  background: linear-gradient(90deg, #F8FAFC 0%, #7CE5BA 38%, #FDE68A 52%, #F8FAFC 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: loaderShimmerMove 2.6s linear infinite;
 }

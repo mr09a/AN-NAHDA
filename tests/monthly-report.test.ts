@@ -135,6 +135,17 @@ describe('monthly report', () => {
     expect(annual.income).toBe(1800);
     expect(annual.newAdmissions).toBe(2);
     expect(annual.receipts.length).toBe(3);
+
+    const nextYearReport = buildPeriodReport({
+      periodMode: 'year',
+      periodKey: '2027',
+      students,
+      classes,
+      feePayments,
+      accountEntries,
+    });
+    expect(nextYearReport.duesOutstanding).toBe(0);
+    expect(nextYearReport.dueStudents).toHaveLength(0);
   });
 
   test('waiver is reported separately and never counted as collected cash', () => {

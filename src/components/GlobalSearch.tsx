@@ -4,6 +4,7 @@ import { isSearchableQuery, searchWorkspace, type GlobalSearchData, type GlobalS
 
 interface GlobalSearchProps extends GlobalSearchData {
   compact?: boolean;
+  darkSurface?: boolean;
   onSelect: (result: GlobalSearchResult) => void;
 }
 
@@ -15,7 +16,7 @@ const icons = {
   holiday: Calendar,
 };
 
-export function GlobalSearch({ compact = false, onSelect, ...data }: GlobalSearchProps) {
+export function GlobalSearch({ compact = false, darkSurface = false, onSelect, ...data }: GlobalSearchProps) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -182,8 +183,10 @@ export function GlobalSearch({ compact = false, onSelect, ...data }: GlobalSearc
           title={data.lang === 'bn' ? 'খুঁজুন' : 'Search'}
           className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer shrink-0 active:scale-95 ${
             panelOpen
-              ? 'bg-[#092C44] text-white border-[#092C44]'
-              : 'text-[#092C44] bg-slate-100/90 border-slate-200 hover:bg-slate-200/80'
+              ? 'bg-[#D4AF37] text-[#04182B] border-[#D4AF37]'
+              : darkSurface
+                ? 'text-slate-100 bg-white/10 border-white/20 hover:bg-white/20'
+                : 'text-[#092C44] bg-slate-100/90 border-slate-200 hover:bg-slate-200/80'
           }`}
         >
           <Search className="w-4 h-4 shrink-0" aria-hidden="true" />

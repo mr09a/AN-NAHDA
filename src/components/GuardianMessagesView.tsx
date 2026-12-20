@@ -8,7 +8,7 @@ import {
   sortGuardianMessages,
   unreadGuardianMessageCount,
 } from '../lib/guardianMessages';
-import { formatNumber, getClassFeeRates, resolveSiblingFeePlan } from '../lib/i18n';
+import { formatNumber } from '../lib/i18n';
 import type {
   AcademicClass,
   ExamResult,
@@ -24,6 +24,7 @@ import type {
 
 interface GuardianMessagesViewProps {
   lang: LangMode;
+  academicYear?: string;
   classes: AcademicClass[];
   /** Role-scoped: office = all students, teacher = basic roster, guardian = linked children. */
   students: StudentAdmission[];
@@ -68,6 +69,7 @@ function messageDateLabel(message: GuardianMessage, lang: LangMode): string {
 
 export function GuardianMessagesView({
   lang,
+  academicYear,
   classes,
   students,
   feePayments,
@@ -144,24 +146,6 @@ export function GuardianMessagesView({
     return classStudents.filter((s) => s.id === effectiveStudentId);
   }, [scope, sendableStudents, classStudents, effectiveStudentId]);
 
-  // Current month fee per student (class rate, sibling factor applied) so
-  // a student with no entry this month still counts as due and gets the
-  // reminder. Period key follows the calendar month.
-  const currentMonthDues = useMemo(() => {
-    const now = new Date();
-    const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const classMap = new Map(classes.map((c) => [c.id, c]));
-    const siblingPlan = resolveSiblingFeePlan(students, classes);
-    const expectedByStudentId = new Map<string, number>();
-    for (const student of students) {
-      const base = getClassFeeRates(classMap.get(student.classId)).monthlyFee;
-      const factor = siblingPlan.byStudentId.get(student.id)?.feeFactor ?? 1;
-      const expected = Math.round(base * factor);
-      if (expected > 0) expectedByStudentId.set(student.id, expected);
-    }
-    return { periodKey, expectedByStudentId };
-  }, [classes, students]);
-
   const recipients = useMemo(
     () =>
       senderRole
@@ -170,13 +154,13 @@ export function GuardianMessagesView({
             students: scopedStudents,
             feePayments,
             examResults,
+            academicYear,
             titleBn,
             bodyBn,
             personalize: false,
-            currentMonth: currentMonthDues,
           })
         : [],
-    [senderRole, type, scopedStudents, feePayments, examResults, titleBn, bodyBn, currentMonthDues]
+    [senderRole, type, scopedStudents, feePayments, examResults, academicYear, titleBn, bodyBn]
   );
 
   const [duesClassId, setDuesClassId] = useState<string>('');
@@ -196,10 +180,10 @@ export function GuardianMessagesView({
             messages,
             dateKey: todayDateKey,
             classId: duesClassId || undefined,
-            currentMonth: currentMonthDues,
+            academicYear,
           })
         : null,
-    [isOfficeSender, sendableStudents, feePayments, messages, todayDateKey, duesClassId, currentMonthDues]
+    [isOfficeSender, sendableStudents, feePayments, messages, todayDateKey, duesClassId, academicYear]
   );
 
   const handleDuesReminder = () => {

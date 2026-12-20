@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Moon, Sun, Sunrise, Sunset } from 'lucide-react';
 import { getDualCalendarSnapshot } from '../lib/calendar';
+import { formatNumber } from '../lib/i18n';
+import { getSolarAmbience } from '../lib/solarTheme';
 import type { LangMode } from '../types/madrasa';
 
 interface LiveHeaderClockProps {
@@ -52,7 +54,7 @@ export function LiveHeaderClock({
   const hour24 = tick.getHours();
   const minutes = tick.getMinutes();
   const seconds = tick.getSeconds();
-  const isDay = hour24 >= 6 && hour24 < 18;
+  const solar = getSolarAmbience(tick, lang);
 
   const hh24 = String(hour24).padStart(2, '0');
   const mm = String(minutes).padStart(2, '0');
@@ -62,8 +64,7 @@ export function LiveHeaderClock({
   const mmDisplay = lang === 'bn' ? toBnDigits(mm) : mm;
   const ssDisplay = lang === 'bn' ? toBnDigits(ss) : ss;
 
-  const dayNightLabel =
-    lang === 'bn' ? (isDay ? 'দিন' : 'রাত') : isDay ? 'Day' : 'Night';
+  const dayNightLabel = lang === 'bn' ? solar.dayNightBn : solar.dayNightEn;
   const secondsUnit = lang === 'bn' ? 'সে.' : 's';
 
   const snap = getDualCalendarSnapshot(tick, hijriOffsetDays);
@@ -71,8 +72,112 @@ export function LiveHeaderClock({
 
   const progressOffset = DIAL_CIRCUMFERENCE * (1 - seconds / 60);
   const secondHandAngle = seconds * 6;
+  const minuteHandAngle = minutes * 6 + seconds * 0.1;
+  const hourHandAngle = ((hour24 % 12) + minutes / 60) * 30;
 
-  return (
+  const isDarkStrip = solar.stripDarkSurface;
+
+  const PhaseIcon =
+    solar.phase === 'dawn'
+      ? Sunrise
+      : solar.phase === 'dusk'
+        ? Sunset
+        : solar.isDay
+          ? Sun
+          : Moon;
+
+  const clock = solar.clock;
+
+  const renderAnalogDial = (sizeClass: string) => (
+    <span
+      className={`relative flex items-center justify-center ${sizeClass} shrink-0 rounded-full`}
+      style={{ boxShadow: clock.dialGlowShadow }}
+    >
+      {/* Dynamic time-of-day radial light aura behind the analog dial */}
+      <span
+        className="absolute -inset-2 rounded-full pointer-events-none transition-all duration-700"
+        style={{ background: clock.auraGradient }}
+        aria-hidden="true"
+      />
+      <svg viewBox="0 0 36 36" className="relative z-10 w-full h-full overflow-visible">
+        <circle
+          cx="18"
+          cy="18"
+          r={DIAL_RADIUS}
+          fill={clock.dialFill}
+          stroke={clock.dialStroke}
+          strokeOpacity="0.95"
+          strokeWidth="1.35"
+        />
+        <circle
+          cx="18"
+          cy="18"
+          r={DIAL_RADIUS}
+          fill="none"
+          stroke={clock.progressColor}
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeDasharray={DIAL_CIRCUMFERENCE}
+          strokeDashoffset={progressOffset}
+          transform="rotate(-90 18 18)"
+          opacity={seconds === 0 ? 0.35 : 0.96}
+        />
+        {DIAL_TICKS.map((t) => (
+          <line
+            key={t.idx}
+            x1={t.x1}
+            y1={t.y1}
+            x2={t.x2}
+            y2={t.y2}
+            stroke={t.isCardinal ? clock.cardinalTick : clock.minorTick}
+            strokeWidth={t.isCardinal ? '1.35' : '0.8'}
+            strokeLinecap="round"
+          />
+        ))}
+        <g transform={`rotate(${hourHandAngle} 18 18)`}>
+          <line
+            x1="18"
+            y1="18.6"
+            x2="18"
+            y2="10.8"
+            stroke={clock.hourHand}
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </g>
+        <g transform={`rotate(${minuteHandAngle} 18 18)`}>
+          <line
+            x1="18"
+            y1="19.2"
+            x2="18"
+            y2="7.8"
+            stroke={clock.minuteHand}
+            strokeWidth="1.35"
+            strokeLinecap="round"
+          />
+        </g>
+        <g transform={`rotate(${secondHandAngle} 18 18)`}>
+          <line
+            x1="18"
+            y1="21.4"
+            x2="18"
+            y2="5.8"
+            stroke={clock.secondHand}
+            strokeWidth="1.1"
+            strokeLinecap="round"
+          />
+        </g>
+        <circle cx="18" cy="18" r="2.0" fill={clock.cardinalTick} />
+        <circle cx="18" cy="18" r="0.85" fill={clock.dialCenterFill} />
+      </svg>
+    </span>
+  );
+
+  /**
+   * Unified single-button time cluster (no nested boxes/pills):
+   * 1) HH:MM -> 2) Analog Clock -> 3) Seconds -> 4) Day/Night
+   */
+  const renderOrderedTimeGroup = (compact = false) => (
     <button
       type="button"
       onClick={onClick}
@@ -81,102 +186,136 @@ export function LiveHeaderClock({
           ? `বর্তমান ২৪ ঘণ্টার সময় ${accessibleTime} (${snap.hijri.fullBn})`
           : `Current 24-hour time ${accessibleTime}`
       }
-      className="group inline-flex items-center gap-2.5 sm:gap-3 rounded-xl px-3 py-1.5 bg-gradient-to-r from-[#0A3138] via-[#0F493C] to-[#136F46] border border-[#C9A449]/70 text-white shadow-xs hover:border-[#E5C470] hover:from-[#0C3941] hover:to-[#167D4F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+      title={lang === 'bn' ? `${accessibleTime} · দৈনিক লগ খুলুন` : `${accessibleTime} · Open Daily Log`}
+      className={`inline-flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 transition-colors whitespace-nowrap ${
+        isDarkStrip ? 'hover:bg-white/10' : 'hover:bg-[#092C44]/5'
+      }`}
     >
-      {/* Left: 24-Hour Time & Day/Night Indicator */}
-      <div className="flex items-center gap-2">
-        <span className="font-mono-tabular text-sm sm:text-[15px] font-bold tracking-tight text-white leading-none">
-          {hhDisplay}:{mmDisplay}
-        </span>
-
-        <span
-          className={`inline-flex items-center gap-1 text-xs font-semibold leading-none ${
-            isDay ? 'text-[#F0D995]' : 'text-[#CBEFD9]'
-          }`}
-        >
-          {isDay ? (
-            <Sun className="w-3.5 h-3.5 text-[#E8C97A] shrink-0" aria-hidden="true" />
-          ) : (
-            <Moon className="w-3.5 h-3.5 text-[#E8C97A] shrink-0" aria-hidden="true" />
-          )}
-          <span>{dayNightLabel}</span>
-        </span>
-      </div>
-
-      {/* Center: Mid-Marked Analog Seconds Clock Dial */}
-      <div
-        className="relative flex items-center justify-center w-8 h-8 shrink-0"
-        aria-hidden="true"
+      {/* 1. 24-Hour Time */}
+      <span
+        className={`font-mono-tabular text-sm sm:text-base font-extrabold tracking-tight transition-colors duration-500 ${clock.timeTextClass}`}
       >
-        <svg viewBox="0 0 36 36" className="w-full h-full overflow-visible">
-          {/* Dial Face */}
-          <circle
-            cx="18"
-            cy="18"
-            r={DIAL_RADIUS}
-            fill="#08242B"
-            stroke="#C9A449"
-            strokeOpacity="0.45"
-            strokeWidth="1.2"
-          />
+        {hhDisplay}:{mmDisplay}
+      </span>
 
-          {/* Live 60-Second Sweep Ring */}
-          <circle
-            cx="18"
-            cy="18"
-            r={DIAL_RADIUS}
-            fill="none"
-            stroke="#E8C97A"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeDasharray={DIAL_CIRCUMFERENCE}
-            strokeDashoffset={progressOffset}
-            transform="rotate(-90 18 18)"
-            opacity={seconds === 0 ? 0.3 : 0.92}
-          />
+      {/* 2. Analog Clock Dial Immediately After Time */}
+      {renderAnalogDial(compact ? 'w-7 h-7' : 'w-8 h-8')}
 
-          {/* 12 Mid-Marks around the Dial */}
-          {DIAL_TICKS.map((t) => (
-            <line
-              key={t.idx}
-              x1={t.x1}
-              y1={t.y1}
-              x2={t.x2}
-              y2={t.y2}
-              stroke={t.isCardinal ? '#E8C97A' : '#8EC3AE'}
-              strokeWidth={t.isCardinal ? '1.35' : '0.85'}
-              strokeLinecap="round"
-            />
-          ))}
-
-          {/* Sweeping Second Hand */}
-          <g transform={`rotate(${secondHandAngle} 18 18)`}>
-            <line
-              x1="18"
-              y1="21.4"
-              x2="18"
-              y2="6.2"
-              stroke="#F8FAFC"
-              strokeWidth="1.45"
-              strokeLinecap="round"
-            />
-          </g>
-
-          {/* Center Pivot */}
-          <circle cx="18" cy="18" r="2.1" fill="#E8C97A" />
-          <circle cx="18" cy="18" r="0.9" fill="#08242B" />
-        </svg>
-      </div>
-
-      {/* Right: Numeric Seconds */}
-      <div className="flex items-baseline gap-1 pl-2 border-l border-[#E8C97A]/35">
-        <span className="font-mono-tabular text-sm sm:text-[15px] font-bold text-white leading-none">
-          {ssDisplay}
-        </span>
-        <span className="text-xs font-semibold text-[#E8C97A] leading-none">
+      {/* 3. Seconds Counter After Clock */}
+      <span
+        className={`font-mono-tabular text-xs sm:text-sm font-bold inline-flex items-baseline gap-0.5 transition-colors duration-500 ${clock.secondsTextClass}`}
+      >
+        <span>{ssDisplay}</span>
+        <span className={`text-xs ${clock.unitTextClass}`}>
           {secondsUnit}
         </span>
-      </div>
+      </span>
+
+      <span
+        className={`w-px h-4 shrink-0 ${isDarkStrip ? 'bg-white/25' : 'bg-[#092C44]/20'}`}
+        aria-hidden="true"
+      />
+
+      {/* 4. Day / Night Indicator at Far Right */}
+      <span
+        className={`inline-flex items-center gap-1 text-xs font-bold transition-colors duration-500 ${clock.phaseTextClass}`}
+      >
+        <PhaseIcon
+          className="w-3.5 h-3.5 shrink-0"
+          style={{ color: clock.phaseIconColor }}
+          aria-hidden="true"
+        />
+        <span>{dayNightLabel}</span>
+      </span>
     </button>
+  );
+
+  return (
+    <div className="w-full text-xs">
+      {/* Desktop & Tablet (md+): Single unified rectangle bar: Left = Date/Arabic/Hijri/Light | Right = 20:55 Clock Sec Day/Night */}
+      <div className="hidden md:flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+          <span className={`font-bold whitespace-nowrap ${isDarkStrip ? 'text-white' : 'text-[#092C44]'}`}>
+            {lang === 'bn' ? snap.gregorian.fullBn : snap.gregorian.fullEn}
+          </span>
+          <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
+            ·
+          </span>
+          <span className={`font-semibold whitespace-nowrap ${isDarkStrip ? 'text-[#F5DA8B]' : 'text-[#7A4E0B]'}`}>
+            {lang === 'bn'
+              ? `${snap.hijri.weekdayArBn} (${snap.hijri.weekdayArScript})`
+              : snap.hijri.weekdayArScript}
+          </span>
+          <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
+            ·
+          </span>
+          <span className={`font-semibold whitespace-nowrap ${isDarkStrip ? 'text-[#7CE5BA]' : 'text-[#0F5A38]'}`}>
+            {lang === 'bn'
+              ? `${formatNumber(snap.hijri.day, 'bn')} ${snap.hijri.monthBn} ${formatNumber(snap.hijri.year, 'bn')} হিজরি`
+              : `${snap.hijri.day} ${snap.hijri.monthEn} ${snap.hijri.year} AH`}
+          </span>
+          <span
+            className={`hidden xl:inline font-bold ${isDarkStrip ? 'text-[#E8C97A]' : 'text-[#9A6B16]'}`}
+            aria-hidden="true"
+          >
+            ·
+          </span>
+          <span
+            className={`hidden xl:inline font-medium whitespace-nowrap ${
+              isDarkStrip ? 'text-slate-200' : 'text-slate-600'
+            }`}
+          >
+            {lang === 'bn' ? solar.lightLevelBn : solar.lightLevelEn}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <span
+            className={`w-px h-5 shrink-0 ${isDarkStrip ? 'bg-white/20' : 'bg-slate-300'}`}
+            aria-hidden="true"
+          />
+          {renderOrderedTimeGroup(false)}
+        </div>
+      </div>
+
+      {/* Mobile (< md): Same single unified bar with clean 2-row interior */}
+      <div className="md:hidden space-y-1">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+          <span className={`font-bold ${isDarkStrip ? 'text-white' : 'text-[#092C44]'}`}>
+            {lang === 'bn' ? snap.gregorian.fullBn : snap.gregorian.fullEn}
+          </span>
+          <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
+            ·
+          </span>
+          <span className={`font-semibold ${isDarkStrip ? 'text-[#F5DA8B]' : 'text-[#7A4E0B]'}`}>
+            {lang === 'bn' ? snap.hijri.weekdayArBn : snap.hijri.weekdayArScript}
+          </span>
+          <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
+            ·
+          </span>
+          <span className={`font-semibold ${isDarkStrip ? 'text-[#7CE5BA]' : 'text-[#0F5A38]'}`}>
+            {lang === 'bn'
+              ? `${formatNumber(snap.hijri.day, 'bn')} ${snap.hijri.monthBn} ${formatNumber(snap.hijri.year, 'bn')}`
+              : `${snap.hijri.day} ${snap.hijri.monthEn} ${snap.hijri.year} AH`}
+          </span>
+        </div>
+
+        <div
+          className={`flex items-center justify-between gap-2 pt-1 border-t ${
+            isDarkStrip ? 'border-white/15' : 'border-slate-200/80'
+          }`}
+        >
+          <span
+            className={`text-xs font-medium truncate min-w-0 ${
+              isDarkStrip ? 'text-slate-200' : 'text-slate-600'
+            }`}
+          >
+            {lang === 'bn' ? solar.lightLevelBn : solar.lightLevelEn}
+          </span>
+
+          {renderOrderedTimeGroup(true)}
+        </div>
+      </div>
+    </div>
   );
 }

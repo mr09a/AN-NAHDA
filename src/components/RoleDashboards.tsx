@@ -1,6 +1,7 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Award,
   Banknote,
@@ -10,11 +11,13 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
+  Eye,
   FileText,
   FileWarning,
   GraduationCap,
   KeyRound,
   Layers,
+  Mail,
   Pin,
   Plus,
   Receipt,
@@ -26,9 +29,9 @@ import {
   Users,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
-import { getFeeHeadLabel, sortFeeEntriesNewestFirst, summarizeFeeLedger } from '../lib/feeLedger';
+import { filterPaymentsForAcademicYear, getFeeHeadLabel } from '../lib/feeLedger';
 import { summarizeAccounts } from '../lib/accounts';
-import { latestPublishedResult, studentDuesTotal, studentMonthlyDueNet } from '../lib/guardianMessages';
+import { latestPublishedResult, studentDuesTotal } from '../lib/guardianMessages';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
 import {
@@ -86,7 +89,6 @@ export interface RoleDashboardProps {
   hijriOffsetDays: number;
   editableClassIds: string[] | null;
   isPreviewMode?: boolean;
-  dashboardPreview?: ReactNode;
   lang: LangMode;
   onSelectClassForStudents: (
     classId: string,
@@ -111,6 +113,7 @@ export interface RoleDashboardProps {
   onOpenAndroidGuide: () => void;
   /** 'google' = own Google / email-password staff account; 'guardian' = own guardian account. */
   onOpenLoginModal: (tab?: 'google' | 'guardian') => void;
+  onSwitchRolePreview?: (role: ActivePortalRole) => void;
 }
 
 const MONTH_NAMES_BN = [
@@ -165,7 +168,6 @@ export function RoleDashboards({
   hijriOffsetDays,
   editableClassIds,
   isPreviewMode = false,
-  dashboardPreview = null,
   lang,
   onSelectClassForStudents,
   onOpenClassesTab,
@@ -185,6 +187,7 @@ export function RoleDashboards({
   onOpenBatchPrevModal,
   onOpenAndroidGuide,
   onOpenLoginModal,
+  onSwitchRolePreview,
 }: RoleDashboardProps) {
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
@@ -209,6 +212,18 @@ export function RoleDashboards({
   const routineConflictCount = useMemo(
     () => buildRoutineConflictMap(routines).size,
     [routines]
+  );
+  const totalRecordedDues = useMemo(
+    () =>
+      students
+        .filter(
+          (s) =>
+            s.enrollmentStatus !== 'archived' &&
+            s.enrollmentStatus !== 'dropped' &&
+            s.enrollmentStatus !== 'transferred'
+        )
+        .reduce((sum, s) => sum + studentDuesTotal(s.id, feePayments, academicYear), 0),
+    [students, feePayments, academicYear]
   );
   const currentMonthNumKey = String(todayDate.getMonth() + 1).padStart(2, '0');
   const currentMonthPeriodKey = `${academicYear || String(todayDate.getFullYear())}-${currentMonthNumKey}`;
@@ -253,30 +268,6 @@ export function RoleDashboards({
   const siblingPlan = useMemo(
     () => resolveSiblingFeePlan(students, classes),
     [students, classes]
-  );
-
-  // This student's current-month fee (class rate, sibling factor applied),
-  // so a month with no ledger entry yet still counts as due everywhere.
-  const currentMonthDueFor = (student: StudentAdmission) => {
-    const base = getClassFeeRates(classMap.get(student.classId)).monthlyFee;
-    const factor = siblingPlan.byStudentId.get(student.id)?.feeFactor ?? 1;
-    const expectedAmount = Math.round(base * factor);
-    return expectedAmount > 0
-      ? { periodKey: currentMonthPeriodKey, expectedAmount }
-      : undefined;
-  };
-
-  const totalRecordedDues = useMemo(
-    () =>
-      students
-        .filter((s) => s.enrollmentStatus !== 'archived')
-        .reduce(
-          (sum, s) => sum + studentDuesTotal(s.id, feePayments, currentMonthDueFor(s)),
-          0
-        ),
-    // currentMonthDueFor reads classMap/siblingPlan/currentMonthPeriodKey.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [students, feePayments, classMap, siblingPlan, currentMonthPeriodKey]
   );
 
   // Scoped students for Class Teacher vs full roster
@@ -349,36 +340,28 @@ export function RoleDashboards({
 
     let monthlyExpected = 0;
     let monthlyCollected = 0;
-    let monthlyDueTotal = 0;
     let monthlyPaidStudents = 0;
-    let monthlyStudentCount = 0;
 
-    const entriesByStudentForMonth = new Map<string, FeePayment[]>();
+    const paidByStudentForMonth = new Map<string, number>();
     for (const p of feePayments) {
       if (!studentIdSet.has(p.studentId)) continue;
       if (p.feeType === 'monthly' && p.periodKey === currentMonthPeriodKey) {
-        const rows = entriesByStudentForMonth.get(p.studentId) || [];
-        rows.push(p);
-        entriesByStudentForMonth.set(p.studentId, rows);
+        paidByStudentForMonth.set(
+          p.studentId,
+          (paidByStudentForMonth.get(p.studentId) || 0) + (p.paidAmount || 0)
+        );
       }
     }
 
-    // Per student from their own ledger: a waiver settles that student's
-    // due (fee 1000, waiver 200, cash 800 -> due 0, paid), and one
-    // student's advance can never cover another student's due.
     for (const s of scopedStudents) {
-      if (s.enrollmentStatus === 'archived') continue;
-      monthlyStudentCount += 1;
       const cls = classMap.get(s.classId);
       const base = getClassFeeRates(cls).monthlyFee;
       const factor = siblingPlan.byStudentId.get(s.id)?.feeFactor ?? 1;
       const exp = Math.round(base * factor);
-      const summary = summarizeFeeLedger(entriesByStudentForMonth.get(s.id) || [], exp);
-      monthlyExpected += summary.expectedAmount;
-      monthlyCollected += summary.paidAmount;
-      const netDue = studentMonthlyDueNet(s.id, feePayments, currentMonthPeriodKey, exp);
-      monthlyDueTotal += netDue;
-      if (netDue === 0) monthlyPaidStudents += 1;
+      const paid = paidByStudentForMonth.get(s.id) || 0;
+      monthlyExpected += exp;
+      monthlyCollected += paid;
+      if (exp === 0 || paid >= exp) monthlyPaidStudents += 1;
     }
 
     const todayReceipts = feePayments.filter((p) => p.dateKey === todayKey);
@@ -401,9 +384,9 @@ export function RoleDashboards({
       missingList: missingList.slice(0, 5),
       monthlyExpected,
       monthlyCollected,
-      monthlyDue: monthlyDueTotal,
+      monthlyDue: Math.max(0, monthlyExpected - monthlyCollected),
       monthlyPaidStudents,
-      monthlyDueStudents: Math.max(0, monthlyStudentCount - monthlyPaidStudents),
+      monthlyDueStudents: Math.max(0, scopedStudents.length - monthlyPaidStudents),
       todayReceiptsCount: todayReceipts.length,
       todayCollectedTotal,
       monthReceiptsCount: monthReceipts.length,
@@ -448,20 +431,15 @@ export function RoleDashboards({
     });
   }, [routines, verifiedEmail, activeMember]);
 
-  const examToday = activeHolidayToday?.category === 'exam';
-  const closedToday = todayWeekday === 'fri' || (Boolean(activeHolidayToday) && !examToday);
+  const closedToday = todayWeekday === 'fri' || Boolean(activeHolidayToday);
   const closedTodayLabel =
     lang === 'bn'
       ? todayWeekday === 'fri'
         ? 'আজ শুক্রবার — সাপ্তাহিক ছুটি, ক্লাস বন্ধ।'
-        : examToday
-          ? `আজ পরীক্ষা চলছে (${activeHolidayToday?.titleBn || ''}) — মাদ্রাসা বন্ধ নয়।`
-          : `আজ ছুটি (${activeHolidayToday?.titleBn || ''}) — ক্লাস বন্ধ।`
+        : `আজ ছুটি (${activeHolidayToday?.titleBn || ''}) — ক্লাস বন্ধ।`
       : todayWeekday === 'fri'
         ? 'Friday weekly holiday — classes are closed today.'
-        : examToday
-          ? `Exam today (${activeHolidayToday?.titleEn || activeHolidayToday?.titleBn || ''}) — madrasa is open.`
-          : `Holiday today (${activeHolidayToday?.titleEn || activeHolidayToday?.titleBn || ''}) — classes are closed.`;
+        : `Holiday today (${activeHolidayToday?.titleEn || activeHolidayToday?.titleBn || ''}) — classes are closed.`;
   const roleDayRoutines = useMemo(() => {
     if (closedToday && routineDay === todayWeekday) return [];
     let source = routines;
@@ -520,13 +498,59 @@ export function RoleDashboards({
     return map;
   }, [sortedClasses, students]);
 
+  const previewBanner =
+    isPreviewMode && onSwitchRolePreview ? (
+      <div className="no-print rounded-xl bg-gradient-to-r from-[#04182B] via-[#092C44] to-[#0D3B5E] border border-[#D4AF37]/60 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+        <div className="flex items-center gap-2 text-xs min-w-0">
+          <Eye className="w-4 h-4 text-[#E8C97A] shrink-0" />
+          <span className="font-semibold truncate">
+            {lang === 'bn'
+              ? `প্রধান অ্যাডমিন প্রিভিউ চালু: ${roleMeta.label}`
+              : `Principal Admin Preview: ${roleMeta.label}`}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {(
+            [
+              { role: 'class_teacher' as const, bn: 'শ্রেণি শিক্ষক', en: 'Class Teacher' },
+              { role: 'subject_teacher' as const, bn: 'প্রধান/বিষয় শিক্ষক', en: 'Head/Teacher' },
+              { role: 'moderator' as const, bn: 'হিসাব ব্যবস্থাপক', en: 'Accounts' },
+            ]
+          ).map((item) => (
+            <button
+              key={item.role}
+              type="button"
+              onClick={() => onSwitchRolePreview(item.role)}
+              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                portalRole === item.role
+                  ? 'bg-[#D4AF37] text-[#04182B]'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+            >
+              {lang === 'bn' ? item.bn : item.en}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => onSwitchRolePreview('admin')}
+            className="min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-[#E8C97A] text-[#04182B] hover:bg-[#f2da95] cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{lang === 'bn' ? 'প্রধান অ্যাডমিনে ফিরুন' : 'Back to Admin'}</span>
+          </button>
+        </div>
+      </div>
+    ) : null;
+
   // =========================================================================
   // 1. DEDICATED GUARDIAN DASHBOARD (100% Child & Family Centered)
   // =========================================================================
   if (portalRole === 'guardian') {
     if (!activeChild) {
       return (
-        <div className="bg-white border border-emerald-200 rounded-2xl p-8 text-center space-y-4">
+        <div className="space-y-4">
+          {previewBanner}
+          <div className="bg-white border border-emerald-200 rounded-2xl p-8 text-center space-y-4">
           <p className="text-base sm:text-lg font-bold text-[#092C44] leading-relaxed">
             {lang === 'bn'
               ? 'আপনার মোবাইল নম্বরের সঙ্গে এখনো কোনো সন্তানের তথ্য যুক্ত হয়নি'
@@ -544,6 +568,7 @@ export function RoleDashboards({
           >
             {lang === 'bn' ? 'মোবাইল + রোল দিয়ে লগইন' : 'Sign in with Mobile + Roll'}
           </button>
+          </div>
         </div>
       );
     }
@@ -554,15 +579,14 @@ export function RoleDashboards({
     const childMonthlyExpected = childSibling
       ? Math.round(childRates.monthlyFee * childSibling.feeFactor)
       : childRates.monthlyFee;
-    const childPayments = sortFeeEntriesNewestFirst(
-      feePayments.filter((p) => p.studentId === activeChild.id)
+    const childPayments = filterPaymentsForAcademicYear(
+      feePayments.filter((p) => p.studentId === activeChild.id),
+      academicYear
     );
-    const childMonthDue = studentMonthlyDueNet(
-      activeChild.id,
-      feePayments,
-      currentMonthPeriodKey,
-      childMonthlyExpected
-    );
+    const childMonthPaid = childPayments
+      .filter((p) => p.feeType === 'monthly' && p.periodKey === currentMonthPeriodKey)
+      .reduce((acc, p) => acc + (p.paidAmount || 0), 0);
+    const childMonthDue = Math.max(0, childMonthlyExpected - childMonthPaid);
     const childSessionPaid = childPayments.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
     const childMissing = getMissingDocs(activeChild, sortedDocs);
     // Latest published report only; unpublished marks never reach guardians.
@@ -570,22 +594,23 @@ export function RoleDashboards({
 
     return (
       <div className="space-y-5 animate-crest-fade-up">
-        {/* Emerald & Gold Family Portal Banner */}
-        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F5A38] via-[#136F46] to-[#092C44] text-white px-5 py-6 sm:px-7 shadow-sm border border-[#136F46]/40">
-          <div className="absolute inset-x-0 top-0 h-1 bg-[#E5A913]" />
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-start gap-4 min-w-0">
-              <div className="w-14 h-14 rounded-2xl bg-white/15 border border-[#E5A913]/50 text-[#E5A913] flex items-center justify-center font-display font-bold text-2xl shrink-0">
+        {previewBanner}
+        {/* 1. Guardian: Warm Ivory & Antique Gold Family Portal */}
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#FFFDF7] via-[#F7FBF8] to-[#ECFDF5] text-[#092C44] px-5 py-5 sm:px-6 border border-[#C59B38]/40 shadow-xs">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#C59B38] via-[#136F46] to-[#C59B38]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-0.5">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-[#092C44] border border-[#C59B38]/60 text-[#E8C97A] flex items-center justify-center font-display font-bold text-xl shrink-0">
                 {(activeChild.nameBn || activeChild.nameEn || 'S').trim().charAt(0)}
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#9A6B16]">
                   {roleMeta.label} · {madrasaTitle}
                 </p>
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
+                <h1 className="font-display text-lg sm:text-xl font-bold text-[#092C44] leading-snug mt-0.5 truncate">
                   {activeChild.nameBn}
                 </h1>
-                <p className="text-sm text-emerald-100 mt-1 tabular-nums">
+                <p className="text-xs sm:text-sm text-[#136F46] font-medium mt-0.5 tabular-nums">
                   {childClass ? (lang === 'bn' ? childClass.nameBn : childClass.nameEn) : activeChild.classId}{' '}
                   · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
                   {formatNumber(activeChild.classRoll ?? activeChild.admissionNo, lang)} ·{' '}
@@ -598,25 +623,25 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={onOpenFeesTab}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer"
               >
-                <Receipt className="w-4 h-4" />
+                <Receipt className="w-4 h-4 text-[#E8C97A]" />
                 <span>{lang === 'bn' ? 'বেতন ও রসিদ দেখুন' : 'Fee Receipts'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onOpenResultsTab()}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-white border border-[#C59B38]/60 rounded-xl hover:bg-[#FFFBEB] cursor-pointer"
               >
-                <Award className="w-4 h-4 text-[#E5A913]" />
+                <Award className="w-4 h-4 text-[#B45309]" />
                 <span>{lang === 'bn' ? 'রিপোর্ট কার্ড দেখুন' : 'View Report Card'}</span>
               </button>
             </div>
           </div>
 
           {effectiveGuardianStudents.length > 1 && (
-            <div className="mt-4 pt-4 border-t border-white/15 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-emerald-100 mr-1">
+            <div className="mt-3.5 pt-3 border-t border-[#C59B38]/25 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600 mr-1">
                 {lang === 'bn' ? 'আপনার সন্তান নির্বাচন করুন:' : 'Switch Child:'}
               </span>
               {effectiveGuardianStudents.map((child) => {
@@ -628,14 +653,14 @@ export function RoleDashboards({
                     key={child.id}
                     type="button"
                     onClick={() => setSelectedChildId(child.id)}
-                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                       selected
-                        ? 'bg-white text-[#092C44] border-white'
-                        : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
+                        ? 'bg-[#092C44] text-white border-[#092C44]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
                     }`}
                   >
                     <span>{child.nameBn}</span>
-                    <span className={`ml-1.5 text-xs ${selected ? 'text-[#136F46]' : 'text-emerald-100'}`}>
+                    <span className={`ml-1.5 text-xs ${selected ? 'text-[#E8C97A]' : 'text-[#136F46]'}`}>
                       ({cCls ? (lang === 'bn' ? cCls.nameBn : cCls.nameEn) : child.classId}
                       {cSib?.isLinked
                         ? cSib.effectiveRole === 'half'
@@ -657,14 +682,15 @@ export function RoleDashboards({
 
         {/* All Siblings Together Overview (for families with 2+ children) */}
         {effectiveGuardianStudents.length > 1 && (() => {
+          const familyYearPayments = filterPaymentsForAcademicYear(feePayments, academicYear);
           const familyTotalDue = effectiveGuardianStudents.reduce(
-            (sum, c) => sum + studentDuesTotal(c.id, feePayments, currentMonthDueFor(c)),
+            (sum, c) => sum + studentDuesTotal(c.id, familyYearPayments, academicYear),
             0
           );
           const familyTotalPaid = effectiveGuardianStudents.reduce(
             (sum, c) =>
               sum +
-              feePayments
+              familyYearPayments
                 .filter((p) => p.studentId === c.id)
                 .reduce((acc, p) => acc + (p.paidAmount || 0), 0),
             0
@@ -697,8 +723,8 @@ export function RoleDashboards({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {effectiveGuardianStudents.map((child) => {
                   const cCls = classMap.get(child.classId);
-                  const cDue = studentDuesTotal(child.id, feePayments, currentMonthDueFor(child));
-                  const cPaid = feePayments
+                  const cDue = studentDuesTotal(child.id, familyYearPayments, academicYear);
+                  const cPaid = familyYearPayments
                     .filter((p) => p.studentId === child.id)
                     .reduce((acc, p) => acc + (p.paidAmount || 0), 0);
                   const cRes = latestPublishedResult(child.id, examResults);
@@ -1043,12 +1069,13 @@ export function RoleDashboards({
 
     return (
       <div className="space-y-5 animate-crest-fade-up">
-        {/* Indigo-Navy Academic Faculty Header */}
-        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#1E1B4B] via-[#312E81] to-[#092C44] text-white px-5 py-6 sm:px-7 shadow-sm border border-indigo-900/40">
-          <div className="absolute inset-x-0 top-0 h-1 bg-[#E5A913]" />
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-start gap-4 min-w-0">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/10 border border-white/20 p-2 flex items-center justify-center shrink-0">
+        {previewBanner}
+        {/* 2. Subject / Head Teacher: Deep Indigo-Sapphire Academic Folio */}
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#161542] via-[#232263] to-[#2E2D7A] text-white px-5 py-5 sm:px-6 shadow-sm border border-indigo-400/35">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#818CF8] via-[#E8C97A] to-[#818CF8]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-0.5">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/10 border border-[#E8C97A]/50 p-2 flex items-center justify-center shrink-0">
                 <img
                   src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
@@ -1057,21 +1084,30 @@ export function RoleDashboards({
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
-                  {roleMeta.label} · {lang === 'bn' ? season.badgeBn : season.badgeEn}
+                <p className="text-xs font-bold uppercase tracking-wider text-[#E8C97A]">
+                  {lang === 'bn' ? 'প্রধান শিক্ষক ও বিষয়ভিত্তিক পাঠদান প্যানেল' : `${roleMeta.label} · Academic Desk`} ·{' '}
+                  {lang === 'bn' ? season.badgeBn : season.badgeEn}
                 </p>
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
+                <h1 className="font-display text-lg sm:text-xl font-bold text-white leading-snug mt-0.5 truncate">
                   {lang === 'bn'
                     ? `আসসালামু আলাইকুম, ${teacherNameDisplay}`
                     : `Assalamu Alaikum, ${teacherNameDisplay}`}
                 </h1>
-                <p className="text-sm sm:text-base text-indigo-100 mt-1 leading-relaxed">
+                <p className="text-xs sm:text-sm text-indigo-100 mt-1 leading-relaxed">
                   {scopedClasses.length > 0
                     ? lang === 'bn'
-                      ? `আপনার নির্ধারিত শ্রেণি (${scopedClasses.map((c) => c.nameBn).join(', ')}) ও আজকের ক্লাসসূচি এক নজরে দেখুন।`
-                      : `Your assigned classes (${scopedClasses.map((c) => c.nameEn).join(', ')}) and daily teaching schedule.`
+                      ? `নির্ধারিত শ্রেণি (${
+                          scopedClasses.length > 4
+                            ? `সকল ${formatNumber(scopedClasses.length, 'bn')}টি শ্রেণি`
+                            : scopedClasses.map((c) => c.nameBn).join(', ')
+                        }) ও একাডেমিক কার্যক্রম এক নজরে পরিচালনা করুন।`
+                      : `Manage your assigned classes (${
+                          scopedClasses.length > 4
+                            ? `All ${scopedClasses.length} classes`
+                            : scopedClasses.map((c) => c.nameEn).join(', ')
+                        }) and daily schedule.`
                     : lang === 'bn'
-                      ? 'আপনার ক্লাস, পরীক্ষার নম্বর এন্ট্রি, শিক্ষার্থী তালিকা ও অভিভাবক বার্তা এখান থেকেই পরিচালনা করুন।'
+                      ? 'ক্লাস রুটিন, পরীক্ষার নম্বর এন্ট্রি, শিক্ষার্থী তালিকা, নোটিশ ও অভিভাবক বার্তা এখান থেকেই পরিচালনা করুন।'
                       : roleMeta.description}
                 </p>
               </div>
@@ -1081,7 +1117,7 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={() => onOpenResultsTab(scopedClasses[0]?.id)}
-                className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#161542] bg-[#E8C97A] rounded-xl hover:bg-[#f2da92] cursor-pointer"
               >
                 <Award className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Enter Marks'}</span>
@@ -1090,21 +1126,94 @@ export function RoleDashboards({
                 <button
                   type="button"
                   onClick={onOpenMessagesTab}
-                  className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/22 cursor-pointer"
                 >
-                  <Bell className="w-4 h-4 text-[#E5A913]" />
+                  <Mail className="w-4 h-4 text-[#E8C97A]" />
                   <span>{lang === 'bn' ? 'অভিভাবক বার্তা' : 'Messages'}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={onOpenRoutineTab}
-                className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/22 cursor-pointer"
               >
-                <Calendar className="w-4 h-4 text-[#E5A913]" />
+                <Calendar className="w-4 h-4 text-[#E8C97A]" />
                 <span>{lang === 'bn' ? 'পূর্ণ রুটিন' : 'Full Routine'}</span>
               </button>
             </div>
+          </div>
+        </section>
+
+        {/* Complete Academic Teacher Feature Suite */}
+        <section className="bg-white border border-indigo-200/80 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-sm font-bold text-[#1E1B4B]">
+              {lang === 'bn' ? 'শিক্ষক ও একাডেমিক পূর্ণ সুবিধাসমূহ' : 'Teacher & Academic Quick Features'}
+            </h2>
+            <span className="text-xs text-slate-500">
+              {lang === 'bn' ? 'সরাসরি প্রবেশ' : 'Direct access'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <button
+              type="button"
+              onClick={onOpenRoutineTab}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-indigo-700 hover:text-white cursor-pointer"
+            >
+              <Clock className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'দৈনিক ক্লাস রুটিন' : 'Class Routine'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenResultsTab(scopedClasses[0]?.id)}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-indigo-700 hover:text-white cursor-pointer"
+            >
+              <Award className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'পরীক্ষা ও নম্বর' : 'Marks & Results'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', false)}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-indigo-700 hover:text-white cursor-pointer"
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'শিক্ষার্থী তালিকা' : 'Students'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenClassesTab}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-indigo-700 hover:text-white cursor-pointer"
+            >
+              <GraduationCap className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'শ্রেণি ও রোল' : 'Classes'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenHolidaysTab}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-indigo-700 hover:text-white cursor-pointer"
+            >
+              <CalendarDays className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'ছুটি ও নোটিশ' : 'Holidays & Notices'}</span>
+            </button>
+            {onOpenMessagesTab ? (
+              <button
+                type="button"
+                onClick={onOpenMessagesTab}
+                className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-indigo-700 hover:text-white cursor-pointer"
+              >
+                <Mail className="w-4 h-4 shrink-0" />
+                <span className="truncate">{lang === 'bn' ? 'অভিভাবক বার্তা' : 'Messages'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenDailyLog}
+                className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-indigo-700 hover:text-white cursor-pointer"
+              >
+                <FileText className="w-4 h-4 shrink-0" />
+                <span className="truncate">{lang === 'bn' ? 'দৈনিক রেজিস্টার' : 'Daily Log'}</span>
+              </button>
+            )}
           </div>
         </section>
 
@@ -1431,19 +1540,24 @@ export function RoleDashboards({
   // =========================================================================
   if (portalRole === 'class_teacher') {
     const assignedNames =
-      scopedClasses.map((c) => (lang === 'bn' ? c.nameBn : c.nameEn)).join(', ') ||
-      (lang === 'bn' ? 'নির্ধারিত শ্রেণি' : 'Assigned Class');
+      scopedClasses.length > 4
+        ? lang === 'bn'
+          ? `সকল ${formatNumber(scopedClasses.length, 'bn')}টি শ্রেণি`
+          : `All ${scopedClasses.length} Classes`
+        : scopedClasses.map((c) => (lang === 'bn' ? c.nameBn : c.nameEn)).join(', ') ||
+          (lang === 'bn' ? 'নির্ধারিত শ্রেণি' : 'Assigned Class');
     const teacherLabel =
       activeMember?.displayName || verifiedEmail || (lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher');
 
     return (
       <div className="space-y-5 animate-crest-fade-up">
-        {/* Deep Teal Homeroom Banner */}
-        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F4C5C] via-[#115E59] to-[#092C44] text-white px-5 py-6 sm:px-7 shadow-sm border border-teal-800/40">
-          <div className="absolute inset-x-0 top-0 h-1 bg-[#E5A913]" />
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-start gap-4 min-w-0">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/10 border border-[#E5A913]/40 p-2 flex items-center justify-center shrink-0">
+        {previewBanner}
+        {/* 3. Class Teacher: Deep Coastal Teal Homeroom Workspace */}
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#093235] via-[#0F4C54] to-[#12625E] text-white px-5 py-5 sm:px-6 shadow-sm border border-teal-400/35">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#5EEAD4] via-[#E8C97A] to-[#5EEAD4]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-0.5">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/10 border border-[#E8C97A]/50 p-2 flex items-center justify-center shrink-0">
                 <img
                   src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
@@ -1452,16 +1566,16 @@ export function RoleDashboards({
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#E8C97A]">
                   {roleMeta.label} · {assignedNames}
                 </p>
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
+                <h1 className="font-display text-lg sm:text-xl font-bold text-white leading-snug mt-0.5 truncate">
                   {teacherLabel}
                 </h1>
-                <p className="text-sm sm:text-base text-teal-100 mt-1 leading-relaxed">
+                <p className="text-xs sm:text-sm text-teal-100 mt-1 leading-relaxed">
                   {lang === 'bn'
-                    ? `আমার শ্রেণি (${assignedNames}) — নম্বর এন্ট্রি, রেজাল্ট প্রকাশ ও অভিভাবকদের সাথে সরাসরি যোগাযোগ করুন।`
-                    : `Homeroom supervision for ${assignedNames} — marks entry, publishing results & guardian messaging.`}
+                    ? `আমার শ্রেণি (${assignedNames}) — রোল ও ভর্তি, কাগজপত্র যাচাই, ফলাফল প্রকাশ ও অভিভাবক বার্তা।`
+                    : `Homeroom supervision for ${assignedNames} — admissions, docs check, publishing results & guardian messaging.`}
                 </p>
               </div>
             </div>
@@ -1470,7 +1584,7 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={() => onOpenResultsTab(scopedClasses[0]?.id)}
-                className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#093235] bg-[#E8C97A] rounded-xl hover:bg-[#f2da92] cursor-pointer"
               >
                 <Award className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'নম্বর ও ফলাফল প্রকাশ' : 'Marks & Publish'}</span>
@@ -1479,21 +1593,83 @@ export function RoleDashboards({
                 <button
                   type="button"
                   onClick={onOpenMessagesTab}
-                  className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/22 cursor-pointer"
                 >
-                  <Bell className="w-4 h-4 text-[#E5A913]" />
+                  <Mail className="w-4 h-4 text-[#E8C97A]" />
                   <span>{lang === 'bn' ? 'অভিভাবক বার্তা' : 'Messages'}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', false)}
-                className="min-h-[48px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/22 cursor-pointer"
               >
-                <Users className="w-4 h-4 text-[#E5A913]" />
+                <Users className="w-4 h-4 text-[#E8C97A]" />
                 <span>{lang === 'bn' ? 'শ্রেণির শিক্ষার্থী' : 'Class Roster'}</span>
               </button>
             </div>
+          </div>
+        </section>
+
+        {/* Complete Class Teacher Feature Matrix */}
+        <section className="bg-white border border-teal-200/80 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-sm font-bold text-teal-950">
+              {lang === 'bn' ? 'শ্রেণি শিক্ষকের পূর্ণ সুবিধাসমূহ' : 'Class Teacher Complete Tools'}
+            </h2>
+            <span className="text-xs text-slate-500">
+              {assignedNames}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', false)}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-teal-950 bg-teal-50/70 border border-teal-200 rounded-xl hover:bg-teal-800 hover:text-white cursor-pointer"
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'শ্রেণির শিক্ষার্থী' : 'Class Roster'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectClassForStudents(scopedClasses[0]?.id || 'all', true)}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-teal-950 bg-teal-50/70 border border-teal-200 rounded-xl hover:bg-teal-800 hover:text-white cursor-pointer"
+            >
+              <FileWarning className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'বাকি কাগজপত্র' : 'Missing Docs'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenResultsTab(scopedClasses[0]?.id)}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-teal-950 bg-teal-50/70 border border-teal-200 rounded-xl hover:bg-teal-800 hover:text-white cursor-pointer"
+            >
+              <Award className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'ফলাফল ও প্রকাশ' : 'Publish Results'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenClassesTab}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-teal-950 bg-teal-50/70 border border-teal-200 rounded-xl hover:bg-teal-800 hover:text-white cursor-pointer"
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'শ্রেণি ও পরবর্তী রোল' : 'Classes & Rolls'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickAddStudent(scopedClasses[0]?.id)}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-teal-950 bg-teal-50/70 border border-teal-200 rounded-xl hover:bg-teal-800 hover:text-white cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lang === 'bn' ? 'নতুন শিক্ষার্থী ভর্তি' : 'Admit Student'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenMessagesTab || onOpenRoutineTab}
+              className="min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-teal-950 bg-teal-50/70 border border-teal-200 rounded-xl hover:bg-teal-800 hover:text-white cursor-pointer"
+            >
+              <Mail className="w-4 h-4 shrink-0" />
+              <span className="truncate">{onOpenMessagesTab ? (lang === 'bn' ? 'অভিভাবক বার্তা' : 'Messages') : (lang === 'bn' ? 'রুটিন' : 'Routine')}</span>
+            </button>
           </div>
         </section>
 
@@ -1801,11 +1977,12 @@ export function RoleDashboards({
   if (portalRole === 'viewer') {
     return (
       <div className="space-y-5 animate-crest-fade-up">
-        <section className="relative overflow-hidden bg-white rounded-2xl border border-slate-200 px-5 py-5 sm:px-7">
-          <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913]" />
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 pt-1">
-            <div className="flex items-start gap-4 min-w-0">
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#092C44]/[0.04] border border-slate-200 p-2 flex items-center justify-center shrink-0">
+        {previewBanner}
+        <section className="relative overflow-hidden bg-white rounded-2xl border border-slate-200 px-5 py-5 sm:px-6 shadow-xs">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#C59B38]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-0.5">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-[#092C44]/[0.04] border border-slate-200 p-2 flex items-center justify-center shrink-0">
                 <img
                   src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
@@ -1834,13 +2011,13 @@ export function RoleDashboards({
                           : 'Madrasa Open Today'}
                   </span>
                 </div>
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#092C44] leading-snug mt-1">
+                <h1 className="font-display text-lg sm:text-xl font-bold text-[#092C44] leading-snug mt-1">
                   {madrasaTitle}
                 </h1>
-                <p className="text-sm sm:text-base text-slate-600 mt-1.5 leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
                   {lang === 'bn'
-                    ? 'অভিভাবক ঢুকবেন মোবাইল নম্বর + সন্তানের রোল দিয়ে। শিক্ষক ও অফিস সদস্য ঢুকবেন নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্টে। পাসওয়ার্ড কাউকে দেবেন না।'
-                    : 'Guardians sign in with mobile number + child’s roll. Teachers and office staff use their own Google / email-password account. Never share your password.'}
+                    ? 'অভিভাবক ঢুকবেন মোবাইল নম্বর + সন্তানের রোল দিয়ে। শিক্ষক ও অফিস সদস্য ঢুকবেন নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্টে।'
+                    : 'Guardians sign in with mobile number + child’s roll. Teachers and office staff use their own Google / email-password account.'}
                 </p>
               </div>
             </div>
@@ -1849,17 +2026,17 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={() => onOpenLoginModal('guardian')}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer"
               >
-                <UserCheck className="w-5 h-5 text-[#E5A913]" />
+                <UserCheck className="w-4 h-4 text-[#E8C97A]" />
                 <span>{lang === 'bn' ? 'অভিভাবক লগইন' : 'Guardian Sign In'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onOpenLoginModal('google')}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
               >
-                <KeyRound className="w-5 h-5 text-[#E5A913]" />
+                <KeyRound className="w-4 h-4 text-[#E8C97A]" />
                 <span>{lang === 'bn' ? 'শিক্ষক / অ্যাডমিন লগইন' : 'Teacher & Admin Sign In'}</span>
               </button>
             </div>
@@ -2032,12 +2209,13 @@ export function RoleDashboards({
     }).filter((r) => r.count > 0);
     return (
       <div className="space-y-5 animate-crest-fade-up">
-        {/* Emerald Front-Office Counter Header */}
-        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0B4F32] via-[#136F46] to-[#092C44] text-white px-5 py-6 sm:px-7 shadow-sm border border-[#136F46]/40">
-          <div className="absolute inset-x-0 top-0 h-1 bg-[#E5A913]" />
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex items-start gap-4 min-w-0">
-              <div className="w-14 h-14 rounded-2xl bg-white/10 border border-[#E5A913]/40 p-2 flex items-center justify-center shrink-0">
+        {previewBanner}
+        {/* 5. Accounts Manager / Moderator: Deep Emerald Treasury & Satin Gold Counter */}
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#062B20] via-[#0F5538] to-[#136F46] text-white px-5 py-5 sm:px-6 shadow-sm border border-[#C9A449]/65">
+          <div className="absolute inset-x-0 top-0 h-1 bg-[#E8C97A]" />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-0.5">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/10 border border-[#E8C97A]/50 p-2 flex items-center justify-center shrink-0">
                 <img
                   src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
@@ -2046,25 +2224,25 @@ export function RoleDashboards({
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
-                  {roleMeta.label} · {lang === 'bn' ? 'সমস্ত হিসাব-নিকাশ এক জায়গায়' : 'All accounts in one place'}
+                <p className="text-xs font-bold uppercase tracking-wider text-[#E8C97A]">
+                  {roleMeta.label} · {lang === 'bn' ? 'হিসাব ও ক্যাশ ডেস্ক' : 'Accounts & Cash Desk'}
                 </p>
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug mt-0.5 truncate">
+                <h1 className="font-display text-lg sm:text-xl font-bold text-white leading-snug mt-0.5 truncate">
                   {madrasaTitle}
                 </h1>
-                <p className="text-xs text-emerald-100 mt-1">
+                <p className="text-xs text-emerald-100 mt-0.5">
                   {lang === 'bn'
-                    ? 'ফি আদায়, বকেয়া, আয়-ব্যয়, রসিদ ও মাসিক রিপোর্ট — শিক্ষার্থী খুঁজে সরাসরি হিসাব করুন।'
-                    : 'Fees, dues, income-expense, receipts and monthly report — find a student and settle accounts.'}
+                    ? 'ফি আদায়, রসিদ, বকেয়া ও আয়-ব্যয় হিসাব — শিক্ষার্থী খুঁজে সরাসরি পরিচালনা করুন।'
+                    : 'Fees, dues, income-expense, receipts and monthly report — settle accounts directly.'}
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={onOpenFeesTab}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-[#E8C97A] rounded-xl hover:bg-[#f0d68e] cursor-pointer"
               >
                 <Receipt className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'বেতন রসিদ কাটুন' : 'Collect Fee / Receipt'}</span>
@@ -2072,9 +2250,9 @@ export function RoleDashboards({
               <button
                 type="button"
                 onClick={() => onQuickAddStudent()}
-                className="min-h-[52px] inline-flex items-center gap-2 px-5 py-3 text-sm sm:text-base font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-white/15 border border-white/25 rounded-xl hover:bg-white/25 cursor-pointer"
               >
-                <UserPlus className="w-4 h-4 text-[#E5A913]" />
+                <UserPlus className="w-4 h-4 text-[#E8C97A]" />
                 <span>{lang === 'bn' ? 'নতুন শিক্ষার্থী ভর্তি' : 'New Admission'}</span>
               </button>
             </div>
@@ -2383,13 +2561,17 @@ export function RoleDashboards({
 
   return (
     <div className="space-y-6 animate-crest-fade-up">
-      {/* Executive Deep Navy & Gold Institutional Header */}
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#061E30] via-[#092C44] to-[#0E3D5E] text-white px-5 py-6 sm:px-7 shadow-sm border border-[#092C44]">
-        <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#E5A913] via-[#136F46] to-[#E5A913]" />
+      {/* 6. Principal Admin: Deep Royal Midnight Navy & Satin Gold Command Center */}
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#031322] via-[#07233B] to-[#0C3859] text-white px-5 py-5 sm:px-6 shadow-md border border-[#D4AF37]/70">
+        <div
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.22),transparent_55%)]"
+          aria-hidden="true"
+        />
+        <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#C9A449] via-[#F7E5A2] to-[#136F46]" />
 
-        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5 pt-0.5">
-          <div className="flex items-start gap-4 min-w-0">
-            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/10 border border-[#E5A913]/45 p-2 flex items-center justify-center shrink-0">
+        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-0.5">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-[#04182B] border-2 border-[#D4AF37]/75 p-2 flex items-center justify-center shrink-0 shadow-sm">
               <img
                 src={getAssetUrl('assets/madrasa-logo.png')}
                 alt={madrasaNameEn}
@@ -2398,24 +2580,25 @@ export function RoleDashboards({
               />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#E5A913]">
-                {roleMeta.label} · {lang === 'bn' ? season.badgeBn : season.badgeEn}
+              <p className="text-xs font-bold uppercase tracking-wider text-[#F3D98B]">
+                {lang === 'bn' ? 'প্রধান অ্যাডমিন · সর্বময় নিয়ন্ত্রণ কেন্দ্র' : `${roleMeta.label} · Supreme Command`} ·{' '}
+                {lang === 'bn' ? season.badgeBn : season.badgeEn}
               </p>
-              <h1 className="font-display text-xl sm:text-2xl font-bold text-white leading-snug text-balance mt-0.5">
+              <h1 className="font-display text-lg sm:text-xl font-bold text-white leading-snug text-balance mt-0.5">
                 {madrasaTitle}
               </h1>
-              <p className="text-xs text-slate-200 mt-1">
+              <p className="text-xs text-slate-200 mt-0.5">
                 {lang === 'bn' ? season.subtitleBn : season.subtitleEn}
                 {verifiedEmail ? ` · ${verifiedEmail}` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={primarySeasonalAction}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-[#092C44] bg-[#E5A913] rounded-xl hover:bg-[#f0b92b] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-[#04182B] bg-gradient-to-r from-[#D4AF37] to-[#F1D583] rounded-xl hover:brightness-105 transition-all cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
             >
               <Banknote className="w-4 h-4 shrink-0" />
               <span>{primarySeasonalLabel}</span>
@@ -2424,35 +2607,44 @@ export function RoleDashboards({
 
             <button
               type="button"
-              onClick={onOpenSettingsTab}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-white/10 border border-white/25 rounded-xl hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => onQuickAddStudent()}
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] border border-emerald-400/40 rounded-xl hover:bg-[#178253] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#E5A913] shrink-0" />
+              <UserPlus className="w-3.5 h-3.5 text-[#F1D583] shrink-0" />
+              <span>{lang === 'bn' ? 'নতুন ভর্তি' : 'New Admission'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSettingsTab}
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-white/10 border border-[#D4AF37]/40 rounded-xl hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#F1D583] shrink-0" />
               <span>{lang === 'bn' ? 'সেটিংস ও ব্যাকআপ' : 'Settings & Backup'}</span>
             </button>
           </div>
         </div>
       </section>
 
-      {dashboardPreview}
-
-      {/* 4 Executive Institutional KPIs */}
+      {/* 4 Royal Jewel-Tinted Executive Institutional KPIs */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <button
           type="button"
           onClick={() => onSelectClassForStudents('all', false)}
-          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          className="bg-gradient-to-br from-white via-white to-[#EEF4FA] border border-[#092C44]/30 rounded-2xl p-4 text-left hover:border-[#092C44] crest-card-hover cursor-pointer shadow-xs"
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-500">
+            <p className="text-xs font-bold text-[#092C44]">
               {lang === 'bn' ? 'মোট সক্রিয় শিক্ষার্থী' : 'Active Students'}
             </p>
-            <Users className="w-4 h-4 text-[#092C44] shrink-0" />
+            <span className="w-7 h-7 rounded-lg bg-[#092C44] text-[#F1D583] flex items-center justify-center shrink-0">
+              <Users className="w-3.5 h-3.5" />
+            </span>
           </div>
-          <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-[#092C44]">
+          <p className="mt-2 font-mono-tabular text-xl sm:text-2xl font-bold tracking-tight text-[#051C2E]">
             {formatNumber(metrics.totalStudents, lang)}
           </p>
-          <p className="mt-1.5 text-xs sm:text-xs text-slate-500 tabular-nums">
+          <p className="mt-1 text-xs text-slate-600 tabular-nums">
             {lang === 'bn'
               ? `${formatNumber(sortedClasses.length, 'bn')}টি শ্রেণি · শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')}`
               : `${sortedClasses.length} classes · Session ${academicYear}`}
@@ -2462,18 +2654,20 @@ export function RoleDashboards({
         <button
           type="button"
           onClick={onOpenFeesTab}
-          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#136F46] crest-card-hover cursor-pointer"
+          className="bg-gradient-to-br from-white via-white to-[#ECFDF5] border border-[#136F46]/35 rounded-2xl p-4 text-left hover:border-[#136F46] crest-card-hover cursor-pointer shadow-xs"
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-500">
+            <p className="text-xs font-bold text-[#0F5A38]">
               {lang === 'bn' ? `${currentMonthLabel} বেতন আদায়` : `${currentMonthLabel} Collection`}
             </p>
-            <Banknote className="w-4 h-4 text-[#136F46] shrink-0" />
+            <span className="w-7 h-7 rounded-lg bg-[#136F46] text-[#F1D583] flex items-center justify-center shrink-0">
+              <Banknote className="w-3.5 h-3.5" />
+            </span>
           </div>
-          <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-[#136F46]">
+          <p className="mt-2 font-mono-tabular text-xl sm:text-2xl font-bold tracking-tight text-[#0D5A38]">
             ৳{formatNumber(metrics.monthTotalAllFees, lang)}
           </p>
-          <p className="mt-1.5 text-xs sm:text-xs text-[#136F46] font-medium tabular-nums">
+          <p className="mt-1 text-xs text-[#136F46] font-semibold tabular-nums">
             {lang === 'bn'
               ? `${formatNumber(metrics.monthReceiptsCount, 'bn')}টি রসিদ · পরিশোধিত ${formatNumber(metrics.monthlyPaidStudents, 'bn')} জন`
               : `${metrics.monthReceiptsCount} receipts · ${metrics.monthlyPaidStudents} paid`}
@@ -2483,21 +2677,23 @@ export function RoleDashboards({
         <button
           type="button"
           onClick={() => onOpenResultsTab()}
-          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#092C44] crest-card-hover cursor-pointer"
+          className="bg-gradient-to-br from-white via-white to-[#FFFBEB] border border-[#C9A449]/55 rounded-2xl p-4 text-left hover:border-[#9A6B16] crest-card-hover cursor-pointer shadow-xs"
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-500">
+            <p className="text-xs font-bold text-[#8A5E10]">
               {lang === 'bn' ? 'বার্ষিক রেজাল্ট অগ্রগতি' : 'Exam Evaluation'}
             </p>
-            <Award className="w-4 h-4 text-[#B45309] shrink-0" />
+            <span className="w-7 h-7 rounded-lg bg-[#9A6B16] text-white flex items-center justify-center shrink-0">
+              <Award className="w-3.5 h-3.5" />
+            </span>
           </div>
-          <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <p className="mt-2 font-mono-tabular text-xl sm:text-2xl font-bold tracking-tight text-[#092C44]">
             {formatNumber(metrics.evaluatedCount, lang)}
             <span className="text-sm font-normal text-slate-400">
               /{formatNumber(metrics.totalStudents, lang)}
             </span>
           </p>
-          <p className="mt-1.5 text-xs sm:text-xs text-slate-500 tabular-nums">
+          <p className="mt-1 text-xs text-[#8A5E10] font-semibold tabular-nums">
             {metrics.evaluatedCount > 0
               ? lang === 'bn'
                 ? `উত্তীর্ণ ${formatNumber(metrics.passedCount, 'bn')} জন`
@@ -2511,28 +2707,92 @@ export function RoleDashboards({
         <button
           type="button"
           onClick={() => onSelectClassForStudents('all', metrics.docsMissingCount > 0)}
-          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 text-left hover:border-[#B45309] crest-card-hover cursor-pointer"
+          className="bg-gradient-to-br from-white via-white to-[#FFF7ED] border border-amber-300/80 rounded-2xl p-4 text-left hover:border-[#B45309] crest-card-hover cursor-pointer shadow-xs"
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-500">
-              {lang === 'bn' ? 'অফিস নথি যাচাই' : 'Docs Verification'}
+            <p className="text-xs font-bold text-[#9A3412]">
+              {lang === 'bn' ? 'অফিস নথি ও মোট বকেয়া' : 'Docs & Total Dues'}
             </p>
-            <FileWarning className="w-4 h-4 text-[#B45309] shrink-0" />
+            <span className="w-7 h-7 rounded-lg bg-[#B45309] text-white flex items-center justify-center shrink-0">
+              <FileWarning className="w-3.5 h-3.5" />
+            </span>
           </div>
-          <p className="mt-2.5 font-mono-tabular text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <p className="mt-2 font-mono-tabular text-xl sm:text-2xl font-bold tracking-tight text-[#092C44]">
             {formatNumber(metrics.docsMissingCount, lang)}
+            <span className="text-xs font-sans font-medium text-slate-500 ml-1">
+              {lang === 'bn' ? 'জন নথি' : 'docs'}
+            </span>
           </p>
-          <p className="mt-1.5 text-xs sm:text-xs text-slate-500 truncate">
-            {metrics.docsMissingCount > 0
-              ? lang === 'bn'
-                ? 'জনের কাগজপত্র বাকি'
-                : 'students missing docs'
-              : lang === 'bn'
-                ? 'সকল কাগজপত্র সম্পূর্ণ'
-                : 'All documents complete'}
+          <p className="mt-1 text-xs text-[#B45309] font-semibold truncate tabular-nums">
+            {lang === 'bn'
+              ? `মোট বকেয়া ৳${formatNumber(totalRecordedDues, 'bn')}`
+              : `Recorded dues ৳${totalRecordedDues}`}
           </p>
         </button>
       </section>
+
+      {/* Principal Admin 1-Line Quick Role Wing Strip */}
+      {onSwitchRolePreview && (
+        <section
+          aria-label={lang === 'bn' ? 'বিভাগীয় প্যানেল প্রবেশ' : 'Role Panel Shortcuts'}
+          className="bg-white border border-[#D4AF37]/50 rounded-2xl px-3.5 py-2.5 shadow-xs"
+        >
+          <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#092C44] whitespace-nowrap shrink-0 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#C59B38] shrink-0" />
+              <span>{lang === 'bn' ? 'সরাসরি বিভাগ:' : 'Direct Wings:'}</span>
+            </span>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 lg:justify-end overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => onSwitchRolePreview('class_teacher')}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-[#093235] to-[#115E59] border border-teal-400/50 rounded-xl hover:brightness-110 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Users className="w-3.5 h-3.5 text-[#5EEAD4] shrink-0" />
+                <span>{lang === 'bn' ? 'শ্রেণি শিক্ষক বিভাগ' : 'Class Teacher'}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#E8C97A] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSwitchRolePreview('subject_teacher')}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-[#171544] to-[#2E2D7A] border border-indigo-400/50 rounded-xl hover:brightness-110 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <GraduationCap className="w-3.5 h-3.5 text-[#E8C97A] shrink-0" />
+                <span>{lang === 'bn' ? 'প্রধান শিক্ষক বিভাগ' : 'Head Teacher'}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#E8C97A] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSwitchRolePreview('moderator')}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-[#062C22] to-[#136F46] border border-[#C9A449]/60 rounded-xl hover:brightness-110 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Banknote className="w-3.5 h-3.5 text-[#E8C97A] shrink-0" />
+                <span>{lang === 'bn' ? 'হিসাব ব্যবস্থাপক বিভাগ' : 'Accounts Manager'}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#E8C97A] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSwitchRolePreview('guardian')}
+                className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-[#7A4E0B] bg-[#FFFBEB] border border-[#C9A449]/55 rounded-xl hover:bg-[#FEF3C7] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>{lang === 'bn' ? 'অভিভাবক' : 'Guardian'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSwitchRolePreview('viewer')}
+                className="min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>{lang === 'bn' ? 'সাধারণ' : 'Public'}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Admin 1-Tap Action & Approval Center */}
       {(pendingAccessCount > 0 || pendingGuardianLinkCount > 0 || routineConflictCount > 0 || totalRecordedDues > 0) && (

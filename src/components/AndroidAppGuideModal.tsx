@@ -37,7 +37,10 @@ const FIXED_GITHUB_WORKFLOW_YAML = `name: Build An-Nahda Android APK
 # missing or the fingerprint does not match, this workflow FAILS and nothing
 # is published. Setup: docs/ANDROID_APK_RELEASE.md
 #
-# Required secrets:
+# Required secrets (template):
+#   Note: The official mr09a/AN-NAHDA workflow decrypts committed
+#   android/release-keystore.enc using ANDROID_RELEASE_KEYSTORE_PASSWORD
+#   and ANDROID_RELEASE_KEY_ALIAS. If exporting a fresh standalone repo:
 #   ANDROID_RELEASE_KEYSTORE_BASE64    base64 of the release .keystore file
 #                                      (legacy name ANDROID_KEYSTORE_BASE64
 #                                      is also accepted for the keystore)

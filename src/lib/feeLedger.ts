@@ -61,6 +61,50 @@ export function getPaymentMethodLabel(
   }
 }
 
+const BN_DIGITS_MAP = '০১২৩৪৫৬৭৮৯';
+
+function normalizeYearDigits(value: string): string {
+  return String(value ?? '')
+    .replace(/[০-৯]/g, (ch) => String(BN_DIGITS_MAP.indexOf(ch)))
+    .replace(/[^0-9]/g, '')
+    .slice(0, 4);
+}
+
+/**
+ * Resolve which academic year a fee payment belongs to.
+ * Uses periodKey (e.g. "2026-01", "annual-2026", "session-2027") first,
+ * falling back to dateKey year.
+ */
+export function paymentAcademicYear(
+  payment: Pick<FeePayment, 'periodKey' | 'dateKey'>
+): string {
+  const pk = String(payment.periodKey || '');
+  const prefixMatch = pk.match(/^(\d{4})-/);
+  if (prefixMatch) return prefixMatch[1];
+  const suffixMatch = pk.match(/-(\d{4})$/);
+  if (suffixMatch) return suffixMatch[1];
+  const anyYear = pk.match(/(20\d{2})/);
+  if (anyYear) return anyYear[1];
+  const dk = normalizeYearDigits(String(payment.dateKey || '').slice(0, 4));
+  return dk || '';
+}
+
+/**
+ * Filter fee payments to a single academic year so prior-year dues
+ * never carry over into a new academic session.
+ */
+export function filterPaymentsForAcademicYear<T extends Pick<FeePayment, 'periodKey' | 'dateKey'>>(
+  payments: T[],
+  academicYear?: string
+): T[] {
+  const cleanYear = normalizeYearDigits(academicYear || '');
+  if (!cleanYear) return payments;
+  return payments.filter((p) => {
+    const py = paymentAcademicYear(p);
+    return !py || py === cleanYear;
+  });
+}
+
 export interface FeeLedgerSummary {
   expectedAmount: number;
   paidAmount: number;
