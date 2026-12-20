@@ -95,6 +95,7 @@ const emails = {
   claimLegacyShape: 'claim-legacy-shape@demo.invalid',
   claimOwnStale: 'claim-own-stale@demo.invalid',
   claimOwnOther: 'claim-own-other@demo.invalid',
+  claimUpperEmail: 'claim-upper-email@demo.invalid',
 };
 
 const uids = {};
@@ -352,6 +353,10 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     member('password-uid-own-other', emails.claimOwnOther, 'admin'));
   await put(`workspaces/${ws}/members/${uids.claimOwnOther}`,
     member(uids.claimOwnOther, 'someone-else@demo.invalid', 'teacher', [], 'suspended'));
+  // Source stored with uppercase email in the REAL workspace only:
+  // claim lookup must find it without any duplicate workspace.
+  await put(`workspaces/${ws}/members/password-uid-upper-email`,
+    member('password-uid-upper-email', 'Claim-upper-email@demo.invalid', 'admin'));
   for (const [email, role, classes] of [
     [emails.invitee, 'teacher', ['class-6']],
     [emails.wrongInvitee, 'teacher', ['class-5']],
@@ -745,6 +750,21 @@ try {
       status: 'active', claimedFromUid: 'password-uid-own-stale',
       claimedFromWorkspaceId: ws,
       createdAt: now, updatedAt: serverTimestamp(),
+    }));
+  const claimUpperEmail = ctx('claimUpperEmail');
+  await allow('verified user finds uppercase-email source via variant query',
+    list(claimUpperEmail, 'members', where('email', 'in', [
+      emails.claimUpperEmail,
+      emails.claimUpperEmail.toUpperCase(),
+      'Claim-upper-email@demo.invalid',
+    ])));
+  await allow('identity claim from uppercase-email Admin source in real workspace',
+    setDoc(doc(claimUpperEmail, path(`members/${uids.claimUpperEmail}`)), {
+      uid: uids.claimUpperEmail, email: emails.claimUpperEmail,
+      displayName: 'Upper Email Admin', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-upper-email',
+      claimedFromWorkspaceId: ws,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     }));
   const claimOwnOther = ctx('claimOwnOther');
   await deny('claim cannot overwrite own record carrying a different email',

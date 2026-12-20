@@ -47,6 +47,7 @@ import {
   type CreatedAuthAccount,
 } from './firebase';
 import {
+  effectiveAuthEmail,
   emailToInviteId,
   memberInviteId,
   guardianLinkId,
@@ -521,7 +522,10 @@ export async function getWorkspaceMemberByUid(
 ): Promise<WorkspaceMember | null> {
   const path = `workspaces/${workspaceId}/members/${uid}`;
   try {
-    const snap = await getDoc(doc(db, 'workspaces', workspaceId, 'members', uid));
+    // Server first: a stale persistent-cache copy (old pending record)
+    // must not hide a just-claimed active record on re-resolve.
+    const ref = doc(db, 'workspaces', workspaceId, 'members', uid);
+    const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
     return snap.exists() ? sanitizeMemberRecord(snap.id, snap.data()) : null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -1066,14 +1070,20 @@ export async function repairOwnMemberRecord(
   user: AuthUser,
   options?: { onDiagnostic?: (d: MemberRepairDiagnostic) => void }
 ): Promise<WorkspaceMember | null> {
-  const email = normalizeEmail(user.email || '');
+  // Google access-token accounts can have user.email empty while
+  // providerData carries the email; matching on the empty string
+  // silently skipped the whole claim (live failure 2026-12-20).
+  const email = effectiveAuthEmail(user);
   const diagnose = (stage: string, error: unknown) => {
     const code = (error as { code?: string })?.code || 'unknown';
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`[member-claim] ${stage} failed (${code}): ${message}`);
     options?.onDiagnostic?.({ stage, code, message });
   };
-  if (!email) return null;
+  if (!email) {
+    diagnose('no-email', new Error('Signed-in account has no email to match a member record.'));
+    return null;
+  }
   const memberRef = doc(db, 'workspaces', workspaceId, 'members', user.uid);
   const searchWorkspaces =
     workspaceId !== LEGACY_WORKSPACE_ID
@@ -1175,10 +1185,14 @@ export async function repairOwnMemberRecord(
     candidates.push({ workspaceId: wsId, id, raw });
   };
 
+  // The real workspace first: claim must work from its own records
+  // alone, so deleting duplicate workspaces cannot break it. The
+  // legacy workspace is only a fallback source.
   for (const wsId of searchWorkspaces) {
     for (const id of [emailToInviteId(email), email]) {
       try {
-        const snap = await getDoc(doc(db, 'workspaces', wsId, 'members', id));
+        const ref = doc(db, 'workspaces', wsId, 'members', id);
+        const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
         if (snap.exists()) addCandidate(wsId, id, snap.data());
       } catch (error) {
         diagnose(`source-read:${wsId}`, error);
@@ -1187,27 +1201,33 @@ export async function repairOwnMemberRecord(
   }
   if (workspaceId !== LEGACY_WORKSPACE_ID) {
     try {
-      const snap = await getDoc(
-        doc(db, 'workspaces', LEGACY_WORKSPACE_ID, 'members', user.uid)
-      );
+      const ref = doc(db, 'workspaces', LEGACY_WORKSPACE_ID, 'members', user.uid);
+      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
       if (snap.exists()) addCandidate(LEGACY_WORKSPACE_ID, user.uid, snap.data());
     } catch (error) {
       diagnose('source-read:legacy-uid', error);
     }
   }
   for (const wsId of searchWorkspaces) {
+    // Stored email may carry any case; query the realistic variants.
+    // Rules list-check lowercases the stored email before comparing.
+    const variants = Array.from(new Set([
+      email,
+      email.toUpperCase(),
+      email.charAt(0).toUpperCase() + email.slice(1),
+    ]));
     try {
       const snap = await getDocsFromServer(
         query(
           collection(db, 'workspaces', wsId, 'members'),
-          where('email', '==', email),
+          where('email', 'in', variants),
           limit(10)
         )
       ).catch(() =>
         getDocs(
           query(
             collection(db, 'workspaces', wsId, 'members'),
-            where('email', '==', email),
+            where('email', 'in', variants),
             limit(10)
           )
         )

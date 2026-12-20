@@ -936,7 +936,8 @@ service cloud.firestore {
         // Admin lists all; a verified user may query ONLY records whose
         // email is their own verified email (identity claim lookup).
         allow list: if isValidId(workspaceId) && listLimitOk()
-          && ((emailVerified() && existing().get('email', '') == authEmail())
+          && ((emailVerified()
+                && lowerOrEmpty(existing().get('email', '')) == authEmail().lower())
               || isAdmin(workspaceId));
 
         // Self-claims first, admin last (expression budget, see above).

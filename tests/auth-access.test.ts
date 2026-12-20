@@ -360,3 +360,27 @@ describe('verified-email identity claim (Google UID != record UID)', () => {
     expect(src?.sourceUid).toBe('password-uid-804');
   });
 });
+
+describe('Google claim trigger (2026-12-20 live failure)', () => {
+  test('email falls back to Google providerData when user.email is empty', async () => {
+    const { effectiveAuthEmail } = await import('../src/lib/authAccess');
+    expect(effectiveAuthEmail({
+      email: null,
+      providerData: [{ providerId: 'google.com', email: 'Aaalamin804@Gmail.com' }],
+    })).toBe('aaalamin804@gmail.com');
+    expect(effectiveAuthEmail({ email: 'a@b.com', providerData: [] })).toBe('a@b.com');
+    expect(effectiveAuthEmail({ email: null, providerData: [] })).toBe('');
+  });
+  test('permission screen always gets a diagnostic when access is none', async () => {
+    const { claimFailureDiagnostic } = await import('../src/lib/authAccess');
+    // Claim never ran / returned silently: still a visible reason.
+    expect(claimFailureDiagnostic({ repairAttempted: false })).toContain('claim-not-run');
+    expect(claimFailureDiagnostic({ repairAttempted: true })).toContain('claim-no-result');
+    expect(claimFailureDiagnostic({
+      repairAttempted: true, repairDiagnostic: 'source-select (unknown)',
+    })).toContain('source-select');
+    expect(claimFailureDiagnostic({
+      repairAttempted: true, claimError: 'invite error',
+    })).toBe('invite error');
+  });
+});

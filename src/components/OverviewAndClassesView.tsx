@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -69,6 +69,7 @@ interface OverviewAndClassesViewProps {
   canEditClasses: boolean;
   editableClassIds: string[] | null;
   isPreviewMode?: boolean;
+  dashboardPreview?: ReactNode;
   lang: LangMode;
   onSelectClassForStudents: (
     classId: string,
@@ -170,6 +171,7 @@ export function OverviewAndClassesView({
   canEditClasses,
   editableClassIds,
   isPreviewMode = false,
+  dashboardPreview = null,
   lang,
   onSelectClassForStudents,
   onOpenClassesTab,
@@ -505,8 +507,11 @@ export function OverviewAndClassesView({
         </div>
       )}
 
+      {mode === 'overview' && isPreviewMode && dashboardPreview}
+
       {mode === 'overview' && (
         <RoleDashboards
+          dashboardPreview={dashboardPreview}
           portalRole={portalRole}
           activeMember={activeMember}
           verifiedEmail={verifiedEmail}

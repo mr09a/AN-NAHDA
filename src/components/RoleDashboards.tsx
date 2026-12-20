@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -86,6 +86,7 @@ export interface RoleDashboardProps {
   hijriOffsetDays: number;
   editableClassIds: string[] | null;
   isPreviewMode?: boolean;
+  dashboardPreview?: ReactNode;
   lang: LangMode;
   onSelectClassForStudents: (
     classId: string,
@@ -164,6 +165,7 @@ export function RoleDashboards({
   hijriOffsetDays,
   editableClassIds,
   isPreviewMode = false,
+  dashboardPreview = null,
   lang,
   onSelectClassForStudents,
   onOpenClassesTab,
@@ -2397,6 +2399,8 @@ export function RoleDashboards({
           </div>
         </div>
       </section>
+
+      {dashboardPreview}
 
       {/* 4 Executive Institutional KPIs */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
