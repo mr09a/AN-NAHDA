@@ -418,3 +418,44 @@ describe('Google no-email account (2026-12-20 v1.0.76 live: no-email)', () => {
     expect(userinfoVerifiedEmail(null)).toBe('');
   });
 });
+
+describe('Google source-select (2026-12-20 live: email shown, source-select)', () => {
+  test('email present but unverified still needs Google email repair', async () => {
+    const { googleEmailRepairNeeded } = await import('../src/lib/authAccess');
+    // Live shape: screen showed the email, yet Rules denied every
+    // source read because the token email_verified flag was false.
+    expect(googleEmailRepairNeeded({
+      email: 'aaalamin804@gmail.com', emailVerified: false,
+      providerData: [{ providerId: 'google.com', email: 'aaalamin804@gmail.com' }],
+    })).toBe(true);
+    expect(googleEmailRepairNeeded({
+      email: 'aaalamin804@gmail.com', emailVerified: true, providerData: [],
+    })).toBe(false);
+    expect(googleEmailRepairNeeded({
+      email: null, emailVerified: false, providerData: [],
+    })).toBe(true);
+  });
+  test('token claims decide verified state when client flag is stale', async () => {
+    const { authEmailVerified } = await import('../src/lib/authAccess');
+    expect(await authEmailVerified({
+      emailVerified: false,
+      getIdTokenResult: async () => ({ claims: { email_verified: true } }),
+    })).toBe(true);
+    expect(await authEmailVerified({
+      emailVerified: false,
+      getIdTokenResult: async () => ({ claims: { email_verified: false } }),
+    })).toBe(false);
+    expect(await authEmailVerified({ emailVerified: true })).toBe(true);
+  });
+  test('production-shape source records still select (email+uid keyed Admin)', () => {
+    const google = { uid: 'Ar6QjcAQSzMqYUJBpjcDn2FhenA2', email: 'aaalamin804@gmail.com' };
+    const src = selectEmailClaimSource([
+      { workspaceId: 'madrasa-annahda-global', id: 'aaalamin804_gmail_com',
+        raw: { uid: 'cJWOp3w4TMUhG06uwkvi8KOPvCg2', email: 'aaalamin804@gmail.com', role: 'admin', status: 'active', assignedClassIds: [] } },
+      { workspaceId: 'madrasa-annahda-global', id: 'cJWOp3w4TMUhG06uwkvi8KOPvCg2',
+        raw: { uid: 'cJWOp3w4TMUhG06uwkvi8KOPvCg2', email: 'aaalamin804@gmail.com', role: 'admin', status: 'active', assignedClassIds: [] } },
+    ], google);
+    expect(src?.role).toBe('admin');
+    expect(src?.sourceUid).toBe('cJWOp3w4TMUhG06uwkvi8KOPvCg2');
+  });
+});

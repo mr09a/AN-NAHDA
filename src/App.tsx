@@ -199,6 +199,7 @@ import {
   type FullWorkspaceBackup,
 } from './lib/workspaceService';
 import {
+  authEmailVerified,
   claimFailureDiagnostic,
   effectiveAuthEmail,
   resolveAuthEmail,
@@ -519,6 +520,7 @@ export default function App() {
           // record still claims nothing.
           let changed = false;
           const userEmail = await resolveAuthEmail(authUser);
+          const tokenEmailVerified = await authEmailVerified(authUser);
           const wsOwnerEmail = (ws.ownerEmail || '').trim().toLowerCase();
 
           if (!ws.ownerId) {
@@ -531,7 +533,7 @@ export default function App() {
             }
           }
 
-          if (authUser.emailVerified && (!ws.ownerId || (wsOwnerEmail && wsOwnerEmail === userEmail))) {
+          if (tokenEmailVerified && (!ws.ownerId || (wsOwnerEmail && wsOwnerEmail === userEmail))) {
             try {
               const claimed = await claimLegacyWorkspaceOwnership(ws.id, authUser);
               if (claimed) {
@@ -574,7 +576,7 @@ export default function App() {
           }
 
           let claimErrorMsg: string | null = null;
-          if (authUser.emailVerified && !changed && resolved.kind === 'none' && !isSuspended) {
+          if (tokenEmailVerified && !changed && resolved.kind === 'none' && !isSuspended) {
             const claimedMember = await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
               claimErrorMsg = err instanceof Error ? err.message : null;
               return null;
