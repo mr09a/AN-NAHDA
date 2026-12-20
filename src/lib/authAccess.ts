@@ -165,6 +165,42 @@ export async function resolveAuthEmail(user: {
 }
 
 /**
+ * True when the Google account still needs its email repaired: either
+ * no email at all, or an email whose verified flag is false. The
+ * second shape is the 2026-12-20 "source-select" lockout: the screen
+ * showed the email, but Firestore Rules require token
+ * email_verified=true to read the same-email source record, so every
+ * source read was denied and no candidate could be selected.
+ */
+export function googleEmailRepairNeeded(user: {
+  email?: string | null;
+  emailVerified?: boolean;
+  providerData?: Array<{ providerId?: string; email?: string | null }> | null;
+}): boolean {
+  return !effectiveAuthEmail(user) || user.emailVerified !== true;
+}
+
+/**
+ * Verified state from the ID token claims Rules check, falling back
+ * to the client flag. The client flag can be stale-false after a
+ * Google credential upgrade while the token already says verified.
+ */
+export async function authEmailVerified(user: {
+  emailVerified?: boolean;
+  getIdTokenResult?: (
+    forceRefresh?: boolean
+  ) => Promise<{ claims: Record<string, unknown> }>;
+}): Promise<boolean> {
+  if (user.emailVerified === true) return true;
+  try {
+    const result = await user.getIdTokenResult?.(true);
+    return result?.claims?.email_verified === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Diagnostic that must ALWAYS be shown on the permission screen when
  * access resolves to none — silent claim failure (no stage/code on
  * screen) hid the 2026-12-20 Google lockout. Returns the claim error,

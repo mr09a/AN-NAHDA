@@ -47,6 +47,7 @@ import {
   type CreatedAuthAccount,
 } from './firebase';
 import {
+  authEmailVerified,
   resolveAuthEmail,
   emailToInviteId,
   memberInviteId,
@@ -752,8 +753,8 @@ export async function claimLegacyWorkspaceOwnership(
   workspaceId: string,
   user: AuthUser
 ): Promise<Workspace | null> {
-  const email = normalizeEmail(user.email || '');
-  if (!email || !user.emailVerified) return null;
+  const email = await resolveAuthEmail(user);
+  if (!email || !(await authEmailVerified(user))) return null;
 
   const workspaceRef = doc(db, 'workspaces', workspaceId);
   let workspaceSnap;
@@ -1189,7 +1190,13 @@ export async function repairOwnMemberRecord(
   // alone, so deleting duplicate workspaces cannot break it. The
   // legacy workspace is only a fallback source.
   for (const wsId of searchWorkspaces) {
-    for (const id of [emailToInviteId(email), email]) {
+    // Every email-keyed id form hand-created records have used.
+    const idForms = Array.from(new Set([
+      emailToInviteId(email),
+      email,
+      email.replace(/[^a-zA-Z0-9_-]/g, '-'),
+    ]));
+    for (const id of idForms) {
       try {
         const ref = doc(db, 'workspaces', wsId, 'members', id);
         const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
@@ -1216,25 +1223,22 @@ export async function repairOwnMemberRecord(
       email.toUpperCase(),
       email.charAt(0).toUpperCase() + email.slice(1),
     ]));
-    try {
-      const snap = await getDocsFromServer(
-        query(
+    // One exact-equality query per variant, never an 'in' query:
+    // Rules list access must be provable from the query constraints,
+    // and a single email == verified-email constraint is the form
+    // that proof (and the emulator tests) support.
+    for (const variant of variants) {
+      try {
+        const q = query(
           collection(db, 'workspaces', wsId, 'members'),
-          where('email', 'in', variants),
+          where('email', '==', variant),
           limit(10)
-        )
-      ).catch(() =>
-        getDocs(
-          query(
-            collection(db, 'workspaces', wsId, 'members'),
-            where('email', 'in', variants),
-            limit(10)
-          )
-        )
-      );
-      snap.docs.forEach((d) => addCandidate(wsId, d.id, d.data()));
-    } catch (error) {
-      diagnose(`source-query:${wsId}`, error);
+        );
+        const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+        snap.docs.forEach((d) => addCandidate(wsId, d.id, d.data()));
+      } catch (error) {
+        diagnose(`source-query:${wsId}`, error);
+      }
     }
   }
 
@@ -1244,11 +1248,19 @@ export async function repairOwnMemberRecord(
     displayName: user.displayName,
   });
   if (!source) {
-    diagnose('source-select', new Error(
+    // Distinct codes so the permission screen says WHICH failure it
+    // was: zero candidates means the source reads themselves were
+    // denied or missed (e.g. token email_verified=false), while
+    // rejected candidates mean records were read but none claimable.
+    const selectError = new Error(
       candidates.length
         ? 'No claimable active source record for the verified email.'
         : 'No member record found for the verified email.'
-    ));
+    ) as Error & { code?: string };
+    selectError.code = candidates.length
+      ? `rejected-${candidates.length}`
+      : 'no-candidates';
+    diagnose('source-select', selectError);
     // Fall back to a valid own record if one exists.
     if (ownRaw) {
       const plan = ownMemberRepairPlan(ownRaw, {

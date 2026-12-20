@@ -36,7 +36,12 @@ import {
   nativeGoogleSignOut,
 } from './nativeGoogleAuth';
 import { googleIdentityAccessToken, googleIdentityIdToken } from './googleIdentityWeb';
-import { effectiveAuthEmail, userinfoVerifiedEmail } from './authAccess';
+import {
+  authEmailVerified,
+  effectiveAuthEmail,
+  googleEmailRepairNeeded,
+  userinfoVerifiedEmail,
+} from './authAccess';
 
 const app = initializeApp(firebaseConfig);
 
@@ -97,20 +102,42 @@ async function ensureGoogleEmail(
   user: User,
   credential: { idToken?: string | null; accessToken?: string | null } | null
 ): Promise<User> {
-  await user.reload().catch(() => null);
-  if (effectiveAuthEmail(user) && user.emailVerified) return user;
+  const settled = async (candidate: User): Promise<boolean> => {
+    await candidate.reload().catch(() => null);
+    await candidate.getIdToken(true).catch(() => null);
+    // BOTH email and verified flag must be present: email alone left
+    // the token email_verified=false, Rules denied every same-email
+    // source read, and the claim died at "source-select" even though
+    // the screen showed the email (live 2026-12-20).
+    return !googleEmailRepairNeeded(candidate) ||
+      (Boolean(effectiveAuthEmail(candidate)) &&
+        (await authEmailVerified(candidate)));
+  };
+
+  if (await settled(user)) return auth.currentUser || user;
 
   if (credential?.idToken) {
+    const googleCredential = GoogleAuthProvider.credential(
+      credential.idToken,
+      credential.accessToken || null
+    );
+    // Reauthenticate (not a second sign-in, which is a no-op for the
+    // already signed-in account and does not restore the verified
+    // flag) so Firebase re-reads the Google ID token's
+    // email_verified claim onto the account.
     try {
-      const upgraded = await signInWithCredential(
-        auth,
-        GoogleAuthProvider.credential(credential.idToken, credential.accessToken || null)
-      );
-      await upgraded.user.reload().catch(() => null);
-      await upgraded.user.getIdToken(true).catch(() => null);
-      if (effectiveAuthEmail(upgraded.user)) return upgraded.user;
+      const current = auth.currentUser || user;
+      await reauthenticateWithCredential(current, googleCredential);
+      if (await settled(auth.currentUser || current)) {
+        return auth.currentUser || current;
+      }
     } catch {
-      // Fall through to userinfo.
+      try {
+        const upgraded = await signInWithCredential(auth, googleCredential);
+        if (await settled(upgraded.user)) return upgraded.user;
+      } catch {
+        // Fall through to userinfo.
+      }
     }
   }
 
@@ -121,14 +148,17 @@ async function ensureGoogleEmail(
       });
       const email = res.ok ? userinfoVerifiedEmail(await res.json()) : '';
       const current = auth.currentUser || user;
-      if (email && !current.email) {
-        await updateEmail(current, email).catch(() => null);
+      if (email && (!current.email || effectiveAuthEmail(current) === email)) {
+        if (!current.email) {
+          await updateEmail(current, email).catch(() => null);
+        }
+        // Even when the email is already on the account, reauth with
+        // the Google credential is what restores email_verified.
         await reauthenticateWithCredential(
           current,
           GoogleAuthProvider.credential(null, credential.accessToken)
         ).catch(() => null);
-        await current.reload().catch(() => null);
-        await current.getIdToken(true).catch(() => null);
+        await settled(auth.currentUser || current);
         return auth.currentUser || current;
       }
     } catch {
