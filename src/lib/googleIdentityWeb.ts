@@ -195,7 +195,7 @@ export async function googleIdentityIdToken(): Promise<string> {
         'google/id-token-unavailable',
         'Google account chooser did not complete.'
       ));
-    }, 90000);
+    }, 20000);
     const done = (fn: () => void) => {
       if (settled) return;
       settled = true;
