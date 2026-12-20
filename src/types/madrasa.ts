@@ -460,6 +460,11 @@ export interface SubjectMarkEntry {
   mcq: number;
   oral: number;
   total: number;
+  /** True when the teacher entered the subject total directly in one
+   * box instead of written/MCQ/oral parts; total is then the entered
+   * value (clamped to full marks) and parts stay 0. Absent on legacy
+   * part-based entries. */
+  directTotal?: boolean;
 }
 
 export interface ExamResult {

@@ -330,7 +330,7 @@ export function sanitizeBackupSubject(raw: unknown) {
 
 export function sanitizeBackupResult(raw: unknown, fallbackActor: string) {
   const r = sanitizePlainRecord(raw);
-  const cleanMarks: Record<string, { written: number; mcq: number; oral: number; total: number }> = {};
+  const cleanMarks: Record<string, { written: number; mcq: number; oral: number; total: number; directTotal?: boolean }> = {};
   if (r.marksBySubject && typeof r.marksBySubject === 'object' && !Array.isArray(r.marksBySubject)) {
     for (const [k, v] of Object.entries(r.marksBySubject as Record<string, unknown>).slice(0, 30)) {
       if (FORBIDDEN_KEYS.has(k)) continue;
@@ -343,6 +343,7 @@ export function sanitizeBackupResult(raw: unknown, fallbackActor: string) {
         mcq,
         oral,
         total: num(entry.total, 0, 300, written + mcq + oral),
+        ...(entry.directTotal === true ? { directTotal: true } : {}),
       };
     }
   }

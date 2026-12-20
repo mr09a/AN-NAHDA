@@ -983,7 +983,22 @@ service cloud.firestore {
           && incoming().uid == memberId
           && incoming().updatedAt == request.time
           && (
+            // Invite claim over a stale own record: a teacher who signed
+            // in before the admin added them may hold a pending/lesser
+            // own record; a pending admin invite for their verified
+            // email activates exactly the invited role/classes on
+            // re-sign-in. A suspended own record never self-reactivates.
             (
+              memberId == authUid()
+              && lowerOrEmpty(existing().get('status', 'active')) != 'suspended'
+              && (lowerOrEmpty(existing().get('email', '')) == authEmail().lower()
+                || existing().get('email', '') == '')
+              && incoming().status == 'active'
+              && claimableInviteFor(workspaceId, incoming())
+              && (incoming().createdAt == existing().get('createdAt', incoming().createdAt)
+                  || incoming().createdAt == request.time)
+            )
+            || (
               memberId == authUid()
               && 'claimedFromUid' in incoming()
               && (lowerOrEmpty(existing().get('email', '')) == authEmail().lower()
@@ -1040,7 +1055,9 @@ service cloud.firestore {
       match /memberInvites/{inviteId} {
         allow get: if isValidId(workspaceId) && isSignedIn()
           && (isAdmin(workspaceId)
-              || (emailVerified() && existing().get('email', '') == authEmail()));
+              || (emailVerified()
+                  && (!exists(/databases/$(database)/documents/workspaces/$(workspaceId)/memberInvites/$(inviteId))
+                      || lowerOrEmpty(existing().get('email', '')) == authEmail().lower())));
         allow list: if isValidId(workspaceId) && listLimitOk() && isAdmin(workspaceId);
         allow create: if isValidId(workspaceId)
           && isAdmin(workspaceId)
@@ -1059,7 +1076,7 @@ service cloud.firestore {
             || (
               emailVerified()
               && existing().status == 'pending'
-              && existing().email == authEmail()
+              && lowerOrEmpty(existing().email) == authEmail().lower()
               && incoming().status == 'claimed'
               && incoming().claimedByUid == authUid()
               && incoming().claimedAt == request.time

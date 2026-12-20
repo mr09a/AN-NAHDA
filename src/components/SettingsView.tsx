@@ -375,7 +375,9 @@ export function SettingsView({
   );
 
   // 2. Staff & Role Management
-  const [memberCreateMode, setMemberCreateMode] = useState<'direct' | 'invite'>('direct');
+  // Easiest path first: name + email + role, teacher signs in with
+  // Google. Direct password account is only for someone without Gmail.
+  const [memberCreateMode, setMemberCreateMode] = useState<'direct' | 'invite'>('invite');
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
   const [memberPassword, setMemberPassword] = useState('');
@@ -560,7 +562,7 @@ export function SettingsView({
   };
 
   const resetMemberForm = (withAutoPassword = false) => {
-    setMemberCreateMode('direct');
+    setMemberCreateMode('invite');
     setMemberEmail('');
     setMemberName('');
     setMemberPassword(withAutoPassword ? makeStaffPassword() : '');
@@ -629,7 +631,7 @@ export function SettingsView({
         : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYour ${roleLabelEn} account is now active in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📱 Android app download:\n${apkUrl}\n\n📧 Email: ${email}\n🔑 Password: ${password}\n\nOpen the app, go to "Office / Teacher", and sign in right away.`;
     }
     return lang === 'bn'
-      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনাকে ${roleLabelBn} হিসেবে যুক্ত করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📱 Android অ্যাপ ডাউনলোড:\n${apkUrl}\n\n📧 অনুমোদিত ইমেইল: ${email}\n\nলগইন নিয়ম: উপরের লিংকে ঢুকে এই ইমেইল দিয়ে Google অথবা ইমেইল-পাসওয়ার্ডে লগইন করলেই আপনার প্যানেল চালু হবে।`
+      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনাকে ${roleLabelBn} হিসেবে যুক্ত করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📱 Android অ্যাপ ডাউনলোড:\n${apkUrl}\n\n📧 অনুমোদিত ইমেইল: ${email}\n\nলগইন নিয়ম (সবচেয়ে সহজ): উপরের লিংকে ঢুকে "অফিস / শিক্ষক" ট্যাবে "Google দিয়ে প্রবেশ করুন" বোতামে চাপ দিন, তারপর এই ইমেইলের (${email}) Google অ্যাকাউন্টটা বেছে নিন — সাথে সাথে আপনার প্যানেল খুলবে। পাসওয়ার্ড লাগবে না। অন্য ইমেইল বাছলে প্যানেল খুলবে না।`
       : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYou have been invited as ${roleLabelEn} in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📱 Android app download:\n${apkUrl}\n\n📧 Authorized Email: ${email}\n\nOpen the link and sign in with this email to activate your panel.`;
   };
 
@@ -2658,23 +2660,6 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={() => {
-                      setMemberCreateMode('direct');
-                      setExistingAuthFallback(null);
-                      setActionError(null);
-                    }}
-                    className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
-                      memberCreateMode === 'direct'
-                        ? 'bg-[#092C44] text-white shadow-xs'
-                        : 'text-slate-700 hover:bg-white/60'
-                    }`}
-                  >
-                    {lang === 'bn'
-                      ? '⚡ সরাসরি অ্যাকাউন্ট তৈরি (তাৎক্ষণিক চালু)'
-                      : '⚡ Create Account Directly (Instant)'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
                       setMemberCreateMode('invite');
                       setExistingAuthFallback(null);
                       setActionError(null);
@@ -2686,8 +2671,25 @@ export function SettingsView({
                     }`}
                   >
                     {lang === 'bn'
-                      ? '✉️ শুধু ইমেইল আমন্ত্রণ (Google / আগে নিবন্ধিত)'
-                      : '✉️ Email Invite Only (Google / Existing)'}
+                      ? '✅ সহজ উপায়: শুধু নাম+ইমেইল (শিক্ষক Google দিয়ে ঢুকবেন)'
+                      : '✅ Easiest: name + email (Google sign-in)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemberCreateMode('direct');
+                      setExistingAuthFallback(null);
+                      setActionError(null);
+                    }}
+                    className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
+                      memberCreateMode === 'direct'
+                        ? 'bg-[#092C44] text-white shadow-xs'
+                        : 'text-slate-700 hover:bg-white/60'
+                    }`}
+                  >
+                    {lang === 'bn'
+                      ? '🔑 পাসওয়ার্ডসহ অ্যাকাউন্ট (Gmail না থাকলে)'
+                      : '🔑 Password account (no Gmail)'}
                   </button>
                 </div>
               )}

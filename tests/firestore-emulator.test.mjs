@@ -77,6 +77,8 @@ const emails = {
   invitee: 'invitee@demo.invalid',
   wrongInvitee: 'wrong-invitee@demo.invalid',
   unverifiedInvitee: 'unverified-invitee@demo.invalid',
+  inviteStalePending: 'invite-stale-pending@demo.invalid',
+  inviteSuspendedOwn: 'invite-suspended-own@demo.invalid',
   legacyOwner: 'legacy-owner@demo.invalid',
   impostor: 'impostor@demo.invalid',
   phoneGuardian: 'phone-guardian@demo.invalid',
@@ -361,12 +363,20 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     [emails.invitee, 'teacher', ['class-6']],
     [emails.wrongInvitee, 'teacher', ['class-5']],
     [emails.unverifiedInvitee, 'moderator', []],
+    [emails.inviteStalePending, 'class_teacher', ['class-6']],
+    [emails.inviteSuspendedOwn, 'teacher', ['class-6']],
   ]) {
     await put(`workspaces/${ws}/memberInvites/${email}`, {
       email, displayName: email.split('@')[0], role, assignedClassIds: classes,
       status: 'pending', invitedByUid: uids.admin, createdAt: now, updatedAt: now,
     });
   }
+  // Teacher signed in BEFORE the admin added them: a stale pending own
+  // record exists. After the admin invite, re-sign-in must activate.
+  await put(`workspaces/${ws}/members/${uids.inviteStalePending}`,
+    member(uids.inviteStalePending, emails.inviteStalePending, 'teacher', [], 'pending'));
+  await put(`workspaces/${ws}/members/${uids.inviteSuspendedOwn}`,
+    member(uids.inviteSuspendedOwn, emails.inviteSuspendedOwn, 'teacher', ['class-6'], 'suspended'));
 });
 
 const ctx = (name, verified = true) =>
@@ -608,6 +618,25 @@ try {
       uid: uids.unverifiedInvitee, email: emails.unverifiedInvitee,
       displayName: 'unverified', role: 'moderator', assignedClassIds: [],
       status: 'active', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  // Pending-then-added journey: stale pending own record must not block
+  // the invite claim; the invited role/classes win on re-sign-in.
+  const inviteStalePending = ctx('inviteStalePending');
+  await allow('invite claim replaces stale pending own record with invited role',
+    setDoc(doc(inviteStalePending, path(`members/${uids.inviteStalePending}`)), {
+      uid: uids.inviteStalePending, email: emails.inviteStalePending,
+      displayName: 'invite-stale-pending', role: 'class_teacher',
+      assignedClassIds: ['class-6'], status: 'active',
+      createdAt: now, updatedAt: serverTimestamp(),
+    }));
+  // A suspended own record must never self-reactivate through an invite.
+  const inviteSuspendedOwn = ctx('inviteSuspendedOwn');
+  await deny('suspended own record cannot reactivate via invite claim',
+    setDoc(doc(inviteSuspendedOwn, path(`members/${uids.inviteSuspendedOwn}`)), {
+      uid: uids.inviteSuspendedOwn, email: emails.inviteSuspendedOwn,
+      displayName: 'invite-suspended-own', role: 'teacher',
+      assignedClassIds: ['class-6'], status: 'active',
+      createdAt: now, updatedAt: serverTimestamp(),
     }));
   await deny('teacher cannot delete result', deleteDoc(doc(teacher, path('examResults/2026_annual_student-1'))));
 
