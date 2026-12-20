@@ -201,6 +201,7 @@ import {
 import {
   claimFailureDiagnostic,
   effectiveAuthEmail,
+  resolveAuthEmail,
   resolveAccessFromRecords,
 } from './lib/authAccess';
 import type {
@@ -517,7 +518,7 @@ export default function App() {
           // path must still run. Rules decide; a suspended SOURCE
           // record still claims nothing.
           let changed = false;
-          const userEmail = effectiveAuthEmail(authUser);
+          const userEmail = await resolveAuthEmail(authUser);
           const wsOwnerEmail = (ws.ownerEmail || '').trim().toLowerCase();
 
           if (!ws.ownerId) {
@@ -2803,7 +2804,7 @@ export default function App() {
                 <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
                 <p className="mt-1 font-semibold break-all">
                   {lang === 'bn' ? 'সাইন-ইন করা ইমেইল: ' : 'Signed in as: '}
-                  {effectiveAuthEmail(authUser) || (lang === 'bn' ? '(ইমেইল পাওয়া যায়নি)' : '(no email found)')}
+                  {effectiveAuthEmail(authUser) || access?.email || (lang === 'bn' ? '(ইমেইল পাওয়া যায়নি)' : '(no email found)')}
                 </p>
                 <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'নিচ থেকে অ্যাডমিনের কাছে অনুমোদনের অনুরোধ পাঠান — অ্যাডমিন ১ ক্লিকে চালু করে দিলেই আপনার পর্দা খুলবে (ইমেইল ভেরিফিকেশনের অপেক্ষা করতে হবে না)।' : 'Send an approval request below — once the admin approves in 1 tap, your dashboard opens immediately.')}</p>
               </div>

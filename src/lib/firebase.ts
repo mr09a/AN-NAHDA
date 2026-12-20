@@ -10,8 +10,10 @@ import {
   signInAnonymously,
   signInWithCredential,
   signInWithEmailAndPassword,
+  reauthenticateWithCredential,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updateEmail,
   updateProfile,
   type Auth,
   type Unsubscribe,
@@ -34,11 +36,20 @@ import {
   nativeGoogleSignOut,
 } from './nativeGoogleAuth';
 import { googleIdentityAccessToken, googleIdentityIdToken } from './googleIdentityWeb';
+import { effectiveAuthEmail, userinfoVerifiedEmail } from './authAccess';
 
 const app = initializeApp(firebaseConfig);
 
 export const auth: Auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+// Explicit email/profile scopes + account chooser every time. Without
+// the email scope a Google account can be created in Firebase Auth
+// with NO email at all (live 2026-12-20: "no-email (unknown)"), and
+// without select_account the popup silently reuses the last account
+// so the chooser never appears.
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export type { Unsubscribe, User };
 /** The signed-in Firebase Auth user; identity is `uid`, never email alone. */
@@ -68,6 +79,65 @@ export function getCurrentAuthUser(): User | null {
   return auth.currentUser;
 }
 
+
+/**
+ * Makes sure the signed-in Google user actually carries a verified
+ * email. The 804 Google Auth account was first created through an
+ * access-token-only credential, which left user.email AND
+ * providerData email empty, so the verified-email member claim had
+ * nothing to match ("no-email (unknown)", live v1.0.76). Repair, in
+ * order: reload; re-assert with the Google ID token from this very
+ * sign-in (it carries email + email_verified, which Firebase then
+ * stores on the account and in the ID token Rules check); finally
+ * Google userinfo with the access token, writing the verified email
+ * onto the account and re-authenticating so the verified flag is
+ * restored. Never throws: worst case the claim reports its reason.
+ */
+async function ensureGoogleEmail(
+  user: User,
+  credential: { idToken?: string | null; accessToken?: string | null } | null
+): Promise<User> {
+  await user.reload().catch(() => null);
+  if (effectiveAuthEmail(user) && user.emailVerified) return user;
+
+  if (credential?.idToken) {
+    try {
+      const upgraded = await signInWithCredential(
+        auth,
+        GoogleAuthProvider.credential(credential.idToken, credential.accessToken || null)
+      );
+      await upgraded.user.reload().catch(() => null);
+      await upgraded.user.getIdToken(true).catch(() => null);
+      if (effectiveAuthEmail(upgraded.user)) return upgraded.user;
+    } catch {
+      // Fall through to userinfo.
+    }
+  }
+
+  if (credential?.accessToken) {
+    try {
+      const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${credential.accessToken}` },
+      });
+      const email = res.ok ? userinfoVerifiedEmail(await res.json()) : '';
+      const current = auth.currentUser || user;
+      if (email && !current.email) {
+        await updateEmail(current, email).catch(() => null);
+        await reauthenticateWithCredential(
+          current,
+          GoogleAuthProvider.credential(null, credential.accessToken)
+        ).catch(() => null);
+        await current.reload().catch(() => null);
+        await current.getIdToken(true).catch(() => null);
+        return auth.currentUser || current;
+      }
+    } catch {
+      // Userinfo unavailable; claim diagnostic will say why.
+    }
+  }
+  return auth.currentUser || user;
+}
+
 /**
  * Google sign-in. Resolves with the authenticated User, or `null` when a
  * redirect flow was started and the result will arrive after navigation
@@ -82,31 +152,17 @@ export async function signInWithGoogle(): Promise<User | null> {
     const idToken = await nativeGoogleIdToken();
     const credential = GoogleAuthProvider.credential(idToken);
     const res = await signInWithCredential(auth, credential);
-    return res.user;
+    return ensureGoogleEmail(res.user, { idToken });
   }
 
   try {
+    // Firebase popup is the main web path: with the email scope it
+    // returns a Google ID token, which is what puts a verified email
+    // on the Auth account. (The old GIS One Tap "upgrade" after the
+    // popup could hang ~90s with the button stuck on "verifying".)
     const res = await signInWithPopup(auth, googleProvider);
-    await res.user.reload().catch(() => null);
-    if (!res.user.emailVerified) {
-      // A Google account first created through an access-token flow can
-      // keep emailVerified=false, which blocks the verified-email
-      // member claim in Rules. Re-assert with a Google ID token (it
-      // carries email_verified) and refresh the ID token.
-      try {
-        const idToken = await googleIdentityIdToken();
-        const upgraded = await signInWithCredential(
-          auth,
-          GoogleAuthProvider.credential(idToken)
-        );
-        await upgraded.user.reload().catch(() => null);
-        await upgraded.user.getIdToken(true).catch(() => null);
-        return upgraded.user;
-      } catch {
-        await res.user.getIdToken(true).catch(() => null);
-      }
-    }
-    return res.user;
+    const credential = GoogleAuthProvider.credentialFromResult(res);
+    return await ensureGoogleEmail(res.user, credential);
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
     if (
@@ -129,8 +185,7 @@ export async function signInWithGoogle(): Promise<User | null> {
         const idToken = await googleIdentityIdToken();
         const credential = GoogleAuthProvider.credential(idToken);
         const res = await signInWithCredential(auth, credential);
-        await res.user.reload().catch(() => null);
-        return res.user;
+        return await ensureGoogleEmail(res.user, { idToken });
       } catch (idErr) {
         const idCode = (idErr as { code?: string })?.code || '';
         if (idCode !== 'google/id-token-unavailable') throw idErr;
@@ -138,8 +193,7 @@ export async function signInWithGoogle(): Promise<User | null> {
       const accessToken = await googleIdentityAccessToken();
       const credential = GoogleAuthProvider.credential(null, accessToken);
       const res = await signInWithCredential(auth, credential);
-      await res.user.reload().catch(() => null);
-      return res.user;
+      return await ensureGoogleEmail(res.user, { accessToken });
     }
     throw err;
   }

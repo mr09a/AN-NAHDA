@@ -384,3 +384,37 @@ describe('Google claim trigger (2026-12-20 live failure)', () => {
     })).toBe('invite error');
   });
 });
+
+describe('Google no-email account (2026-12-20 v1.0.76 live: no-email)', () => {
+  test('email resolves from ID token claims when user and providerData have none', async () => {
+    const { resolveAuthEmail } = await import('../src/lib/authAccess');
+    const user = {
+      email: null,
+      providerData: [{ providerId: 'google.com', email: null }],
+      reload: async () => undefined,
+      getIdTokenResult: async () => ({
+        claims: { email: 'Aaalamin804@Gmail.com', email_verified: true },
+      }),
+    };
+    expect(await resolveAuthEmail(user)).toBe('aaalamin804@gmail.com');
+  });
+  test('unverified token claim email is not trusted for claim matching', async () => {
+    const { resolveAuthEmail } = await import('../src/lib/authAccess');
+    const user = {
+      email: null,
+      providerData: [],
+      reload: async () => undefined,
+      getIdTokenResult: async () => ({
+        claims: { email: 'someone@example.com', email_verified: false },
+      }),
+    };
+    expect(await resolveAuthEmail(user)).toBe('');
+  });
+  test('userinfo email only accepted when Google says verified', async () => {
+    const { userinfoVerifiedEmail } = await import('../src/lib/authAccess');
+    expect(userinfoVerifiedEmail({ email: 'A@B.com', email_verified: true })).toBe('a@b.com');
+    expect(userinfoVerifiedEmail({ email: 'a@b.com', email_verified: false })).toBe('');
+    expect(userinfoVerifiedEmail({})).toBe('');
+    expect(userinfoVerifiedEmail(null)).toBe('');
+  });
+});

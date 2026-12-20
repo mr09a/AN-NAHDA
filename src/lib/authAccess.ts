@@ -119,6 +119,51 @@ export function effectiveAuthEmail(user: {
   return '';
 }
 
+/** Verified email from Google userinfo JSON; unverified is never trusted. */
+export function userinfoVerifiedEmail(raw: unknown): string {
+  const r = asRecord(raw);
+  if (r.email_verified !== true) return '';
+  return normalizeEmail(asString(r.email, 160));
+}
+
+/**
+ * Email for member-claim matching, from every place Firebase may keep
+ * it. Live failure 2026-12-20 (v1.0.76): the Google Auth account was
+ * first created through an access-token-only credential, so user.email
+ * AND providerData email are both empty ("no-email (unknown)" on the
+ * permission screen). The ID token claims are the same source Firestore
+ * Rules verify, so a verified claim email is authoritative here too.
+ * An unverified claim email is not trusted for matching.
+ */
+export async function resolveAuthEmail(user: {
+  email?: string | null;
+  providerData?: Array<{ providerId?: string; email?: string | null }> | null;
+  reload?: () => Promise<void>;
+  getIdTokenResult?: (
+    forceRefresh?: boolean
+  ) => Promise<{ claims: Record<string, unknown> }>;
+}): Promise<string> {
+  const direct = effectiveAuthEmail(user);
+  if (direct) return direct;
+  try {
+    await user.reload?.();
+  } catch {
+    // Keep going: token claims may still carry the email.
+  }
+  const afterReload = effectiveAuthEmail(user);
+  if (afterReload) return afterReload;
+  try {
+    const result = await user.getIdTokenResult?.(true);
+    const claims = result?.claims || {};
+    if (claims.email_verified === true) {
+      return normalizeEmail(asString(claims.email, 160));
+    }
+  } catch {
+    // No token email either; caller reports no-email.
+  }
+  return '';
+}
+
 /**
  * Diagnostic that must ALWAYS be shown on the permission screen when
  * access resolves to none — silent claim failure (no stage/code on

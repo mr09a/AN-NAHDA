@@ -47,7 +47,7 @@ import {
   type CreatedAuthAccount,
 } from './firebase';
 import {
-  effectiveAuthEmail,
+  resolveAuthEmail,
   emailToInviteId,
   memberInviteId,
   guardianLinkId,
@@ -1070,10 +1070,10 @@ export async function repairOwnMemberRecord(
   user: AuthUser,
   options?: { onDiagnostic?: (d: MemberRepairDiagnostic) => void }
 ): Promise<WorkspaceMember | null> {
-  // Google access-token accounts can have user.email empty while
-  // providerData carries the email; matching on the empty string
-  // silently skipped the whole claim (live failure 2026-12-20).
-  const email = effectiveAuthEmail(user);
+  // Google access-token accounts can have user.email AND providerData
+  // email empty (live v1.0.76 "no-email"); resolve from reload + the
+  // verified ID-token claims Rules themselves check.
+  const email = await resolveAuthEmail(user);
   const diagnose = (stage: string, error: unknown) => {
     const code = (error as { code?: string })?.code || 'unknown';
     const message = error instanceof Error ? error.message : String(error);
