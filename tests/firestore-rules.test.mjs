@@ -66,10 +66,12 @@ check('braces are balanced', () => {
 });
 
 check('role helpers are uid/member-doc based with status check', () => {
-  has("data.get('status', 'active') == 'active'");
+  // Only explicit suspended blocks; legacy pending/missing is active.
+  has("status.lower() != 'suspended'");
   has("data.get('uid', authUid()) == authUid()");
   has('claimableLegacyMember(workspaceId, incoming())');
-  has("existing().get('status', 'active') == 'active'");
+  has('claimableEmailMember(workspaceId, incoming())');
+  has("lowerOrEmpty(existing().get('status', 'active')) != 'suspended'");
   has("memberRole(workspaceId) == 'admin'");
   has("memberRole(workspaceId) == 'moderator'");
   has("memberRole(workspaceId) == 'teacher'");

@@ -308,4 +308,55 @@ describe('verified-email identity claim (Google UID != record UID)', () => {
     expect(src?.role).toBe('teacher');
     expect(src?.assignedClassIds).toEqual(['class-6']);
   });
+  // Production record shapes (2026-12-19 live failure): hand-created and
+  // pre-Phase-1 records do not look like the clean seed above.
+  test('UID-keyed source is preferred over a raw email-keyed duplicate', () => {
+    const emailKeyed = {
+      workspaceId: 'madrasa-annahda-global', id: 'aaalamin804@example.com',
+      raw: { email: 'aaalamin804@example.com', role: 'admin', status: 'active' },
+    };
+    const src = selectEmailClaimSource([emailKeyed, adminRecord], google);
+    expect(src?.sourceUid).toBe('password-uid-804');
+    expect(src?.role).toBe('admin');
+  });
+  test('raw email-keyed source alone is still claimable', () => {
+    const src = selectEmailClaimSource([{
+      workspaceId: 'madrasa-Nw3LEqQaNWc0cX8V', id: 'aaalamin804@example.com',
+      raw: { email: 'aaalamin804@example.com', role: 'admin', status: 'active' },
+    }], google);
+    expect(src?.role).toBe('admin');
+    expect(src?.sourceUid).toBe('aaalamin804@example.com');
+  });
+  test('malformed source: missing assignedClassIds/status/displayName', () => {
+    const src = selectEmailClaimSource([{
+      workspaceId: 'madrasa-annahda-global', id: 'password-uid-804',
+      raw: { email: 'aaalamin804@example.com', role: 'admin' },
+    }], google);
+    expect(src?.role).toBe('admin');
+    expect(src?.assignedClassIds).toEqual([]);
+  });
+  test('malformed source: capital role, pending status, uppercase email', () => {
+    const src = selectEmailClaimSource([{
+      workspaceId: 'madrasa-annahda-global', id: 'password-uid-804',
+      raw: { email: 'Aaalamin804@Example.com', role: 'Admin', status: 'pending', assignedClassIds: 'class-6' },
+    }], google);
+    expect(src?.role).toBe('admin');
+    expect(src?.assignedClassIds).toEqual([]);
+  });
+  test('email-keyed source without an email field matches by document id', () => {
+    const src = selectEmailClaimSource([{
+      workspaceId: 'madrasa-Nw3LEqQaNWc0cX8V', id: 'aaalamin804_example_com',
+      raw: { role: 'admin', status: 'active', assignedClassIds: [] },
+    }], google);
+    expect(src?.role).toBe('admin');
+  });
+  test('stale suspended own-UID record does not block claiming the active source', () => {
+    const ownStale = {
+      workspaceId: 'madrasa-annahda-global', id: 'google-uid-804',
+      raw: { uid: 'google-uid-804', email: 'aaalamin804@example.com', role: 'teacher', status: 'suspended', assignedClassIds: [] },
+    };
+    const src = selectEmailClaimSource([ownStale, adminRecord], google);
+    expect(src?.role).toBe('admin');
+    expect(src?.sourceUid).toBe('password-uid-804');
+  });
 });

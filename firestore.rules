@@ -86,6 +86,10 @@ service cloud.firestore {
       return request.query.limit != null && request.query.limit <= 500;
     }
 
+    function lowerOrEmpty(value) {
+      return value is string ? value.lower() : '';
+    }
+
     function workspacePath(workspaceId) {
       return /databases/$(database)/documents/workspaces/$(workspaceId);
     }
@@ -99,6 +103,9 @@ service cloud.firestore {
     }
 
     // ---- staff membership --------------------------------------------------
+    // NOTE: Rules evaluation has a 1000-expression budget and these
+    // helpers run many times per request, so they stay inlined with
+    // exact-match fast paths instead of layered helper calls.
     function memberPath(workspaceId) {
       return /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(authUid());
     }
@@ -113,22 +120,29 @@ service cloud.firestore {
 
     // The document id is the uid (memberPath), so a hand-created record
     // missing the uid field still belongs to its owner; a present uid
-    // that differs blocks. Missing status means active, matching the
-    // UI sanitizer — only an explicit 'suspended' blocks. This keeps
-    // the panel role and Rules permission in agreement.
+    // that differs blocks. Only an explicit 'suspended' status (any
+    // case) blocks; missing/legacy-pending status is malformed-active,
+    // matching the UI sanitizer. Role is read case-insensitively.
     function isActiveMember(workspaceId) {
       let data = hasMemberDoc(workspaceId) ? memberData(workspaceId) : {};
+      let status = data.get('status', 'active');
       return data.get('email', '') != ''
         && data.get('uid', authUid()) == authUid()
-        && data.get('status', 'active') == 'active';
+        && (status == 'active'
+          || (status is string && status.lower() != 'suspended'));
     }
 
     function memberRole(workspaceId) {
       let data = hasMemberDoc(workspaceId) ? memberData(workspaceId) : {};
+      let status = data.get('status', 'active');
+      let role = data.get('role', '');
       return data.get('email', '') != ''
         && data.get('uid', authUid()) == authUid()
-        && data.get('status', 'active') == 'active'
-        ? data.get('role', '')
+        && (status == 'active'
+          || (status is string && status.lower() != 'suspended'))
+        ? (role in ['admin', 'moderator', 'class_teacher', 'teacher']
+            ? role
+            : (role is string ? role.lower() : ''))
         : '';
     }
 
@@ -144,14 +158,17 @@ service cloud.firestore {
     // Only usable to claim ownership / create own admin member doc, never as
     // a general admin grant.
     function isOwnerEmailClaimant(workspaceId) {
+      let ownerEmail = workspaceExists(workspaceId)
+        ? workspaceData(workspaceId).get('ownerEmail', '') : '';
       return emailVerified()
         && authEmail() != ''
-        && workspaceExists(workspaceId)
-        && workspaceData(workspaceId).get('ownerEmail', '') == authEmail();
+        && (ownerEmail == authEmail()
+          || (ownerEmail is string
+            && ownerEmail.lower() == authEmail().lower()));
     }
 
     function isAdmin(workspaceId) {
-      return isWorkspaceOwner(workspaceId) || memberRole(workspaceId) == 'admin';
+      return memberRole(workspaceId) == 'admin' || isWorkspaceOwner(workspaceId);
     }
 
     function isModerator(workspaceId) {
@@ -173,28 +190,34 @@ service cloud.firestore {
       return memberRole(workspaceId) in ['teacher', 'class_teacher'];
     }
 
-    // Operational staff: admin or moderator.
+    // Operational staff: admin or moderator. Single memberRole call:
+    // repeated role-helper calls exhausted the expression budget.
     function isStaff(workspaceId) {
-      return isAdmin(workspaceId) || isModerator(workspaceId);
+      let role = memberRole(workspaceId);
+      return role in ['admin', 'moderator'] || isWorkspaceOwner(workspaceId);
     }
 
     // Student name entry (user rule): admin, accountant (moderator) and
     // subject teacher in any class; class teacher only own assigned
     // class(es); guardian/general never.
     function canEnterStudentClass(workspaceId, classId) {
-      return isStaff(workspaceId)
-        || isSubjectTeacher(workspaceId)
-        || (isClassTeacher(workspaceId)
+      let role = memberRole(workspaceId);
+      return role in ['admin', 'moderator', 'teacher']
+        || (role == 'class_teacher'
             && classId is string
-            && classId in memberData(workspaceId).get('assignedClassIds', []));
+            && classId in memberData(workspaceId).get('assignedClassIds', []))
+        || isWorkspaceOwner(workspaceId);
     }
 
     function isAnyMember(workspaceId) {
-      return isAdmin(workspaceId) || isModerator(workspaceId) || isTeacher(workspaceId);
+      let role = memberRole(workspaceId);
+      return role in ['admin', 'moderator', 'teacher', 'class_teacher']
+        || isWorkspaceOwner(workspaceId);
     }
 
     function teacherAssignedTo(workspaceId, classId) {
-      return isTeacher(workspaceId)
+      let role = memberRole(workspaceId);
+      return role in ['teacher', 'class_teacher']
         && classId is string
         && classId in memberData(workspaceId).get('assignedClassIds', []);
     }
@@ -441,7 +464,13 @@ service cloud.firestore {
           'claimedFromUid', 'claimedFromWorkspaceId'
         ])
         && isValidId(data.uid)
-        && (!('claimedFromUid' in data) || isValidId(data.claimedFromUid))
+        // claimedFromUid may name a pre-Phase-1 email-keyed source
+        // document, whose id is the raw email address.
+        && (!('claimedFromUid' in data)
+          || (data.claimedFromUid is string
+            && data.claimedFromUid.size() >= 1
+            && data.claimedFromUid.size() <= 160
+            && data.claimedFromUid.matches('^[^/]+$')))
         && (!('claimedFromWorkspaceId' in data) || isValidId(data.claimedFromWorkspaceId))
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() <= 120
@@ -762,72 +791,93 @@ service cloud.firestore {
     // A verified invitee may create exactly the member record an admin
     // invited: same email, role and class assignment, status active.
     function claimableInviteFor(workspaceId, data) {
+      let invite = exists(invitePath(workspaceId, data.email))
+        ? get(invitePath(workspaceId, data.email)).data : {};
       return emailVerified()
-        && data.email == authEmail()
-        && exists(invitePath(workspaceId, data.email))
-        && get(invitePath(workspaceId, data.email)).data.get('status', '') == 'pending'
-        && get(invitePath(workspaceId, data.email)).data.get('email', '') == data.email
-        && get(invitePath(workspaceId, data.email)).data.get('role', '') == data.role
-        && get(invitePath(workspaceId, data.email)).data.get('assignedClassIds', []) == data.assignedClassIds;
+        && data.email.lower() == authEmail().lower()
+        && invite.get('status', '') == 'pending'
+        && lowerOrEmpty(invite.get('email', '')) == data.email.lower()
+        && lowerOrEmpty(invite.get('role', '')) == data.role
+        && invite.get('assignedClassIds', []) == data.assignedClassIds;
     }
 
-    // Legacy staff-record claim: a verified user may create their own
-    // members/{uid} copying role/classes from (a) a pre-Phase-1
-    // email-keyed member record in this workspace, or (b) their active
-    // staff record in the duplicate legacy workspace where both owner
-    // admins were originally added. Email alone grants nothing: the
-    // source record must exist, match the verified email, be active,
-    // and the copied role/classes must equal the source.
     function legacyEmailMemberId() {
-      return authEmail().replace('[^a-zA-Z0-9_-]', '_');
+      return authEmail().lower().replace('[^a-zA-Z0-9_-]', '_');
     }
 
+    // A claim source matches when it belongs to the verified email
+    // (email field any case, or email-keyed document id when the field
+    // is missing), is not suspended (legacy pending/missing status is
+    // malformed-active), and the copied role/classes equal the source
+    // after normalizing case and a missing/non-list assignment.
+    function claimSourceMatches(data, src, srcId) {
+      let srcEmail = lowerOrEmpty(src.get('email', ''));
+      let assigned = src.get('assignedClassIds', []);
+      return src.size() > 0
+        && (srcEmail == data.email.lower()
+          || (srcEmail == ''
+            && (srcId == authEmail().lower() || srcId == legacyEmailMemberId())))
+        && lowerOrEmpty(src.get('status', 'active')) != 'suspended'
+        && lowerOrEmpty(src.get('role', '')) == data.role
+        && (assigned is list ? assigned : []) == data.assignedClassIds;
+    }
+
+    function memberDocOrEmpty(wsId, memberId) {
+      let path = /databases/$(database)/documents/workspaces/$(wsId)/members/$(memberId);
+      return exists(path) ? get(path).data : {};
+    }
+
+    // Legacy staff-record claim for older clients that do not name a
+    // source: email-keyed record (underscore or raw-email id) in this
+    // or the duplicate legacy workspace, or the caller's UID record in
+    // the legacy workspace. Email alone grants nothing.
     function claimableLegacyMember(workspaceId, data) {
-      let emailKeyed = /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(legacyEmailMemberId());
-      let legacyWs = /databases/$(database)/documents/workspaces/madrasa-Nw3LEqQaNWc0cX8V/members/$(authUid());
-      let emailKeyedData = exists(emailKeyed) ? get(emailKeyed).data : {};
-      let legacyWsData = exists(legacyWs) ? get(legacyWs).data : {};
       return emailVerified()
-        && data.email == authEmail()
+        && data.email.lower() == authEmail().lower()
         && data.status == 'active'
         && (
-          (emailKeyedData.get('email', '') == data.email
-            && emailKeyedData.get('status', 'active') == 'active'
-            && emailKeyedData.get('role', '') == data.role
-            && emailKeyedData.get('assignedClassIds', []) == data.assignedClassIds)
+          claimSourceMatches(data,
+            memberDocOrEmpty(workspaceId, legacyEmailMemberId()),
+            legacyEmailMemberId())
+          || claimSourceMatches(data,
+            memberDocOrEmpty(workspaceId, authEmail().lower()),
+            authEmail().lower())
           || (workspaceId != 'madrasa-Nw3LEqQaNWc0cX8V'
-            && legacyWsData.get('email', '') == data.email
-            && legacyWsData.get('status', 'active') == 'active'
-            && legacyWsData.get('role', '') == data.role
-            && legacyWsData.get('assignedClassIds', []) == data.assignedClassIds)
+            && (claimSourceMatches(data,
+                  memberDocOrEmpty('madrasa-Nw3LEqQaNWc0cX8V', legacyEmailMemberId()),
+                  legacyEmailMemberId())
+              || claimSourceMatches(data,
+                  memberDocOrEmpty('madrasa-Nw3LEqQaNWc0cX8V', authEmail().lower()),
+                  authEmail().lower())
+              || claimSourceMatches(data,
+                  memberDocOrEmpty('madrasa-Nw3LEqQaNWc0cX8V', authUid()),
+                  authUid())))
         );
     }
 
     // Same-person identity claim: Google sign-in can arrive with a
     // different Auth UID than the email/password account the member
     // record was created under (804/806 admins). A VERIFIED email may
-    // create members/{ownUid} copying role/classes EXACTLY from an
-    // existing ACTIVE member record with the same email in this
-    // workspace or the duplicate legacy workspace. The source document
-    // is named by claimedFromUid/claimedFromWorkspaceId so Rules can
-    // verify it by path; email alone grants nothing, the role can
-    // never change or grow, and a suspended source claims nothing.
+    // create (or replace a stale own record with) members/{ownUid}
+    // copying role/classes EXACTLY from an existing non-suspended
+    // member record with the same email in this workspace or the
+    // duplicate legacy workspace. The source document is named by
+    // claimedFromUid/claimedFromWorkspaceId so Rules can verify it by
+    // path; email alone grants nothing, the role can never change or
+    // grow beyond the source, and a suspended source claims nothing.
     function claimableEmailMember(workspaceId, data) {
       let srcWsRaw = data.get('claimedFromWorkspaceId', '');
       let srcWs = (srcWsRaw == workspaceId || srcWsRaw == 'madrasa-Nw3LEqQaNWc0cX8V')
         ? srcWsRaw : workspaceId;
       let srcUidRaw = data.get('claimedFromUid', '');
-      let srcUid = isValidId(srcUidRaw) ? srcUidRaw : 'none';
-      let srcPath = /databases/$(database)/documents/workspaces/$(srcWs)/members/$(srcUid);
-      let src = exists(srcPath) ? get(srcPath).data : {};
+      let srcUid = (srcUidRaw is string && srcUidRaw.size() >= 1
+          && srcUidRaw.size() <= 160 && srcUidRaw.matches('^[^/]+$'))
+        ? srcUidRaw : 'none';
       return emailVerified()
-        && data.email == authEmail()
+        && data.email.lower() == authEmail().lower()
         && data.status == 'active'
         && srcUid != authUid()
-        && src.get('email', '') == data.email
-        && src.get('status', 'active') == 'active'
-        && src.get('role', '') == data.role
-        && src.get('assignedClassIds', []) == data.assignedClassIds;
+        && claimSourceMatches(data, memberDocOrEmpty(srcWs, srcUid), srcUid);
     }
 
     // ---- workspace ---------------------------------------------------------
@@ -868,19 +918,30 @@ service cloud.firestore {
 
       // ---- members (staff roles) ------------------------------------------
       match /members/{memberId} {
-        allow get: if isValidId(workspaceId) && isValidId(memberId)
+        // Cheap/self branches first: Rules has a 1000-expression budget
+        // and evaluating isAdmin (workspace + member gets) before the
+        // claim branches exhausted it, silently denying Google claims.
+        // memberId may be a pre-Phase-1 raw-email document id.
+        allow get: if isValidId(workspaceId)
+          && memberId is string && memberId.size() <= 160
+          && memberId.matches('^[^/]+$')
           && isSignedIn()
-          && (isAdmin(workspaceId) || memberId == authUid()
-              || (emailVerified() && existing().get('email', '') == authEmail()));
+          && (memberId == authUid()
+              || (emailVerified()
+                && (lowerOrEmpty(existing().get('email', '')) == authEmail().lower()
+                  || (existing().get('email', '') == ''
+                    && (memberId == authEmail().lower()
+                      || memberId == legacyEmailMemberId()))))
+              || isAdmin(workspaceId));
         // Admin lists all; a verified user may query ONLY records whose
         // email is their own verified email (identity claim lookup).
         allow list: if isValidId(workspaceId) && listLimitOk()
-          && (isAdmin(workspaceId)
-              || (emailVerified() && existing().get('email', '') == authEmail()));
+          && ((emailVerified() && existing().get('email', '') == authEmail())
+              || isAdmin(workspaceId));
 
-        // Admin creates members; bootstrap: workspace owner (or verified
-        // ownerEmail claimant on a legacy workspace) creates ONLY their own
-        // admin member doc. Nobody else can self-create or self-promote.
+        // Self-claims first, admin last (expression budget, see above).
+        // Bootstrap: workspace owner (or verified ownerEmail claimant)
+        // creates ONLY their own admin member doc.
         allow create: if isValidId(workspaceId) && isValidId(memberId)
           && workspaceExists(workspaceId)
           && isValidMember(incoming())
@@ -888,7 +949,11 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && (
-            isAdmin(workspaceId)
+            (
+              memberId == authUid()
+              && 'claimedFromUid' in incoming()
+              && claimableEmailMember(workspaceId, incoming())
+            )
             || (
               memberId == authUid()
               && incoming().status == 'active'
@@ -900,33 +965,50 @@ service cloud.firestore {
             )
             || (
               memberId == authUid()
-              && claimableEmailMember(workspaceId, incoming())
-            )
-            || (
-              memberId == authUid()
               && incoming().role == 'admin'
               && incoming().status == 'active'
-              && incoming().email == authEmail()
+              && incoming().email.lower() == authEmail().lower()
               && (isWorkspaceOwner(workspaceId) || isOwnerEmailClaimant(workspaceId))
             )
+            || isAdmin(workspaceId)
           );
 
-        // Admin manages roles/status/assignments. The workspace owner's own
-        // member doc cannot be demoted or suspended. A member may update
-        // only their own displayName (no self-promotion, no status change).
+        // Identity claim replacing a stale own record first, then
+        // self-repair, displayName, and admin management last. The
+        // workspace owner's own member doc cannot be demoted/suspended
+        // by an admin update.
         allow update: if isValidId(workspaceId) && isValidId(memberId)
           && isValidMember(incoming())
           && incoming().uid == memberId
           && incoming().updatedAt == request.time
           && (
             (
-              isAdmin(workspaceId)
-              && incoming().uid == existing().get('uid', memberId)
-              && incoming().createdAt == existing().get('createdAt', incoming().createdAt)
-              && (
-                memberId != workspaceData(workspaceId).get('ownerId', '')
-                || (incoming().role == 'admin' && incoming().status == 'active')
-              )
+              memberId == authUid()
+              && 'claimedFromUid' in incoming()
+              && (lowerOrEmpty(existing().get('email', '')) == authEmail().lower()
+                || existing().get('email', '') == '')
+              && claimableEmailMember(workspaceId, incoming())
+              && (incoming().createdAt == existing().get('createdAt', incoming().createdAt)
+                  || incoming().createdAt == request.time)
+            )
+            // Self-repair of a malformed own record (missing uid/status/
+            // createdAt, extra fields, capital role/email): verified
+            // email must match the record, role and class assignment
+            // cannot change, and a suspended member can never
+            // reactivate themselves through repair alone.
+            || (
+              memberId == authUid()
+              && emailVerified()
+              && lowerOrEmpty(existing().get('email', '')) == authEmail().lower()
+              && incoming().email.lower() == authEmail().lower()
+              && incoming().role == lowerOrEmpty(existing().get('role', 'teacher'))
+              && incoming().assignedClassIds
+                == (existing().get('assignedClassIds', []) is list
+                  ? existing().get('assignedClassIds', []) : [])
+              && lowerOrEmpty(existing().get('status', 'active')) != 'suspended'
+              && incoming().status == 'active'
+              && (incoming().createdAt == existing().get('createdAt', incoming().createdAt)
+                  || incoming().createdAt == request.time)
             )
             || (
               memberId == authUid()
@@ -935,21 +1017,14 @@ service cloud.firestore {
               && incoming().createdAt == existing().get('createdAt', incoming().createdAt)
               && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
             )
-            // Self-repair of a malformed own record (missing uid/status/
-            // createdAt, extra fields): verified email must match the
-            // record, role and class assignment cannot change, and a
-            // suspended member can never reactivate themselves.
             || (
-              memberId == authUid()
-              && emailVerified()
-              && existing().get('email', '') == authEmail()
-              && incoming().email == existing().get('email', '')
-              && incoming().role == existing().get('role', 'teacher')
-              && incoming().assignedClassIds == existing().get('assignedClassIds', [])
-              && existing().get('status', 'active') == 'active'
-              && incoming().status == 'active'
-              && (incoming().createdAt == existing().get('createdAt', incoming().createdAt)
-                  || incoming().createdAt == request.time)
+              isAdmin(workspaceId)
+              && incoming().uid == existing().get('uid', memberId)
+              && incoming().createdAt == existing().get('createdAt', incoming().createdAt)
+              && (
+                memberId != workspaceData(workspaceId).get('ownerId', '')
+                || (incoming().role == 'admin' && incoming().status == 'active')
+              )
             )
           );
 

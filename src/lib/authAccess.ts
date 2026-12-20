@@ -153,9 +153,43 @@ function asTimestamp(value: unknown): Timestamp | null {
 }
 
 function asStaffRole(value: unknown): StaffRole {
-  return value === 'admin' || value === 'moderator' || value === 'class_teacher'
-    ? value
+  const role = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return role === 'admin' || role === 'moderator' || role === 'class_teacher'
+    ? role
     : 'teacher';
+}
+
+/** Stored role if it names a real staff role (any case), else null. */
+export function validStoredRole(value: unknown): StaffRole | null {
+  const role = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return role === 'admin' || role === 'moderator' ||
+    role === 'class_teacher' || role === 'teacher'
+    ? role
+    : null;
+}
+
+/** Only an explicit suspended status blocks; legacy pending/missing
+ * statuses are malformed-active, matching the UI sanitizer. */
+export function isSuspendedStatus(value: unknown): boolean {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'suspended';
+}
+
+/**
+ * True when a raw member record belongs to the verified email: either
+ * its email field matches (any case), or it has no email field and its
+ * document id is the pre-Phase-1 email-keyed form of that email.
+ */
+export function recordMatchesEmail(
+  recordId: string,
+  raw: unknown,
+  email: string
+): boolean {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  const r = asRecord(raw);
+  const stored = normalizeEmail(asString(r.email, 160));
+  if (stored) return stored === normalized;
+  return recordId === normalized || recordId === emailToInviteId(normalized);
 }
 
 /** Roles that carry assigned classes (class teacher + subject teacher). */
@@ -164,7 +198,7 @@ export function roleHasAssignedClasses(role: StaffRole): boolean {
 }
 
 function asMemberStatus(value: unknown): MemberStatus {
-  return value === 'suspended' ? 'suspended' : 'active';
+  return isSuspendedStatus(value) ? 'suspended' : 'active';
 }
 
 function asGuardianStatus(value: unknown): GuardianStatus {
@@ -247,16 +281,15 @@ const REQUIRED_MEMBER_KEYS = [
  */
 export function ownMemberRepairPlan(
   raw: unknown,
-  input: { uid: string; email: string; displayName?: string | null }
+  input: { uid: string; email: string; displayName?: string | null; recordId?: string }
 ): OwnMemberRepairPlan | null {
   const r = asRecord(raw);
   const email = normalizeEmail(input.email);
-  if (!email || normalizeEmail(asString(r.email, 160)) !== email) return null;
-  const roleValid =
-    r.role === 'admin' || r.role === 'moderator' ||
-    r.role === 'class_teacher' || r.role === 'teacher';
-  const role = asStaffRole(r.role);
-  const status: MemberStatus = r.status === 'suspended' ? 'suspended' : 'active';
+  if (!email || !recordMatchesEmail(input.recordId || '', raw, email)) return null;
+  const storedRole = validStoredRole(r.role);
+  const roleValid = storedRole !== null && r.role === storedRole;
+  const role = storedRole || asStaffRole(r.role);
+  const status: MemberStatus = isSuspendedStatus(r.status) ? 'suspended' : 'active';
   // Keep the stored assignment verbatim: Rules require it unchanged.
   const assignedClassIds = asStringArray(r.assignedClassIds);
   const displayName =
@@ -267,6 +300,7 @@ export function ownMemberRepairPlan(
   const needsWrite =
     status !== 'suspended' &&
     (r.uid !== input.uid ||
+      r.email !== email ||
       r.status !== 'active' ||
       !roleValid ||
       !Array.isArray(r.assignedClassIds) ||
@@ -295,11 +329,16 @@ export interface EmailClaimSource {
  * when Google sign-in arrives under a DIFFERENT Auth UID than the
  * email/password account the record was created for (the 804/806 admin
  * case). Rules re-verify the named source document, so this only
- * chooses; it never grants. Safety: exact verified-email match only,
- * the source must be active with a valid stored role, and if ANY
- * same-email record is suspended the claim is blocked entirely (a
- * suspended staff member cannot re-enter through another identity).
- * Candidates are tried in caller order (own workspace first).
+ * chooses; it never grants. Safety: exact verified-email match only
+ * (email field any case, or email-keyed document id when the field is
+ * missing), the source must be non-suspended with a valid stored role
+ * (any case; legacy pending/missing status is malformed-active), and
+ * if ANY other same-email record is suspended the claim is blocked
+ * entirely (a suspended staff member cannot re-enter through another
+ * identity). A stale record under the caller's own UID never blocks:
+ * it is the claim target, not a source. Among claimable sources a
+ * UID-keyed record is preferred over an email-keyed duplicate, then
+ * caller order (own workspace first).
  */
 export function selectEmailClaimSource(
   candidates: Array<{ workspaceId: string; id: string; raw: unknown }>,
@@ -307,32 +346,33 @@ export function selectEmailClaimSource(
 ): EmailClaimSource | null {
   const email = normalizeEmail(input.email);
   if (!email) return null;
-  let chosen: EmailClaimSource | null = null;
+  const claimable: Array<{ source: EmailClaimSource; emailKeyed: boolean }> = [];
   for (const cand of candidates) {
     if (cand.id === input.uid) continue;
+    if (!recordMatchesEmail(cand.id, cand.raw, email)) continue;
     const r = asRecord(cand.raw);
-    if (normalizeEmail(asString(r.email, 160)) !== email) continue;
-    if (r.status === 'suspended') return null;
-    if (chosen) continue;
-    const roleValid =
-      r.role === 'admin' || r.role === 'moderator' ||
-      r.role === 'class_teacher' || r.role === 'teacher';
-    if (!roleValid) continue;
+    if (isSuspendedStatus(r.status)) return null;
+    if (!validStoredRole(r.role)) continue;
     const plan = ownMemberRepairPlan(cand.raw, {
       uid: input.uid,
       email,
       displayName: input.displayName,
+      recordId: cand.id,
     });
     if (!plan || plan.status !== 'active') continue;
-    chosen = {
-      workspaceId: cand.workspaceId,
-      sourceUid: cand.id,
-      role: plan.role,
-      assignedClassIds: plan.assignedClassIds,
-      displayName: plan.displayName,
-    };
+    claimable.push({
+      emailKeyed: cand.id === email || cand.id === emailToInviteId(email),
+      source: {
+        workspaceId: cand.workspaceId,
+        sourceUid: cand.id,
+        role: plan.role,
+        assignedClassIds: plan.assignedClassIds,
+        displayName: plan.displayName,
+      },
+    });
   }
-  return chosen;
+  claimable.sort((a, b) => Number(a.emailKeyed) - Number(b.emailKeyed));
+  return claimable[0]?.source || null;
 }
 
 export function sanitizeMemberInviteRecord(id: string, raw: unknown): MemberInvite {
