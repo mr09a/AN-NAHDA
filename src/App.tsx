@@ -576,7 +576,12 @@ export default function App() {
           }
 
           let claimErrorMsg: string | null = null;
-          if (tokenEmailVerified && !changed && resolved.kind === 'none' && !isSuspended) {
+          // Invite claim runs whenever a pending admin invite might be
+          // waiting: Google accounts count as verified even when the
+          // client flag is stale, and a stale pending/lesser own record
+          // (teacher signed in before being added) must not block it.
+          // Rules + claim fn still deny suspended/unverified/wrong email.
+          if ((tokenEmailVerified || isGoogleAccount) && !isSuspended) {
             const claimedMember = await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
               claimErrorMsg = err instanceof Error ? err.message : null;
               return null;
@@ -2809,6 +2814,11 @@ export default function App() {
                   {effectiveAuthEmail(authUser) || access?.email || (lang === 'bn' ? '(ইমেইল পাওয়া যায়নি)' : '(no email found)')}
                 </p>
                 <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'নিচ থেকে অ্যাডমিনের কাছে অনুমোদনের অনুরোধ পাঠান — অ্যাডমিন ১ ক্লিকে চালু করে দিলেই আপনার পর্দা খুলবে (ইমেইল ভেরিফিকেশনের অপেক্ষা করতে হবে না)।' : 'Send an approval request below — once the admin approves in 1 tap, your dashboard opens immediately.')}</p>
+                <p className="mt-1 leading-relaxed font-semibold">
+                  {lang === 'bn'
+                    ? 'মনে রাখুন: অ্যাডমিন ঠিক যে ইমেইলটা যোগ করেছেন, সেই ইমেইল দিয়েই ঢুকতে হবে। উপরে দেখানো ইমেইলটা অন্য হলে লগআউট করে সঠিক Google অ্যাকাউন্টটা বেছে আবার ঢুকুন। অ্যাডমিন যোগ করার পর শুধু আবার ঢুকলেই প্যানেল খুলবে।'
+                    : 'You must sign in with the exact email the admin added. If the email above is different, sign out and choose the correct Google account.'}
+                </p>
               </div>
               {!authUser.isAnonymous && (
                 <div className="flex flex-wrap items-center gap-2 bg-white/80 border border-amber-200 rounded-xl p-2.5">

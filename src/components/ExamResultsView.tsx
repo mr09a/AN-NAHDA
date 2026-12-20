@@ -17,6 +17,8 @@ import { getDualCalendarSnapshot } from '../lib/calendar';
 import {
   calculateStudentExamSummary,
   getGradeFromPercentage,
+  subjectEntryFromParts,
+  subjectEntryFromTotal,
 } from '../lib/curriculum';
 import { formatNumber, toLatinDigits } from '../lib/i18n';
 import {
@@ -146,6 +148,7 @@ export function ExamResultsView({
   // Marks Entry Modal State
   const [editingStudent, setEditingStudent] = useState<StudentAdmission | null>(null);
   const [marksDraft, setMarksDraft] = useState<Record<string, SubjectMarkEntry>>({});
+  const [marksEntryMode, setMarksEntryMode] = useState<'total' | 'parts'>('total');
   const [savingMarks, setSavingMarks] = useState(false);
 
   // Printable Marksheet Modal State
@@ -247,7 +250,20 @@ export function ExamResultsView({
         : { written: 0, mcq: 0, oral: 0, total: 0 };
     }
     setMarksDraft(initial);
+    // Saved part-based marks open in parts mode; otherwise direct total.
+    const hasParts = Object.values(initial).some(
+      (e) => !e.directTotal && (e.written > 0 || e.mcq > 0 || e.oral > 0)
+    );
+    setMarksEntryMode(hasParts ? 'parts' : 'total');
     setEditingStudent(stu);
+  };
+
+  const updateSubjectTotal = (subj: ExamSubject, rawVal: string) => {
+    const num = parseInt(toLatinDigits(rawVal), 10) || 0;
+    setMarksDraft((prev) => ({
+      ...prev,
+      [subj.id]: subjectEntryFromTotal(subj, num),
+    }));
   };
 
   const updateSubjectScore = (
@@ -265,8 +281,7 @@ export function ExamResultsView({
 
     setMarksDraft((prev) => {
       const cur = prev[subj.id] || { written: 0, mcq: 0, oral: 0, total: 0 };
-      const next = { ...cur, [part]: num };
-      next.total = next.written + next.mcq + next.oral;
+      const next = subjectEntryFromParts(subj, { ...cur, [part]: num });
       return { ...prev, [subj.id]: next };
     });
   };
@@ -940,16 +955,47 @@ export function ExamResultsView({
                   {actionError}
                 </div>
               )}
+              <div className="px-6 pt-4">
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-200/80 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setMarksEntryMode('total')}
+                    className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer ${marksEntryMode === 'total' ? 'bg-[#136F46] text-white' : 'text-slate-700 hover:bg-white/60'}`}
+                  >
+                    {lang === 'bn' ? '✅ মোট নাম্বার সরাসরি (এক ঘরে)' : '✅ Total marks directly'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMarksEntryMode('parts')}
+                    className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer ${marksEntryMode === 'parts' ? 'bg-[#092C44] text-white' : 'text-slate-700 hover:bg-white/60'}`}
+                  >
+                    {lang === 'bn' ? 'আলাদা আলাদা অংশ (লিখিত/MCQ/মৌখিক)' : 'Separate parts'}
+                  </button>
+                </div>
+                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
+                  {marksEntryMode === 'total'
+                    ? lang === 'bn'
+                      ? 'প্রতিটি বিষয়ে শুধু মোট প্রাপ্ত নাম্বারটা লিখুন — সেটাই চূড়ান্ত নাম্বার, গ্রেড/GPA/মেধা নিজে নিজে হিসাব হবে। পূর্ণমানের বেশি দেওয়া যাবে না।'
+                      : 'Enter only the total obtained per subject; grade/GPA/merit calculate automatically.'
+                    : lang === 'bn'
+                      ? 'লিখিত, MCQ, মৌখিক আলাদা করে দিন — মোট নিজে নিজে যোগ হয়ে দেখাবে।'
+                      : 'Enter written/MCQ/oral separately; the total adds up automatically.'}
+                </p>
+              </div>
               <div className="p-6 max-h-[68vh] overflow-y-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                       <th className="py-2 pr-3">{lang === 'bn' ? 'কোড ও বিষয়' : 'Subject'}</th>
                       <th className="py-2 px-2 text-center">{lang === 'bn' ? 'পূর্ণমান' : 'Full'}</th>
-                      <th className="py-2 px-2 text-center">{lang === 'bn' ? 'লিখিত / সৃজনশীল' : 'Written/CQ'}</th>
-                      <th className="py-2 px-2 text-center">{lang === 'bn' ? 'নৈর্ব্যক্তিক (MCQ)' : 'MCQ'}</th>
-                      <th className="py-2 px-2 text-center">{lang === 'bn' ? 'মৌখিক / ব্যব.' : 'Oral/Prac.'}</th>
-                      <th className="py-2 px-2 text-right">{lang === 'bn' ? 'মোট' : 'Total'}</th>
+                      {marksEntryMode === 'parts' && (
+                        <>
+                          <th className="py-2 px-2 text-center">{lang === 'bn' ? 'লিখিত / সৃজনশীল' : 'Written/CQ'}</th>
+                          <th className="py-2 px-2 text-center">{lang === 'bn' ? 'নৈর্ব্যক্তিক (MCQ)' : 'MCQ'}</th>
+                          <th className="py-2 px-2 text-center">{lang === 'bn' ? 'মৌখিক / ব্যব.' : 'Oral/Prac.'}</th>
+                        </>
+                      )}
+                      <th className="py-2 px-2 text-center">{lang === 'bn' ? 'মোট প্রাপ্ত নাম্বার' : 'Total obtained'}</th>
                       <th className="py-2 pl-2 text-center">{lang === 'bn' ? 'গ্রেড' : 'Grade'}</th>
                     </tr>
                   </thead>
@@ -980,53 +1026,70 @@ export function ExamResultsView({
                           <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-500">
                             {formatNumber(subj.fullMarks, lang)}
                           </td>
+                          {marksEntryMode === 'parts' && (
+                            <>
+                            <td className="py-2.5 px-2 text-center">
+                              {subj.writtenMarks > 0 ? (
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={entry.written}
+                                  onChange={(e) =>
+                                    updateSubjectScore(subj, 'written', e.target.value)
+                                  }
+                                  className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
+                                />
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 text-center">
+                              {subj.mcqMarks > 0 ? (
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={entry.mcq}
+                                  onChange={(e) =>
+                                    updateSubjectScore(subj, 'mcq', e.target.value)
+                                  }
+                                  className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
+                                />
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 text-center">
+                              {subj.oralPracticalMarks > 0 ? (
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={entry.oral}
+                                  onChange={(e) =>
+                                    updateSubjectScore(subj, 'oral', e.target.value)
+                                  }
+                                  className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
+                                />
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
+                            </td>
+                            </>
+                          )}
                           <td className="py-2.5 px-2 text-center">
-                            {subj.writtenMarks > 0 ? (
+                            {marksEntryMode === 'total' ? (
                               <input
                                 type="text"
                                 inputMode="numeric"
-                                value={entry.written}
-                                onChange={(e) =>
-                                  updateSubjectScore(subj, 'written', e.target.value)
-                                }
-                                className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
+                                aria-label={lang === 'bn' ? 'মোট প্রাপ্ত নাম্বার' : 'Total obtained'}
+                                value={entry.total}
+                                onChange={(e) => updateSubjectTotal(subj, e.target.value)}
+                                className="w-20 min-h-[44px] px-2 py-1 text-center text-base font-bold font-mono-tabular border-2 border-[#136F46] rounded-lg"
                               />
                             ) : (
-                              <span className="text-slate-300">—</span>
+                              <span className="font-mono-tabular font-bold text-slate-900">
+                                {formatNumber(entry.total, lang)}
+                              </span>
                             )}
-                          </td>
-                          <td className="py-2.5 px-2 text-center">
-                            {subj.mcqMarks > 0 ? (
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                value={entry.mcq}
-                                onChange={(e) =>
-                                  updateSubjectScore(subj, 'mcq', e.target.value)
-                                }
-                                className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
-                              />
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-2 text-center">
-                            {subj.oralPracticalMarks > 0 ? (
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                value={entry.oral}
-                                onChange={(e) =>
-                                  updateSubjectScore(subj, 'oral', e.target.value)
-                                }
-                                className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
-                              />
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-2 text-right font-mono-tabular font-bold text-slate-900">
-                            {formatNumber(entry.total, lang)}
                           </td>
                           <td
                             className={`py-2.5 pl-2 text-center font-mono-tabular font-bold ${

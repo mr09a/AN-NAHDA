@@ -9,7 +9,12 @@ import {
   resultTerm,
   resultsForClassTerm,
 } from '../src/lib/reportCard';
-import type { ExamResult } from '../src/types/madrasa';
+import {
+  calculateStudentExamSummary,
+  subjectEntryFromParts,
+  subjectEntryFromTotal,
+} from '../src/lib/curriculum';
+import type { ExamResult, ExamSubject } from '../src/types/madrasa';
 
 const result = (extra: Partial<ExamResult> = {}): ExamResult => ({
   id: '2026_annual_student-1',
@@ -94,5 +99,58 @@ describe('report card summary', () => {
     const annual = resultsForClassTerm(rows, 'class-5', '2026', 'annual');
     expect(annual.map((r) => r.id).sort()).toEqual(['2', '5']);
     expect(resultsForClassTerm(rows, 'class-5', '2026', 'first')).toHaveLength(1);
+  });
+});
+
+describe('direct total marks entry', () => {
+  const subj = (id: string, fullMarks = 100): ExamSubject => ({
+    id, classId: 'class-6', code: id, nameBn: id, nameEn: id,
+    fullMarks, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0,
+    passMarks: Math.round(fullMarks * 0.33), order: 1, updatedAt: null,
+  });
+
+  test('total entered in one box is the final mark; grade/GPA/merit follow', () => {
+    const subjects = [subj('bangla'), subj('math'), subj('ict', 50)];
+    const marks = {
+      bangla: subjectEntryFromTotal(subjects[0], 85),
+      math: subjectEntryFromTotal(subjects[1], 72),
+      ict: subjectEntryFromTotal(subjects[2], 45),
+    };
+    expect(marks.bangla).toEqual({ written: 0, mcq: 0, oral: 0, total: 85, directTotal: true });
+    const summary = calculateStudentExamSummary(subjects, marks);
+    expect(summary.totalObtained).toBe(202);
+    expect(summary.totalFullMarks).toBe(250);
+    expect(summary.passed).toBe(true);
+    expect(summary.gpa).toBe(4.67);
+    expect(summary.letterGrade).toBe('A');
+    const ranks = meritRanks([
+      result({ studentId: 'direct', gpa: summary.gpa, totalObtained: summary.totalObtained }),
+      result({ studentId: 'lower', gpa: 4.0, totalObtained: 180 }),
+    ]);
+    expect(ranks.get('direct')).toBe(1);
+  });
+
+  test('total cannot exceed full marks or go below zero', () => {
+    expect(subjectEntryFromTotal(subj('x'), 140).total).toBe(100);
+    expect(subjectEntryFromTotal(subj('ict', 50), 75).total).toBe(50);
+    expect(subjectEntryFromTotal(subj('x'), -5).total).toBe(0);
+  });
+
+  test('part entry auto-sums and clamps each part', () => {
+    const entry = subjectEntryFromParts(subj('bangla'), { written: 60, mcq: 25, oral: 10 });
+    expect(entry).toEqual({ written: 60, mcq: 25, oral: 0, total: 85 });
+    const summary = calculateStudentExamSummary([subj('bangla')], { bangla: entry });
+    expect(summary.totalObtained).toBe(85);
+    expect(summary.letterGrade).toBe('A+');
+  });
+
+  test('legacy part-based and direct-total entries mix in one result', () => {
+    const subjects = [subj('bangla'), subj('math')];
+    const summary = calculateStudentExamSummary(subjects, {
+      bangla: { written: 55, mcq: 20, oral: 0, total: 75 },
+      math: subjectEntryFromTotal(subjects[1], 90),
+    });
+    expect(summary.totalObtained).toBe(165);
+    expect(summary.passed).toBe(true);
   });
 });

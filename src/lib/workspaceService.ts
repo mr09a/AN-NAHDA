@@ -970,11 +970,13 @@ export async function claimWorkspaceMemberInvite(
   workspaceId: string,
   user: AuthUser
 ): Promise<WorkspaceMember | null> {
-  const email = normalizeEmail(user.email || '');
+  const email = await resolveAuthEmail(user);
   if (!email) return null;
-  if (!user.emailVerified) {
+  // Token claims decide: a Google account whose client emailVerified
+  // flag is stale-false is still verified in the token Rules check.
+  if (!(await authEmailVerified(user))) {
     throw new Error(
-      'আমন্ত্রণ গ্রহণের আগে ইমেইল যাচাই করুন। (Verify your email before claiming the invite)'
+      'আপনার ইমেইল এখনো যাচাই হয়নি। Gmail-এ যাচাই লিংকে চাপ দিয়ে আবার ঢুকুন, অথবা Google দিয়ে ঢুকুন — Google-এ আলাদা যাচাই লাগে না।'
     );
   }
   const inviteId = memberInviteId(email);
@@ -986,12 +988,41 @@ export async function claimWorkspaceMemberInvite(
         tx.get(inviteRef),
         tx.get(memberRef),
       ]);
-      if (memberSnap.exists()) {
-        return sanitizeMemberRecord(memberSnap.id, memberSnap.data());
+      const existingMember = memberSnap.exists()
+        ? sanitizeMemberRecord(memberSnap.id, memberSnap.data())
+        : null;
+      if (!inviteSnap.exists()) {
+        return existingMember?.status === 'active' ? existingMember : null;
       }
-      if (!inviteSnap.exists()) return null;
       const invite = sanitizeMemberInviteRecord(inviteSnap.id, inviteSnap.data());
-      if (invite.status !== 'pending' || invite.email !== email) return null;
+      if (invite.status !== 'pending' || invite.email !== email) {
+        return existingMember?.status === 'active' ? existingMember : null;
+      }
+      // A suspended own record never self-reactivates through an invite;
+      // only the admin can turn it back on.
+      if (existingMember?.status === 'suspended') {
+        throw new Error(
+          'আপনার অ্যাকাউন্ট অ্যাডমিন বন্ধ করে রেখেছেন। চালু করতে অ্যাডমিনকে বলুন — নিজে থেকে চালু হবে না।'
+        );
+      }
+      // Already active with an equal/higher role: keep it (never let a
+      // stale lesser invite downgrade an Admin) and close the invite.
+      const rank: Record<StaffRole, number> = {
+        admin: 4, moderator: 3, class_teacher: 2, teacher: 1,
+      };
+      if (
+        existingMember?.status === 'active' &&
+        existingMember.email === email &&
+        rank[existingMember.role] >= rank[invite.role]
+      ) {
+        tx.update(inviteRef, {
+          status: 'claimed',
+          claimedByUid: user.uid,
+          claimedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return existingMember;
+      }
       const member: WorkspaceMember = {
         id: user.uid,
         uid: user.uid,

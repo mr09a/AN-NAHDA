@@ -255,9 +255,15 @@ check('firebase.json wires firestore rules + indexes; indexes parse', () => {
 check('member invites: admin-created, verified invitee claim only', () => {
   const invites = block('match /memberInvites/{inviteId}');
   assert.ok(invites.includes('isValidMemberInvite(incoming())'));
-  assert.ok(invites.includes("existing().email == authEmail()"));
+  assert.ok(invites.includes('lowerOrEmpty(existing().email) == authEmail().lower()'));
   assert.ok(invites.includes("incoming().claimedByUid == authUid()"));
   has('claimableInviteFor(workspaceId, incoming())');
+  // Invite claim must also work as an UPDATE over a stale pending own
+  // record (teacher signed in before being added), never over suspended.
+  const members = block('match /members/{memberId}');
+  const updatePart = members.slice(members.indexOf('allow update'));
+  assert.ok(updatePart.includes('claimableInviteFor(workspaceId, incoming())'));
+  assert.ok(updatePart.includes("lowerOrEmpty(existing().get('status', 'active')) != 'suspended'"));
 });
 
 check('access requests: non-anonymous self-create pending, admin approve/list only', () => {

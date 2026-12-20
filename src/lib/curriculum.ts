@@ -108,6 +108,31 @@ export function getGradeFromGpa(gpa: number, passed: boolean): LetterGrade {
   return 'D';
 }
 
+/** Direct-total entry: one box, clamped to the subject full marks. */
+export function subjectEntryFromTotal(
+  subj: Pick<ExamSubject, 'fullMarks'>,
+  rawTotal: number
+): SubjectMarkEntry {
+  const total = Math.max(
+    0,
+    Math.min(subj.fullMarks, Math.round(rawTotal) || 0)
+  );
+  return { written: 0, mcq: 0, oral: 0, total, directTotal: true };
+}
+
+/** Part entry: each part clamped to its own full marks, total auto-sums. */
+export function subjectEntryFromParts(
+  subj: Pick<ExamSubject, 'writtenMarks' | 'mcqMarks' | 'oralPracticalMarks'>,
+  parts: { written: number; mcq: number; oral: number }
+): SubjectMarkEntry {
+  const clamp = (v: number, max: number) =>
+    Math.max(0, Math.min(max, Math.round(v) || 0));
+  const written = clamp(parts.written, subj.writtenMarks);
+  const mcq = clamp(parts.mcq, subj.mcqMarks);
+  const oral = clamp(parts.oral, subj.oralPracticalMarks);
+  return { written, mcq, oral, total: written + mcq + oral };
+}
+
 export function calculateStudentExamSummary(
   subjects: ExamSubject[],
   marksBySubject: Record<string, SubjectMarkEntry>
@@ -135,7 +160,9 @@ export function calculateStudentExamSummary(
 
   for (const subj of subjects) {
     const entry = marksBySubject[subj.id];
-    const obtained = entry ? entry.total : 0;
+    const obtained = entry
+      ? Math.max(0, Math.min(subj.fullMarks, entry.total || 0))
+      : 0;
     totalObtained += obtained;
     totalFullMarks += subj.fullMarks;
 
