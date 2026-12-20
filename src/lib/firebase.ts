@@ -88,6 +88,24 @@ export async function signInWithGoogle(): Promise<User | null> {
   try {
     const res = await signInWithPopup(auth, googleProvider);
     await res.user.reload().catch(() => null);
+    if (!res.user.emailVerified) {
+      // A Google account first created through an access-token flow can
+      // keep emailVerified=false, which blocks the verified-email
+      // member claim in Rules. Re-assert with a Google ID token (it
+      // carries email_verified) and refresh the ID token.
+      try {
+        const idToken = await googleIdentityIdToken();
+        const upgraded = await signInWithCredential(
+          auth,
+          GoogleAuthProvider.credential(idToken)
+        );
+        await upgraded.user.reload().catch(() => null);
+        await upgraded.user.getIdToken(true).catch(() => null);
+        return upgraded.user;
+      } catch {
+        await res.user.getIdToken(true).catch(() => null);
+      }
+    }
     return res.user;
   } catch (err) {
     const code = (err as { code?: string })?.code || '';

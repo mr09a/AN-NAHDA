@@ -499,7 +499,14 @@ export default function App() {
         if (needsOwnerBootstrap) {
           await bootstrapFirstAdmin(ws.id, authUser).catch(() => null);
           resolved = await resolveWorkspaceAccess(ws.id, authUser);
-        } else if (resolved.kind === 'none' && !isSuspended && !authUser.isAnonymous && !isAlreadyActiveOwnerAdmin) {
+        } else if (
+          resolved.kind !== 'admin' && resolved.kind !== 'guardian' &&
+          !authUser.isAnonymous && !isAlreadyActiveOwnerAdmin
+        ) {
+          // Includes stale suspended/pending own records and staff
+          // resolved below an active same-email Admin source: the claim
+          // path must still run. Rules decide; a suspended SOURCE
+          // record still claims nothing.
           let changed = false;
           const userEmail = (authUser.email || '').trim().toLowerCase();
           const wsOwnerEmail = (ws.ownerEmail || '').trim().toLowerCase();
@@ -529,14 +536,28 @@ export default function App() {
 
           // Verified-email self-repair/claim (Google or password): copies
           // role only from an existing active record matching the verified
-          // email (own malformed, email-keyed, or legacy workspace).
-          if (authUser.emailVerified) {
-            const repaired = await repairOwnMemberRecord(ws.id, authUser).catch(() => null);
-            if (repaired) changed = true;
+          // email. A Google account whose client emailVerified flag is
+          // stale-false still attempts: the ID token claim in Rules is
+          // authoritative, and failures are logged/shown, never silent.
+          const isGoogleAccount = authUser.providerData?.some(
+            (prov) => prov.providerId === 'google.com'
+          );
+          let repairDiagnostic: string | null = null;
+          if (authUser.emailVerified || isGoogleAccount) {
+            const repaired = await repairOwnMemberRecord(ws.id, authUser, {
+              onDiagnostic: (d) => {
+                repairDiagnostic = `${d.stage} (${d.code})`;
+              },
+            }).catch((err) => {
+              console.warn('[member-claim] repair crashed', err);
+              return null;
+            });
+            if (repaired && repaired.role !== resolved.kind) changed = true;
+            if (repaired && resolved.kind === 'none') changed = true;
           }
 
           let claimErrorMsg: string | null = null;
-          if (authUser.emailVerified && !changed) {
+          if (authUser.emailVerified && !changed && resolved.kind === 'none' && !isSuspended) {
             const claimedMember = await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
               claimErrorMsg = err instanceof Error ? err.message : null;
               return null;
@@ -546,8 +567,14 @@ export default function App() {
 
           if (changed) {
             resolved = await resolveWorkspaceAccess(ws.id, authUser);
-          } else if (claimErrorMsg && active) {
-            setAccessError(claimErrorMsg);
+          }
+          if (resolved.kind === 'none' && active && (claimErrorMsg || repairDiagnostic)) {
+            setAccessError(
+              claimErrorMsg ||
+                (lang === 'bn'
+                  ? `আপনার ইমেইলের সঙ্গে মিলিয়ে অনুমতি চালু করা যায়নি (${repairDiagnostic})। "আবার যাচাই করুন" চাপুন; তবু না হলে এই লেখাটা অ্যাডমিনকে জানান।`
+                  : `Access could not be activated for your email (${repairDiagnostic}). Tap Recheck access; if it persists, tell the admin this message.`)
+            );
           }
         }
 

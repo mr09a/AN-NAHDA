@@ -91,6 +91,10 @@ const emails = {
   unverifiedClaim: 'unverified-claim@demo.invalid',
   unknownClaim: 'unknown-claim@demo.invalid',
   suspendedClaim: 'suspended-claim@demo.invalid',
+  claimRawEmail: 'claim-raw-email@demo.invalid',
+  claimLegacyShape: 'claim-legacy-shape@demo.invalid',
+  claimOwnStale: 'claim-own-stale@demo.invalid',
+  claimOwnOther: 'claim-own-other@demo.invalid',
 };
 
 const uids = {};
@@ -327,6 +331,27 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     member('password-uid-suspended-claim', emails.suspendedClaim, 'admin', [], 'suspended'));
   await put('workspaces/madrasa-Nw3LEqQaNWc0cX8V/members/password-uid-claim-legacy',
     member('password-uid-claim-legacy', emails.googleClaimLegacy, 'admin'));
+  // Production shapes behind the 2026-12-19 live Google-claim failure:
+  // raw email-keyed source, malformed legacy source (no email field,
+  // capital role, pending status, no assignedClassIds), and a stale
+  // suspended record already sitting under the Google UID.
+  await put(`workspaces/${ws}/members/${emails.claimRawEmail}`, {
+    email: emails.claimRawEmail, displayName: 'Raw Email Admin',
+    role: 'admin', assignedClassIds: [], status: 'active',
+    createdAt: now, updatedAt: now,
+  });
+  await put('workspaces/madrasa-Nw3LEqQaNWc0cX8V/members/claim-legacy-shape_demo_invalid', {
+    displayName: 'Legacy Shape Admin', role: 'Admin', status: 'pending',
+    createdAt: now, updatedAt: now,
+  });
+  await put(`workspaces/${ws}/members/password-uid-own-stale`,
+    member('password-uid-own-stale', emails.claimOwnStale, 'admin'));
+  await put(`workspaces/${ws}/members/${uids.claimOwnStale}`,
+    member(uids.claimOwnStale, emails.claimOwnStale, 'teacher', [], 'suspended'));
+  await put(`workspaces/${ws}/members/password-uid-own-other`,
+    member('password-uid-own-other', emails.claimOwnOther, 'admin'));
+  await put(`workspaces/${ws}/members/${uids.claimOwnOther}`,
+    member(uids.claimOwnOther, 'someone-else@demo.invalid', 'teacher', [], 'suspended'));
   for (const [email, role, classes] of [
     [emails.invitee, 'teacher', ['class-6']],
     [emails.wrongInvitee, 'teacher', ['class-5']],
@@ -692,6 +717,43 @@ try {
       status: 'active', claimedFromUid: 'password-uid-suspended-claim',
       claimedFromWorkspaceId: ws,
       createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  // Production-shape claims (2026-12-19 live failure).
+  const claimRawEmail = ctx('claimRawEmail');
+  await allow('identity claim from raw email-keyed Admin source',
+    setDoc(doc(claimRawEmail, path(`members/${uids.claimRawEmail}`)), {
+      uid: uids.claimRawEmail, email: emails.claimRawEmail,
+      displayName: 'Raw Email Admin', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: emails.claimRawEmail,
+      claimedFromWorkspaceId: ws,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  const claimLegacyShape = ctx('claimLegacyShape');
+  await allow('identity claim from malformed legacy Admin source (no email field, capital role, pending)',
+    setDoc(doc(claimLegacyShape, path(`members/${uids.claimLegacyShape}`)), {
+      uid: uids.claimLegacyShape, email: emails.claimLegacyShape,
+      displayName: 'Legacy Shape Admin', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'claim-legacy-shape_demo_invalid',
+      claimedFromWorkspaceId: 'madrasa-Nw3LEqQaNWc0cX8V',
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  const claimOwnStale = ctx('claimOwnStale');
+  await allow('stale suspended own record is replaced by claim from active Admin source',
+    setDoc(doc(claimOwnStale, path(`members/${uids.claimOwnStale}`)), {
+      uid: uids.claimOwnStale, email: emails.claimOwnStale,
+      displayName: 'Own Stale Admin', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-own-stale',
+      claimedFromWorkspaceId: ws,
+      createdAt: now, updatedAt: serverTimestamp(),
+    }));
+  const claimOwnOther = ctx('claimOwnOther');
+  await deny('claim cannot overwrite own record carrying a different email',
+    setDoc(doc(claimOwnOther, path(`members/${uids.claimOwnOther}`)), {
+      uid: uids.claimOwnOther, email: emails.claimOwnOther,
+      displayName: 'Own Other', role: 'admin', assignedClassIds: [],
+      status: 'active', claimedFromUid: 'password-uid-own-other',
+      claimedFromWorkspaceId: ws,
+      createdAt: now, updatedAt: serverTimestamp(),
     }));
 
   // Admin studentDirectory backfill: office writes only the safe roster copy,
