@@ -113,6 +113,9 @@ export function RoutineView({
   const [selectedTeacher, setSelectedTeacher] = useState<string>('all');
   const autoMatchedTeacherRef = useRef<boolean>(false);
   const [seeding, setSeeding] = useState(false);
+  // আদর্শ রুটিন লোডের আগে সতর্কতা-সম্মতি: কোন শ্রেণির জন্য চাওয়া হয়েছে।
+  const [confirmSeedClassId, setConfirmSeedClassId] = useState<string | null>(null);
+  const [showAllConflicts, setShowAllConflicts] = useState(false);
   const [standardizing, setStandardizing] = useState(false);
   const [confirmStandardize, setConfirmStandardize] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -131,7 +134,8 @@ export function RoutineView({
   const [formSubjectEn, setFormSubjectEn] = useState<string>('');
   const [formTeacherName, setFormTeacherName] = useState<string>('');
   const [formTeacherEmail, setFormTeacherEmail] = useState<string>('');
-  const [formRoom, setFormRoom] = useState<string>('কক্ষ-১০১');
+  // কক্ষ ডিফল্ট ফাঁকা: নিজে থেকে কক্ষ-১০১ বসালে অকারণে কক্ষ-সংঘর্ষ হয়।
+  const [formRoom, setFormRoom] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [weeklyMatrixOpen, setWeeklyMatrixOpen] = useState(false);
   const [printMode, setPrintMode] = useState<'class' | 'teacher' | 'all'>('class');
@@ -140,6 +144,9 @@ export function RoutineView({
   const matrixSheetRef = useRef<HTMLDivElement | null>(null);
 
   useBackLayer(modalOpen, 'routine-slot-modal', () => setModalOpen(false));
+  useBackLayer(confirmSeedClassId !== null, 'routine-seed-confirm', () =>
+    setConfirmSeedClassId(null)
+  );
   useBackLayer(weeklyMatrixOpen, 'routine-matrix-modal', () =>
     setWeeklyMatrixOpen(false)
   );
@@ -340,8 +347,9 @@ export function RoutineView({
       dayOfWeek: WeekdayKey;
       dayLabel: string;
       periodOrder: number;
-      type: 'teacher' | 'room';
+      type: 'teacher' | 'room' | 'class';
       matchedValue: string;
+      otherSubjectBn: string;
       classIdA: string;
       classA: string;
       classB: string;
@@ -364,6 +372,7 @@ export function RoutineView({
           periodOrder: r.periodOrder,
           type: c.type,
           matchedValue: c.matchedValue,
+          otherSubjectBn: c.otherSubjectBn,
           classIdA: r.classId,
           classA: clsA ? (lang === 'bn' ? clsA.nameBn : clsA.nameEn) : r.classId,
           classB: clsB ? (lang === 'bn' ? clsB.nameBn : clsB.nameEn) : c.otherClassId,
@@ -385,6 +394,7 @@ export function RoutineView({
         classId: formClassId,
         teacherName: formTeacherName,
         room: formRoom,
+        subjectBn: formSubjectBn,
       },
       routines
     );
@@ -398,6 +408,7 @@ export function RoutineView({
     formClassId,
     formTeacherName,
     formRoom,
+    formSubjectBn,
     routines,
   ]);
 
@@ -426,7 +437,7 @@ export function RoutineView({
     setFormSubjectEn('');
     setFormTeacherName(selectedTeacher !== 'all' ? selectedTeacher : '');
     setFormTeacherEmail('');
-    setFormRoom('কক্ষ-১০১');
+    setFormRoom('');
     setActionError(null);
     setModalOpen(true);
   };
@@ -483,15 +494,30 @@ export function RoutineView({
     }
   };
 
-  const handleSeedRoutine = async () => {
+  // বোতাম চাপলেই লোড নয়: আগে সতর্কতা দেখিয়ে সম্মতি নাও, কারণ টেমপ্লেট
+  // বসলে ওই শ্রেণির হাতে-ঠিক-করা পুরনো রুটিন মুছে/বদলে যাবে।
+  const requestSeedRoutine = () => {
     if (!canModifyClass(selectedClassId)) {
+      onPromptUnlock();
+      return;
+    }
+    setActionError(null);
+    setConfirmSeedClassId(selectedClassId);
+  };
+
+  const handleSeedRoutine = async () => {
+    const classId = confirmSeedClassId;
+    if (!classId) return;
+    if (!canModifyClass(classId)) {
+      setConfirmSeedClassId(null);
       onPromptUnlock();
       return;
     }
     setSeeding(true);
     setActionError(null);
     try {
-      await onSeedDefaultRoutine(selectedClassId);
+      await onSeedDefaultRoutine(classId);
+      setConfirmSeedClassId(null);
     } catch (err) {
       setActionError(
         err instanceof Error
@@ -525,6 +551,12 @@ export function RoutineView({
   };
 
   const selectedClass = classMap.get(selectedClassId);
+  const confirmSeedClass = confirmSeedClassId
+    ? classMap.get(confirmSeedClassId)
+    : undefined;
+  const confirmSeedExistingCount = confirmSeedClassId
+    ? routines.filter((r) => r.classId === confirmSeedClassId).length
+    : 0;
 
   return (
     <div className="space-y-6">
@@ -731,7 +763,7 @@ export function RoutineView({
                   <button
                     type="button"
                     disabled={seeding}
-                    onClick={() => void handleSeedRoutine()}
+                    onClick={requestSeedRoutine}
                     className="no-print min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-amber-700" />
@@ -848,18 +880,21 @@ export function RoutineView({
         </div>
       )}
 
-      {canEdit && conflictMap.size > 0 && (
+      {canEdit && conflictHighlights.length > 0 && (
         <div className="no-print bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2">
           <div className="flex items-start gap-2.5 text-amber-950">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <div className="min-w-0 flex-1 space-y-1">
               <p className="text-xs font-bold">
                 {lang === 'bn'
-                  ? `সতর্কতা: ${formatNumber(conflictMap.size, 'bn')}টি পিরিয়ডে শিক্ষক বা কক্ষের সময় সংঘর্ষ (Conflict) রয়েছে`
-                  : `Schedule Alert: ${conflictMap.size} routine slot(s) have a Teacher or Room overlap`}
+                  ? `সতর্কতা: মোট ${formatNumber(conflictHighlights.length, 'bn')} জোড়া সংঘর্ষ রয়েছে (শিক্ষক, কক্ষ, অথবা একই শ্রেণির একই পিরিয়ডে দুটি বিষয়)`
+                  : `Schedule Alert: ${conflictHighlights.length} conflict pair(s) in total (teacher, room, or two subjects in the same class period)`}
               </p>
               <div className="text-xs text-amber-900 space-y-1.5">
-                {conflictHighlights.slice(0, 5).map((item) => (
+                {(showAllConflicts
+                  ? conflictHighlights
+                  : conflictHighlights.slice(0, 5)
+                ).map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -875,12 +910,15 @@ export function RoutineView({
                       <span className="font-semibold">{item.matchedValue}</span>{' '}
                       {item.type === 'teacher'
                         ? lang === 'bn'
-                          ? 'একই সময়ে দুই শ্রেণিতে নির্ধারিত'
-                          : 'double-booked'
-                        : lang === 'bn'
-                          ? 'একই কক্ষ দুই শ্রেণিতে ব্যবহৃত'
-                          : 'room double-booked'}{' '}
-                      ({item.classA} বনাম {item.classB})
+                          ? `একই সময়ে দুই শ্রেণিতে নির্ধারিত (${item.classA} বনাম ${item.classB})`
+                          : `double-booked (${item.classA} vs ${item.classB})`
+                        : item.type === 'room'
+                          ? lang === 'bn'
+                            ? `একই কক্ষ দুই শ্রেণিতে ব্যবহৃত (${item.classA} বনাম ${item.classB})`
+                            : `room double-booked (${item.classA} vs ${item.classB})`
+                          : lang === 'bn'
+                            ? `ও "${item.otherSubjectBn}" — একই শ্রেণির একই পিরিয়ডে দুটি বিষয় (${item.classA})`
+                            : `and "${item.otherSubjectBn}" — two subjects in the same class period (${item.classA})`}
                     </span>
                     <span className="font-bold text-[#092C44] underline underline-offset-2 shrink-0">
                       {lang === 'bn' ? 'ঠিক করুন →' : 'Fix →'}
@@ -888,11 +926,20 @@ export function RoutineView({
                   </button>
                 ))}
                 {conflictHighlights.length > 5 && (
-                  <p className="font-semibold pt-0.5">
-                    {lang === 'bn'
-                      ? `...এবং আরও ${formatNumber(conflictHighlights.length - 5, 'bn')}টি সংঘর্ষ`
-                      : `...and ${conflictHighlights.length - 5} more conflict(s)`}
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllConflicts((v) => !v)}
+                    aria-expanded={showAllConflicts}
+                    className="min-h-[36px] font-bold text-[#092C44] underline underline-offset-2 pt-0.5 cursor-pointer"
+                  >
+                    {showAllConflicts
+                      ? lang === 'bn'
+                        ? 'কম দেখুন'
+                        : 'Show less'
+                      : lang === 'bn'
+                        ? `সব দেখুন (আরও ${formatNumber(conflictHighlights.length - 5, 'bn')} জোড়া)`
+                        : `Show all (${conflictHighlights.length - 5} more pair(s))`}
+                  </button>
                 )}
               </div>
             </div>
@@ -946,8 +993,8 @@ export function RoutineView({
                 {canEdit && (
                   <p className="text-sm text-slate-500">
                     {lang === 'bn'
-                      ? '১ ক্লিকে আদর্শ আলিয়া রুটিন লোড করুন অথবা নিজে পিরিয়ড ও শিক্ষক যোগ করুন।'
-                      : 'Load the default Alia routine in one click or add periods manually.'}
+                      ? 'আদর্শ আলিয়া রুটিন লোড করুন অথবা নিজে পিরিয়ড ও শিক্ষক যোগ করুন।'
+                      : 'Load the default Alia routine or add periods manually.'}
                   </p>
                 )}
               </div>
@@ -956,7 +1003,7 @@ export function RoutineView({
                   {totalSlotsInSelectedClass === 0 && (
                     <button
                       type="button"
-                      onClick={() => void handleSeedRoutine()}
+                      onClick={requestSeedRoutine}
                       className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
@@ -1021,9 +1068,13 @@ export function RoutineView({
                                       ? lang === 'bn'
                                         ? `শিক্ষক সংঘর্ষ (${otherLabel})`
                                         : `Teacher clash (${otherLabel})`
-                                      : lang === 'bn'
-                                        ? `কক্ষ সংঘর্ষ (${otherLabel})`
-                                        : `Room clash (${otherLabel})`;
+                                      : c.type === 'room'
+                                        ? lang === 'bn'
+                                          ? `কক্ষ সংঘর্ষ (${otherLabel})`
+                                          : `Room clash (${otherLabel})`
+                                        : lang === 'bn'
+                                          ? `একই পিরিয়ডে দুটি বিষয় (${c.otherSubjectBn})`
+                                          : `Two subjects in same period (${c.otherSubjectBn})`;
                                   })
                                   .join(' · ')}
                               </span>
@@ -1130,9 +1181,13 @@ export function RoutineView({
                                       ? lang === 'bn'
                                         ? `শিক্ষক সংঘর্ষ: ${otherLabel}`
                                         : `Teacher clash: ${otherLabel}`
-                                      : lang === 'bn'
-                                        ? `কক্ষ সংঘর্ষ: ${otherLabel}`
-                                        : `Room clash: ${otherLabel}`;
+                                      : c.type === 'room'
+                                        ? lang === 'bn'
+                                          ? `কক্ষ সংঘর্ষ: ${otherLabel}`
+                                          : `Room clash: ${otherLabel}`
+                                        : lang === 'bn'
+                                          ? `একই পিরিয়ডে দুটি বিষয়: ${c.otherSubjectBn}`
+                                          : `Two subjects in same period: ${c.otherSubjectBn}`;
                                   })
                                   .join(' · ')}
                               </span>
@@ -1314,9 +1369,13 @@ export function RoutineView({
                                     ? lang === 'bn'
                                       ? `শিক্ষক সংঘর্ষ (${otherLabel})`
                                       : `Teacher clash (${otherLabel})`
-                                    : lang === 'bn'
-                                      ? `কক্ষ সংঘর্ষ (${otherLabel})`
-                                      : `Room clash (${otherLabel})`;
+                                    : c.type === 'room'
+                                      ? lang === 'bn'
+                                        ? `কক্ষ সংঘর্ষ (${otherLabel})`
+                                        : `Room clash (${otherLabel})`
+                                      : lang === 'bn'
+                                        ? `একই পিরিয়ডে দুটি বিষয় (${c.otherSubjectBn})`
+                                        : `Two subjects in same period (${c.otherSubjectBn})`;
                                 })
                                 .join(' · ')}
                             </span>
@@ -1476,7 +1535,16 @@ export function RoutineView({
                     inputMode="numeric"
                     required
                     value={formPeriod}
-                    onChange={(e) => setFormPeriod(e.target.value)}
+                    onChange={(e) => {
+                      setFormPeriod(e.target.value);
+                      // পিরিয়ড বদলালে ওই পিরিয়ডের মানক সময় নিজে বসে যাবে।
+                      const periodNum = parseInt(toLatinDigits(e.target.value), 10);
+                      const slot = STANDARD_ROUTINE_TIME_SLOTS[periodNum];
+                      if (slot) {
+                        setFormStartTime(slot[0]);
+                        setFormEndTime(slot[1]);
+                      }
+                    }}
                     className="w-full min-h-[40px] px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
                   />
                 </div>
@@ -1559,7 +1627,7 @@ export function RoutineView({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {lang === 'bn' ? 'কক্ষ / ভবন' : 'Room'}
+                    {lang === 'bn' ? 'কক্ষ / ভবন (ঐচ্ছিক, ফাঁকা রাখা যাবে)' : 'Room (optional)'}
                   </label>
                   <input
                     type="text"
@@ -1597,9 +1665,13 @@ export function RoutineView({
                             ? lang === 'bn'
                               ? `শিক্ষক "${c.matchedValue}" এই সময়ে ${otherLabel} (${c.otherSubjectBn}) ক্লাসে নির্ধারিত আছেন।`
                               : `Teacher "${c.matchedValue}" is already scheduled in ${otherLabel} (${c.otherSubjectEn || c.otherSubjectBn}).`
-                            : lang === 'bn'
-                              ? `কক্ষ "${c.matchedValue}" এই সময়ে ${otherLabel} (${c.otherSubjectBn})-এর জন্য বরাদ্দ রয়েছে।`
-                              : `Room "${c.matchedValue}" is already assigned to ${otherLabel}.`}
+                            : c.type === 'room'
+                              ? lang === 'bn'
+                                ? `কক্ষ "${c.matchedValue}" এই সময়ে ${otherLabel} (${c.otherSubjectBn})-এর জন্য বরাদ্দ রয়েছে।`
+                                : `Room "${c.matchedValue}" is already assigned to ${otherLabel}.`
+                              : lang === 'bn'
+                                ? `একই শ্রেণির এই পিরিয়ডে ইতিমধ্যে "${c.otherSubjectBn}" আছে — সংরক্ষণ করলে একই পিরিয়ডে দুটি বিষয় থাকবে।`
+                                : `This class period already has "${c.otherSubjectEn || c.otherSubjectBn}" — saving will put two subjects in the same period.`}
                         </p>
                       );
                     })}
@@ -1628,6 +1700,70 @@ export function RoutineView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* আদর্শ রুটিন লোডের সতর্কতা-সম্মতি: সম্মতি ছাড়া কিছুই বদলাবে না */}
+      {confirmSeedClassId && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={lang === 'bn' ? 'আদর্শ রুটিন লোডের সতর্কতা' : 'Load default routine warning'}
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-xl border border-amber-300">
+            <div className="px-5 py-4 border-b border-amber-200 bg-amber-50 flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <h3 className="font-display font-bold text-sm text-amber-950">
+                {lang === 'bn'
+                  ? 'সতর্কতা: পুরনো রুটিন মুছে টেমপ্লেট বসবে'
+                  : 'Warning: the old routine will be replaced by the template'}
+              </h3>
+            </div>
+            <div className="p-5 space-y-3 text-sm text-slate-700 leading-relaxed">
+              <p>
+                {lang === 'bn'
+                  ? confirmSeedExistingCount > 0
+                    ? `${confirmSeedClass?.nameBn || confirmSeedClassId}-এর এখনকার ${formatNumber(confirmSeedExistingCount, 'bn')}টি পিরিয়ডের রুটিন মুছে গিয়ে আদর্শ আলিয়া রুটিনের টেমপ্লেট বসবে। হাতে ঠিক করা বিষয়, শিক্ষক ও কক্ষ আর থাকবে না।`
+                    : `${confirmSeedClass?.nameBn || confirmSeedClassId}-এ আদর্শ আলিয়া রুটিনের টেমপ্লেট বসবে।`
+                  : confirmSeedExistingCount > 0
+                    ? `The current ${confirmSeedExistingCount} period(s) of ${confirmSeedClass?.nameEn || confirmSeedClassId} will be erased and replaced by the default Alia routine template. Hand-edited subjects, teachers and rooms will be lost.`
+                    : `The default Alia routine template will be loaded for ${confirmSeedClass?.nameEn || confirmSeedClassId}.`}
+              </p>
+              <p className="font-semibold text-slate-900">
+                {lang === 'bn'
+                  ? 'নিশ্চিত হলেই নিচের বোতাম চাপুন। বাতিল করলে কিছুই বদলাবে না।'
+                  : 'Only continue if you are sure. Cancelling changes nothing.'}
+              </p>
+              {actionError && (
+                <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {actionError}
+                </p>
+              )}
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={() => setConfirmSeedClassId(null)}
+                  className="flex-1 min-h-[44px] py-2 text-sm font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 disabled:opacity-60 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'বাতিল, কিছু বদলাবেন না' : 'Cancel, change nothing'}
+                </button>
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={() => void handleSeedRoutine()}
+                  className="flex-1 min-h-[44px] py-2 text-sm font-semibold text-white bg-red-600 rounded-xl hover:bg-red-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {seeding
+                    ? '...'
+                    : lang === 'bn'
+                      ? 'হ্যাঁ, পুরনো মুছে টেমপ্লেট বসান'
+                      : 'Yes, replace with template'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

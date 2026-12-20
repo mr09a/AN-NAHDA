@@ -5,7 +5,8 @@ import type {
   StudentAdmission,
 } from '../types/madrasa';
 import { summarizeAccounts } from './accounts';
-import { studentDuesTotal } from './guardianMessages';
+import { studentDuesTotal, type CurrentMonthDue } from './guardianMessages';
+import { getClassFeeRates, resolveSiblingFeePlan } from './i18n';
 
 /**
  * Monthly office report (মাসিক রিপোর্ট). Pure aggregation over records
@@ -38,6 +39,28 @@ export interface MonthlyReport {
 
 const isActive = (s: StudentAdmission) => s.enrollmentStatus !== 'archived';
 
+/**
+ * Current-month fee per student (class rate, sibling factor applied) so
+ * a student with no ledger entry for the report month still shows that
+ * month's fee as due instead of vanishing from the dues list.
+ */
+function currentMonthDueByStudent(
+  monthKey: string,
+  students: StudentAdmission[],
+  classes: AcademicClass[]
+): Map<string, CurrentMonthDue> {
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const siblingPlan = resolveSiblingFeePlan(students, classes);
+  const map = new Map<string, CurrentMonthDue>();
+  for (const student of students) {
+    const base = getClassFeeRates(classMap.get(student.classId)).monthlyFee;
+    const factor = siblingPlan.byStudentId.get(student.id)?.feeFactor ?? 1;
+    const expectedAmount = Math.round(base * factor);
+    if (expectedAmount > 0) map.set(student.id, { periodKey: monthKey, expectedAmount });
+  }
+  return map;
+}
+
 export function buildMonthlyReport(input: {
   monthKey: string; // YYYY-MM
   students: StudentAdmission[];
@@ -64,10 +87,11 @@ export function buildMonthlyReport(input: {
     );
   }
 
+  const currentMonthDues = currentMonthDueByStudent(monthKey, active, input.classes);
   const duesByStudent = new Map<string, number>();
   let duesOutstanding = 0;
   for (const student of active) {
-    const due = studentDuesTotal(student.id, input.feePayments);
+    const due = studentDuesTotal(student.id, input.feePayments, currentMonthDues.get(student.id));
     duesByStudent.set(student.id, due);
     duesOutstanding += due;
   }
@@ -160,12 +184,18 @@ export function buildPeriodReport(input: {
     return (b.receiptNumber || 0) - (a.receiptNumber || 0);
   });
 
+  // Day/month reports carry that month's fee as due when no entry exists
+  // yet; a year report invents no single month.
+  const reportMonthKey = periodMode === 'year' ? null : periodKey.slice(0, 7);
+  const currentMonthDues = reportMonthKey
+    ? currentMonthDueByStudent(reportMonthKey, active, input.classes)
+    : new Map<string, CurrentMonthDue>();
   const duesByStudent = new Map<string, number>();
   const dueStudents: DueStudentRow[] = [];
   let duesOutstanding = 0;
 
   for (const student of active) {
-    const due = studentDuesTotal(student.id, input.feePayments);
+    const due = studentDuesTotal(student.id, input.feePayments, currentMonthDues.get(student.id));
     duesByStudent.set(student.id, due);
     duesOutstanding += due;
     if (due > 0) {

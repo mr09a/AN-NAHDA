@@ -133,14 +133,21 @@ export function HolidaysAndNoticesView({
     return notices.filter((n) => n.audience !== 'teachers');
   }, [notices, isPublicOrGuardian]);
 
+  // সাধারণ দর্শককে অভিভাবক-নোটিশ ফিল্টার দেখানো হয় না; তাদের জন্য সবসময় সব নোটিশ।
+  const effectiveAudienceFilter: NoticeAudience | 'all' =
+    portalRole === 'viewer' ? 'all' : audienceFilter;
+
   const sortedNotices = useMemo(() => {
     return [...visibleNotices]
-      .filter((n) => audienceFilter === 'all' || n.audience === audienceFilter)
+      .filter(
+        (n) =>
+          effectiveAudienceFilter === 'all' || n.audience === effectiveAudienceFilter
+      )
       .sort((a, b) => {
         if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
         return b.dateKey.localeCompare(a.dateKey);
       });
-  }, [visibleNotices, audienceFilter]);
+  }, [visibleNotices, effectiveAudienceFilter]);
 
   const activeHolidayToday = useMemo(
     () => holidays.find((h) => todayKey >= h.startDate && todayKey <= h.endDate),
@@ -286,9 +293,13 @@ export function HolidaysAndNoticesView({
           {activeHolidayToday ? (
             <div>
               <p className="text-xs font-bold text-amber-800">
-                {lang === 'bn'
-                  ? 'আজ মাদ্রাসা সরকারি/নির্ধারিত ছুটিতে বন্ধ রয়েছে'
-                  : 'Madrasa is closed today for an official holiday'}
+                {activeHolidayToday.category === 'exam'
+                  ? lang === 'bn'
+                    ? 'আজ পরীক্ষা চলছে — মাদ্রাসা বন্ধ নয়'
+                    : 'Exams are running today — the madrasa is not closed'
+                  : lang === 'bn'
+                    ? 'আজ মাদ্রাসা সরকারি/নির্ধারিত ছুটিতে বন্ধ রয়েছে'
+                    : 'Madrasa is closed today for an official holiday'}
               </p>
               <p className="text-base font-bold text-slate-900 mt-0.5">
                 {lang === 'bn' ? activeHolidayToday.titleBn : activeHolidayToday.titleEn}
@@ -305,7 +316,14 @@ export function HolidaysAndNoticesView({
             nextUpcomingHoliday && (
               <div>
                 <p className="text-xs font-semibold text-emerald-700">
-                  {lang === 'bn' ? 'পরবর্তী আসন্ন ছুটি' : 'Next Upcoming Holiday'} ·{' '}
+                  {nextUpcomingHoliday.category === 'exam'
+                    ? lang === 'bn'
+                      ? 'পরবর্তী আসন্ন পরীক্ষা'
+                      : 'Next Upcoming Exam'
+                    : lang === 'bn'
+                      ? 'পরবর্তী আসন্ন ছুটি'
+                      : 'Next Upcoming Holiday'}{' '}
+                  ·{' '}
                   <span className="font-mono-tabular">
                     {formatNumber(daysBetween(todayKey, nextUpcomingHoliday.startDate), lang)}{' '}
                     {lang === 'bn' ? 'দিন পর' : 'days away'}
@@ -451,9 +469,9 @@ export function HolidaysAndNoticesView({
               </button>
             ))}
           </div>
-        ) : (
+        ) : portalRole === 'viewer' ? null : (
           <div className="flex flex-wrap gap-1.5">
-            {(isPublicOrGuardian ? (['all', 'guardians'] as const) : (['all', 'teachers', 'guardians'] as const)).map((aud) => (
+            {(portalRole === 'guardian' ? (['all', 'guardians'] as const) : (['all', 'teachers', 'guardians'] as const)).map((aud) => (
               <button
                 key={aud}
                 type="button"
@@ -587,9 +605,13 @@ export function HolidaysAndNoticesView({
                         >
                           ·{' '}
                           {isOngoing
-                            ? lang === 'bn'
-                              ? 'চলমান ছুটি'
-                              : 'Ongoing'
+                            ? h.category === 'exam'
+                              ? lang === 'bn'
+                                ? 'পরীক্ষা চলছে'
+                                : 'Exam running'
+                              : lang === 'bn'
+                                ? 'চলমান ছুটি'
+                                : 'Ongoing'
                             : isPast
                               ? lang === 'bn'
                                 ? 'সম্পন্ন'

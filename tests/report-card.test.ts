@@ -13,6 +13,8 @@ import {
   calculateStudentExamSummary,
   subjectEntryFromParts,
   subjectEntryFromTotal,
+  subjectEntryToParts,
+  subjectEntryToTotal,
 } from '../src/lib/curriculum';
 import type { ExamResult, ExamSubject } from '../src/types/madrasa';
 
@@ -142,6 +144,26 @@ describe('direct total marks entry', () => {
     const summary = calculateStudentExamSummary([subj('bangla')], { bangla: entry });
     expect(summary.totalObtained).toBe(85);
     expect(summary.letterGrade).toBe('A+');
+  });
+
+  test('switching total <-> parts never loses the entered total', () => {
+    const bangla = subj('bangla'); // written 70 + mcq 30
+    const direct = subjectEntryFromTotal(bangla, 85);
+    const asParts = subjectEntryToParts(bangla, direct);
+    expect(asParts.total).toBe(85);
+    expect(asParts.written + asParts.mcq + asParts.oral).toBe(85);
+    expect(asParts.written).toBeLessThanOrEqual(70);
+    expect(asParts.mcq).toBeLessThanOrEqual(30);
+    // Back to total, then parts again: total and breakdown survive.
+    const backToTotal = subjectEntryToTotal(bangla, asParts);
+    expect(backToTotal.total).toBe(85);
+    expect(subjectEntryToParts(bangla, backToTotal)).toEqual(asParts);
+    // A real part breakdown is kept exactly through a round trip.
+    const parts = subjectEntryFromParts(bangla, { written: 55, mcq: 20, oral: 0 });
+    expect(subjectEntryToParts(bangla, subjectEntryToTotal(bangla, parts))).toEqual(parts);
+    // Zero stays zero in both modes.
+    expect(subjectEntryToParts(bangla, subjectEntryFromTotal(bangla, 0)).total).toBe(0);
+    expect(subjectEntryToTotal(bangla, parts).total).toBe(75);
   });
 
   test('legacy part-based and direct-total entries mix in one result', () => {

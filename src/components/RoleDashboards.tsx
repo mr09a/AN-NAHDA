@@ -26,9 +26,9 @@ import {
   Users,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
-import { getFeeHeadLabel } from '../lib/feeLedger';
+import { getFeeHeadLabel, sortFeeEntriesNewestFirst, summarizeFeeLedger } from '../lib/feeLedger';
 import { summarizeAccounts } from '../lib/accounts';
-import { latestPublishedResult, studentDuesTotal } from '../lib/guardianMessages';
+import { latestPublishedResult, studentDuesTotal, studentMonthlyDueNet } from '../lib/guardianMessages';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
 import {
@@ -210,13 +210,6 @@ export function RoleDashboards({
     () => buildRoutineConflictMap(routines).size,
     [routines]
   );
-  const totalRecordedDues = useMemo(
-    () =>
-      students
-        .filter((s) => s.enrollmentStatus !== 'archived')
-        .reduce((sum, s) => sum + studentDuesTotal(s.id, feePayments), 0),
-    [students, feePayments]
-  );
   const currentMonthNumKey = String(todayDate.getMonth() + 1).padStart(2, '0');
   const currentMonthPeriodKey = `${academicYear || String(todayDate.getFullYear())}-${currentMonthNumKey}`;
   const currentMonthLabel =
@@ -260,6 +253,30 @@ export function RoleDashboards({
   const siblingPlan = useMemo(
     () => resolveSiblingFeePlan(students, classes),
     [students, classes]
+  );
+
+  // This student's current-month fee (class rate, sibling factor applied),
+  // so a month with no ledger entry yet still counts as due everywhere.
+  const currentMonthDueFor = (student: StudentAdmission) => {
+    const base = getClassFeeRates(classMap.get(student.classId)).monthlyFee;
+    const factor = siblingPlan.byStudentId.get(student.id)?.feeFactor ?? 1;
+    const expectedAmount = Math.round(base * factor);
+    return expectedAmount > 0
+      ? { periodKey: currentMonthPeriodKey, expectedAmount }
+      : undefined;
+  };
+
+  const totalRecordedDues = useMemo(
+    () =>
+      students
+        .filter((s) => s.enrollmentStatus !== 'archived')
+        .reduce(
+          (sum, s) => sum + studentDuesTotal(s.id, feePayments, currentMonthDueFor(s)),
+          0
+        ),
+    // currentMonthDueFor reads classMap/siblingPlan/currentMonthPeriodKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [students, feePayments, classMap, siblingPlan, currentMonthPeriodKey]
   );
 
   // Scoped students for Class Teacher vs full roster
@@ -332,28 +349,36 @@ export function RoleDashboards({
 
     let monthlyExpected = 0;
     let monthlyCollected = 0;
+    let monthlyDueTotal = 0;
     let monthlyPaidStudents = 0;
+    let monthlyStudentCount = 0;
 
-    const paidByStudentForMonth = new Map<string, number>();
+    const entriesByStudentForMonth = new Map<string, FeePayment[]>();
     for (const p of feePayments) {
       if (!studentIdSet.has(p.studentId)) continue;
       if (p.feeType === 'monthly' && p.periodKey === currentMonthPeriodKey) {
-        paidByStudentForMonth.set(
-          p.studentId,
-          (paidByStudentForMonth.get(p.studentId) || 0) + (p.paidAmount || 0)
-        );
+        const rows = entriesByStudentForMonth.get(p.studentId) || [];
+        rows.push(p);
+        entriesByStudentForMonth.set(p.studentId, rows);
       }
     }
 
+    // Per student from their own ledger: a waiver settles that student's
+    // due (fee 1000, waiver 200, cash 800 -> due 0, paid), and one
+    // student's advance can never cover another student's due.
     for (const s of scopedStudents) {
+      if (s.enrollmentStatus === 'archived') continue;
+      monthlyStudentCount += 1;
       const cls = classMap.get(s.classId);
       const base = getClassFeeRates(cls).monthlyFee;
       const factor = siblingPlan.byStudentId.get(s.id)?.feeFactor ?? 1;
       const exp = Math.round(base * factor);
-      const paid = paidByStudentForMonth.get(s.id) || 0;
-      monthlyExpected += exp;
-      monthlyCollected += paid;
-      if (exp === 0 || paid >= exp) monthlyPaidStudents += 1;
+      const summary = summarizeFeeLedger(entriesByStudentForMonth.get(s.id) || [], exp);
+      monthlyExpected += summary.expectedAmount;
+      monthlyCollected += summary.paidAmount;
+      const netDue = studentMonthlyDueNet(s.id, feePayments, currentMonthPeriodKey, exp);
+      monthlyDueTotal += netDue;
+      if (netDue === 0) monthlyPaidStudents += 1;
     }
 
     const todayReceipts = feePayments.filter((p) => p.dateKey === todayKey);
@@ -376,9 +401,9 @@ export function RoleDashboards({
       missingList: missingList.slice(0, 5),
       monthlyExpected,
       monthlyCollected,
-      monthlyDue: Math.max(0, monthlyExpected - monthlyCollected),
+      monthlyDue: monthlyDueTotal,
       monthlyPaidStudents,
-      monthlyDueStudents: Math.max(0, scopedStudents.length - monthlyPaidStudents),
+      monthlyDueStudents: Math.max(0, monthlyStudentCount - monthlyPaidStudents),
       todayReceiptsCount: todayReceipts.length,
       todayCollectedTotal,
       monthReceiptsCount: monthReceipts.length,
@@ -423,15 +448,20 @@ export function RoleDashboards({
     });
   }, [routines, verifiedEmail, activeMember]);
 
-  const closedToday = todayWeekday === 'fri' || Boolean(activeHolidayToday);
+  const examToday = activeHolidayToday?.category === 'exam';
+  const closedToday = todayWeekday === 'fri' || (Boolean(activeHolidayToday) && !examToday);
   const closedTodayLabel =
     lang === 'bn'
       ? todayWeekday === 'fri'
         ? 'আজ শুক্রবার — সাপ্তাহিক ছুটি, ক্লাস বন্ধ।'
-        : `আজ ছুটি (${activeHolidayToday?.titleBn || ''}) — ক্লাস বন্ধ।`
+        : examToday
+          ? `আজ পরীক্ষা চলছে (${activeHolidayToday?.titleBn || ''}) — মাদ্রাসা বন্ধ নয়।`
+          : `আজ ছুটি (${activeHolidayToday?.titleBn || ''}) — ক্লাস বন্ধ।`
       : todayWeekday === 'fri'
         ? 'Friday weekly holiday — classes are closed today.'
-        : `Holiday today (${activeHolidayToday?.titleEn || activeHolidayToday?.titleBn || ''}) — classes are closed.`;
+        : examToday
+          ? `Exam today (${activeHolidayToday?.titleEn || activeHolidayToday?.titleBn || ''}) — madrasa is open.`
+          : `Holiday today (${activeHolidayToday?.titleEn || activeHolidayToday?.titleBn || ''}) — classes are closed.`;
   const roleDayRoutines = useMemo(() => {
     if (closedToday && routineDay === todayWeekday) return [];
     let source = routines;
@@ -524,11 +554,15 @@ export function RoleDashboards({
     const childMonthlyExpected = childSibling
       ? Math.round(childRates.monthlyFee * childSibling.feeFactor)
       : childRates.monthlyFee;
-    const childPayments = feePayments.filter((p) => p.studentId === activeChild.id);
-    const childMonthPaid = childPayments
-      .filter((p) => p.feeType === 'monthly' && p.periodKey === currentMonthPeriodKey)
-      .reduce((acc, p) => acc + (p.paidAmount || 0), 0);
-    const childMonthDue = Math.max(0, childMonthlyExpected - childMonthPaid);
+    const childPayments = sortFeeEntriesNewestFirst(
+      feePayments.filter((p) => p.studentId === activeChild.id)
+    );
+    const childMonthDue = studentMonthlyDueNet(
+      activeChild.id,
+      feePayments,
+      currentMonthPeriodKey,
+      childMonthlyExpected
+    );
     const childSessionPaid = childPayments.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
     const childMissing = getMissingDocs(activeChild, sortedDocs);
     // Latest published report only; unpublished marks never reach guardians.
@@ -624,7 +658,7 @@ export function RoleDashboards({
         {/* All Siblings Together Overview (for families with 2+ children) */}
         {effectiveGuardianStudents.length > 1 && (() => {
           const familyTotalDue = effectiveGuardianStudents.reduce(
-            (sum, c) => sum + studentDuesTotal(c.id, feePayments),
+            (sum, c) => sum + studentDuesTotal(c.id, feePayments, currentMonthDueFor(c)),
             0
           );
           const familyTotalPaid = effectiveGuardianStudents.reduce(
@@ -663,7 +697,7 @@ export function RoleDashboards({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {effectiveGuardianStudents.map((child) => {
                   const cCls = classMap.get(child.classId);
-                  const cDue = studentDuesTotal(child.id, feePayments);
+                  const cDue = studentDuesTotal(child.id, feePayments, currentMonthDueFor(child));
                   const cPaid = feePayments
                     .filter((p) => p.studentId === child.id)
                     .reduce((acc, p) => acc + (p.paidAmount || 0), 0);

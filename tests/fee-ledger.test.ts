@@ -87,3 +87,94 @@ describe('fee ledger', () => {
     expect(s.dueAmount).toBe(200);
   });
 });
+
+import {
+  cappedWaiverAmount,
+  latestFeeEntry,
+  parseFeeAmountInput,
+  validateFeeReversal,
+} from '../src/lib/feeLedger';
+
+describe('reversal guard (void/refund/waiver caps)', () => {
+  const period = (rows: Array<Record<string, unknown>>) =>
+    rows.map((r, i) => ({
+      id: `e${i}`,
+      entryType: 'payment' as const,
+      expectedAmount: 1000,
+      paidAmount: 0,
+      waiverAmount: 0,
+      createdAt: null,
+      ...r,
+    }));
+
+  test('Bengali digits parse: ৫০০ -> 500, commas and ৳ tolerated', () => {
+    expect(parseFeeAmountInput('৫০০')).toBe(500);
+    expect(parseFeeAmountInput('১,০০০')).toBe(1000);
+    expect(parseFeeAmountInput('৳ ২৫০')).toBe(250);
+    expect(parseFeeAmountInput('')).toBe(0);
+    expect(parseFeeAmountInput('abc')).toBe(0);
+    expect(parseFeeAmountInput('-৫০')).toBe(0);
+  });
+
+  test('refund cannot exceed the original payment, even repeated', () => {
+    const original = { id: 'e0', paidAmount: 1000, expectedAmount: 1000 };
+    const entries = period([
+      { id: 'e0', paidAmount: 1000 },
+      { id: 'e1', entryType: 'refund', paidAmount: -400, originalPaymentId: 'e0' },
+    ]);
+    // Already refunded 400 of 1000 -> at most 600 more.
+    expect(validateFeeReversal({ kind: 'refund', amount: 600, original, periodEntries: entries }).ok).toBe(true);
+    const tooMuch = validateFeeReversal({ kind: 'refund', amount: 601, original, periodEntries: entries });
+    expect(tooMuch.ok).toBe(false);
+    expect(tooMuch.cap).toBe(600);
+    // Fully reversed -> nothing more, void included.
+    const done = period([
+      { id: 'e0', paidAmount: 1000 },
+      { id: 'e1', entryType: 'void', paidAmount: -1000, originalPaymentId: 'e0' },
+    ]);
+    expect(validateFeeReversal({ kind: 'void', amount: 1, original, periodEntries: done }).ok).toBe(false);
+  });
+
+  test('waiver reversal cannot exceed the remaining due', () => {
+    const original = { id: 'e0', paidAmount: 800, expectedAmount: 1000 };
+    const entries = period([{ id: 'e0', paidAmount: 800 }]);
+    expect(validateFeeReversal({ kind: 'waiver', amount: 200, original, periodEntries: entries }).ok).toBe(true);
+    const tooMuch = validateFeeReversal({ kind: 'waiver', amount: 201, original, periodEntries: entries });
+    expect(tooMuch.ok).toBe(false);
+    expect(tooMuch.cap).toBe(200);
+    // Fully paid: no waiver room left.
+    const paidFull = period([{ id: 'e0', paidAmount: 1000 }]);
+    expect(
+      validateFeeReversal({
+        kind: 'waiver',
+        amount: 100,
+        original: { id: 'e0', paidAmount: 1000, expectedAmount: 1000 },
+        periodEntries: paidFull,
+      }).ok
+    ).toBe(false);
+  });
+
+  test('zero amount never saves', () => {
+    const original = { id: 'e0', paidAmount: 1000, expectedAmount: 1000 };
+    const entries = period([{ id: 'e0', paidAmount: 1000 }]);
+    for (const kind of ['void', 'refund', 'waiver'] as const) {
+      expect(validateFeeReversal({ kind, amount: 0, original, periodEntries: entries }).ok).toBe(false);
+    }
+  });
+
+  test('displayed total waiver is capped at the fee', () => {
+    expect(cappedWaiverAmount(1500, 1000)).toBe(1000);
+    expect(cappedWaiverAmount(200, 1000)).toBe(200);
+    expect(cappedWaiverAmount(-50, 1000)).toBe(0);
+  });
+
+  test('latest entry is by time/receipt number, not array order', () => {
+    const rows = [
+      { id: 'new', receiptNumber: 9, dateKey: '2026-12-10', createdAt: { toMillis: () => 3000 } },
+      { id: 'old', receiptNumber: 3, dateKey: '2026-12-01', createdAt: { toMillis: () => 1000 } },
+      { id: 'mid', receiptNumber: 5, dateKey: '2026-12-05', createdAt: { toMillis: () => 2000 } },
+    ] as never[];
+    expect((latestFeeEntry(rows) as { id: string }).id).toBe('new');
+    expect(latestFeeEntry([])).toBeNull();
+  });
+});

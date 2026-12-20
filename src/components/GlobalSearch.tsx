@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Bell, Calendar, GraduationCap, Search, Users, X } from 'lucide-react';
-import { searchWorkspace, type GlobalSearchData, type GlobalSearchResult } from '../lib/globalSearch';
+import { isSearchableQuery, searchWorkspace, type GlobalSearchData, type GlobalSearchResult } from '../lib/globalSearch';
 
 interface GlobalSearchProps extends GlobalSearchData {
   compact?: boolean;
@@ -23,7 +23,7 @@ export function GlobalSearch({ compact = false, onSelect, ...data }: GlobalSearc
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listId = useId();
   const results = useMemo(() => searchWorkspace(query, data), [query, data]);
-  const showResults = (compact ? panelOpen : open) && query.trim().length >= 2;
+  const showResults = (compact ? panelOpen : open) && isSearchableQuery(query);
 
   useEffect(() => {
     if (!compact || !panelOpen) return;
@@ -203,11 +203,11 @@ export function GlobalSearch({ compact = false, onSelect, ...data }: GlobalSearc
             <div className="fixed inset-x-3 top-14 sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+8px)] sm:w-[400px] z-50 rounded-2xl border border-slate-200 bg-white p-3 shadow-2xl">
               {renderSearchField(true)}
               {renderResultsList(true)}
-              {query.trim().length < 2 && (
+              {!isSearchableQuery(query) && (
                 <p className="mt-2 px-1 text-xs text-slate-500">
                   {data.lang === 'bn'
-                    ? 'কমপক্ষে ২ অক্ষর লিখুন — শিক্ষার্থী, রোল, শ্রেণি, রুটিন বা নোটিশ সাথে সাথে দেখা যাবে।'
-                    : 'Type at least 2 characters to search students, classes, routines, or notices.'}
+                    ? 'নাম বা শব্দের কমপক্ষে ২ অক্ষর লিখুন, অথবা শুধু রোলের অঙ্ক লিখুন (যেমন: ৫ বা রোল ৫) — শিক্ষার্থী, শ্রেণি, রুটিন বা নোটিশ সাথে সাথে দেখা যাবে।'
+                    : 'Type at least 2 characters, or just a roll digit (e.g. 5 or roll 5), to search students, classes, routines, or notices.'}
                 </p>
               )}
             </div>

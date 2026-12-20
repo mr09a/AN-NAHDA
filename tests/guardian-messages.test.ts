@@ -139,3 +139,63 @@ describe('guardian inbox unread', () => {
     expect(recipients.every((r) => r.bodyBn.includes('বন্ধ'))).toBe(true);
   });
 });
+
+import { duesReminderPlan, studentMonthlyDueNet } from '../src/lib/guardianMessages';
+
+describe('current-month due with no ledger entry + advance carry-forward', () => {
+  test('no entry this month -> current month fee counts as due', () => {
+    expect(studentDuesTotal('student-1', [], { periodKey: '2026-12', expectedAmount: 1000 })).toBe(1000);
+    // Without the optional parameter the old behaviour stays.
+    expect(studentDuesTotal('student-1', [])).toBe(0);
+  });
+
+  test('entry exists this month -> ledger only, never double-counted', () => {
+    const rows = [payment({ paidAmount: 400 })]; // Dec 2026, expected 1200
+    expect(studentDuesTotal('student-1', rows, { periodKey: '2026-12', expectedAmount: 1200 })).toBe(800);
+    const waiverRows = [payment({ paidAmount: 800, waiverAmount: 400 })];
+    expect(studentDuesTotal('student-1', waiverRows, { periodKey: '2026-12', expectedAmount: 1200 })).toBe(0);
+  });
+
+  test('earlier advance offsets the current month due (net)', () => {
+    const rows = [
+      // November: fee 1000, paid 1500 -> 500 advance.
+      payment({ id: 'nov', periodKey: '2026-11', expectedAmount: 1000, paidAmount: 1500 }),
+    ];
+    // December has no entry, fee 1000 -> 1000 - 500 advance = 500 due.
+    expect(studentDuesTotal('student-1', rows, { periodKey: '2026-12', expectedAmount: 1000 })).toBe(500);
+    expect(studentMonthlyDueNet('student-1', rows, '2026-12', 1000)).toBe(500);
+    // Advance bigger than the current due -> nothing owed.
+    const bigAdvance = [
+      payment({ id: 'nov', periodKey: '2026-11', expectedAmount: 1000, paidAmount: 2500 }),
+    ];
+    expect(studentDuesTotal('student-1', bigAdvance, { periodKey: '2026-12', expectedAmount: 1000 })).toBe(0);
+  });
+
+  test('advance is spent once across later dues, not twice', () => {
+    const rows = [
+      payment({ id: 'oct', periodKey: '2026-10', expectedAmount: 1000, paidAmount: 1500 }), // +500 advance
+      payment({ id: 'nov', periodKey: '2026-11', expectedAmount: 1000, paidAmount: 700 }), // 300 due, covered by advance
+    ];
+    // Dec no entry, fee 1000: advance left = 500-300=200 -> due 800.
+    expect(studentDuesTotal('student-1', rows, { periodKey: '2026-12', expectedAmount: 1000 })).toBe(800);
+  });
+
+  test('dues reminder reaches a student who never paid anything', () => {
+    const plan = duesReminderPlan({
+      students: [student('student-1', 'রহিম'), student('student-2', 'করিম')],
+      feePayments: [payment({ studentId: 'student-2', paidAmount: 1200 })],
+      messages: [],
+      dateKey: '2026-12-15',
+      currentMonth: {
+        periodKey: '2026-12',
+        expectedByStudentId: new Map([
+          ['student-1', 1000],
+          ['student-2', 1200],
+        ]),
+      },
+    });
+    expect(plan.recipients.map((r) => r.student.id)).toEqual(['student-1']);
+    expect(plan.totalDues).toBe(1000);
+    expect(plan.recipients[0].bodyBn).toContain('১,০০০');
+  });
+});

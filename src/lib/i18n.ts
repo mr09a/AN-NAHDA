@@ -1310,7 +1310,8 @@ export interface RoutineConflictItem {
   otherSubjectEn: string;
   otherTimeRange: string;
   otherPeriodOrder: number;
-  type: 'teacher' | 'room';
+  // 'class' = একই শ্রেণি + একই দিন + একই পিরিয়ডে দুটি বিষয় বসানো হয়েছে।
+  type: 'teacher' | 'room' | 'class';
   matchedValue: string;
 }
 
@@ -1350,6 +1351,7 @@ export function findRoutineConflictsForEntry(
     classId: string;
     teacherName: string;
     room: string;
+    subjectBn?: string;
   },
   allRoutines: import('../types/madrasa').RoutineEntry[]
 ): RoutineConflictItem[] {
@@ -1389,6 +1391,27 @@ export function findRoutineConflictsForEntry(
         otherPeriodOrder: other.periodOrder,
         type: 'room',
         matchedValue: candidate.room.trim(),
+      });
+    }
+
+    // একই শ্রেণির একই দিনের একই পিরিয়ডে আরেকটি বিষয় থাকলে সেটাও সংঘর্ষ,
+    // শিক্ষক/কক্ষ আলাদা হলেও। (শুধু হুবহু একই পিরিয়ড নম্বর; সময় মিললেই নয়।)
+    if (
+      candidate.classId &&
+      other.classId === candidate.classId &&
+      other.dayOfWeek === candidate.dayOfWeek &&
+      other.periodOrder === candidate.periodOrder
+    ) {
+      conflicts.push({
+        entryId: candidate.id || 'draft',
+        otherEntryId: other.id,
+        otherClassId: other.classId,
+        otherSubjectBn: other.subjectBn,
+        otherSubjectEn: other.subjectEn,
+        otherTimeRange: `${other.startTime}-${other.endTime}`,
+        otherPeriodOrder: other.periodOrder,
+        type: 'class',
+        matchedValue: (candidate.subjectBn || '').trim() || other.subjectBn,
       });
     }
   }

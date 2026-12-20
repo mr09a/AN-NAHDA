@@ -434,7 +434,7 @@ export function sanitizeBackupFeePayment(raw: unknown, fallbackActor: string) {
   };
 }
 
-export function sanitizeBackupRoutine(raw: unknown, fallbackActor: string) {
+export function sanitizeBackupRoutine(raw: unknown, _fallbackActor: string) {
   const r = sanitizePlainRecord(raw);
   const days: WeekdayKey[] = ['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'];
   const dayOfWeek = days.includes(r.dayOfWeek as WeekdayKey) ? (r.dayOfWeek as WeekdayKey) : 'sat';
@@ -447,9 +447,9 @@ export function sanitizeBackupRoutine(raw: unknown, fallbackActor: string) {
     subjectBn: str(r.subjectBn, 120, 'বিষয়'),
     subjectEn: str(r.subjectEn, 120),
     teacherName: str(r.teacherName, 120, 'শিক্ষক'),
-    teacherEmail: str(r.teacherEmail, 160).toLowerCase(),
+    // No teacherEmail/updatedBy: routines are publicly readable and staff
+    // emails from an old backup must not be restored into them.
     room: str(r.room, 40),
-    updatedBy: str(r.updatedBy, 160, fallbackActor) || fallbackActor,
   };
 }
 

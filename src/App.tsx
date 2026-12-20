@@ -236,6 +236,37 @@ import type {
   WorkspaceMember,
 } from './types/madrasa';
 
+function tabsForRole(role: ActivePortalRole): ActiveTab[] {
+  switch (role) {
+    case 'admin':
+      return [
+        'overview', 'routine', 'holidays', 'fees', 'accounts', 'reports',
+        'daily_log', 'classes', 'students', 'missing_docs', 'results',
+        'messages', 'settings',
+      ];
+    case 'moderator':
+      // অ্যাকাউন্ট্যান্ট: হিসাব + শিক্ষার্থী; রেজাল্ট নয়।
+      return [
+        'overview', 'fees', 'accounts', 'reports', 'students',
+        'missing_docs', 'classes', 'daily_log', 'routine', 'holidays',
+        'messages',
+      ];
+    case 'class_teacher':
+    case 'subject_teacher':
+      // Teachers can view every class/student roster/result/routine.
+      // Fee details, daily logs, settings, and student-record editing
+      // remain office/admin work.
+      return [
+        'overview', 'classes', 'students', 'missing_docs', 'results',
+        'messages', 'routine', 'holidays',
+      ];
+    case 'guardian':
+      return ['overview', 'messages', 'fees', 'results', 'routine', 'holidays'];
+    default:
+      return ['overview', 'routine', 'holidays'];
+  }
+}
+
 export default function App() {
   const [lang, setLang] = useState<LangMode>(() => {
     try {
@@ -709,7 +740,15 @@ export default function App() {
 
     // Public: class/fee structure, routine, holidays, public notices.
     listen<AcademicClass>(query(col('classes'), orderBy('order', 'asc')), 'classes', setClasses);
-    listen<RoutineEntry>(query(col('routines')), 'routines', setRoutines);
+    listen<RoutineEntry>(query(col('routines')), 'routines', (rows) =>
+      setRoutines(
+        rows.map((r) => ({
+          ...r,
+          teacherEmail: r.teacherEmail || '',
+          updatedBy: r.updatedBy || '',
+        }))
+      )
+    );
     listen<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc')), 'holidays', setHolidays);
     const noticeAudiences =
       kind === 'guardian'
@@ -745,7 +784,16 @@ export default function App() {
       } else {
         setExamResults([]);
       }
-      listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc')), 'guardianMessages', setGuardianMessages);
+      // Accountant (moderator) never loads result-type guardian messages:
+      // they carry grade/GPA summaries, which are not the accountant's area.
+      listen<GuardianMessage>(
+        query(col('guardianMessages'), orderBy('createdAt', 'desc')),
+        'guardianMessages',
+        (rows) =>
+          setGuardianMessages(
+            kind === 'moderator' ? rows.filter((m) => m.type !== 'result') : rows
+          )
+      );
       listen<GuardianMessageRead>(query(col('guardianMessageReads')), 'guardianMessageReads', setGuardianMessageReads);
       listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments);
       listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries);
@@ -1550,60 +1598,10 @@ export default function App() {
 
   // allowedTabsForRole & auto-tab guard moved above splash early-return to preserve hook order
 
-  const allowedTabsForRole = useMemo<ActiveTab[]>(() => {
-    switch (portalRole) {
-      case 'admin':
-        return [
-          'overview',
-          'routine',
-          'holidays',
-          'fees',
-          'accounts',
-          'reports',
-          'daily_log',
-          'classes',
-          'students',
-          'missing_docs',
-          'results',
-          'messages',
-          'settings',
-        ];
-      case 'moderator':
-        // অ্যাকাউন্ট্যান্ট: হিসাব + শিক্ষার্থী; রেজাল্ট নয়।
-        return [
-          'overview',
-          'fees',
-          'accounts',
-          'reports',
-          'students',
-          'missing_docs',
-          'classes',
-          'daily_log',
-          'routine',
-          'holidays',
-          'messages',
-        ];
-      case 'class_teacher':
-      case 'subject_teacher':
-        // Teachers can view every class/student roster/result/routine.
-        // Fee details, daily logs, settings, and student-record editing
-        // remain office/admin work.
-        return [
-          'overview',
-          'classes',
-          'students',
-          'missing_docs',
-          'results',
-          'messages',
-          'routine',
-          'holidays',
-        ];
-      case 'guardian':
-        return ['overview', 'messages', 'fees', 'results', 'routine', 'holidays'];
-      default:
-        return ['overview', 'routine', 'holidays'];
-    }
-  }, [portalRole]);
+  const allowedTabsForRole = useMemo<ActiveTab[]>(
+    () => tabsForRole(portalRole),
+    [portalRole]
+  );
 
   useEffect(() => {
     if (!allowedTabsForRole.includes(activeTab)) {
@@ -1813,6 +1811,14 @@ export default function App() {
             ? `GitHub-এ নতুন কমিট (${commit.shortSha}) পাওয়া গেছে!`
             : `New GitHub commit (${commit.shortSha}) detected!`
         );
+      } else if (!info || !webInfo || !commit) {
+        // কোনো একটি যাচাই ব্যর্থ হলে "সর্বশেষ ভার্সনে আছে" বলা যাবে না —
+        // আপডেট আছে কি না সেটাই জানা যায়নি।
+        showToast(
+          lang === 'bn'
+            ? 'আপডেট যাচাই করা যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন'
+            : 'Could not check for updates — check your internet connection and try again'
+        );
       } else {
         showToast(
           lang === 'bn'
@@ -1820,6 +1826,12 @@ export default function App() {
             : 'App is already up to date'
         );
       }
+    } catch {
+      showToast(
+        lang === 'bn'
+          ? 'আপডেট যাচাই করা যায়নি — ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন'
+          : 'Could not check for updates — check your internet connection and try again'
+      );
     } finally {
       setCheckingUpdate(false);
     }
@@ -1912,6 +1924,39 @@ export default function App() {
   const roleMeta = getPortalRoleMeta(portalRole, lang);
   const displayRole: ActivePortalRole = canAdmin && previewRole ? previewRole : portalRole;
   const isPreviewingOtherRole = canAdmin && previewRole !== null && previewRole !== portalRole;
+  // Preview must look like the previewed role, not like Admin: teacher/
+  // guardian/general previews get student rows without guardian mobile,
+  // address, birth-registration, parents or notes (mirrors what those
+  // roles actually load), and search stays inside the previewed role's
+  // tabs and data scope.
+  const previewHidesSensitiveStudents =
+    isPreviewingOtherRole && displayRole !== 'admin' && displayRole !== 'moderator';
+  const overviewStudents = previewHidesSensitiveStudents
+    ? students.map((stu) => ({
+        ...stu,
+        guardianPhone: '',
+        guardianPhone2: '',
+        address: '',
+        birthRegNo: '',
+        fatherName: '',
+        motherName: '',
+        notes: '',
+      }))
+    : students;
+  const searchStudents = !isPreviewingOtherRole
+    ? students
+    : displayRole === 'guardian'
+      ? overviewStudents.slice(0, 2)
+      : displayRole === 'viewer'
+        ? []
+        : overviewStudents;
+  const searchNotices = !isPreviewingOtherRole
+    ? notices
+    : displayRole === 'viewer'
+      ? notices.filter((n) => n.audience === 'all')
+      : displayRole === 'guardian'
+        ? notices.filter((n) => n.audience === 'all' || n.audience === 'guardians')
+        : notices;
   const dashboardPreviewBar = canAdmin ? (
   <div className="no-print bg-amber-50/60 border border-slate-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
     <div className="flex items-center gap-2 text-xs text-slate-700">
@@ -2655,12 +2700,12 @@ export default function App() {
               </div>
               <GlobalSearch
                 compact
-                students={students}
+                students={searchStudents}
                 classes={classes}
                 routines={routines}
-                notices={notices}
+                notices={searchNotices}
                 holidays={holidays}
-                allowedTabs={allowedTabsForRole}
+                allowedTabs={tabsForRole(displayRole)}
                 lang={lang}
                 onSelect={(result) => {
                   if (result.dayOfWeek) setRoutineDay(result.dayOfWeek);
@@ -3116,7 +3161,7 @@ export default function App() {
               academicYear={workspace.academicYear}
               classes={classes}
               docTypes={docTypes}
-              students={students}
+              students={overviewStudents}
               enrollmentHistory={enrollmentHistory}
               guardianStudents={guardianStudents}
               feePayments={feePayments}
@@ -3156,7 +3201,11 @@ export default function App() {
                   inClass,
                   rows,
                   hijriOffsetDays,
-                  { academicYear: workspace.academicYear }
+                  {
+                    academicYear: workspace.academicYear,
+                    canEditSensitiveFields:
+                      portalRole === 'admin' || portalRole === 'moderator',
+                  }
                 );
                 if (created > 0) {
                   showToast(

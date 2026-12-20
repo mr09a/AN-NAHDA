@@ -19,6 +19,8 @@ import {
   getGradeFromPercentage,
   subjectEntryFromParts,
   subjectEntryFromTotal,
+  subjectEntryToParts,
+  subjectEntryToTotal,
 } from '../lib/curriculum';
 import { formatNumber, toLatinDigits } from '../lib/i18n';
 import {
@@ -149,6 +151,8 @@ export function ExamResultsView({
   const [editingStudent, setEditingStudent] = useState<StudentAdmission | null>(null);
   const [marksDraft, setMarksDraft] = useState<Record<string, SubjectMarkEntry>>({});
   const [marksEntryMode, setMarksEntryMode] = useState<'total' | 'parts'>('total');
+  const [marksWarning, setMarksWarning] = useState<string | null>(null);
+  const [publishConfirmKey, setPublishConfirmKey] = useState<string | null>(null);
   const [savingMarks, setSavingMarks] = useState(false);
 
   // Printable Marksheet Modal State
@@ -219,10 +223,14 @@ export function ExamResultsView({
     [resultsByStudentId]
   );
   const meritFor = (studentId: string, res?: ExamResult): number | undefined => {
+    // Staff see the live rank from current marks; the stamped position is
+    // only for guardians, who receive just their child's document. A stale
+    // stamp must never outrank the live calculation in staff lists.
+    if (!readOnlyGuardian) return meritRankByStudentId.get(studentId);
     if (typeof res?.meritPosition === 'number' && res.meritPosition > 0) {
       return res.meritPosition;
     }
-    return readOnlyGuardian ? undefined : meritRankByStudentId.get(studentId);
+    return undefined;
   };
   const publishedCount = useMemo(
     () => Array.from(resultsByStudentId.values()).filter(isPublishedResult).length,
@@ -230,6 +238,15 @@ export function ExamResultsView({
   );
   const allPublished =
     resultsByStudentId.size > 0 && publishedCount === resultsByStudentId.size;
+  // Publish completeness: active students of the class with no result yet.
+  const missingResultCount = classStudents.filter(
+    (stu) =>
+      (!stu.enrollmentStatus || stu.enrollmentStatus === 'active') &&
+      !resultsByStudentId.has(stu.id)
+  ).length;
+  const publishKey = `${selectedClassId}|${examYear}|${selectedTerm}|${missingResultCount}|${resultsByStudentId.size}`;
+  const publishConfirmPending =
+    missingResultCount > 0 && publishConfirmKey === publishKey;
 
   const classSummary = useMemo(() => {
     const results = Array.from(resultsByStudentId.values());
@@ -255,15 +272,42 @@ export function ExamResultsView({
       (e) => !e.directTotal && (e.written > 0 || e.mcq > 0 || e.oral > 0)
     );
     setMarksEntryMode(hasParts ? 'parts' : 'total');
+    setMarksWarning(null);
     setEditingStudent(stu);
   };
 
   const updateSubjectTotal = (subj: ExamSubject, rawVal: string) => {
     const num = parseInt(toLatinDigits(rawVal), 10) || 0;
+    // Never clamp silently: tell the teacher the mark was capped.
+    setMarksWarning(
+      num > subj.fullMarks
+        ? lang === 'bn'
+          ? `⚠️ ${subj.nameBn}: পূর্ণমান ${formatNumber(subj.fullMarks, 'bn')}, কিন্তু ${formatNumber(num, 'bn')} লেখা হয়েছে — নম্বর ${formatNumber(subj.fullMarks, 'bn')}-এ সীমাবদ্ধ রাখা হলো। ঠিক করে লিখুন।`
+          : `⚠️ ${subj.nameEn}: full marks ${subj.fullMarks}, but ${num} was entered — capped at ${subj.fullMarks}. Please correct it.`
+        : null
+    );
     setMarksDraft((prev) => ({
       ...prev,
       [subj.id]: subjectEntryFromTotal(subj, num),
     }));
+  };
+
+  // Switching total <-> parts converts every draft entry so no entered
+  // total is lost.
+  const switchMarksEntryMode = (mode: 'total' | 'parts') => {
+    if (mode === marksEntryMode) return;
+    setMarksDraft((prev) => {
+      const next: Record<string, SubjectMarkEntry> = {};
+      for (const subj of classSubjects) {
+        const entry = prev[subj.id] || { written: 0, mcq: 0, oral: 0, total: 0 };
+        next[subj.id] =
+          mode === 'parts'
+            ? subjectEntryToParts(subj, entry)
+            : subjectEntryToTotal(subj, entry);
+      }
+      return next;
+    });
+    setMarksEntryMode(mode);
   };
 
   const updateSubjectScore = (
@@ -277,7 +321,15 @@ export function ExamResultsView({
         : part === 'mcq'
           ? subj.mcqMarks
           : subj.oralPracticalMarks;
-    const num = Math.max(0, Math.min(maxForPart, parseInt(toLatinDigits(rawVal), 10) || 0));
+    const rawNum = parseInt(toLatinDigits(rawVal), 10) || 0;
+    setMarksWarning(
+      rawNum > maxForPart
+        ? lang === 'bn'
+          ? `⚠️ ${subj.nameBn}: এই অংশের পূর্ণমান ${formatNumber(maxForPart, 'bn')}, কিন্তু ${formatNumber(rawNum, 'bn')} লেখা হয়েছে — নম্বর ${formatNumber(maxForPart, 'bn')}-এ সীমাবদ্ধ রাখা হলো। ঠিক করে লিখুন।`
+          : `⚠️ ${subj.nameEn}: this part's full marks is ${maxForPart}, but ${rawNum} was entered — capped at ${maxForPart}. Please correct it.`
+        : null
+    );
+    const num = Math.max(0, Math.min(maxForPart, rawNum));
 
     setMarksDraft((prev) => {
       const cur = prev[subj.id] || { written: 0, mcq: 0, oral: 0, total: 0 };
@@ -298,15 +350,21 @@ export function ExamResultsView({
     setActionError(null);
     try {
       const existingResult = resultsByStudentId.get(editingStudent.id);
+      const wasPublished = existingResult
+        ? isPublishedResult(existingResult)
+        : false;
+      // Only Admin/class teacher keep a result published while editing.
+      // A subject teacher's edit always lands unpublished (Rules enforce
+      // the same), so guardians never see a half-corrected report; the
+      // class teacher/Admin republishes after checking.
+      const published = canPublish && wasPublished;
       await onSaveResult(
         {
           examYear,
           term: selectedTerm,
           examTitle: examTitleFor(selectedTerm, examYear),
-          // Editing keeps the current publish state; new marks start
-          // unpublished so guardians never see half-entered results.
-          published: existingResult ? isPublishedResult(existingResult) : false,
-          meritPosition: existingResult?.meritPosition ?? null,
+          published,
+          meritPosition: published ? existingResult?.meritPosition ?? null : null,
           studentId: editingStudent.id,
           classId: selectedClassId,
           marksBySubject: marksDraft,
@@ -484,12 +542,30 @@ export function ExamResultsView({
                 : lang === 'bn'
                   ? `প্রকাশিত ${formatNumber(publishedCount, 'bn')}/${formatNumber(resultsByStudentId.size, 'bn')} জন। প্রকাশ করলে অভিভাবকরা নিজের সন্তানের রিপোর্ট কার্ড ও মেধাক্রম দেখতে পাবেন।`
                   : `Published ${publishedCount}/${resultsByStudentId.size}. Publishing lets guardians see their own child report card and merit.`}
+              {missingResultCount > 0 && (
+                <span className="block mt-1 font-bold text-amber-800">
+                  {lang === 'bn'
+                    ? `⚠️ এই শ্রেণির ${formatNumber(missingResultCount, 'bn')} জন শিক্ষার্থীর ফলাফল এখনো এন্ট্রি হয়নি।`
+                    : `⚠️ ${missingResultCount} student(s) in this class have no result entered yet.`}
+                  {publishConfirmPending &&
+                    (lang === 'bn'
+                      ? ' তবু প্রকাশ করতে আবার “তবু প্রকাশ করুন” চাপুন।'
+                      : ' Press “Publish anyway” again to publish without them.')}
+                </span>
+              )}
             </p>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={publishing}
                 onClick={async () => {
+                  // Incomplete class: first press only warns (how many are
+                  // missing); publishing anyway needs a second press.
+                  if (missingResultCount > 0 && !publishConfirmPending) {
+                    setPublishConfirmKey(publishKey);
+                    return;
+                  }
+                  setPublishConfirmKey(null);
                   setPublishing(true);
                   setActionError(null);
                   try {
@@ -516,8 +592,20 @@ export function ExamResultsView({
               >
                 {publishing
                   ? lang === 'bn' ? 'প্রকাশ হচ্ছে...' : 'Publishing...'
-                  : lang === 'bn' ? 'ফলাফল প্রকাশ করুন' : 'Publish results'}
+                  : publishConfirmPending
+                    ? lang === 'bn' ? 'তবু প্রকাশ করুন' : 'Publish anyway'
+                    : lang === 'bn' ? 'ফলাফল প্রকাশ করুন' : 'Publish results'}
               </button>
+              {publishConfirmPending && (
+                <button
+                  type="button"
+                  disabled={publishing}
+                  onClick={() => setPublishConfirmKey(null)}
+                  className="min-h-[40px] px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                </button>
+              )}
               {publishedCount > 0 && (
                 <button
                   type="button"
@@ -955,18 +1043,31 @@ export function ExamResultsView({
                   {actionError}
                 </div>
               )}
+              {!canPublish &&
+                isPublishedResult(resultsByStudentId.get(editingStudent.id) || {}) && (
+                  <div className="mx-6 mt-4 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-3">
+                    {lang === 'bn'
+                      ? '⚠️ এই ফলাফল প্রকাশিত আছে। নম্বর বদলে সেভ করলে এটি অপ্রকাশিত হয়ে যাবে — অভিভাবক তখন দেখতে পাবেন না। শ্রেণী শিক্ষক বা অ্যাডমিন যাচাই করে আবার প্রকাশ করবেন।'
+                      : '⚠️ This result is published. Saving changed marks will unpublish it — guardians will not see it until the class teacher/Admin republishes.'}
+                  </div>
+                )}
+              {marksWarning && (
+                <div className="mx-6 mt-4 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-3" role="alert">
+                  {marksWarning}
+                </div>
+              )}
               <div className="px-6 pt-4">
                 <div className="grid grid-cols-2 gap-2 p-1 bg-slate-200/80 rounded-xl">
                   <button
                     type="button"
-                    onClick={() => setMarksEntryMode('total')}
+                    onClick={() => switchMarksEntryMode('total')}
                     className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer ${marksEntryMode === 'total' ? 'bg-[#136F46] text-white' : 'text-slate-700 hover:bg-white/60'}`}
                   >
                     {lang === 'bn' ? '✅ মোট নাম্বার সরাসরি (এক ঘরে)' : '✅ Total marks directly'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setMarksEntryMode('parts')}
+                    onClick={() => switchMarksEntryMode('parts')}
                     className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer ${marksEntryMode === 'parts' ? 'bg-[#092C44] text-white' : 'text-slate-700 hover:bg-white/60'}`}
                   >
                     {lang === 'bn' ? 'আলাদা আলাদা অংশ (লিখিত/MCQ/মৌখিক)' : 'Separate parts'}
