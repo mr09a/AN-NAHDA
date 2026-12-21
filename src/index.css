@@ -347,14 +347,52 @@
   /* Official A4 marksheet: one student per page, table must never clip
      on the right. Optional percent/highest columns are screen-only;
      the sheet is compacted so 10-12 subjects fit a single A4 page. */
+  /* Exactly one A4 page per student: @page margin is 10mm, so the
+     printable height is 277mm. The sheet fills it as a column and the
+     signature row is pushed to the bottom of the page. */
   .marksheet-sheet {
-    break-inside: auto;
-    page-break-inside: auto;
-    zoom: 0.88;
-    padding: 16px !important;
-    border-radius: 0 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    height: 276mm;
+    display: flex !important;
+    flex-direction: column;
+    padding: 10px 14px !important;
+    border-radius: 4px !important;
+    overflow: hidden;
   }
 
+  .marksheet-sheet > * + * {
+    margin-top: 6px !important;
+  }
+
+  .marksheet-sheet > *:last-child {
+    margin-top: auto !important;
+    padding-top: 12px !important;
+  }
+
+.marksheet-sheet > * + * {
+    margin-top: 6px !important;
+  }
+  .marksheet-sheet > *:last-child {
+    margin-top: auto !important;
+    padding-top: 12px !important;
+  }
+  .marksheet-sheet img {
+    width: 44px !important;
+    height: 44px !important;
+  }
+  .marksheet-sheet h2 {
+    font-size: 17px !important;
+    line-height: 1.25 !important;
+  }
+  .marksheet-sheet .rounded-lg {
+    padding: 7px 10px !important;
+  }
+  .marksheet-sheet > div:nth-child(2) { padding-bottom: 6px !important; }
+  .marksheet-sheet > div:nth-child(3) { row-gap: 4px !important; }
+  .marksheet-sheet > div:nth-last-child(2),
+  .marksheet-sheet > div:nth-last-child(3) { font-size: 10px !important; }
+  .marksheet-sheet > div:nth-last-child(2) .grid > div { padding: 4px 2px !important; }
   .marksheet-sheet .marksheet-print-optional {
     display: none !important;
   }
@@ -367,7 +405,8 @@
 
   .marksheet-sheet th,
   .marksheet-sheet td {
-    padding: 3px 5px !important;
+    padding: 1px 4px !important;
+    line-height: 1.25 !important;
     overflow-wrap: break-word;
   }
 

@@ -41,6 +41,7 @@ import {
   MADRASAH_GRADING_SCALE,
   buildMarksheetBatchBundle,
 } from '../src/lib/v2/marksheetDocument';
+import { readFileSync } from 'node:fs';
 import { sanitizeFilename } from '../src/lib/printDocument';
 import type {
   AcademicClass,
@@ -691,11 +692,33 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(guardianBundle.items).toHaveLength(0);
   });
 
+  test('print button opens the print screen directly, never downloads instead', () => {
+    // Regression: on mobile Chrome window.print() returns immediately
+    // while the preview opens, and a "<40ms = failed" heuristic turned
+    // the Print button into an HTML-file download that users could not
+    // print from their phone.
+    const src = readFileSync(new URL('../src/lib/printDocument.ts', import.meta.url), 'utf8');
+    expect(src).toContain('window.print()');
+    expect(src).not.toContain('elapsed < 40');
+    expect(src).not.toContain('beforePrintFired');
+    // APK path goes through the native PrintManager plugin.
+    expect(src).toContain('AnNahdaGoogleAuth');
+    expect(src).toContain('printPage');
+    // Downloaded file opens the print screen itself.
+    expect(src).toContain('autoPrint: true');
+    const java = readFileSync(
+      new URL(
+        '../plugins/annahda-google-auth/android/src/main/java/com/annahda/googleauth/AnNahdaGoogleAuthPlugin.java',
+        import.meta.url
+      ),
+      'utf8'
+    );
+    expect(java).toContain('PrintManager');
+    expect(java).toContain('ISO_A4');
+  });
+
   test('sanitizes Bengali and English print/export filenames safely', () => {
     expect(sanitizeFilename('  আন-নাহদা / বার্ষিক (২০২৬)  ')).toBe('আন-নাহদা_বার্ষিক_২০২৬');
     expect(sanitizeFilename('***')).toBe('annahda_document');
   });
 });
-
-
-
