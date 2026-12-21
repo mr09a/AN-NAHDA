@@ -1,6 +1,10 @@
 package com.annahda.googleauth;
 
+import android.content.Context;
 import android.content.Intent;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
+import android.webkit.WebView;
 
 import androidx.activity.result.ActivityResult;
 
@@ -85,6 +89,40 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
                 call.reject("Google sign-in failed (status " + status + ").", "google/failed");
             }
         }
+    }
+
+    /**
+     * Opens the Android system print screen (printer / Save as PDF) for the
+     * current WebView page. window.print() is a no-op inside Android
+     * WebView, so the marksheet "প্রিন্ট / PDF" button calls this instead.
+     * The page's print CSS isolates the marksheet, one student per A4 page.
+     */
+    @PluginMethod
+    public void printPage(PluginCall call) {
+        String title = call.getString("title", "An-Nahda-Marksheet");
+        getActivity().runOnUiThread(() -> {
+            try {
+                WebView webView = getBridge().getWebView();
+                PrintManager printManager =
+                    (PrintManager) getContext().getSystemService(Context.PRINT_SERVICE);
+                if (webView == null || printManager == null) {
+                    call.reject("Print service is not available.", "print/unavailable");
+                    return;
+                }
+                PrintAttributes attributes = new PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .setMinMargins(new PrintAttributes.Margins(394, 394, 394, 394))
+                    .build();
+                printManager.print(
+                    title,
+                    webView.createPrintDocumentAdapter(title),
+                    attributes
+                );
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Could not open the print screen.", "print/failed", e);
+            }
+        });
     }
 
     @PluginMethod

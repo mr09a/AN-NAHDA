@@ -27,12 +27,16 @@ function imageElementToDataUrl(img: HTMLImageElement): string | null {
     if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
       return null;
     }
+    // Print sheets show the logo/QR at ~56px; embedding the full-size
+    // original in every student's sheet made a 45-student file ~1.9MB.
+    // Cap the embedded copy at 192px (still crisp at print size).
+    const scale = Math.min(1, 192 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
-    canvas.width = img.naturalWidth;
-    canvas.height = img.naturalHeight;
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
-    ctx.drawImage(img, 0, 0);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL('image/png');
   } catch {
     return null;
@@ -204,7 +208,7 @@ export function buildStandalonePrintableHtml(
           // Cross-origin stylesheet (e.g. Google Fonts); keep safe <link> tag fallback
         }
         const linkTag = safeHref ? `<link rel="stylesheet" href="${escapeHtml(safeHref)}" />` : '';
-        return inlinedRules ? `${linkTag}\n<style>${inlinedRules}</style>` : linkTag;
+        return inlinedRules ? `<style>${inlinedRules}</style>` : linkTag;
       }
       const cssText = (node.textContent || '').replace(/<\/style/gi, '<\\/style');
       return `<style>${cssText}</style>`;
@@ -385,22 +389,56 @@ export function buildStandalonePrintableHtml(
         print-color-adjust: exact !important;
       }
       .marksheet-sheet {
-        break-inside: auto;
-        page-break-inside: auto;
-        zoom: 0.88;
-        padding: 16px !important;
-        border-radius: 0 !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        height: 276mm;
+        display: flex !important;
+        flex-direction: column;
+        padding: 10px 14px !important;
+        border-radius: 4px !important;
+        overflow: hidden;
       }
+      .marksheet-sheet > * + * {
+        margin-top: 6px !important;
+      }
+      .marksheet-sheet > *:last-child {
+        margin-top: auto !important;
+        padding-top: 12px !important;
+      }
+.marksheet-sheet > * + * {
+        margin-top: 6px !important;
+      }
+      .marksheet-sheet > *:last-child {
+        margin-top: auto !important;
+        padding-top: 12px !important;
+      }
+      .marksheet-sheet img {
+        width: 44px !important;
+        height: 44px !important;
+      }
+      .marksheet-sheet h2 {
+        font-size: 17px !important;
+        line-height: 1.25 !important;
+      }
+      .marksheet-sheet .rounded-lg {
+        padding: 7px 10px !important;
+      }
+      .marksheet-sheet > div:nth-child(2) { padding-bottom: 6px !important; }
+      .marksheet-sheet > div:nth-child(3) { row-gap: 4px !important; }
+      .marksheet-sheet > div:nth-last-child(2),
+      .marksheet-sheet > div:nth-last-child(3) { font-size: 10px !important; }
+      .marksheet-sheet > div:nth-last-child(2) .grid > div { padding: 4px 2px !important; }
       .marksheet-sheet .marksheet-print-optional {
         display: none !important;
       }
       .marksheet-sheet table {
         width: 100% !important;
-        font-size: 11px !important;
+        font-size: 10px !important;
       }
       .marksheet-sheet th,
       .marksheet-sheet td {
-        padding: 3px 5px !important;
+        padding: 1px 4px !important;
+        line-height: 1.25 !important;
         overflow-wrap: break-word;
       }
       img {
@@ -463,7 +501,7 @@ export function exportPrintableHtmlFile(
   try {
     const html = buildStandalonePrintableHtml(target, title, {
       includeToolbar: true,
-      autoPrint: false,
+      autoPrint: true,
     });
     const filename = `${sanitizeFilename(title)}_${new Date().toISOString().slice(0, 10)}.html`;
     const blob = new Blob(['\uFEFF', html], { type: 'text/html;charset=utf-8' });
@@ -520,8 +558,8 @@ export function exportPrintableHtmlFile(
 
     onNotify?.(
       lang === 'bn'
-        ? 'প্রিন্ট / PDF-রেডি ডকুমেন্ট ফাইল ডাউনলোড হয়েছে — Chrome বা Files অ্যাপে খুলে প্রিন্ট / Save as PDF করুন'
-        : 'Printable document downloaded (.html) — open in Chrome or Files to Print / Save as PDF'
+        ? 'ডকুমেন্ট ফাইল ডাউনলোড হয়েছে — ফাইলটা খুললেই প্রিন্টের পর্দা আসবে, সেখান থেকে প্রিন্ট / Save as PDF করুন'
+        : 'Document downloaded — open the file and the print screen will appear for Print / Save as PDF'
     );
     return true;
   } catch {
@@ -564,16 +602,23 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
     window.addEventListener('afterprint', cleanupPrintMarker, { once: true });
   }
 
-  // Native Android WebView bridge (supported in newly built APKs)
-  const androidBridge = (
-    window as unknown as {
-      AndroidPrint?: { printPage?: (jobTitle?: string) => void };
-    }
-  ).AndroidPrint;
-
-  if (androidBridge?.printPage) {
+  // Native Android print: Capacitor plugin (APK) or legacy WebView bridge.
+  // window.print() is a no-op inside Android WebView, so the APK must go
+  // through PrintManager, which opens the system print / Save-as-PDF screen.
+  const nativePrint = resolveNativePrint();
+  if (nativePrint) {
     try {
-      androidBridge.printPage(title);
+      const result = nativePrint(title);
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {
+          cleanupPrintMarker();
+          onNotify?.(
+            lang === 'bn'
+              ? 'প্রিন্টের পর্দা খোলা যায়নি — আবার প্রিন্ট বাটনে চাপুন'
+              : 'Could not open the print screen — please tap Print again'
+          );
+        });
+      }
       setTimeout(cleanupPrintMarker, 4000);
       return;
     } catch {
@@ -581,36 +626,58 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
     }
   }
 
-  let beforePrintFired = false;
-  const onBeforePrint = () => {
-    beforePrintFired = true;
+  // Web / mobile browser: open the browser print screen directly.
+  // Do NOT second-guess with a timer: on mobile Chrome window.print()
+  // returns immediately while the print preview is still opening and
+  // beforeprint may not have fired yet. The old "<40ms = print failed,
+  // download a file instead" heuristic is exactly why tapping
+  // "প্রিন্ট / PDF" on a phone downloaded an HTML file and never printed.
+  const previousTitle = document.title;
+  document.title = title;
+  const restoreTitle = () => {
+    document.title = previousTitle;
   };
-  window.addEventListener('beforeprint', onBeforePrint, { once: true });
-
-  const startedAt = performance.now();
+  window.addEventListener('afterprint', restoreTitle, { once: true });
   try {
     window.print();
   } catch {
-    window.removeEventListener('beforeprint', onBeforePrint);
+    window.removeEventListener('afterprint', restoreTitle);
+    restoreTitle();
     cleanupPrintMarker();
-    exportPrintableHtmlFile(activeEl, title, lang, onNotify);
+    onNotify?.(
+      lang === 'bn'
+        ? 'প্রিন্টের পর্দা খোলা যায়নি — “ফাইল ডাউনলোড” বাটন ব্যবহার করুন'
+        : 'Could not open the print screen — please use the Download File button'
+    );
     return;
   }
-  const elapsed = performance.now() - startedAt;
-
-  // IMPORTANT: Check synchronously right after window.print() returns so user activation
-  // has NOT expired! In sandboxed iframes/WebViews where window.print() is ignored,
-  // beforePrintFired stays false and elapsed < 40ms — calling exportPrintableHtmlFile
-  // immediately preserves the user gesture so browser download succeeds.
-  if (!beforePrintFired && elapsed < 40) {
-    window.removeEventListener('beforeprint', onBeforePrint);
-    cleanupPrintMarker();
-    exportPrintableHtmlFile(activeEl, title, lang, onNotify);
-    return;
-  }
-
   setTimeout(() => {
-    window.removeEventListener('beforeprint', onBeforePrint);
-  }, 500);
-  setTimeout(cleanupPrintMarker, 4000);
+    restoreTitle();
+    cleanupPrintMarker();
+  }, 4000);
+}
+
+type NativePrintFn = (title: string) => Promise<unknown> | void;
+
+function resolveNativePrint(): NativePrintFn | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    AndroidPrint?: { printPage?: (jobTitle?: string) => void };
+    Capacitor?: {
+      Plugins?: {
+        AnNahdaGoogleAuth?: {
+          printPage?: (options: { title: string }) => Promise<unknown>;
+        };
+      };
+    };
+  };
+  const pluginPrint = w.Capacitor?.Plugins?.AnNahdaGoogleAuth?.printPage;
+  if (typeof pluginPrint === 'function') {
+    return (title) => w.Capacitor!.Plugins!.AnNahdaGoogleAuth!.printPage!({ title });
+  }
+  const bridgePrint = w.AndroidPrint?.printPage;
+  if (typeof bridgePrint === 'function') {
+    return (title) => w.AndroidPrint!.printPage!(title);
+  }
+  return null;
 }
