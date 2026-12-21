@@ -608,6 +608,38 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(guardianBundle.items[0].meritPosition).toBe(1);
   });
 
+  test('missing subject mark prints as incomplete, never as zero/fail', () => {
+    const incomplete: ExamResult = {
+      ...results[0],
+      marksBySubject: { sub1: { written: 60, mcq: 18, oral: 9, total: 87 } },
+      totalObtained: 87,
+    };
+    const bundle = buildMarksheetBatchBundle({
+      scope: 'student',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      madrasaNameBn: 'আন-নাহদা',
+      madrasaNameEn: 'An-Nahda',
+      classes,
+      students,
+      examSubjects: subjects,
+      examResults: [incomplete, results[1]],
+      selectedClassId: 'c1',
+      selectedStudentId: 's1',
+    });
+    const item = bundle.items[0];
+    expect(item.isComplete).toBe(false);
+    expect(item.enteredCount).toBe(1);
+    expect(item.missingCount).toBe(1);
+    expect(item.subjects[0].entered).toBe(true);
+    expect(item.subjects[1].entered).toBe(false);
+    expect(item.subjects[1].passed).toBe(false);
+    expect(item.meritPosition).toBeNull();
+    expect(item.remarkBn).toContain('অসম্পূর্ণ');
+    expect(item.remarkBn).toContain('বাংলা');
+  });
+
   test('sanitizes Bengali and English print/export filenames safely', () => {
     expect(sanitizeFilename('  আন-নাহদা / বার্ষিক (২০২৬)  ')).toBe('আন-নাহদা_বার্ষিক_২০২৬');
     expect(sanitizeFilename('***')).toBe('annahda_document');

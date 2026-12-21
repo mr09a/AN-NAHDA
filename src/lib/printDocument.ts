@@ -384,6 +384,25 @@ export function buildStandalonePrintableHtml(
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
+      .marksheet-sheet {
+        break-inside: auto;
+        page-break-inside: auto;
+        zoom: 0.88;
+        padding: 16px !important;
+        border-radius: 0 !important;
+      }
+      .marksheet-sheet .marksheet-print-optional {
+        display: none !important;
+      }
+      .marksheet-sheet table {
+        width: 100% !important;
+        font-size: 11px !important;
+      }
+      .marksheet-sheet th,
+      .marksheet-sheet td {
+        padding: 3px 5px !important;
+        overflow-wrap: break-word;
+      }
       img {
         display: inline-block !important;
         visibility: visible !important;

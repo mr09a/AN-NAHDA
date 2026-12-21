@@ -343,6 +343,37 @@
     break-after: page;
     page-break-after: always;
   }
+
+  /* Official A4 marksheet: one student per page, table must never clip
+     on the right. Optional percent/highest columns are screen-only;
+     the sheet is compacted so 10-12 subjects fit a single A4 page. */
+  .marksheet-sheet {
+    break-inside: auto;
+    page-break-inside: auto;
+    zoom: 0.88;
+    padding: 16px !important;
+    border-radius: 0 !important;
+  }
+
+  .marksheet-sheet .marksheet-print-optional {
+    display: none !important;
+  }
+
+  .marksheet-sheet table {
+    width: 100% !important;
+    table-layout: auto;
+    font-size: 11px !important;
+  }
+
+  .marksheet-sheet th,
+  .marksheet-sheet td {
+    padding: 3px 5px !important;
+    overflow-wrap: break-word;
+  }
+
+  .print-modal-sheet .space-y-8 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0 !important;
+  }
 }
 
 /* Balanced accessibility layer: crisp readable Bengali text without oversized inflation */
