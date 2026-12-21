@@ -717,6 +717,39 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(java).toContain('ISO_A4');
   });
 
+  test('marksheet prints A4 portrait full page, no white-gap shrink', () => {
+    // Regression: the user's phone print came out A4 LANDSCAPE
+    // (841x595pt) with the portrait sheet shrunk into the middle and
+    // huge white gaps. @page was nested inside @media print, which
+    // Android Chrome ignores. @page must be top-level with explicit
+    // 210x297mm portrait dimensions, and the sheet must fill the
+    // printable width/height.
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    const pageAt = css.indexOf('@page');
+    const mediaAt = css.indexOf('@media print');
+    expect(pageAt).toBeGreaterThan(-1);
+    expect(pageAt).toBeLessThan(mediaAt);
+    expect(css).toContain('size: 210mm 297mm');
+    expect(css).not.toContain('size: A4 portrait');
+    expect(css).toContain('height: 280mm');
+    const sheetBlock = css.slice(css.indexOf('.marksheet-sheet {'));
+    expect(sheetBlock.slice(0, 400)).toContain('width: 100% !important');
+
+    const src = readFileSync(new URL('../src/lib/printDocument.ts', import.meta.url), 'utf8');
+    expect(src).toContain('size: 210mm 297mm');
+    expect(src).toContain('height: 280mm');
+
+    const java = readFileSync(
+      new URL(
+        '../plugins/annahda-google-auth/android/src/main/java/com/annahda/googleauth/AnNahdaGoogleAuthPlugin.java',
+        import.meta.url
+      ),
+      'utf8'
+    );
+    expect(java).toContain('ISO_A4');
+    expect(java).toContain('Margins(315, 315, 315, 315)');
+  });
+
   test('sanitizes Bengali and English print/export filenames safely', () => {
     expect(sanitizeFilename('  আন-নাহদা / বার্ষিক (২০২৬)  ')).toBe('আন-নাহদা_বার্ষিক_২০২৬');
     expect(sanitizeFilename('***')).toBe('annahda_document');
