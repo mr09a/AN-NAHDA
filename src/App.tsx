@@ -44,13 +44,23 @@ import {
   X,
 } from 'lucide-react';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
+import { OfflineSyncNotice } from './components/v2/OfflineSyncNotice';
 import { GlobalSearch } from './components/GlobalSearch';
 import { LiveHeaderClock } from './components/LiveHeaderClock';
 import { MadrasaLoader } from './components/MadrasaLoader';
 import { NotificationsSheet } from './components/NotificationsSheet';
 import { tabFromHash } from './lib/globalSearch';
+import { sortActivityLogsNewestFirst } from './lib/activityLog';
 import { dedupeExamResults } from './lib/reportCard';
 import { unreadGuardianMessageCount } from './lib/guardianMessages';
+import { buildV2BackupCompanionJson } from './lib/v2/backupV2';
+import {
+  deleteExamScheduleEntry,
+  deleteGuardianRequest,
+  respondGuardianRequest,
+  saveExamScheduleEntry,
+  submitGuardianRequest,
+} from './lib/v2/v2Service';
 import type { SettingsSection } from './components/SettingsView';
 
 function lazyWithRetry<T extends ComponentType<any>>(
@@ -205,6 +215,7 @@ import {
   saveStudentAdmission,
   sanitizeStudentDirectoryRecord,
   saveWorkspaceMember,
+  setActivityActorContext,
   studentDirectoryToAdmission,
   seedBoardSubjectsForClass,
   seedDefaultHolidays,
@@ -213,25 +224,30 @@ import {
   toggleStudentDocument,
   updateClassFeeStructure,
   updateWorkspaceProfile,
+  logWorkspaceActivity,
   type BatchExistingStudentInput,
   type FullWorkspaceBackup,
 } from './lib/workspaceService';
 import type {
   AcademicClass,
   AccessProfile,
+  AccountCustomCategory,
+  AccountEntry,
   ActivePortalRole,
   ActiveTab,
+  ActivityActorRole,
+  ActivityLog,
   DailyLog,
   DocumentType,
   ExamResult,
+  ExamScheduleEntry,
   ExamSubject,
-  AccountCustomCategory,
-  AccountEntry,
   FeePayment,
   GuardianLink,
   GuardianMessage,
   GuardianMessageRead,
   GuardianProfile,
+  GuardianRequest,
   HolidayEntry,
   LangMode,
   MemberInvite,
@@ -312,6 +328,7 @@ export default function App() {
   const [guardianLinks, setGuardianLinks] = useState<GuardianLink[]>([]);
   const [examSubjects, setExamSubjects] = useState<ExamSubject[]>([]);
   const [examResults, setExamResults] = useState<ExamResult[]>([]);
+  const [examSchedules, setExamSchedules] = useState<ExamScheduleEntry[]>([]);
   const [feePayments, setFeePayments] = useState<FeePayment[]>([]);
   const [accountEntries, setAccountEntries] = useState<AccountEntry[]>([]);
   const [accountCategories, setAccountCategories] = useState<AccountCustomCategory[]>([]);
@@ -320,7 +337,9 @@ export default function App() {
   const [notices, setNotices] = useState<NoticeEntry[]>([]);
   const [guardianMessages, setGuardianMessages] = useState<GuardianMessage[]>([]);
   const [guardianMessageReads, setGuardianMessageReads] = useState<GuardianMessageRead[]>([]);
+  const [guardianRequests, setGuardianRequests] = useState<GuardianRequest[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
   const [pagedDataNotice, setPagedDataNotice] = useState(false);
 
@@ -404,6 +423,7 @@ export default function App() {
   const exitConfirmUntilRef = useRef<number>(0);
   const lastBackHandledAtRef = useRef<number>(0);
   const programmaticExitRef = useRef<boolean>(false);
+  const loggedSessionKeyRef = useRef<string>('');
 
   if (fatalError) {
     throw fatalError;
@@ -656,10 +676,11 @@ export default function App() {
     const assigned = access?.assignedClassIds || [];
     const approvedStudentIds = access?.studentIds || [];
 
-    // Public: class/fee structure, routine, holidays, public notices.
+    // Public: class/fee structure, routine, holidays, exam schedules, public notices.
     listen<AcademicClass>(query(col('classes'), orderBy('order', 'asc')), 'classes', setClasses);
     listen<RoutineEntry>(query(col('routines')), 'routines', setRoutines);
     listen<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc')), 'holidays', setHolidays);
+    listen<ExamScheduleEntry>(query(col('examSchedules'), orderBy('dateKey', 'asc')), 'examSchedules', setExamSchedules);
     const noticeAudiences =
       kind === 'guardian'
         ? ['all', 'guardians']
@@ -674,8 +695,8 @@ export default function App() {
 
     if (!authUser || kind === 'none') {
       setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setMemberInvites([]); setAccessRequests([]); setGuardians([]); setGuardianLinks([]);
-      setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
-      setGuardianMessages([]); setGuardianMessageReads([]);
+      setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setActivityLogs([]);
+      setGuardianMessages([]); setGuardianMessageReads([]); setGuardianRequests([]);
       setDataLoading(false);
       return () => unsubs.forEach((u) => u());
     }
@@ -696,10 +717,16 @@ export default function App() {
       }
       listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc')), 'guardianMessages', setGuardianMessages);
       listen<GuardianMessageRead>(query(col('guardianMessageReads')), 'guardianMessageReads', setGuardianMessageReads);
+      listen<GuardianRequest>(query(col('guardianRequests'), orderBy('createdAt', 'desc')), 'guardianRequests', setGuardianRequests);
       listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments);
       listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries);
       listen<AccountCustomCategory>(query(col('accountCategories')), 'accountCategories', setAccountCategories);
       listen<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc')), 'dailyLogs', setDailyLogs);
+      listen<ActivityLog>(
+        query(col('activityLogs'), orderBy('createdAt', 'desc')),
+        'activityLogs',
+        (rows) => setActivityLogs(sortActivityLogsNewestFirst(rows))
+      );
       listen<GuardianProfile>(query(col('guardians')), 'guardians', setGuardians);
       listen<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks);
       if (kind === 'admin') {
@@ -717,8 +744,34 @@ export default function App() {
       // never from full students records or feePayments. Assigned classes
       // remain the edit scope for subjects/results in the UI and Rules.
       setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]); setMemberInvites([]); setAccessRequests([]);
-      setGuardianMessageReads([]);
+      setGuardianMessageReads([]); setGuardianRequests([]);
+      const teacherActivityScopeRows = new Map<string, ActivityLog>();
+      const teacherActivityOwnRows = new Map<string, ActivityLog>();
+      const syncTeacherActivityLogs = () => {
+        const merged = new Map<string, ActivityLog>();
+        teacherActivityScopeRows.forEach((v, k) => merged.set(k, v));
+        teacherActivityOwnRows.forEach((v, k) => merged.set(k, v));
+        setActivityLogs(sortActivityLogsNewestFirst(Array.from(merged.values())));
+      };
+      listen<ActivityLog>(
+        query(col('activityLogs'), where('scope', 'in', ['academic', 'system'])),
+        'activityLogs-scope',
+        (rows) => {
+          teacherActivityScopeRows.clear();
+          rows.forEach((r) => teacherActivityScopeRows.set(r.id, r));
+          syncTeacherActivityLogs();
+        }
+      );
       if (authUser) {
+        listen<ActivityLog>(
+          query(col('activityLogs'), where('actorUid', '==', authUser.uid)),
+          'activityLogs-own',
+          (rows) => {
+            teacherActivityOwnRows.clear();
+            rows.forEach((r) => teacherActivityOwnRows.set(r.id, r));
+            syncTeacherActivityLogs();
+          }
+        );
         listen<GuardianMessage>(
           query(col('guardianMessages'), where('senderUid', '==', authUser.uid)),
           'guardianMessages',
@@ -757,6 +810,21 @@ export default function App() {
       setMembers([]); setMemberInvites([]); setAccessRequests([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
       setGuardians(access?.guardian ? [access.guardian] : []);
       setGuardianLinks(access?.guardianLinks || []);
+      if (authUser) {
+        listen<ActivityLog>(
+          query(col('activityLogs'), where('actorUid', '==', authUser.uid)),
+          'activityLogs',
+          (rows) => setActivityLogs(sortActivityLogsNewestFirst(rows))
+        );
+        listen<GuardianRequest>(
+          query(col('guardianRequests'), where('guardianUid', '==', authUser.uid)),
+          'guardianRequests',
+          setGuardianRequests
+        );
+      } else {
+        setActivityLogs([]);
+        setGuardianRequests([]);
+      }
       if (approvedStudentIds.length > 0) {
         const studentRows = new Map<string, StudentAdmission>();
         const feeRows = new Map<string, FeePayment>();
@@ -1046,6 +1114,64 @@ export default function App() {
 
   const hijriOffsetDays = workspace?.hijriOffsetDays ?? 0;
   const solar = useMemo(() => getSolarAmbience(now, lang), [now, lang]);
+
+  // Keep global ActivityLog actor context synchronized & record 1 sign-in entry per session
+  useEffect(() => {
+    if (!authUser || !workspace || !access || access.kind === 'none') {
+      setActivityActorContext(null);
+      loggedSessionKeyRef.current = '';
+      return;
+    }
+    const actorRole: ActivityActorRole = access.kind;
+    const actorName =
+      activeMember?.displayName ||
+      access.guardian?.displayName ||
+      authUser.displayName ||
+      authUser.email ||
+      'ব্যবহারকারী';
+    const actorEmail = authUser.email?.trim() || '';
+    setActivityActorContext({
+      uid: authUser.uid,
+      name: actorName,
+      email: actorEmail,
+      role: actorRole,
+      hijriOffsetDays,
+    });
+
+    const sessionKey = `${workspace.id}:${authUser.uid}:${actorRole}`;
+    if (loggedSessionKeyRef.current !== sessionKey) {
+      loggedSessionKeyRef.current = sessionKey;
+      const providerId = authUser.providerData?.[0]?.providerId || '';
+      const authMethod =
+        actorRole === 'guardian' && authUser.isAnonymous
+          ? 'guardian_phone_roll'
+          : providerId === 'google.com'
+            ? 'google'
+            : 'email_password';
+      void logWorkspaceActivity(workspace.id, {
+        moduleKey: 'auth',
+        locationBn: 'পোর্টাল লগইন',
+        locationEn: 'Portal Sign-In',
+        actionType: 'login',
+        summaryBn: `${actorName} (${getPortalRoleMeta(portalRole, 'bn').label}) পোর্টালে প্রবেশ করেছেন`,
+        summaryEn: `${actorName} (${getPortalRoleMeta(portalRole, 'en').label}) signed into the portal`,
+        scope: actorRole === 'guardian' ? 'self' : 'academic',
+        actorUid: authUser.uid,
+        actorName,
+        actorEmail,
+        actorRole,
+        authMethod,
+        hijriOffsetDays,
+      });
+    }
+  }, [
+    authUser,
+    workspace,
+    access,
+    activeMember?.displayName,
+    portalRole,
+    hijriOffsetDays,
+  ]);
 
   const missingDocsCount = useMemo(() => {
     let count = 0;
@@ -1518,9 +1644,8 @@ export default function App() {
         ];
       case 'class_teacher':
       case 'subject_teacher':
-        // Teachers can view every class/student roster/result/routine.
-        // Fee details, daily logs, settings, and student-record editing
-        // remain office/admin work.
+        // Teachers can view every class/student roster/result/routine and
+        // monitor academic & personal activity logs.
         return [
           'overview',
           'classes',
@@ -1530,6 +1655,7 @@ export default function App() {
           'messages',
           'routine',
           'holidays',
+          'daily_log',
         ];
       case 'guardian':
         return ['overview', 'messages', 'fees', 'results', 'routine', 'holidays'];
@@ -1677,6 +1803,27 @@ export default function App() {
   };
 
   const handleLockSession = async () => {
+    if (authUser && access && access.kind !== 'none') {
+      await logWorkspaceActivity(workspace.id, {
+        moduleKey: 'auth',
+        locationBn: 'পোর্টাল সেশন',
+        locationEn: 'Portal Session',
+        actionType: 'logout',
+        summaryBn: `${activeMember?.displayName || authUser.email || 'ব্যবহারকারী'} পোর্টাল থেকে লগআউট করেছেন`,
+        summaryEn: `${activeMember?.displayName || authUser.email || 'User'} signed out from portal`,
+        scope: access.kind === 'guardian' ? 'self' : 'academic',
+        actorUid: authUser.uid,
+        actorName:
+          activeMember?.displayName ||
+          access.guardian?.displayName ||
+          authUser.displayName ||
+          authUser.email ||
+          'ব্যবহারকারী',
+        actorEmail: authUser.email?.trim() || '',
+        actorRole: access.kind,
+        hijriOffsetDays,
+      }).catch(() => undefined);
+    }
     try {
       await signOutUser();
     } catch {
@@ -1826,7 +1973,18 @@ export default function App() {
     { id: 'fees', label: portalRole === 'guardian' ? (lang === 'bn' ? 'বেতন ও রসিদ' : 'Fees & Receipts') : t.navFees, icon: Banknote },
     { id: 'accounts', label: lang === 'bn' ? 'আয়-ব্যয়' : 'Income & Expense', icon: Scale },
     { id: 'reports', label: lang === 'bn' ? 'রসিদ ও রিপোর্ট' : 'Receipts & Report', icon: FileText },
-    { id: 'daily_log', label: t.navDailyLog, icon: Clock },
+    {
+      id: 'daily_log',
+      label:
+        portalRole === 'class_teacher' || portalRole === 'subject_teacher'
+          ? lang === 'bn'
+            ? 'অ্যাক্টিভিটি লগ'
+            : 'Activity Log'
+          : lang === 'bn'
+            ? 'অ্যাক্টিভিটি ও দৈনিক লগ'
+            : 'Activity & Daily Log',
+      icon: Clock,
+    },
     { id: 'classes', label: t.navClasses, icon: GraduationCap },
     {
       id: 'students',
@@ -2217,11 +2375,44 @@ export default function App() {
     );
   };
 
+  const handleDownloadV2Backup = () => {
+    const json = buildV2BackupCompanionJson({
+      workspaceId: workspace.id,
+      examSchedules,
+      guardianRequests,
+      activityLogs,
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `annahda-v2-backup-logs-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(
+      lang === 'bn'
+        ? 'লগ ও ২.০০ ব্যাকআপ ফাইল (.json) ডাউনলোড সম্পন্ন হয়েছে'
+        : 'Logs & v2.00 companion backup (.json) downloaded'
+    );
+  };
+
   const handleBackfillStudentDirectory = async (): Promise<number> => {
     if (!verifyAdminOrPrompt('শিক্ষকদের শিক্ষার্থী তালিকা তৈরি')) return 0;
     const count = await backfillStudentDirectory(workspace.id);
     const historyCount = await backfillEnrollmentHistory(workspace.id, workspace.academicYear);
     await rebuildGuardianAccess(workspace.id);
+    void logWorkspaceActivity(workspace.id, {
+      moduleKey: 'settings',
+      locationBn: 'শিক্ষার্থী ডিরেক্টরি ও ইতিহাস সিঙ্ক',
+      locationEn: 'Student Directory & History Sync',
+      actionType: 'settings',
+      summaryBn: `${formatNumber(count, 'bn')} জন শিক্ষার্থীর ডিরেক্টরি ও ${formatNumber(historyCount, 'bn')}টি ইতিহাস হালনাগাদ হয়েছে`,
+      summaryEn: `Synced directory for ${count} students and ${historyCount} history records`,
+      scope: 'system',
+    });
     showToast(
       lang === 'bn'
         ? `${formatNumber(count, 'bn')} জন শিক্ষার্থীর নিরাপদ তালিকা ও ${formatNumber(historyCount, 'bn')}টি নতুন ইতিহাস তৈরি হয়েছে`
@@ -2687,6 +2878,8 @@ export default function App() {
           </div>
         </header>
 
+        <OfflineSyncNotice lang={lang} />
+
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
           {!isOnline && (
@@ -3028,8 +3221,11 @@ export default function App() {
               guardianStudents={guardianStudents}
               feePayments={feePayments}
               accountEntries={accountEntries}
+              examSubjects={examSubjects}
               examResults={examResults}
+              guardianMessages={guardianMessages}
               dailyLogs={dailyLogs}
+              activityLogs={activityLogs}
               routines={routines}
               holidays={holidays}
               notices={notices}
@@ -3440,6 +3636,10 @@ export default function App() {
               classes={classes}
               students={students}
               dailyLogs={dailyLogs}
+              activityLogs={activityLogs}
+              portalRole={displayRole}
+              currentUserUid={authUser?.uid || ''}
+              isOfficeManager={isOfficeManager}
               hijriOffsetDays={hijriOffsetDays}
               lang={lang}
               onNotify={showToast}
@@ -3578,6 +3778,7 @@ export default function App() {
               students={students}
               feePayments={feePayments}
               accountEntries={accountEntries}
+              examSchedules={examSchedules}
               onNotify={showToast}
             />
           ) : activeTab === 'results' ? (
@@ -3645,6 +3846,23 @@ export default function App() {
                   examResults
                 );
               }}
+              examSchedules={examSchedules}
+              showPrivateContact={isOfficeManager}
+              onSaveExamSchedule={async (payload) => {
+                if (!verifyUnlockOrPrompt('পরীক্ষার রুটিন সংরক্ষণ')) return;
+                await saveExamScheduleEntry(workspace.id, payload);
+                showToast(lang === 'bn' ? 'পরীক্ষার রুটিন সংরক্ষিত হয়েছে' : 'Exam schedule saved');
+              }}
+              onDeleteExamSchedule={async (entry) => {
+                if (!verifyUnlockOrPrompt('পরীক্ষার রুটিন মুছে ফেলা')) return;
+                await deleteExamScheduleEntry(
+                  workspace.id,
+                  entry.id,
+                  entry.subjectBn,
+                  entry.classId
+                );
+                showToast(lang === 'bn' ? 'পরীক্ষার রুটিন মুছে ফেলা হয়েছে' : 'Exam schedule deleted');
+              }}
               onNotify={showToast}
             />
           ) : activeTab === 'messages' ? (
@@ -3706,6 +3924,36 @@ export default function App() {
                 if (!verifyAdminOrPrompt('বার্তা মোছা')) return;
                 await deleteGuardianMessage(workspace.id, message.id);
               }}
+              guardianRequests={guardianRequests}
+              guardianDisplayName={
+                access?.guardian?.displayName || authUser?.displayName || ''
+              }
+              onSubmitGuardianRequest={async (payload) => {
+                if (!authUser) throw new Error(lang === 'bn' ? 'লগইন করুন' : 'Please sign in');
+                await submitGuardianRequest(workspace.id, authUser.uid, payload);
+              }}
+              onRespondGuardianRequest={async (req, status, replyText) => {
+                if (!verifyUnlockOrPrompt('অভিভাবকের আবেদনে জবাব')) return;
+                if (!authUser) throw new Error(lang === 'bn' ? 'লগইন করুন' : 'Please sign in');
+                await respondGuardianRequest(
+                  workspace.id,
+                  req.id,
+                  {
+                    uid: authUser.uid,
+                    name: activeMember?.displayName || verifiedEmail || 'মাদ্রাসা অফিস',
+                  },
+                  {
+                    status,
+                    replyText,
+                    subject: req.subject,
+                    classId: req.classId,
+                  }
+                );
+              }}
+              onDeleteGuardianRequest={async (req) => {
+                if (!verifyAdminOrPrompt('অভিভাবকের আবেদন মোছা')) return;
+                await deleteGuardianRequest(workspace.id, req.id, req.subject);
+              }}
               onNotify={showToast}
             />
           ) : (
@@ -3760,8 +4008,12 @@ export default function App() {
                 holidays: holidays.length,
                 notices: notices.length,
                 dailyLogs: dailyLogs.length,
+                activityLogs: activityLogs.length,
+                examSchedules: examSchedules.length,
+                guardianRequests: guardianRequests.length,
               }}
               onDownloadFullBackup={handleDownloadFullBackup}
+              onDownloadV2Backup={handleDownloadV2Backup}
               onRestoreFullBackup={handleRestoreFullBackup}
               onBackfillStudentDirectory={handleBackfillStudentDirectory}
               storageHealth={storageHealth}

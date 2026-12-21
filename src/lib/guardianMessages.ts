@@ -34,16 +34,100 @@ export function guardianMessageTypeLabel(type: GuardianMessageType, lang: 'bn' |
 const bnNumber = (value: number): string =>
   Math.round(value).toLocaleString('bn-BD', { maximumFractionDigits: 0 });
 
+export interface CurrentMonthDueOption {
+  periodKey: string;
+  expectedAmount: number;
+  academicYear?: string;
+}
+
+/**
+ * Compute remaining unspent advance accumulated BEFORE `periodKey`
+ * across monthly tuition entries, spending advance against any earlier
+ * unpaid dues chronologically before applying it to `periodKey`.
+ */
+function remainingMonthlyAdvanceBefore(
+  studentId: string,
+  feePayments: FeePayment[],
+  targetPeriodKey: string,
+  academicYear?: string
+): number {
+  const scopedPayments = filterPaymentsForAcademicYear(feePayments, academicYear);
+  const monthlyByPeriod = new Map<string, FeePayment[]>();
+  for (const payment of scopedPayments) {
+    if (payment.studentId !== studentId) continue;
+    if (payment.feeType !== 'monthly') continue;
+    if (!payment.periodKey || payment.periodKey >= targetPeriodKey) continue;
+    const rows = monthlyByPeriod.get(payment.periodKey) || [];
+    rows.push(payment);
+    monthlyByPeriod.set(payment.periodKey, rows);
+  }
+  const periods = Array.from(monthlyByPeriod.keys()).sort((a, b) => a.localeCompare(b));
+  let advancePool = 0;
+  for (const pk of periods) {
+    const summary = summarizeFeeLedger(monthlyByPeriod.get(pk) || [], 0);
+    if (summary.advanceAmount > 0) {
+      advancePool += summary.advanceAmount;
+    } else if (summary.dueAmount > 0 && advancePool > 0) {
+      const covered = Math.min(advancePool, summary.dueAmount);
+      advancePool -= covered;
+    }
+  }
+  return Math.max(0, advancePool);
+}
+
+/**
+ * Net due for a specific month (`YYYY-MM`): if ledger entries exist for
+ * that month, uses the ledger summary; otherwise charges `expectedAmount`.
+ * Any unspent advance carried forward from earlier months offsets the due.
+ */
+export function studentMonthlyDueNet(
+  studentId: string,
+  feePayments: FeePayment[],
+  periodKey: string,
+  expectedAmount: number,
+  academicYear?: string
+): number {
+  const derivedYear =
+    academicYear || (/^\d{4}/.test(periodKey) ? periodKey.slice(0, 4) : undefined);
+  const scopedPayments = filterPaymentsForAcademicYear(feePayments, derivedYear);
+  const monthRows = scopedPayments.filter(
+    (p) => p.studentId === studentId && p.feeType === 'monthly' && p.periodKey === periodKey
+  );
+  const baseDue =
+    monthRows.length > 0
+      ? summarizeFeeLedger(monthRows, expectedAmount).dueAmount
+      : Math.max(0, Math.round(expectedAmount));
+  if (baseDue <= 0) return 0;
+  const carryAdvance = remainingMonthlyAdvanceBefore(
+    studentId,
+    scopedPayments,
+    periodKey,
+    derivedYear
+  );
+  return Math.max(0, baseDue - carryAdvance);
+}
+
 /**
  * Outstanding dues for one student across every fee period present in the
- * ledger. Periods with no ledger entry are not invented, so the figure in
- * a dues message always matches recorded expected/paid/waiver amounts.
+ * ledger (plus an optional current-month charge when no ledger entry exists).
  */
 export function studentDuesTotal(
   studentId: string,
   feePayments: FeePayment[],
-  academicYear?: string
+  yearOrCurrentMonth?: string | CurrentMonthDueOption
 ): number {
+  const currentMonth =
+    typeof yearOrCurrentMonth === 'object' && yearOrCurrentMonth !== null
+      ? yearOrCurrentMonth
+      : undefined;
+  const academicYear =
+    typeof yearOrCurrentMonth === 'string'
+      ? yearOrCurrentMonth
+      : currentMonth?.academicYear ||
+        (currentMonth?.periodKey && /^\d{4}/.test(currentMonth.periodKey)
+          ? currentMonth.periodKey.slice(0, 4)
+          : undefined);
+
   const scopedPayments = filterPaymentsForAcademicYear(feePayments, academicYear);
   const byPeriod = new Map<string, FeePayment[]>();
   for (const payment of scopedPayments) {
@@ -53,10 +137,45 @@ export function studentDuesTotal(
     rows.push(payment);
     byPeriod.set(key, rows);
   }
+
   let total = 0;
-  for (const rows of byPeriod.values()) {
+  let currentMonthKeyIncluded = false;
+  let advancePool = 0;
+
+  const monthlyKeys = Array.from(byPeriod.keys())
+    .filter((k) => k.startsWith('monthly:'))
+    .sort((a, b) => a.localeCompare(b));
+
+  for (const key of monthlyKeys) {
+    const pk = key.slice('monthly:'.length);
+    if (currentMonth && pk === currentMonth.periodKey) {
+      currentMonthKeyIncluded = true;
+    }
+    const summary = summarizeFeeLedger(
+      byPeriod.get(key) || [],
+      currentMonth && pk === currentMonth.periodKey ? currentMonth.expectedAmount : 0
+    );
+    if (summary.advanceAmount > 0) {
+      advancePool += summary.advanceAmount;
+    } else if (summary.dueAmount > 0) {
+      const covered = Math.min(advancePool, summary.dueAmount);
+      advancePool -= covered;
+      total += summary.dueAmount - covered;
+    }
+  }
+
+  if (currentMonth && !currentMonthKeyIncluded && currentMonth.expectedAmount > 0) {
+    const monthDue = Math.max(0, Math.round(currentMonth.expectedAmount));
+    const covered = Math.min(advancePool, monthDue);
+    advancePool -= covered;
+    total += monthDue - covered;
+  }
+
+  for (const [key, rows] of byPeriod.entries()) {
+    if (key.startsWith('monthly:')) continue;
     total += summarizeFeeLedger(rows, 0).dueAmount;
   }
+
   return total;
 }
 
@@ -238,6 +357,10 @@ export function duesReminderPlan(input: {
   dateKey: string;
   classId?: string;
   academicYear?: string;
+  currentMonth?: {
+    periodKey: string;
+    expectedByStudentId: Map<string, number>;
+  };
 }): DuesReminderPlan {
   const remindedToday = new Set(
     input.messages
@@ -258,7 +381,15 @@ export function duesReminderPlan(input: {
     ) {
       continue;
     }
-    const duesTotal = studentDuesTotal(student.id, input.feePayments, input.academicYear);
+    const currentExpected = input.currentMonth?.expectedByStudentId.get(student.id) || 0;
+    const duesTotal =
+      input.currentMonth && currentExpected > 0
+        ? studentDuesTotal(student.id, input.feePayments, {
+            periodKey: input.currentMonth.periodKey,
+            expectedAmount: currentExpected,
+            academicYear: input.academicYear,
+          })
+        : studentDuesTotal(student.id, input.feePayments, input.academicYear);
     if (duesTotal <= 0) continue;
     totalDues += duesTotal;
     if (remindedToday.has(student.id)) {

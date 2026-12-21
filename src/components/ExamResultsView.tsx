@@ -35,9 +35,14 @@ import {
   normalizeExamYear,
   resultTerm,
 } from '../lib/reportCard';
+import { DigitalCardsHub } from './v2/DigitalCardsHub';
+import { ExamPlannerPanel } from './v2/ExamPlannerPanel';
+import { StudentProgressChart } from './v2/StudentProgressChart';
 import type {
   AcademicClass,
   ExamResult,
+  ExamScheduleEntry,
+  ExamSchedulePayload,
   ExamSubject,
   ExamTerm,
   LangMode,
@@ -80,6 +85,11 @@ interface ExamResultsViewProps {
   /** Office-only one-tap migration of pre-term (legacy) results. */
   canBackfillLegacy?: boolean;
   onBackfillLegacy?: () => Promise<void>;
+  /** v2.00 Exam routine, seat plan & QR card props. */
+  examSchedules?: ExamScheduleEntry[];
+  onSaveExamSchedule?: (payload: ExamSchedulePayload) => Promise<void>;
+  onDeleteExamSchedule?: (entry: ExamScheduleEntry) => Promise<void>;
+  showPrivateContact?: boolean;
 }
 
 export function ExamResultsView({
@@ -104,6 +114,10 @@ export function ExamResultsView({
   onPublishResults,
   canBackfillLegacy = false,
   onBackfillLegacy,
+  examSchedules = [],
+  onSaveExamSchedule,
+  onDeleteExamSchedule,
+  showPrivateContact = false,
 }: ExamResultsViewProps) {
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
@@ -1788,6 +1802,51 @@ export function ExamResultsView({
             </div>
           </div>
         </div>
+      )}
+      {/* v2.00: Term-wise Progress Comparison Chart */}
+      <StudentProgressChart
+        lang={lang}
+        classId={selectedClassId}
+        examYear={examYear}
+        students={students}
+        examResults={examResults}
+      />
+
+      {/* v2.00: Exam Routine & Automatic Seat Plan Generator */}
+      {!readOnlyGuardian && (
+        <ExamPlannerPanel
+          lang={lang}
+          madrasaName={lang === 'bn' ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
+          academicYear={academicYear}
+          classes={classes}
+          students={students}
+          examSchedules={examSchedules}
+          canManage={Boolean(onSaveExamSchedule && (canManageSubjects || canPublish))}
+          onSaveSchedule={async (payload) => {
+            if (!onSaveExamSchedule) return;
+            await onSaveExamSchedule(payload);
+          }}
+          onDeleteSchedule={async (entry) => {
+            if (!onDeleteExamSchedule) return;
+            await onDeleteExamSchedule(entry);
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* v2.00: Printable QR Student ID Cards, Admit Cards & Certificates */}
+      {!readOnlyGuardian && (
+        <DigitalCardsHub
+          lang={lang}
+          madrasaNameBn={madrasaNameBn}
+          madrasaNameEn={madrasaNameEn}
+          academicYear={academicYear}
+          classes={classes}
+          students={students}
+          examSchedules={examSchedules}
+          showPrivateContact={showPrivateContact}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

@@ -10,7 +10,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:rules": "node tests/firestore-rules.test.mjs",
-    "test:unit": "bun test tests/auth-access.test.ts tests/fee-ledger.test.ts tests/enrollment-history.test.ts tests/ux-search.test.ts tests/report-card.test.ts tests/guardian-messages.test.ts tests/guardian-access.test.ts tests/app-update.test.ts tests/accounts.test.ts tests/monthly-report.test.ts tests/madrasa-info.test.ts tests/google-admin-download.test.ts tests/storage-meter.test.ts tests/routine-conflicts.test.ts",
+    "test:unit": "bun test tests/auth-access.test.ts tests/fee-ledger.test.ts tests/enrollment-history.test.ts tests/ux-search.test.ts tests/report-card.test.ts tests/guardian-messages.test.ts tests/guardian-access.test.ts tests/app-update.test.ts tests/accounts.test.ts tests/monthly-report.test.ts tests/madrasa-info.test.ts tests/google-admin-download.test.ts tests/storage-meter.test.ts tests/routine-conflicts.test.ts tests/activity-log.test.ts tests/v2-features.test.ts",
     "test:emulator": "node tests/run-emulator-tests.mjs",
     "emulators:start": "firebase emulators:start --only auth,firestore --project demo-an-nahda"
   },
@@ -18,6 +18,7 @@
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-react": "^6.1.1",
     "annahda-google-auth": "file:plugins/annahda-google-auth",
     "dotenv": "^17.2.3",
@@ -26,6 +27,7 @@
     "firebase": "^13.5.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
+    "qrcode": "^1.5.4",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^8.3.0"

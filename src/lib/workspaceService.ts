@@ -120,12 +120,17 @@ import {
   toLatinDigits,
   WEEKDAY_OPTIONS,
 } from './i18n';
+import { mapDailyLogMeta } from './activityLog';
 import {
   FIELD_LIMITS,
   type AcademicClass,
   type AccountEntry,
   type AccountEntryKind,
   type AccountEntryPayload,
+  type ActivityActionType,
+  type ActivityActorRole,
+  type ActivityModuleKey,
+  type ActivityScope,
   type ClassLevel,
   type DailyLog,
   type EnrollmentEventType,
@@ -427,6 +432,17 @@ export async function updateWorkspaceProfile(
       hijriOffsetDays: Math.max(-2, Math.min(2, Math.round(hijriOffsetDays))),
       updatedAt: serverTimestamp(),
     });
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'settings',
+      locationBn: 'মাদ্রাসা সেটিংস',
+      locationEn: 'Madrasa Settings',
+      actionType: 'settings',
+      targetId: workspaceId,
+      targetLabel: sanitizeText(madrasaNameBn, 120),
+      summaryBn: `মাদ্রাসার সাধারণ তথ্য ও শিক্ষাবর্ষ (${sanitizeText(academicYear, 20)}) আপডেট করা হয়েছে`,
+      summaryEn: `Updated workspace profile and academic year (${sanitizeText(academicYear, 20)})`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -641,6 +657,17 @@ export async function saveWorkspaceMember(
   payload: SaveMemberPayload
 ): Promise<string[]> {
   const member = await saveWorkspaceMemberByUid(workspaceId, payload);
+  void logWorkspaceActivity(workspaceId, {
+    moduleKey: 'settings',
+    locationBn: 'স্টাফ ও দায়িত্ব ব্যবস্থাপনা',
+    locationEn: 'Staff & Role Access',
+    actionType: 'member',
+    targetId: member.uid,
+    targetLabel: member.displayName || member.email,
+    summaryBn: `স্টাফ সদস্য আপডেট/সংরক্ষণ: ${member.displayName || member.email} (${member.role})`,
+    summaryEn: `Saved member access: ${member.displayName || member.email} (${member.role})`,
+    scope: 'system',
+  });
   return Array.from(
     new Set([
       ...currentStaffEmails.map((e) => normalizeEmail(e)).filter(Boolean),
@@ -665,6 +692,17 @@ export async function setWorkspaceMemberStatus(
       accessPin: deleteField(),
       accessPinHash: deleteField(),
       updatedAt: serverTimestamp(),
+    });
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'settings',
+      locationBn: 'স্টাফ ও দায়িত্ব ব্যবস্থাপনা',
+      locationEn: 'Staff & Role Access',
+      actionType: 'member',
+      targetId: uid,
+      targetLabel: uid,
+      summaryBn: status === 'suspended' ? `সদস্য অ্যাকাউন্ট স্থগিত করা হয়েছে` : `সদস্য অ্যাকাউন্ট পুনরায় সক্রিয় করা হয়েছে`,
+      summaryEn: status === 'suspended' ? `Suspended staff member account` : `Reactivated staff member account`,
+      scope: 'system',
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -698,6 +736,17 @@ export async function removeWorkspaceMember(
   const path = `workspaces/${workspaceId}/members/${memberId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', memberId));
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'settings',
+      locationBn: 'স্টাফ ও দায়িত্ব ব্যবস্থাপনা',
+      locationEn: 'Staff & Role Access',
+      actionType: 'member',
+      targetId: memberId,
+      targetLabel: normalizeEmail(email) || memberId,
+      summaryBn: `স্টাফ সদস্য তালিকা থেকে অপসারণ: ${normalizeEmail(email) || memberId}`,
+      summaryEn: `Removed staff member: ${normalizeEmail(email) || memberId}`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -922,6 +971,17 @@ export async function inviteWorkspaceMember(
       });
     }
     invite.createdAt = existing?.createdAt ?? null;
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'settings',
+      locationBn: 'স্টাফ আমন্ত্রণ ও অনুমোদন',
+      locationEn: 'Staff Invites',
+      actionType: 'member',
+      targetId: inviteId,
+      targetLabel: invite.email,
+      summaryBn: `নতুন স্টাফ আমন্ত্রণ পাঠানো হয়েছে: ${invite.displayName} (${invite.role})`,
+      summaryEn: `Invited staff member: ${invite.displayName} (${invite.role})`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -954,6 +1014,17 @@ export async function revokeMemberInvite(
     await updateDoc(doc(db, 'workspaces', workspaceId, 'memberInvites', inviteId), {
       status: 'revoked',
       updatedAt: serverTimestamp(),
+    });
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'settings',
+      locationBn: 'স্টাফ আমন্ত্রণ ও অনুমোদন',
+      locationEn: 'Staff Invites',
+      actionType: 'member',
+      targetId: inviteId,
+      targetLabel: normalizeEmail(email),
+      summaryBn: `ইমেইল আমন্ত্রণ বাতিল করা হয়েছে: ${normalizeEmail(email)}`,
+      summaryEn: `Revoked staff invite: ${normalizeEmail(email)}`,
+      scope: 'system',
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1469,6 +1540,17 @@ export async function createStaffAccountWithMember(
     } catch {
       // Non-fatal: active member record is already saved.
     }
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'settings',
+      locationBn: 'স্টাফ অ্যাকাউন্ট তৈরি',
+      locationEn: 'Staff Account Provisioning',
+      actionType: 'member',
+      targetId: member.uid,
+      targetLabel: member.displayName || member.email,
+      summaryBn: `নতুন স্টাফ অ্যাকাউন্ট তৈরি ও যুক্ত: ${member.displayName} (${member.role})`,
+      summaryEn: `Created staff account & member access: ${member.displayName} (${member.role})`,
+      scope: 'system',
+    });
     return { account, member };
   } catch (error) {
     throw new Error(
@@ -1607,6 +1689,17 @@ export async function approveStaffAccessRequest(
         });
       }
     });
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'settings',
+      locationBn: 'অ্যাক্সেস অনুরোধ অনুমোদন',
+      locationEn: 'Access Approvals',
+      actionType: 'approval',
+      targetId: uid,
+      targetLabel: displayName,
+      summaryBn: `স্টাফ অনুমোদন সম্পন্ন: ${displayName} (${input.role})`,
+      summaryEn: `Approved staff access request: ${displayName} (${input.role})`,
+      scope: 'system',
+    });
     return {
       id: uid,
       uid,
@@ -1635,6 +1728,17 @@ export async function rejectStaffAccessRequest(
       reviewedByUid: actorUid,
       reviewedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'settings',
+      locationBn: 'অ্যাক্সেস অনুরোধ অনুমোদন',
+      locationEn: 'Access Approvals',
+      actionType: 'approval',
+      targetId: requestUid,
+      targetLabel: requestUid,
+      summaryBn: `স্টাফ অ্যাক্সেস অনুরোধ বাতিল/প্রত্যাখ্যান করা হয়েছে`,
+      summaryEn: `Rejected pending staff access request`,
+      scope: 'system',
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1977,7 +2081,18 @@ export async function approveGuardianLinkById(
   linkId: string
 ): Promise<void> {
   const link = await getGuardianLinkById(workspaceId, linkId);
-  return approveGuardianLink(workspaceId, link.guardianUid, link.studentId);
+  await approveGuardianLink(workspaceId, link.guardianUid, link.studentId);
+  void logWorkspaceActivity(workspaceId, {
+    moduleKey: 'settings',
+    locationBn: 'অভিভাবক সংযোগ অনুমোদন',
+    locationEn: 'Guardian Links',
+    actionType: 'guardian_link',
+    targetId: linkId,
+    targetLabel: link.studentId,
+    summaryBn: `অভিভাবক ও শিক্ষার্থীর সংযোগ অনুমোদন করা হয়েছে`,
+    summaryEn: `Approved guardian-student portal link`,
+    scope: 'system',
+  });
 }
 
 /** Revoke by deterministic link id, as admin list UIs hold it. */
@@ -1986,7 +2101,18 @@ export async function revokeGuardianLinkById(
   linkId: string
 ): Promise<void> {
   const link = await getGuardianLinkById(workspaceId, linkId);
-  return revokeGuardianLink(workspaceId, link.guardianUid, link.studentId);
+  await revokeGuardianLink(workspaceId, link.guardianUid, link.studentId);
+  void logWorkspaceActivity(workspaceId, {
+    moduleKey: 'settings',
+    locationBn: 'অভিভাবক সংযোগ অনুমোদন',
+    locationEn: 'Guardian Links',
+    actionType: 'guardian_link',
+    targetId: linkId,
+    targetLabel: link.studentId,
+    summaryBn: `অভিভাবক সংযোগ বাতিল করা হয়েছে`,
+    summaryEn: `Revoked guardian-student portal link`,
+    scope: 'system',
+  });
 }
 
 /**
@@ -2367,6 +2493,18 @@ export async function updateClassFeeStructure(
       examFee: clampFee(fees.examFee),
       updatedAt: serverTimestamp(),
     });
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'classes',
+      locationBn: 'শ্রেণি ও ফি কাঠামো',
+      locationEn: 'Classes & Fee Structure',
+      actionType: 'settings',
+      classId,
+      targetId: classId,
+      targetLabel: classId,
+      summaryBn: `শ্রেণির মাসিক ও ভর্তি ফি কাঠামো হালনাগাদ করা হয়েছে`,
+      summaryEn: `Updated class monthly/admission fee structure`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2402,6 +2540,22 @@ export async function saveAcademicClass(
     } else {
       await setDoc(doc(db, 'workspaces', workspaceId, 'classes', id), data);
     }
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'classes',
+      locationBn: `শ্রেণি (${data.nameBn})`,
+      locationEn: `Class (${data.nameEn})`,
+      actionType: 'settings',
+      classId: id,
+      targetId: id,
+      targetLabel: data.nameBn,
+      summaryBn: classId
+        ? `শ্রেণির তথ্য আপডেট করা হয়েছে: ${data.nameBn}`
+        : `নতুন শ্রেণি যুক্ত করা হয়েছে: ${data.nameBn}`,
+      summaryEn: classId
+        ? `Updated class configuration: ${data.nameEn}`
+        : `Created academic class: ${data.nameEn}`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, classId ? OperationType.UPDATE : OperationType.CREATE, path);
   }
@@ -2414,6 +2568,18 @@ export async function removeAcademicClass(
   const path = `workspaces/${workspaceId}/classes/${classId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'classes', classId));
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'classes',
+      locationBn: 'শ্রেণি ব্যবস্থাপনা',
+      locationEn: 'Classes Management',
+      actionType: 'settings',
+      classId,
+      targetId: classId,
+      targetLabel: classId,
+      summaryBn: `একটি শ্রেণি মুছে ফেলা হয়েছে`,
+      summaryEn: `Deleted academic class`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -2447,6 +2613,21 @@ export async function saveDocumentType(
     } else {
       await setDoc(doc(db, 'workspaces', workspaceId, 'documentTypes', id), data);
     }
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'missing_docs',
+      locationBn: 'ডকুমেন্ট তালিকা ও সেটআপ',
+      locationEn: 'Required Documents Setup',
+      actionType: 'document',
+      targetId: id,
+      targetLabel: data.nameBn,
+      summaryBn: docId
+        ? `ডকুমেন্টের ধরন আপডেট করা হয়েছে: ${data.nameBn}`
+        : `নতুন ডকুমেন্ট যুক্ত করা হয়েছে: ${data.nameBn}`,
+      summaryEn: docId
+        ? `Updated required document type: ${data.nameEn}`
+        : `Added required document type: ${data.nameEn}`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, docId ? OperationType.UPDATE : OperationType.CREATE, path);
   }
@@ -2459,8 +2640,124 @@ export async function removeDocumentType(
   const path = `workspaces/${workspaceId}/documentTypes/${docId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'documentTypes', docId));
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'missing_docs',
+      locationBn: 'ডকুমেন্ট তালিকা ও সেটআপ',
+      locationEn: 'Required Documents Setup',
+      actionType: 'document',
+      targetId: docId,
+      targetLabel: docId,
+      summaryBn: `ডকুমেন্টের ধরন মুছে ফেলা হয়েছে`,
+      summaryEn: `Removed required document type`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface ActivityActorContext {
+  uid: string;
+  name: string;
+  email: string;
+  role: ActivityActorRole;
+  hijriOffsetDays?: number;
+}
+
+let activityActorContext: ActivityActorContext | null = null;
+
+export function setActivityActorContext(ctx: ActivityActorContext | null): void {
+  activityActorContext = ctx;
+}
+
+export interface LogWorkspaceActivityInput {
+  moduleKey: ActivityModuleKey;
+  locationBn: string;
+  locationEn: string;
+  actionType: ActivityActionType;
+  summaryBn: string;
+  summaryEn: string;
+  classId?: string;
+  targetId?: string;
+  targetLabel?: string;
+  scope?: ActivityScope;
+  actorUid?: string;
+  actorName?: string;
+  actorEmail?: string;
+  actorRole?: ActivityActorRole;
+  authMethod?: string;
+  hijriOffsetDays?: number;
+}
+
+export async function logWorkspaceActivity(
+  workspaceId: string,
+  input: LogWorkspaceActivityInput
+): Promise<void> {
+  if (!workspaceId) return;
+  const uid = sanitizeText(
+    input.actorUid || auth.currentUser?.uid || activityActorContext?.uid || '',
+    128
+  );
+  if (!uid) return;
+  const role: ActivityActorRole = input.actorRole || activityActorContext?.role || 'viewer';
+  if (role === 'viewer') return;
+
+  const tokenEmail = (auth.currentUser?.email || '').trim();
+  const actorEmail = sanitizeText(
+    tokenEmail || input.actorEmail || activityActorContext?.email || '',
+    160
+  );
+  const actorName =
+    sanitizeText(
+      input.actorName ||
+        activityActorContext?.name ||
+        auth.currentUser?.displayName ||
+        actorEmail ||
+        'ব্যবহারকারী',
+      120
+    ) || 'ব্যবহারকারী';
+
+  const now = new Date();
+  const offset = input.hijriOffsetDays ?? activityActorContext?.hijriOffsetDays ?? 0;
+  const cal = getDualCalendarSnapshot(now, offset);
+  const time24 = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+  let scope: ActivityScope = input.scope || 'academic';
+  if (role === 'guardian') {
+    scope = 'self';
+  } else if (scope === 'office' && role !== 'admin' && role !== 'moderator') {
+    scope = 'academic';
+  }
+
+  const logId = generateCleanId('act');
+  const payload = {
+    dateKey: cal.dateKey,
+    time24,
+    hijriDateLabel: sanitizeText(cal.hijri.fullBn, 100) || cal.dateKey,
+    weekdayBn: sanitizeText(cal.gregorian.weekdayBn, 40) || '—',
+    actorUid: uid,
+    actorName,
+    actorEmail,
+    actorRole: role,
+    ...(input.authMethod ? { authMethod: sanitizeText(input.authMethod, 40) } : {}),
+    moduleKey: input.moduleKey,
+    locationBn: sanitizeText(input.locationBn, 120) || 'পোর্টাল',
+    locationEn: sanitizeText(input.locationEn, 120) || 'Portal',
+    classId: sanitizeText(input.classId || '', 64),
+    actionType: input.actionType,
+    targetId: sanitizeText(input.targetId || '', 128),
+    targetLabel: sanitizeText(input.targetLabel || '', 160),
+    summaryBn: sanitizeText(input.summaryBn, 300) || 'কার্যক্রম সম্পন্ন হয়েছে',
+    summaryEn: sanitizeText(input.summaryEn, 300) || 'Action completed',
+    scope,
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'activityLogs', logId), payload);
+  } catch (error) {
+    // Non-blocking audit log: never fail primary business operation if log write is skipped/offline.
+    console.warn('Activity log write skipped:', error);
   }
 }
 
@@ -2477,6 +2774,13 @@ export async function writeDailyLog(
     summaryEn: string;
     /** Defaults to the signed-in user's UID when not supplied. */
     actorUid?: string;
+    activityMeta?: {
+      actionType?: ActivityActionType;
+      moduleKey?: ActivityModuleKey;
+      locationBn?: string;
+      locationEn?: string;
+      scope?: ActivityScope;
+    };
   }
 ): Promise<void> {
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
@@ -2501,6 +2805,21 @@ export async function writeDailyLog(
       actorEmail: sanitizeText((auth.currentUser?.email || actorEmail).toLowerCase(), 160),
       ...(actorUid ? { actorUid } : {}),
       createdAt: serverTimestamp(),
+    });
+    const mapped = mapDailyLogMeta(log.actionType);
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: log.activityMeta?.moduleKey || mapped.moduleKey,
+      locationBn: log.activityMeta?.locationBn || mapped.locationBn,
+      locationEn: log.activityMeta?.locationEn || mapped.locationEn,
+      actionType: log.activityMeta?.actionType || mapped.activityAction,
+      classId: log.classId,
+      targetId: log.studentId,
+      targetLabel: log.studentName,
+      summaryBn: log.summaryBn,
+      summaryEn: log.summaryEn,
+      scope: log.activityMeta?.scope || mapped.scope,
+      actorUid,
+      hijriOffsetDays,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -2963,6 +3282,9 @@ export async function saveStudentAdmission(
       summaryEn: studentId
         ? `Updated ${baseData.nameEn || baseData.nameBn} (Roll ${baseData.classRoll})`
         : `Added ${baseData.nameEn || baseData.nameBn} (Roll ${baseData.classRoll})`,
+      activityMeta: {
+        actionType: studentId ? 'student_edit' : 'admission',
+      },
     });
   } catch (error) {
     handleFirestoreError(error, studentId ? OperationType.UPDATE : OperationType.CREATE, path);
@@ -3288,6 +3610,9 @@ export async function archiveStudentAdmission(
         studentName: logInfo.studentName,
         summaryBn: `${logInfo.studentName} — সক্রিয় তালিকা থেকে আর্কাইভ করা হয়েছে${reasonText}`,
         summaryEn: `${logInfo.studentName} archived from active roster`,
+        activityMeta: {
+          actionType: 'student_archive',
+        },
       });
     }
   } catch (error) {
@@ -3345,6 +3670,18 @@ export async function restoreStudentAdmission(
   );
   await batch.commit();
   await syncGuardianAccessQuietly(workspaceId);
+  void logWorkspaceActivity(workspaceId, {
+    moduleKey: 'students',
+    locationBn: 'শিক্ষার্থী পুনরুদ্ধার',
+    locationEn: 'Student Roster Restore',
+    actionType: 'student_restore',
+    classId: student.classId,
+    targetId: studentId,
+    targetLabel: student.nameBn,
+    summaryBn: `${student.nameBn}-কে আর্কাইভ থেকে পুনরায় সক্রিয় তালিকায় ফেরানো হয়েছে`,
+    summaryEn: `Restored ${student.nameEn || student.nameBn} to active roster`,
+    scope: 'academic',
+  });
 }
 
 export async function promoteStudentsToClass(
@@ -3455,6 +3792,12 @@ export async function promoteStudentsToClass(
       summaryEn: repeated
         ? `${items.length} students repeat ${fromClass.nameEn}`
         : `Promoted ${items.length} students from ${fromClass.nameEn} to ${toClass.nameEn}`,
+      activityMeta: {
+        actionType: 'promotion',
+        moduleKey: 'classes',
+        locationBn: 'শ্রেণি প্রোমোশন',
+        locationEn: 'Class Promotion',
+      },
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `workspaces/${workspaceId}/students`);
@@ -3487,6 +3830,18 @@ export async function seedBoardSubjectsForClass(
 
   try {
     await batch.commit();
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'results',
+      locationBn: 'পরীক্ষার বিষয় তালিকা',
+      locationEn: 'Exam Subjects Setup',
+      actionType: 'exam_subject',
+      classId,
+      targetId: classId,
+      targetLabel: classId,
+      summaryBn: `শ্রেণির জন্য বোর্ড অনুযায়ী ${templates.length}টি পরীক্ষার বিষয় লোড করা হয়েছে`,
+      summaryEn: `Loaded ${templates.length} board exam subjects for class`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/examSubjects`);
   }
@@ -3520,6 +3875,22 @@ export async function saveExamSubject(
 
   try {
     await setDoc(doc(db, 'workspaces', workspaceId, 'examSubjects', id), data);
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'results',
+      locationBn: 'পরীক্ষার বিষয় তালিকা',
+      locationEn: 'Exam Subjects Setup',
+      actionType: 'exam_subject',
+      classId: payload.classId,
+      targetId: id,
+      targetLabel: data.nameBn,
+      summaryBn: subjectId
+        ? `পরীক্ষার বিষয় আপডেট করা হয়েছে: ${data.nameBn} (${data.fullMarks} নম্বর)`
+        : `নতুন পরীক্ষার বিষয় যুক্ত হয়েছে: ${data.nameBn} (${data.fullMarks} নম্বর)`,
+      summaryEn: subjectId
+        ? `Updated exam subject: ${data.nameEn} (${data.fullMarks} marks)`
+        : `Added exam subject: ${data.nameEn} (${data.fullMarks} marks)`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, subjectId ? OperationType.UPDATE : OperationType.CREATE, path);
   }
@@ -3532,6 +3903,17 @@ export async function removeExamSubject(
   const path = `workspaces/${workspaceId}/examSubjects/${subjectId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'examSubjects', subjectId));
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'results',
+      locationBn: 'পরীক্ষার বিষয় তালিকা',
+      locationEn: 'Exam Subjects Setup',
+      actionType: 'exam_subject',
+      targetId: subjectId,
+      targetLabel: subjectId,
+      summaryBn: `একটি পরীক্ষার বিষয় তালিকা থেকে মুছে ফেলা হয়েছে`,
+      summaryEn: `Removed an exam subject`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -3650,6 +4032,9 @@ export async function publishExamResults(
       studentName: input.classNameBn,
       summaryBn: `${input.classNameBn}-এর ${examTitleFor(input.term, input.examYear)} ফলাফল ${input.published ? 'প্রকাশিত' : 'অপ্রকাশিত'} হয়েছে (${input.results.length} জন)`,
       summaryEn: `${input.published ? 'Published' : 'Unpublished'} ${input.term} results for ${input.classNameBn} (${input.results.length} students)`,
+      activityMeta: {
+        actionType: 'exam_publish',
+      },
     });
     return input.results.length;
   } catch (error) {
@@ -3784,6 +4169,19 @@ export async function markGuardianMessageRead(
       guardianUid,
       readAt: serverTimestamp(),
     });
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'messages',
+      locationBn: 'অভিভাবক ইনবক্স',
+      locationEn: 'Guardian Inbox',
+      actionType: 'message',
+      targetId: message.id,
+      targetLabel: message.studentId,
+      summaryBn: `অভিভাবক পাঠানো বার্তাটি পড়েছেন`,
+      summaryEn: `Guardian marked message as read`,
+      scope: 'self',
+      actorUid: guardianUid,
+      actorRole: 'guardian',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -3797,6 +4195,17 @@ export async function deleteGuardianMessage(
   const path = `workspaces/${workspaceId}/guardianMessages/${messageId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'guardianMessages', messageId));
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'messages',
+      locationBn: 'অভিভাবক বার্তা',
+      locationEn: 'Guardian Messages',
+      actionType: 'message',
+      targetId: messageId,
+      targetLabel: messageId,
+      summaryBn: `প্রেরিত অভিভাবক বার্তার একটি কপি মুছে ফেলা হয়েছে`,
+      summaryEn: `Deleted a guardian message copy`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -4284,6 +4693,17 @@ export async function deleteRoutineEntry(
   const path = `workspaces/${workspaceId}/routines/${routineId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'routines', routineId));
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'routine',
+      locationBn: 'ক্লাস রুটিন',
+      locationEn: 'Class Routine',
+      actionType: 'routine',
+      targetId: routineId,
+      targetLabel: routineId,
+      summaryBn: `রুটিন থেকে একটি ক্লাস পিরিয়ড মুছে ফেলা হয়েছে`,
+      summaryEn: `Removed a class period from routine`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -4323,6 +4743,18 @@ export async function seedDefaultRoutineForClass(
 
   try {
     await batch.commit();
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'routine',
+      locationBn: 'ক্লাস রুটিন',
+      locationEn: 'Class Routine',
+      actionType: 'routine',
+      classId,
+      targetId: classId,
+      targetLabel: classId,
+      summaryBn: `শ্রেণির জন্য আদর্শ রুটিনে ${count}টি পিরিয়ড লোড করা হয়েছে`,
+      summaryEn: `Loaded ${count} default routine periods for class`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/routines`);
   }
@@ -4364,6 +4796,18 @@ export async function standardizeAllRoutineTimes(
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `workspaces/${workspaceId}/routines`);
     }
+  }
+  if (updated > 0) {
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'routine',
+      locationBn: 'ক্লাস রুটিন',
+      locationEn: 'Class Routine',
+      actionType: 'routine',
+      targetLabel: 'Standard Schedule',
+      summaryBn: `সকল শ্রেণির ${updated}টি পিরিয়ডের সময় ৪৫-মিনিট মানক সূচিতে সমন্বয় করা হয়েছে`,
+      summaryEn: `Standardized ${updated} routine slots to 45-minute schedule`,
+      scope: 'academic',
+    });
   }
   return updated;
 }
@@ -4464,6 +4908,17 @@ export async function deleteHolidayEntry(
   const path = `workspaces/${workspaceId}/holidays/${holidayId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'holidays', holidayId));
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'holidays',
+      locationBn: 'ছুটির তালিকা',
+      locationEn: 'Holiday Calendar',
+      actionType: 'holiday',
+      targetId: holidayId,
+      targetLabel: holidayId,
+      summaryBn: `তালিকা থেকে একটি ছুটির তথ্য মুছে ফেলা হয়েছে`,
+      summaryEn: `Removed a holiday entry`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -4526,6 +4981,16 @@ export async function seedDefaultHolidays(
 
   try {
     await batch.commit();
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'holidays',
+      locationBn: 'ছুটির তালিকা',
+      locationEn: 'Holiday Calendar',
+      actionType: 'holiday',
+      targetLabel: 'Official Holidays',
+      summaryBn: `${candidates.length}টি সরকারি ও ইসলামী ছুটি ক্যালেন্ডারে যুক্ত করা হয়েছে`,
+      summaryEn: `Added ${candidates.length} official holidays to calendar`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/holidays`);
   }
@@ -4582,6 +5047,17 @@ export async function deleteNoticeEntry(
   const path = `workspaces/${workspaceId}/notices/${noticeId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'notices', noticeId));
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'notices',
+      locationBn: 'নোটিশ বোর্ড',
+      locationEn: 'Notice Board',
+      actionType: 'notice',
+      targetId: noticeId,
+      targetLabel: noticeId,
+      summaryBn: `নোটিশ বোর্ড থেকে একটি নোটিশ মুছে ফেলা হয়েছে`,
+      summaryEn: `Deleted an official notice`,
+      scope: 'academic',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -4744,6 +5220,18 @@ export function exportFullWorkspaceBackup(data: {
   } catch {
     // ignore storage errors
   }
+
+  void logWorkspaceActivity(data.workspace.id, {
+    moduleKey: 'backup',
+    locationBn: 'পূর্ণ ব্যাকআপ ডাউনলোড',
+    locationEn: 'Full Workspace Backup',
+    actionType: 'backup',
+    targetId: data.workspace.id,
+    targetLabel: stamp,
+    summaryBn: `পূর্ণ মাদ্রাসা ডেটা ব্যাকআপ ডাউনলোড করা হয়েছে (${data.students.length} শিক্ষার্থী)`,
+    summaryEn: `Downloaded full workspace JSON backup (${data.students.length} students)`,
+    scope: 'system',
+  });
 
   return nowIso;
 }
@@ -5151,6 +5639,17 @@ export async function restoreFullWorkspaceBackup(
     } catch {
       // ignore
     }
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'backup',
+      locationBn: 'ব্যাকআপ পুনরুদ্ধার (Restore)',
+      locationEn: 'Workspace Backup Restore',
+      actionType: 'backup',
+      targetId: workspaceId,
+      targetLabel: String(restoredCount),
+      summaryBn: `ব্যাকআপ ফাইল থেকে মোট ${restoredCount}টি রেকর্ড পুনরুদ্ধার করা হয়েছে`,
+      summaryEn: `Restored ${restoredCount} records from backup file`,
+      scope: 'system',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}/restore`);
   }

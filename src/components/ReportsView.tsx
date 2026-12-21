@@ -1,13 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
-import { Award, BarChart3, FileText, Printer, Receipt, Users } from 'lucide-react';
+import { Award, BarChart3, Copy, FileText, MessageCircle, Printer, QrCode, Receipt, Users } from 'lucide-react';
 import { formatNumber } from '../lib/i18n';
 import { getFeeHeadLabel } from '../lib/feeLedger';
 import { buildPeriodReport, type ReportPeriodMode } from '../lib/monthlyReport';
 import { getAssetUrl } from '../lib/appVersion';
 import { triggerSmartPrint } from '../lib/printDocument';
+import {
+  buildFeeReminderText,
+  buildSmsReminderUrl,
+  buildWhatsAppReminderUrl,
+} from '../lib/v2/annualAudit';
+import { AnnualAuditPanel } from './v2/AnnualAuditPanel';
+import { DigitalCardsHub } from './v2/DigitalCardsHub';
 import type {
   AcademicClass,
   AccountEntry,
+  ExamScheduleEntry,
   FeePayment,
   LangMode,
   StudentAdmission,
@@ -22,11 +30,12 @@ interface ReportsViewProps {
   students: StudentAdmission[];
   feePayments: FeePayment[];
   accountEntries: AccountEntry[];
+  examSchedules?: ExamScheduleEntry[];
   onNotify?: (msg: string) => void;
 }
 
 type DocKind = 'admission_receipt' | 'transfer' | 'testimonial';
-type ReportTab = 'summary' | 'dues' | 'receipts';
+type ReportTab = 'summary' | 'annual_audit' | 'dues' | 'receipts' | 'cards';
 
 const DOC_LABELS: Record<DocKind, { bn: string; en: string }> = {
   admission_receipt: { bn: 'ভর্তি নিশ্চিতকরণ রসিদ', en: 'Admission confirmation receipt' },
@@ -58,6 +67,7 @@ export function ReportsView({
   students,
   feePayments,
   accountEntries,
+  examSchedules = [],
   onNotify,
 }: ReportsViewProps) {
   const bn = lang === 'bn';
@@ -281,6 +291,7 @@ export function ReportsView({
           {(
             [
               { id: 'summary', icon: BarChart3, label: bn ? 'সারসংক্ষেপ ও পরিসংখ্যান' : 'Summary & Chart' },
+              { id: 'annual_audit', icon: FileText, label: bn ? 'বার্ষিক হিসাব অডিট' : 'Annual Audit' },
               {
                 id: 'dues',
                 icon: Users,
@@ -295,6 +306,7 @@ export function ReportsView({
                   ? `রসিদ নিবন্ধন (${formatNumber(report.receipts.length, 'bn')})`
                   : `Receipts (${report.receipts.length})`,
               },
+              { id: 'cards', icon: QrCode, label: bn ? 'আইডি কার্ড ও কিউআর সনদ' : 'ID Cards & QR' },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -461,6 +473,33 @@ export function ReportsView({
           </div>
         )}
 
+        {/* TAB: ANNUAL FINANCIAL AUDIT (v2.00) */}
+        {reportTab === 'annual_audit' && (
+          <AnnualAuditPanel
+            lang={lang}
+            madrasaName={bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
+            academicYear={academicYear}
+            feePayments={feePayments}
+            accountEntries={accountEntries}
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* TAB: DIGITAL CARDS & QR CERTIFICATES (v2.00) */}
+        {reportTab === 'cards' && (
+          <DigitalCardsHub
+            lang={lang}
+            madrasaNameBn={madrasaNameBn}
+            madrasaNameEn={madrasaNameEn}
+            academicYear={academicYear}
+            classes={classes}
+            students={students}
+            examSchedules={examSchedules}
+            showPrivateContact={true}
+            onNotify={onNotify}
+          />
+        )}
+
         {/* TAB 2: PRINTABLE DUE LIST */}
         {reportTab === 'dues' && (
           <div className="space-y-4">
@@ -517,19 +556,67 @@ export function ReportsView({
                         <th className="py-2 pr-3">{bn ? 'শ্রেণি' : 'Class'}</th>
                         <th className="py-2 pr-3 text-right">{bn ? 'রোল' : 'Roll'}</th>
                         <th className="py-2 pr-3">{bn ? 'মোবাইল' : 'Phone'}</th>
-                        <th className="py-2 text-right">{bn ? 'বকেয়া' : 'Due'}</th>
+                        <th className="py-2 pr-3 text-right">{bn ? 'বকেয়া' : 'Due'}</th>
+                        <th className="no-print py-2 text-right">{bn ? 'তাগাদা' : 'Remind'}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredDueStudents.map((row) => (
-                        <tr key={row.studentId} className="border-b border-slate-100">
-                          <td className="py-2 pr-3 font-semibold text-slate-900">{bn ? row.nameBn : row.nameEn}</td>
-                          <td className="py-2 pr-3">{classLabel(row.classId)}</td>
-                          <td className="py-2 pr-3 text-right font-mono-tabular">{row.classRoll ? num(row.classRoll) : '—'}</td>
-                          <td className="py-2 pr-3 font-mono-tabular text-slate-700">{row.guardianPhone || '—'}</td>
-                          <td className="py-2 text-right font-mono-tabular font-bold text-amber-800">{money(row.dueAmount)}</td>
-                        </tr>
-                      ))}
+                      {filteredDueStudents.map((row) => {
+                        const msgText = buildFeeReminderText({
+                          madrasaName: bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn,
+                          studentName: bn ? row.nameBn : row.nameEn,
+                          className: classLabel(row.classId),
+                          roll: row.classRoll,
+                          dueAmount: row.dueAmount,
+                          lang,
+                        });
+                        const waUrl = buildWhatsAppReminderUrl(row.guardianPhone, msgText);
+                        const smsUrl = buildSmsReminderUrl(row.guardianPhone, msgText);
+                        return (
+                          <tr key={row.studentId} className="border-b border-slate-100">
+                            <td className="py-2 pr-3 font-semibold text-slate-900">{bn ? row.nameBn : row.nameEn}</td>
+                            <td className="py-2 pr-3">{classLabel(row.classId)}</td>
+                            <td className="py-2 pr-3 text-right font-mono-tabular">{row.classRoll ? num(row.classRoll) : '—'}</td>
+                            <td className="py-2 pr-3 font-mono-tabular text-slate-700">{row.guardianPhone || '—'}</td>
+                            <td className="py-2 pr-3 text-right font-mono-tabular font-bold text-amber-800">{money(row.dueAmount)}</td>
+                            <td className="no-print py-2 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                {waUrl && (
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2 py-1 text-[11px] font-bold text-white bg-[#136F46] rounded-md hover:bg-[#0f5838]"
+                                    title="WhatsApp"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5 inline-block" />
+                                  </a>
+                                )}
+                                {smsUrl && (
+                                  <a
+                                    href={smsUrl}
+                                    className="px-2 py-1 text-[11px] font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200"
+                                    title="SMS"
+                                  >
+                                    SMS
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(msgText).catch(() => undefined);
+                                    onNotify?.(bn ? 'বকেয়া তাগাদা মেসেজ কপি হয়েছে' : 'Reminder message copied');
+                                  }}
+                                  className="p-1 text-slate-600 hover:text-[#092C44] rounded-md cursor-pointer"
+                                  title={bn ? 'মেসেজ কপি' : 'Copy text'}
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

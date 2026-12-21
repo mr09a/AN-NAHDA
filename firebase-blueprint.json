@@ -247,6 +247,60 @@
         "createdAt"
       ]
     },
+    "ActivityLog": {
+      "title": "Full Multi-User Activity Log",
+      "description": "Immutable who/when/where/what audit trail across all roles (admin, moderator, class_teacher, teacher, guardian).",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "time24": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "hijriDateLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "weekdayBn": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "enum": ["admin", "moderator", "class_teacher", "teacher", "guardian", "viewer"] },
+        "authMethod": { "type": "string", "maxLength": 40 },
+        "moduleKey": {
+          "type": "string",
+          "enum": ["auth", "overview", "classes", "students", "missing_docs", "results", "routine", "holidays", "notices", "messages", "fees", "accounts", "reports", "cards", "settings", "backup"]
+        },
+        "locationBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "locationEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classId": { "type": "string", "maxLength": 64 },
+        "actionType": {
+          "type": "string",
+          "enum": ["login", "logout", "admission", "student_edit", "student_archive", "student_restore", "promotion", "document", "exam_subject", "exam_marks", "exam_publish", "exam_schedule", "admit_print", "marksheet_print", "routine", "holiday", "notice", "message", "guardian_request", "fee", "accounts", "member", "approval", "guardian_link", "settings", "backup", "print"]
+        },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 160 },
+        "summaryBn": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "summaryEn": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "scope": { "type": "string", "enum": ["academic", "office", "system", "self"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dateKey",
+        "time24",
+        "hijriDateLabel",
+        "weekdayBn",
+        "actorUid",
+        "actorName",
+        "actorEmail",
+        "actorRole",
+        "moduleKey",
+        "locationBn",
+        "locationEn",
+        "classId",
+        "actionType",
+        "targetId",
+        "targetLabel",
+        "summaryBn",
+        "summaryEn",
+        "scope",
+        "createdAt"
+      ]
+    },
     "FeePayment": {
       "title": "Student Fee Payment",
       "description": "Class-wise tuition, admission, or exam fee payment record for a student.",
@@ -369,6 +423,47 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ExamSchedule": {
+      "title": "Exam Routine Schedule Entry",
+      "description": "Class-wise exam date, time window, subject, and room allocation.",
+      "type": "object",
+      "properties": {
+        "examYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "term": { "type": "string", "enum": ["first", "second", "annual"] },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "startTime": { "type": "string", "minLength": 4, "maxLength": 12 },
+        "endTime": { "type": "string", "minLength": 4, "maxLength": 12 },
+        "subjectBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subjectEn": { "type": "string", "maxLength": 120 },
+        "room": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examYear", "term", "classId", "dateKey", "startTime", "endTime", "subjectBn", "subjectEn", "room", "updatedAt"]
+    },
+    "GuardianRequest": {
+      "title": "Guardian Feedback & Application",
+      "description": "Two-way guardian feedback, complaint, inquiry, or document request with office reply.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guardianUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guardianName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["feedback", "complaint", "inquiry", "document"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved"] },
+        "replyText": { "type": "string", "maxLength": 1000 },
+        "repliedByName": { "type": "string", "maxLength": 120 },
+        "repliedByUid": { "type": "string", "maxLength": 128 },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "studentName", "classId", "guardianUid", "guardianName", "type", "subject", "message", "status", "replyText", "repliedByName", "repliedByUid", "dateKey", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -412,6 +507,10 @@
       "schema": { "$ref": "#/entities/DailyLog" },
       "description": "Daily activity logs indexed by Gregorian and Hijri dates."
     },
+    "/workspaces/{workspaceId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable multi-user activity logs capturing who, when, where, and what across all portal roles."
+    },
     "/workspaces/{workspaceId}/routines/{routineId}": {
       "schema": { "$ref": "#/entities/RoutineEntry" },
       "description": "Class-wise weekly routine and teacher class schedule."
@@ -423,6 +522,14 @@
     "/workspaces/{workspaceId}/notices/{noticeId}": {
       "schema": { "$ref": "#/entities/NoticeEntry" },
       "description": "Official madrasa notices and circulars."
+    },
+    "/workspaces/{workspaceId}/examSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/ExamSchedule" },
+      "description": "Exam timetable entries per class, year, and term."
+    },
+    "/workspaces/{workspaceId}/guardianRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/GuardianRequest" },
+      "description": "Two-way guardian feedback, complaint, inquiry, and certificate requests."
     }
   }
 }

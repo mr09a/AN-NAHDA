@@ -202,6 +202,15 @@ check('daily logs: append-only, actorUid must be caller, staff read', () => {
   has('isValidId(data.actorUid)');
 });
 
+check('activity logs: immutable, role-claimed actorUid create, privacy-scoped reads', () => {
+  const actLogs = block('match /activityLogs/{logId}');
+  assert.ok(actLogs.includes('isValidActivityLog(incoming())'));
+  assert.ok(actLogs.includes('incoming().actorUid == authUid()'));
+  assert.ok(actLogs.includes("(incoming().scope != 'office' || isStaff(workspaceId))"));
+  assert.ok(/allow update, delete: if false;/.test(actLogs));
+  assert.ok(!/allow (get|list|read)[^;]*if isValidId\(workspaceId\) && isValidId\(\w+\);/.test(actLogs));
+});
+
 check('notices: only audience=all is public; teachers read all audiences', () => {
   const notices = block('match /notices/{noticeId}');
   assert.ok(notices.includes("existing().get('audience', '') == 'all'"));
@@ -236,7 +245,7 @@ check('schema validators retained for existing collections', () => {
   for (const fn of [
     'isValidWorkspace', 'isValidClass', 'isValidDocumentType', 'isValidStudent', 'isValidStudentDirectory',
     'isValidEnrollmentHistory', 'isValidMember', 'isValidGuardian', 'isValidGuardianLink', 'isValidExamSubject',
-    'isValidExamResult', 'isValidFeePayment', 'isValidDailyLog',
+    'isValidExamResult', 'isValidFeePayment', 'isValidDailyLog', 'isValidActivityLog',
     'isValidRoutineEntry', 'isValidHolidayEntry', 'isValidNoticeEntry',
     'isValidGuardianMessage', 'isValidGuardianMessageRead',
   ]) {

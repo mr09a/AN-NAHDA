@@ -9,6 +9,8 @@ import {
   unreadGuardianMessageCount,
 } from '../lib/guardianMessages';
 import { formatNumber } from '../lib/i18n';
+import { GuardianRequestBox } from './v2/GuardianRequestBox';
+import { countPendingGuardianRequests } from '../lib/v2/guardianRequests';
 import type {
   AcademicClass,
   ExamResult,
@@ -17,6 +19,9 @@ import type {
   GuardianMessagePayload,
   GuardianMessageRead,
   GuardianMessageType,
+  GuardianRequest,
+  GuardianRequestPayload,
+  GuardianRequestStatus,
   LangMode,
   StaffRole,
   StudentAdmission,
@@ -43,6 +48,16 @@ interface GuardianMessagesViewProps {
   onMarkRead: (message: GuardianMessage) => Promise<void>;
   onDelete: (message: GuardianMessage) => Promise<void>;
   onNotify?: (msg: string) => void;
+  /** v2.00 Two-way Guardian Request Box props. */
+  guardianRequests?: GuardianRequest[];
+  guardianDisplayName?: string;
+  onSubmitGuardianRequest?: (payload: GuardianRequestPayload) => Promise<void>;
+  onRespondGuardianRequest?: (
+    request: GuardianRequest,
+    status: GuardianRequestStatus,
+    replyText: string
+  ) => Promise<void>;
+  onDeleteGuardianRequest?: (request: GuardianRequest) => Promise<void>;
 }
 
 type Scope = 'all' | 'class' | 'student';
@@ -85,8 +100,16 @@ export function GuardianMessagesView({
   onMarkRead,
   onDelete,
   onNotify,
+  guardianRequests = [],
+  guardianDisplayName = '',
+  onSubmitGuardianRequest,
+  onRespondGuardianRequest,
+  onDeleteGuardianRequest,
 }: GuardianMessagesViewProps) {
   const bn = lang === 'bn';
+  const [sectionMode, setSectionMode] = useState<'messages' | 'requests'>('messages');
+  const pendingReqCount = countPendingGuardianRequests(guardianRequests);
+  const canUseRequestBox = isGuardian || senderRole === 'admin' || senderRole === 'moderator';
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
     [classes]
@@ -349,34 +372,88 @@ export function GuardianMessagesView({
         </div>
       )}
       <section className="bg-white border border-slate-200 rounded-xl p-5">
-        <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
-          <Mail className="w-4 h-4 text-[#092C44]" />
-          <span>{bn ? 'অভিভাবক বার্তা' : 'Guardian Messages'}</span>
-          {unreadCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-white bg-red-600 rounded-full px-2 py-0.5">
-              <BellRing className="w-3 h-3" />
-              {bn
-                ? `${formatNumber(unreadCount, 'bn')}টি নতুন`
-                : `${unreadCount} unread`}
-            </span>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
+              <Mail className="w-4 h-4 text-[#092C44]" />
+              <span>{bn ? 'অভিভাবক যোগাযোগ কেন্দ্র' : 'Guardian Communication Hub'}</span>
+              {unreadCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-white bg-red-600 rounded-full px-2 py-0.5">
+                  <BellRing className="w-3 h-3" />
+                  {bn
+                    ? `${formatNumber(unreadCount, 'bn')}টি নতুন`
+                    : `${unreadCount} unread`}
+                </span>
+              )}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              {isGuardian
+                ? bn
+                  ? 'আপনার সন্তানের বিষয়ে মাদ্রাসা থেকে পাঠানো বার্তা দেখুন অথবা অফিসে মতামত/আবেদন পাঠান।'
+                  : 'Read messages from the madrasa or send feedback and requests to the office.'
+                : assignedClassIds
+                  ? bn
+                    ? `আপনার দায়িত্বের শ্রেণির (${sendableClasses.map((c) => c.nameBn).join(', ') || 'নির্ধারিত শ্রেণি'}) অভিভাবকদের সরাসরি বার্তা পাঠান।`
+                    : `Send messages to guardians of your assigned classes (${sendableClasses.map((c) => c.nameEn).join(', ') || 'assigned classes'}).`
+                  : bn
+                    ? 'অভিভাবকদের বার্তা পাঠান এবং তাঁদের মতামত, অভিযোগ ও আবেদনের জবাব দিন।'
+                    : 'Send in-app messages and respond to guardian feedback, complaints, and requests.'}
+            </p>
+          </div>
+          {canUseRequestBox && (
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl shrink-0">
+              <button
+                type="button"
+                onClick={() => setSectionMode('messages')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer ${
+                  sectionMode === 'messages' ? 'bg-[#092C44] text-white' : 'text-slate-700 hover:text-[#092C44]'
+                }`}
+              >
+                {bn ? 'বার্তা ও তাগাদা' : 'Messages'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSectionMode('requests')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer ${
+                  sectionMode === 'requests' ? 'bg-[#092C44] text-white' : 'text-slate-700 hover:text-[#092C44]'
+                }`}
+              >
+                {bn
+                  ? `মতামত ও আবেদন${pendingReqCount > 0 ? ` (${formatNumber(pendingReqCount, 'bn')})` : ''}`
+                  : `Feedback & Requests${pendingReqCount > 0 ? ` (${pendingReqCount})` : ''}`}
+              </button>
+            </div>
           )}
-        </h2>
-        <p className="text-xs text-slate-500 mt-1">
-          {isGuardian
-            ? bn
-              ? 'আপনার সন্তানের বিষয়ে মাদ্রাসা থেকে পাঠানো বার্তা এখানে দেখুন।'
-              : 'Messages from the madrasa about your child appear here.'
-            : assignedClassIds
-              ? bn
-                ? `আপনার দায়িত্বের শ্রেণির (${sendableClasses.map((c) => c.nameBn).join(', ') || 'নির্ধারিত শ্রেণি'}) অভিভাবকদের সরাসরি বার্তা পাঠান।`
-                : `Send messages to guardians of your assigned classes (${sendableClasses.map((c) => c.nameEn).join(', ') || 'assigned classes'}).`
-              : bn
-                ? 'সব অভিভাবক, একটি শ্রেণি বা একজন শিক্ষার্থীর অভিভাবককে অ্যাপের ভেতরে বার্তা পাঠান।'
-                : 'Send an in-app message to all guardians, one class, or one student guardian.'}
-        </p>
+        </div>
       </section>
 
-      {isOfficeSender && duesPlan && (
+      {canUseRequestBox && sectionMode === 'requests' && (
+        <GuardianRequestBox
+          lang={lang}
+          classes={classes}
+          students={students}
+          requests={guardianRequests}
+          isGuardian={isGuardian}
+          isOfficeManager={isOfficeSender}
+          isAdmin={isAdmin}
+          guardianDisplayName={guardianDisplayName}
+          onSubmitRequest={async (payload) => {
+            if (!onSubmitGuardianRequest) return;
+            await onSubmitGuardianRequest(payload);
+          }}
+          onRespondRequest={async (req, status, replyText) => {
+            if (!onRespondGuardianRequest) return;
+            await onRespondGuardianRequest(req, status, replyText);
+          }}
+          onDeleteRequest={async (req) => {
+            if (!onDeleteGuardianRequest) return;
+            await onDeleteGuardianRequest(req);
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {(!canUseRequestBox || sectionMode === 'messages') && isOfficeSender && duesPlan && (
         <section className="bg-red-50 border border-red-200 rounded-xl p-5 space-y-3">
           <h3 className="font-display text-base font-bold text-red-900 flex items-center gap-2">
             <BellRing className="w-5 h-5" />
@@ -436,7 +513,7 @@ export function GuardianMessagesView({
         </section>
       )}
 
-      {senderRole && (
+      {(!canUseRequestBox || sectionMode === 'messages') && senderRole && (
         <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
             <Send className="w-4 h-4 text-[#092C44]" />
@@ -612,185 +689,187 @@ export function GuardianMessagesView({
         </section>
       )}
 
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-display text-sm font-bold text-slate-900">
-            {isGuardian
-              ? bn
-                ? 'আমার বার্তা'
-                : 'My messages'
-              : bn
-                ? 'পাঠানো বার্তা'
-                : 'Sent messages'}
-          </h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {(['all', ...GUARDIAN_MESSAGE_TYPES.map((t) => t.key)] as const).map(
-                (key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setTypeFilter(key)}
-                    className={`min-h-[34px] px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
-                      typeFilter === key
-                        ? 'bg-[#092C44] text-white border-[#092C44]'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {key === 'all'
-                      ? bn
-                        ? 'সব'
-                        : 'All'
-                      : guardianMessageTypeLabel(key, lang)}
-                  </button>
-                )
+      {(!canUseRequestBox || sectionMode === 'messages') && (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              {isGuardian
+                ? bn
+                  ? 'আমার বার্তা'
+                  : 'My messages'
+                : bn
+                  ? 'পাঠানো বার্তা'
+                  : 'Sent messages'}
+            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {(['all', ...GUARDIAN_MESSAGE_TYPES.map((t) => t.key)] as const).map(
+                  (key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setTypeFilter(key)}
+                      className={`min-h-[34px] px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
+                        typeFilter === key
+                          ? 'bg-[#092C44] text-white border-[#092C44]'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {key === 'all'
+                        ? bn
+                          ? 'সব'
+                          : 'All'
+                        : guardianMessageTypeLabel(key, lang)}
+                    </button>
+                  )
+                )}
+              </div>
+              {isGuardian && unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void markAllRead()}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  {bn ? 'সব পড়া হয়েছে' : 'Mark all read'}
+                </button>
               )}
             </div>
-            {isGuardian && unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={() => void markAllRead()}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer"
-              >
-                <CheckCheck className="w-3.5 h-3.5" />
-                {bn ? 'সব পড়া হয়েছে' : 'Mark all read'}
-              </button>
-            )}
           </div>
-        </div>
 
-        {isGuardian ? (
-          visibleMessages.length === 0 ? (
+          {isGuardian ? (
+            visibleMessages.length === 0 ? (
+              <p className="p-8 text-center text-xs text-slate-500">
+                {bn ? 'এখনো কোনো বার্তা আসেনি।' : 'No messages yet.'}
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {visibleMessages.map((message) => {
+                  const unread = !readIds.has(message.id);
+                  const open = openId === message.id;
+                  return (
+                    <li key={message.id}>
+                      <button
+                        type="button"
+                        onClick={() => openMessage(message)}
+                        className={`w-full text-left px-5 py-3.5 cursor-pointer hover:bg-slate-50 ${
+                          unread ? 'bg-sky-50/60' : ''
+                        }`}
+                      >
+                        <span className="flex flex-wrap items-center gap-2">
+                          {unread ? (
+                            <Mail className="w-4 h-4 text-sky-700 shrink-0" />
+                          ) : (
+                            <MailOpen className="w-4 h-4 text-slate-400 shrink-0" />
+                          )}
+                          <span
+                            className={`text-xs font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[message.type]}`}
+                          >
+                            {guardianMessageTypeLabel(message.type, lang)}
+                          </span>
+                          <span
+                            className={`text-sm ${unread ? 'font-bold text-slate-900' : 'font-medium text-slate-700'}`}
+                          >
+                            {message.titleBn}
+                          </span>
+                          {unread && (
+                            <span className="w-2 h-2 rounded-full bg-red-600 shrink-0" aria-label={bn ? 'নতুন' : 'Unread'} />
+                          )}
+                        </span>
+                        <span className="block text-xs text-slate-500 mt-1 pl-6">
+                          {studentName(message.studentId)}
+                          {studentName(message.studentId) ? ' · ' : ''}
+                          {className(message.classId)} · {messageDateLabel(message, lang)} ·{' '}
+                          {message.senderName}
+                        </span>
+                        {open && (
+                          <span className="block text-sm text-slate-700 whitespace-pre-wrap mt-2 pl-6">
+                            {message.bodyBn}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )
+          ) : sentBatches.length === 0 ? (
             <p className="p-8 text-center text-xs text-slate-500">
-              {bn ? 'এখনো কোনো বার্তা আসেনি।' : 'No messages yet.'}
+              {bn ? 'এখনো কোনো বার্তা পাঠানো হয়নি।' : 'No messages sent yet.'}
             </p>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {visibleMessages.map((message) => {
-                const unread = !readIds.has(message.id);
-                const open = openId === message.id;
-                return (
-                  <li key={message.id}>
-                    <button
-                      type="button"
-                      onClick={() => openMessage(message)}
-                      className={`w-full text-left px-5 py-3.5 cursor-pointer hover:bg-slate-50 ${
-                        unread ? 'bg-sky-50/60' : ''
-                      }`}
-                    >
-                      <span className="flex flex-wrap items-center gap-2">
-                        {unread ? (
-                          <Mail className="w-4 h-4 text-sky-700 shrink-0" />
-                        ) : (
-                          <MailOpen className="w-4 h-4 text-slate-400 shrink-0" />
-                        )}
-                        <span
-                          className={`text-xs font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[message.type]}`}
-                        >
-                          {guardianMessageTypeLabel(message.type, lang)}
-                        </span>
-                        <span
-                          className={`text-sm ${unread ? 'font-bold text-slate-900' : 'font-medium text-slate-700'}`}
-                        >
-                          {message.titleBn}
-                        </span>
-                        {unread && (
-                          <span className="w-2 h-2 rounded-full bg-red-600 shrink-0" aria-label={bn ? 'নতুন' : 'Unread'} />
-                        )}
-                      </span>
-                      <span className="block text-xs text-slate-500 mt-1 pl-6">
-                        {studentName(message.studentId)}
-                        {studentName(message.studentId) ? ' · ' : ''}
-                        {className(message.classId)} · {messageDateLabel(message, lang)} ·{' '}
-                        {message.senderName}
-                      </span>
-                      {open && (
-                        <span className="block text-sm text-slate-700 whitespace-pre-wrap mt-2 pl-6">
-                          {message.bodyBn}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )
-        ) : sentBatches.length === 0 ? (
-          <p className="p-8 text-center text-xs text-slate-500">
-            {bn ? 'এখনো কোনো বার্তা পাঠানো হয়নি।' : 'No messages sent yet.'}
-          </p>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {sentBatches
-              .filter(
-                (batch) => typeFilter === 'all' || batch[0]?.type === typeFilter
-              )
-              .map((batch) => {
-                const first = batch[0];
-                const readCount = batch.filter((m) => readMessageIds.has(m.id)).length;
-                return (
-                  <li key={first.batchId} className="px-5 py-3.5">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`text-xs font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[first.type]}`}
+              {sentBatches
+                .filter(
+                  (batch) => typeFilter === 'all' || batch[0]?.type === typeFilter
+                )
+                .map((batch) => {
+                  const first = batch[0];
+                  const readCount = batch.filter((m) => readMessageIds.has(m.id)).length;
+                  return (
+                    <li key={first.batchId} className="px-5 py-3.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`text-xs font-bold border rounded-full px-2 py-0.5 ${TYPE_BADGE[first.type]}`}
+                            >
+                              {guardianMessageTypeLabel(first.type, lang)}
+                            </span>
+                            <span className="text-sm font-semibold text-slate-900">
+                              {first.titleBn}
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-500 mt-1">
+                            {messageDateLabel(first, lang)} · {first.senderName} ·{' '}
+                            {bn
+                              ? `${formatNumber(batch.length, 'bn')} জনকে পাঠানো`
+                              : `Sent to ${batch.length}`}
+                            {!assignedClassIds &&
+                              (bn
+                                ? ` · পড়েছেন ${formatNumber(readCount, 'bn')} জন`
+                                : ` · Read by ${readCount}`)}
+                            {batch.length === 1 && studentName(first.studentId)
+                              ? ` · ${studentName(first.studentId)} (${className(first.classId)})`
+                              : ''}
+                          </p>
+                          <p className="text-xs text-slate-600 whitespace-pre-wrap mt-1.5">
+                            {first.bodyBn}
+                          </p>
+                        </div>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            aria-label={bn ? 'বার্তা মুছুন' : 'Delete message'}
+                            onClick={() =>
+                              setConfirmDialog({
+                                message: bn
+                                  ? 'এই বার্তার সব কপি মুছে ফেলা হবে?'
+                                  : 'Delete all copies of this message?',
+                                confirmLabel: bn ? 'হ্যাঁ, মুছুন' : 'Yes, delete',
+                                danger: true,
+                                action: async () => {
+                                  try {
+                                    for (const m of batch) await onDelete(m);
+                                  } catch {
+                                    onNotify?.(bn ? 'মোছা যায়নি' : 'Could not delete');
+                                  }
+                                },
+                              })
+                            }
+                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer shrink-0"
                           >
-                            {guardianMessageTypeLabel(first.type, lang)}
-                          </span>
-                          <span className="text-sm font-semibold text-slate-900">
-                            {first.titleBn}
-                          </span>
-                        </p>
-                        <p className="text-xs text-slate-500 mt-1">
-                          {messageDateLabel(first, lang)} · {first.senderName} ·{' '}
-                          {bn
-                            ? `${formatNumber(batch.length, 'bn')} জনকে পাঠানো`
-                            : `Sent to ${batch.length}`}
-                          {!assignedClassIds &&
-                            (bn
-                              ? ` · পড়েছেন ${formatNumber(readCount, 'bn')} জন`
-                              : ` · Read by ${readCount}`)}
-                          {batch.length === 1 && studentName(first.studentId)
-                            ? ` · ${studentName(first.studentId)} (${className(first.classId)})`
-                            : ''}
-                        </p>
-                        <p className="text-xs text-slate-600 whitespace-pre-wrap mt-1.5">
-                          {first.bodyBn}
-                        </p>
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          aria-label={bn ? 'বার্তা মুছুন' : 'Delete message'}
-                          onClick={() =>
-                            setConfirmDialog({
-                              message: bn
-                                ? 'এই বার্তার সব কপি মুছে ফেলা হবে?'
-                                : 'Delete all copies of this message?',
-                              confirmLabel: bn ? 'হ্যাঁ, মুছুন' : 'Yes, delete',
-                              danger: true,
-                              action: async () => {
-                                try {
-                                  for (const m of batch) await onDelete(m);
-                                } catch {
-                                  onNotify?.(bn ? 'মোছা যায়নি' : 'Could not delete');
-                                }
-                              },
-                            })
-                          }
-                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-          </ul>
-        )}
-      </section>
+                    </li>
+                  );
+                })}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   );
 }

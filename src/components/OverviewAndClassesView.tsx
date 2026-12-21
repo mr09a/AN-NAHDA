@@ -25,12 +25,15 @@ import type { BatchExistingStudentInput } from '../lib/workspaceService';
 import type {
   AcademicClass,
   AccountEntry,
+  ActivityLog,
   ActivePortalRole,
   ClassLevel,
   DailyLog,
   DocumentType,
   ExamResult,
+  ExamSubject,
   FeePayment,
+  GuardianMessage,
   HolidayEntry,
   LangMode,
   NoticeEntry,
@@ -60,8 +63,11 @@ interface OverviewAndClassesViewProps {
   enrollmentHistory?: StudentEnrollmentHistory[];
   feePayments?: FeePayment[];
   accountEntries?: AccountEntry[];
+  examSubjects?: ExamSubject[];
   examResults?: ExamResult[];
+  guardianMessages?: GuardianMessage[];
   dailyLogs: DailyLog[];
+  activityLogs?: ActivityLog[];
   routines: RoutineEntry[];
   holidays: HolidayEntry[];
   notices: NoticeEntry[];
@@ -164,8 +170,11 @@ export function OverviewAndClassesView({
   enrollmentHistory = [],
   feePayments = [],
   accountEntries = [],
+  examSubjects = [],
   examResults = [],
+  guardianMessages = [],
   dailyLogs,
+  activityLogs = [],
   routines,
   holidays,
   notices,
@@ -515,7 +524,6 @@ export function OverviewAndClassesView({
 
       {mode === 'overview' && (
         <RoleDashboards
-          dashboardPreview={dashboardPreview}
           portalRole={portalRole}
           activeMember={activeMember}
           verifiedEmail={verifiedEmail}
@@ -529,8 +537,11 @@ export function OverviewAndClassesView({
           enrollmentHistory={enrollmentHistory}
           feePayments={feePayments}
           accountEntries={accountEntries}
+          examSubjects={examSubjects}
           examResults={examResults}
+          guardianMessages={guardianMessages}
           dailyLogs={dailyLogs}
+          activityLogs={activityLogs}
           routines={routines}
           holidays={holidays}
           notices={notices}
@@ -560,14 +571,15 @@ export function OverviewAndClassesView({
         />
       )}
 
+      {/* Quick Actions 4-box grid & 6 Dashboard Preview placed right below the main dashboard boxes */}
+      {mode === 'overview' && afterDashboardSlot}
+
       {mode === 'overview' && (
         <>
           <MadrasaFeaturesSection lang={lang} />
           <PosterFeeStructureSection classes={classes} lang={lang} />
         </>
       )}
-
-      {mode === 'overview' && afterDashboardSlot}
 
       {/* DEDICATED CLASSES OPTION PAGE (mode === 'classes') */}
       {mode === 'classes' && (

@@ -4,13 +4,15 @@ import type {
   FeePayment,
   StudentAdmission,
 } from '../types/madrasa';
+import { cappedWaiverAmount } from './feeLedger';
+import { getClassFeeRates } from './i18n';
 import { summarizeAccounts } from './accounts';
 import { studentDuesTotal } from './guardianMessages';
 
 /**
  * Monthly office report (মাসিক রিপোর্ট). Pure aggregation over records
  * the office already loaded: new admissions in the month, current
- * students, fee cash collected in the month, total recorded dues still
+ * students, fee cash collected in the month, fee waivers, total dues still
  * outstanding, and the income/expense balance for the month.
  */
 
@@ -27,6 +29,7 @@ export interface MonthlyReport {
   newAdmissions: number;
   totalStudents: number;
   feeCollected: number;
+  feeWaiver: number;
   duesOutstanding: number;
   income: number;
   expense: number;
@@ -39,6 +42,22 @@ const isActive = (s: StudentAdmission) =>
   s.enrollmentStatus !== 'dropped' &&
   s.enrollmentStatus !== 'transferred';
 
+function resolveClassMonthlyFee(
+  classMap: Map<string, AcademicClass>,
+  classId: string
+): number {
+  const cls = classMap.get(classId);
+  if (!cls) return 0;
+  // Preserve test/custom classes that explicitly omit monthlyFee without forcing poster defaults
+  if (typeof cls.monthlyFee === 'number') {
+    return Math.max(0, Math.round(cls.monthlyFee));
+  }
+  if (cls.level && typeof cls.sessionFee === 'number') {
+    return getClassFeeRates(cls).monthlyFee;
+  }
+  return 0;
+}
+
 export function buildMonthlyReport(input: {
   monthKey: string; // YYYY-MM
   academicYear?: string;
@@ -48,17 +67,25 @@ export function buildMonthlyReport(input: {
   accountEntries: AccountEntry[];
 }): MonthlyReport {
   const { monthKey } = input;
-  const targetYear = input.academicYear || (/^\d{4}/.test(monthKey) ? monthKey.slice(0, 4) : undefined);
+  const targetYear =
+    input.academicYear || (/^\d{4}/.test(monthKey) ? monthKey.slice(0, 4) : undefined);
   const active = input.students.filter(isActive);
   const activeIds = new Set(active.map((s) => s.id));
+  const classMap = new Map(input.classes.map((c) => [c.id, c]));
   const inMonth = (dateKey?: string) => !!dateKey && dateKey.startsWith(monthKey);
 
   const feeCollectedByClass = new Map<string, number>();
   let feeCollected = 0;
+  let feeWaiver = 0;
   for (const payment of input.feePayments) {
     if (!inMonth(payment.dateKey)) continue;
     const amount = Math.round(Number(payment.paidAmount) || 0);
+    const waiver =
+      payment.expectedAmount > 0
+        ? cappedWaiverAmount(payment.waiverAmount || 0, payment.expectedAmount)
+        : Math.max(0, Math.round(Number(payment.waiverAmount) || 0));
     feeCollected += amount;
+    feeWaiver += waiver;
     feeCollectedByClass.set(
       payment.classId,
       (feeCollectedByClass.get(payment.classId) || 0) + amount
@@ -67,8 +94,17 @@ export function buildMonthlyReport(input: {
 
   const duesByStudent = new Map<string, number>();
   let duesOutstanding = 0;
+  const isMonthKey = /^\d{4}-\d{2}$/.test(monthKey);
   for (const student of active) {
-    const due = studentDuesTotal(student.id, input.feePayments, targetYear);
+    const monthlyFee = isMonthKey ? resolveClassMonthlyFee(classMap, student.classId) : 0;
+    const due =
+      isMonthKey && monthlyFee > 0
+        ? studentDuesTotal(student.id, input.feePayments, {
+            periodKey: monthKey,
+            expectedAmount: monthlyFee,
+            academicYear: targetYear,
+          })
+        : studentDuesTotal(student.id, input.feePayments, targetYear);
     duesByStudent.set(student.id, due);
     duesOutstanding += due;
   }
@@ -94,6 +130,7 @@ export function buildMonthlyReport(input: {
     newAdmissions: active.filter((s) => inMonth(s.admissionDate)).length,
     totalStudents: activeIds.size,
     feeCollected,
+    feeWaiver,
     duesOutstanding,
     income: accounts.income,
     expense: accounts.expense,
@@ -134,6 +171,7 @@ export function buildPeriodReport(input: {
   const targetYear =
     input.academicYear || (/^\d{4}/.test(periodKey) ? periodKey.slice(0, 4) : undefined);
   const active = input.students.filter(isActive);
+  const classMap = new Map(input.classes.map((c) => [c.id, c]));
   const matchesPeriod = (dateKey?: string) => {
     if (!dateKey || !periodKey) return false;
     if (periodMode === 'day') return dateKey === periodKey;
@@ -143,11 +181,17 @@ export function buildPeriodReport(input: {
   const feeCollectedByClass = new Map<string, number>();
   const receipts: FeePayment[] = [];
   let feeCollected = 0;
+  let feeWaiver = 0;
 
   for (const payment of input.feePayments) {
     if (!matchesPeriod(payment.dateKey)) continue;
     const amount = Math.round(Number(payment.paidAmount) || 0);
+    const waiver =
+      payment.expectedAmount > 0
+        ? cappedWaiverAmount(payment.waiverAmount || 0, payment.expectedAmount)
+        : Math.max(0, Math.round(Number(payment.waiverAmount) || 0));
     feeCollected += amount;
+    feeWaiver += waiver;
     feeCollectedByClass.set(
       payment.classId,
       (feeCollectedByClass.get(payment.classId) || 0) + amount
@@ -164,9 +208,23 @@ export function buildPeriodReport(input: {
   const duesByStudent = new Map<string, number>();
   const dueStudents: DueStudentRow[] = [];
   let duesOutstanding = 0;
+  const monthForDue =
+    periodMode === 'month' && /^\d{4}-\d{2}$/.test(periodKey)
+      ? periodKey
+      : periodMode === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(periodKey)
+        ? periodKey.slice(0, 7)
+        : null;
 
   for (const student of active) {
-    const due = studentDuesTotal(student.id, input.feePayments, targetYear);
+    const monthlyFee = monthForDue ? resolveClassMonthlyFee(classMap, student.classId) : 0;
+    const due =
+      monthForDue && monthlyFee > 0
+        ? studentDuesTotal(student.id, input.feePayments, {
+            periodKey: monthForDue,
+            expectedAmount: monthlyFee,
+            academicYear: targetYear,
+          })
+        : studentDuesTotal(student.id, input.feePayments, targetYear);
     duesByStudent.set(student.id, due);
     duesOutstanding += due;
     if (due > 0) {
@@ -207,6 +265,7 @@ export function buildPeriodReport(input: {
     newAdmissions: active.filter((s) => matchesPeriod(s.admissionDate)).length,
     totalStudents: active.length,
     feeCollected,
+    feeWaiver,
     duesOutstanding,
     income: accounts.income,
     expense: accounts.expense,

@@ -146,8 +146,12 @@ interface SettingsViewProps {
     holidays: number;
     notices: number;
     dailyLogs: number;
+    activityLogs?: number;
+    examSchedules?: number;
+    guardianRequests?: number;
   };
   onDownloadFullBackup?: () => void;
+  onDownloadV2Backup?: () => void;
   onRestoreFullBackup?: (backup: FullWorkspaceBackup) => Promise<number>;
   onBackfillStudentDirectory?: () => Promise<number>;
   storageHealth?: StorageHealthSnapshot | null;
@@ -267,6 +271,7 @@ export function SettingsView({
   backupHealth,
   backupCounts,
   onDownloadFullBackup,
+  onDownloadV2Backup,
   onRestoreFullBackup,
   onBackfillStudentDirectory,
   storageHealth,
@@ -1989,20 +1994,36 @@ export function SettingsView({
                   </div>
                 </div>
 
-                {onDownloadFullBackup && (
-                  <button
-                    type="button"
-                    onClick={onDownloadFullBackup}
-                    className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] shrink-0 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>
-                      {lang === 'bn'
-                        ? 'সম্পূর্ণ ব্যাকআপ ডাউনলোড (.json)'
-                        : 'Download Full Backup (.json)'}
-                    </span>
-                  </button>
-                )}
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  {onDownloadFullBackup && (
+                    <button
+                      type="button"
+                      onClick={onDownloadFullBackup}
+                      className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'সম্পূর্ণ ব্যাকআপ ডাউনলোড (.json)'
+                          : 'Download Full Backup (.json)'}
+                      </span>
+                    </button>
+                  )}
+                  {onDownloadV2Backup && (
+                    <button
+                      type="button"
+                      onClick={onDownloadV2Backup}
+                      className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'লগ ও ২.০০ ব্যাকআপ (.json)'
+                          : 'Logs & v2.00 Backup'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-sm text-amber-950 leading-relaxed flex items-start gap-2.5">

@@ -569,6 +569,93 @@ export interface DailyLog {
   createdAt: Timestamp | null;
 }
 
+export type ActivityScope = 'academic' | 'office' | 'system' | 'self';
+
+export type ActivityActorRole =
+  | 'admin'
+  | 'moderator'
+  | 'class_teacher'
+  | 'teacher'
+  | 'guardian'
+  | 'viewer';
+
+export type ActivityModuleKey =
+  | 'auth'
+  | 'overview'
+  | 'classes'
+  | 'students'
+  | 'missing_docs'
+  | 'results'
+  | 'routine'
+  | 'holidays'
+  | 'notices'
+  | 'messages'
+  | 'fees'
+  | 'accounts'
+  | 'reports'
+  | 'cards'
+  | 'settings'
+  | 'backup';
+
+export type ActivityActionType =
+  | 'login'
+  | 'logout'
+  | 'admission'
+  | 'student_edit'
+  | 'student_archive'
+  | 'student_restore'
+  | 'promotion'
+  | 'document'
+  | 'exam_subject'
+  | 'exam_marks'
+  | 'exam_publish'
+  | 'exam_schedule'
+  | 'admit_print'
+  | 'marksheet_print'
+  | 'routine'
+  | 'holiday'
+  | 'notice'
+  | 'message'
+  | 'guardian_request'
+  | 'fee'
+  | 'accounts'
+  | 'member'
+  | 'approval'
+  | 'guardian_link'
+  | 'settings'
+  | 'backup'
+  | 'print';
+
+/**
+ * Full multi-user audit activity log at workspaces/{wsId}/activityLogs/{logId}.
+ * Captures WHO (actorUid/actorName/actorEmail/actorRole), WHEN (dateKey/time24/
+ * hijriDateLabel/createdAt), WHERE (moduleKey/locationBn/locationEn/classId),
+ * and WHAT (actionType/targetId/targetLabel/summaryBn/summaryEn).
+ */
+export interface ActivityLog {
+  id: string;
+  dateKey: string; // YYYY-MM-DD
+  time24: string; // HH:mm:ss
+  hijriDateLabel: string;
+  weekdayBn: string;
+  actorUid: string;
+  actorName: string;
+  actorEmail: string;
+  actorRole: ActivityActorRole;
+  authMethod?: string;
+  moduleKey: ActivityModuleKey;
+  locationBn: string;
+  locationEn: string;
+  classId: string;
+  actionType: ActivityActionType;
+  targetId: string;
+  targetLabel: string;
+  summaryBn: string;
+  summaryEn: string;
+  scope: ActivityScope;
+  createdAt: Timestamp | null;
+}
+
 export type FeeEntryType = 'payment' | 'void' | 'refund' | 'waiver' | 'adjustment';
 export type PaymentMethod = 'cash' | 'bkash' | 'nagad' | 'bank' | 'other';
 
@@ -780,4 +867,64 @@ export interface AccountEntryPayload {
   dateKey: string;
   method: PaymentMethod;
   notes: string;
+}
+
+// ---------- v2.00 Exam Schedule & Guardian Request Box ----------
+export interface ExamScheduleEntry {
+  id: string;
+  examYear: string;
+  term: ExamTerm;
+  classId: string;
+  dateKey: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  subjectBn: string;
+  subjectEn: string;
+  room: string;
+  updatedAt: Timestamp | null;
+}
+
+export interface ExamSchedulePayload {
+  examYear: string;
+  term: ExamTerm;
+  classId: string;
+  dateKey: string;
+  startTime: string;
+  endTime: string;
+  subjectBn: string;
+  subjectEn: string;
+  room: string;
+}
+
+export type GuardianRequestType = 'feedback' | 'complaint' | 'inquiry' | 'document';
+export type GuardianRequestStatus = 'pending' | 'reviewed' | 'resolved';
+
+export interface GuardianRequest {
+  id: string;
+  studentId: string;
+  studentName: string;
+  classId: string;
+  guardianUid: string;
+  guardianName: string;
+  type: GuardianRequestType;
+  subject: string;
+  message: string;
+  status: GuardianRequestStatus;
+  replyText: string;
+  repliedByName: string;
+  repliedByUid: string;
+  repliedAt: Timestamp | null;
+  dateKey: string; // YYYY-MM-DD
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface GuardianRequestPayload {
+  studentId: string;
+  studentName: string;
+  classId: string;
+  guardianName: string;
+  type: GuardianRequestType;
+  subject: string;
+  message: string;
 }

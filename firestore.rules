@@ -692,6 +692,52 @@ service cloud.firestore {
         && isValidId(data.actorUid);
     }
 
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'dateKey', 'time24', 'hijriDateLabel', 'weekdayBn',
+          'actorUid', 'actorName', 'actorEmail', 'actorRole',
+          'moduleKey', 'locationBn', 'locationEn', 'classId',
+          'actionType', 'targetId', 'targetLabel', 'summaryBn', 'summaryEn',
+          'scope', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'dateKey', 'time24', 'hijriDateLabel', 'weekdayBn',
+          'actorUid', 'actorName', 'actorEmail', 'actorRole', 'authMethod',
+          'moduleKey', 'locationBn', 'locationEn', 'classId',
+          'actionType', 'targetId', 'targetLabel', 'summaryBn', 'summaryEn',
+          'scope', 'createdAt'
+        ])
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
+        && data.time24 is string && data.time24.size() >= 4 && data.time24.size() <= 20
+        && data.hijriDateLabel is string && data.hijriDateLabel.size() >= 1 && data.hijriDateLabel.size() <= 100
+        && data.weekdayBn is string && data.weekdayBn.size() >= 1 && data.weekdayBn.size() <= 40
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorEmail is string && data.actorEmail.size() <= 160
+        && data.actorRole in ['admin', 'moderator', 'class_teacher', 'teacher', 'guardian', 'viewer']
+        && (!('authMethod' in data) || (data.authMethod is string && data.authMethod.size() <= 40))
+        && data.moduleKey in [
+          'auth', 'overview', 'classes', 'students', 'missing_docs',
+          'results', 'routine', 'holidays', 'notices', 'messages',
+          'fees', 'accounts', 'reports', 'cards', 'settings', 'backup'
+        ]
+        && data.locationBn is string && data.locationBn.size() >= 1 && data.locationBn.size() <= 120
+        && data.locationEn is string && data.locationEn.size() >= 1 && data.locationEn.size() <= 120
+        && data.classId is string && data.classId.size() <= 64
+        && data.actionType in [
+          'login', 'logout', 'admission', 'student_edit', 'student_archive',
+          'student_restore', 'promotion', 'document', 'exam_subject',
+          'exam_marks', 'exam_publish', 'exam_schedule', 'admit_print', 'marksheet_print',
+          'routine', 'holiday', 'notice', 'message', 'guardian_request', 'fee', 'accounts',
+          'member', 'approval', 'guardian_link', 'settings', 'backup', 'print'
+        ]
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.targetLabel is string && data.targetLabel.size() <= 160
+        && data.summaryBn is string && data.summaryBn.size() >= 1 && data.summaryBn.size() <= 300
+        && data.summaryEn is string && data.summaryEn.size() >= 1 && data.summaryEn.size() <= 300
+        && data.scope in ['academic', 'office', 'system', 'self'];
+    }
+
     function isValidRoutineEntry(data) {
       // teacherEmail/updatedBy are legacy-only: new writes omit them
       // (routines are public, staff emails must not leak), old documents
@@ -752,6 +798,53 @@ service cloud.firestore {
         && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
         && data.isPinned is bool
         && data.postedBy is string && data.postedBy.size() >= 1 && data.postedBy.size() <= 160;
+    }
+
+    function isValidExamSchedule(data) {
+      return data.keys().hasAll([
+          'examYear', 'term', 'classId', 'dateKey', 'startTime', 'endTime',
+          'subjectBn', 'subjectEn', 'room', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'examYear', 'term', 'classId', 'dateKey', 'startTime', 'endTime',
+          'subjectBn', 'subjectEn', 'room', 'updatedAt'
+        ])
+        && data.examYear is string && data.examYear.size() >= 4 && data.examYear.size() <= 20
+        && data.term in ['first', 'second', 'annual']
+        && isValidId(data.classId)
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 12
+        && data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 12
+        && data.subjectBn is string && data.subjectBn.size() >= 1 && data.subjectBn.size() <= 120
+        && data.subjectEn is string && data.subjectEn.size() <= 120
+        && data.room is string && data.room.size() <= 40;
+    }
+
+    function isValidGuardianRequest(data) {
+      return data.keys().hasAll([
+          'studentId', 'studentName', 'classId', 'guardianUid', 'guardianName',
+          'type', 'subject', 'message', 'status', 'replyText', 'repliedByName',
+          'repliedByUid', 'repliedAt', 'dateKey', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studentId', 'studentName', 'classId', 'guardianUid', 'guardianName',
+          'type', 'subject', 'message', 'status', 'replyText', 'repliedByName',
+          'repliedByUid', 'repliedAt', 'dateKey', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidId(data.classId)
+        && isValidId(data.guardianUid)
+        && data.guardianName is string && data.guardianName.size() >= 1 && data.guardianName.size() <= 120
+        && data.type in ['feedback', 'complaint', 'inquiry', 'document']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && data.status in ['pending', 'reviewed', 'resolved']
+        && data.replyText is string && data.replyText.size() <= 1000
+        && data.repliedByName is string && data.repliedByName.size() <= 120
+        && (data.repliedByUid == '' || isValidId(data.repliedByUid))
+        && (data.repliedAt == null || data.repliedAt is timestamp)
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20;
     }
 
     function isValidGuardian(data) {
@@ -1606,6 +1699,47 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // ---- full multi-user activity logs (immutable who/when/where/what) ---
+      match /activityLogs/{logId} {
+        allow get: if isValidId(workspaceId) && isValidId(logId)
+          && (
+            isStaff(workspaceId)
+            || (isTeacher(workspaceId) && (
+              existing().get('scope', '') in ['academic', 'system']
+              || existing().get('actorUid', '') == authUid()
+            ))
+            || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
+                && existing().get('actorUid', '') == authUid())
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            isStaff(workspaceId)
+            || (isTeacher(workspaceId) && (
+              resource.data.get('scope', '') in ['academic', 'system']
+              || resource.data.get('actorUid', '') == authUid()
+            ))
+            || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
+                && resource.data.get('actorUid', '') == authUid())
+          );
+        allow create: if isValidId(workspaceId) && isValidId(logId)
+          && isSignedIn()
+          && isValidActivityLog(incoming())
+          && incoming().actorUid == authUid()
+          && (authEmail() == '' || incoming().actorEmail == authEmail())
+          && incoming().createdAt == request.time
+          && (incoming().scope != 'office' || isStaff(workspaceId))
+          && (
+            (incoming().actorRole == 'admin' && isAdmin(workspaceId))
+            || (incoming().actorRole == 'moderator' && isModerator(workspaceId))
+            || (incoming().actorRole == 'class_teacher' && isClassTeacher(workspaceId))
+            || (incoming().actorRole == 'teacher' && isSubjectTeacher(workspaceId))
+            || (incoming().actorRole == 'guardian'
+                && incoming().scope == 'self'
+                && (isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId)))
+          );
+        allow update, delete: if false;
+      }
+
       // ---- routines (public) ---------------------------------------------------
       match /routines/{routineId} {
         allow get: if isValidId(workspaceId) && isValidId(routineId);
@@ -1724,6 +1858,68 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/workspaces/$(workspaceId)/guardianMessages/$(incoming().messageId)).data.get('studentId', '') == incoming().studentId;
         allow update: if false;
         allow delete: if isValidId(workspaceId) && isValidId(receiptId)
+          && isAdmin(workspaceId);
+      }
+
+      // ---- exam schedules (public academic timetable) -----------------------
+      match /examSchedules/{scheduleId} {
+        allow get: if isValidId(workspaceId) && isValidId(scheduleId);
+        allow list: if isValidId(workspaceId) && listLimitOk();
+        allow create, update: if isValidId(workspaceId) && isValidId(scheduleId)
+          && isValidExamSchedule(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin(workspaceId)
+            || (isClassTeacher(workspaceId) && teacherAssignedTo(workspaceId, incoming().classId))
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(scheduleId)
+          && (
+            isAdmin(workspaceId)
+            || (isClassTeacher(workspaceId) && teacherAssignedTo(workspaceId, existing().get('classId', '')))
+          );
+      }
+
+      // ---- guardian feedback, complaint & document request box -------------
+      // Strict privacy: guardians read/create only for their own linked
+      // child; office staff (admin/moderator) review and reply; teachers
+      // have no access to private guardian complaints or requests.
+      match /guardianRequests/{requestId} {
+        allow get: if isValidId(workspaceId) && isValidId(requestId)
+          && (
+            isStaff(workspaceId)
+            || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
+                && existing().get('guardianUid', '') == authUid())
+          );
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (
+            isStaff(workspaceId)
+            || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
+                && resource.data.get('guardianUid', '') == authUid())
+          );
+        allow create: if isValidId(workspaceId) && isValidId(requestId)
+          && isValidGuardianRequest(incoming())
+          && incoming().guardianUid == authUid()
+          && incoming().status == 'pending'
+          && incoming().replyText == ''
+          && incoming().repliedByName == ''
+          && incoming().repliedByUid == ''
+          && incoming().repliedAt == null
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
+          && guardianCanAccess(workspaceId, incoming().studentId)
+          && studentInClass(workspaceId, incoming().studentId, incoming().classId);
+        allow update: if isValidId(workspaceId) && isValidId(requestId)
+          && isStaff(workspaceId)
+          && isValidGuardianRequest(incoming())
+          && incoming().guardianUid == existing().guardianUid
+          && incoming().studentId == existing().studentId
+          && incoming().classId == existing().classId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().repliedByUid == authUid()
+          && (incoming().status == 'pending' || incoming().repliedAt == request.time);
+        allow delete: if isValidId(workspaceId) && isValidId(requestId)
           && isAdmin(workspaceId);
       }
     }
