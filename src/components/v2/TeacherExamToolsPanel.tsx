@@ -287,9 +287,12 @@ export function TeacherExamToolsPanel({
 
     setSavingAll(true);
     setSaveProgress({ done: 0, total: pendingWrites.length });
+    const savedIds: string[] = [];
+    let failedStu: StudentAdmission | null = null;
     try {
       for (let i = 0; i < pendingWrites.length; i++) {
         const { stu, entry } = pendingWrites[i];
+        failedStu = stu;
         const merged = mergeSubjectMarkIntoResult({
           student: stu,
           classId: classObj.id,
@@ -302,7 +305,8 @@ export function TeacherExamToolsPanel({
           entry,
         });
         await onSaveResult(merged, stu.nameBn);
-        setSaveProgress({ done: i + 1, total: pendingWrites.length });
+        savedIds.push(stu.id);
+        setSaveProgress({ done: savedIds.length, total: pendingWrites.length });
       }
       onNotify?.(
         bn
@@ -317,12 +321,27 @@ export function TeacherExamToolsPanel({
         return next;
       });
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
+      if (savedIds.length > 0) {
+        const savedSet = new Set(savedIds);
+        setDrafts((prev) => {
+          const next: Record<string, DraftRow> = { ...prev };
+          for (const id of savedSet) {
+            if (next[id]) next[id] = { ...next[id], dirty: false };
+          }
+          return next;
+        });
+      }
+      const remaining = pendingWrites.length - savedIds.length;
+      const reason =
+        err instanceof Error && err.message
           ? err.message
           : bn
-            ? 'সব নম্বর সংরক্ষণ করা যায়নি — আবার চেষ্টা করুন'
-            : 'Could not save all marks — please retry'
+            ? 'নেটওয়ার্ক বা সংরক্ষণ ত্রুটি'
+            : 'Network or save error';
+      setErrorMsg(
+        bn
+          ? `মোট ${formatNumber(pendingWrites.length, 'bn')} জনের মধ্যে ${formatNumber(savedIds.length, 'bn')} জন সেভ হয়েছে। ${failedStu ? `${failedStu.nameBn}-এ` : 'মাঝপথে'} আটকে গেছে: ${reason}। বাকি ${formatNumber(remaining, 'bn')} জন এখনো অসংরক্ষিত — আবার "পরিবর্তিত সব সংরক্ষণ" চাপলে বাকিগুলো সেভ হবে।`
+          : `Saved ${savedIds.length} of ${pendingWrites.length}. Stopped at ${failedStu?.nameBn || 'mid-batch'}: ${reason}. ${remaining} student(s) remain unsaved — tap "Save All" again to save the rest.`
       );
     } finally {
       setSavingAll(false);

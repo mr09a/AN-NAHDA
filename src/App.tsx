@@ -4214,6 +4214,7 @@ export default function App() {
                 showToast(lang === 'bn' ? 'অভিভাবক সংযোগ বাতিল করা হয়েছে।' : 'Guardian link revoked.');
               }}
               examSubjects={examSubjects}
+              examResults={examResults}
               students={students}
               currentUserRole={currentUserRole}
               isOwner={canAdmin}

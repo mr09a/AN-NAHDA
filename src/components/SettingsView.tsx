@@ -79,6 +79,7 @@ import {
   type AcademicClass,
   type ClassLevel,
   type DocumentType,
+  type ExamResult,
   type ExamSubject,
   type LangMode,
   type MemberInvite,
@@ -126,6 +127,7 @@ interface SettingsViewProps {
   docTypes: DocumentType[];
   members: WorkspaceMember[];
   examSubjects: ExamSubject[];
+  examResults?: ExamResult[];
   students?: StudentAdmission[];
   currentUserRole: StaffRole;
   isOwner: boolean;
@@ -265,6 +267,7 @@ export function SettingsView({
   docTypes,
   members,
   examSubjects,
+  examResults = [],
   students = [],
   currentUserRole,
   isOwner,
@@ -472,6 +475,7 @@ export function SettingsView({
   const [savingSubj, setSavingSubj] = useState(false);
   const [seedingSubj, setSeedingSubj] = useState(false);
   const [confirmSyncSubj, setConfirmSyncSubj] = useState(false);
+  const [ackOverwriteMarks, setAckOverwriteMarks] = useState(false);
 
   // Backup & Restore state
   const [pendingRestore, setPendingRestore] = useState<{
@@ -508,6 +512,16 @@ export function SettingsView({
     () => classSubjects.reduce((sum, s) => sum + (Number(s.fullMarks) || 0), 0),
     [classSubjects]
   );
+  const enteredResultsByClass = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of examResults) {
+      const hasAnyMark = Object.keys(r.marksBySubject || {}).length > 0;
+      if (!hasAnyMark) continue;
+      counts.set(r.classId, (counts.get(r.classId) || 0) + 1);
+    }
+    return counts;
+  }, [examResults]);
+  const selectedClassEnteredMarksCount = enteredResultsByClass.get(subjClassId) || 0;
 
   const tabs: Array<{
     id: SettingsSection;
@@ -4087,15 +4101,23 @@ export function SettingsView({
                 onChange={(e) => {
                   setSubjClassId(e.target.value);
                   setConfirmSyncSubj(false);
+                  setAckOverwriteMarks(false);
                   resetSubjectForm();
                 }}
                 className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
               >
-                {sortedClasses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {lang === 'bn' ? c.nameBn : c.nameEn}
-                  </option>
-                ))}
+                {sortedClasses.map((c) => {
+                  const classSubjs = examSubjects.filter((s) => s.classId === c.id);
+                  const hasMismatch = Boolean(
+                    classSubjs.length > 0 && detectCurriculumMismatch(c.id, classSubjs)
+                  );
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {hasMismatch ? '⚠ ' : ''}
+                      {lang === 'bn' ? c.nameBn : c.nameEn}
+                    </option>
+                  );
+                })}
               </select>
 
               {classSubjects.length === 0 ? (
@@ -4138,82 +4160,155 @@ export function SettingsView({
           </div>
 
           {(classCurriculumMismatch || confirmSyncSubj) && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="flex items-start gap-2.5 text-amber-900">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
+            <div
+              className={`border rounded-lg p-3.5 flex flex-col gap-3 text-xs ${
+                selectedClassEnteredMarksCount > 0 && confirmSyncSubj
+                  ? 'bg-red-50 border-red-300'
+                  : 'bg-amber-50 border-amber-200'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div
+                  className={`flex items-start gap-2.5 ${
+                    selectedClassEnteredMarksCount > 0 && confirmSyncSubj
+                      ? 'text-red-900'
+                      : 'text-amber-900'
+                  }`}
+                >
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      selectedClassEnteredMarksCount > 0 && confirmSyncSubj
+                        ? 'text-red-600'
+                        : 'text-amber-600'
+                    }`}
+                  />
+                  <div>
+                    {confirmSyncSubj ? (
+                      <>
+                        <p className="font-bold">
+                          {lang === 'bn'
+                            ? `নিশ্চিত করুন: ${formatNumber(classCurriculumMeta.totalSubjects, 'bn')}টি আদর্শ বিষয় (মোট ${formatNumber(classCurriculumMeta.totalFullMarks, 'bn')} নম্বর) দিয়ে প্রতিস্থাপন করা হবে`
+                            : `Confirm: Replace with ${classCurriculumMeta.totalSubjects} standard subjects (${classCurriculumMeta.totalFullMarks} total marks)`}
+                        </p>
+                        {selectedClassEnteredMarksCount > 0 ? (
+                          <p className="text-[11px] font-semibold text-red-800 mt-1">
+                            {lang === 'bn'
+                              ? `সাবধান! এই শ্রেণিতে ইতিমধ্যে ${formatNumber(selectedClassEnteredMarksCount, 'bn')}টি ফলাফল রেকর্ডে নম্বর বসানো আছে। হালনাগাদ করলে পুরনো বিষয় মুছে নতুন বসবে, ফলে আগের নম্বর বিচ্ছিন্ন বা হারিয়ে যেতে পারে। আগে নম্বরপত্র/CSV ব্যাকআপ নিয়ে নিন।`
+                              : `Caution! ${selectedClassEnteredMarksCount} result record(s) in this class already have marks entered. Replacing subjects may orphan or lose old marks. Export a CSV/backup first.`}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-semibold text-emerald-800 mt-1">
+                            {lang === 'bn'
+                              ? 'এই শ্রেণিতে এখনো কোনো নম্বর বসানো হয়নি — এখনই বোর্ড বিষয় হালনাগাদ করা সবচেয়ে নিরাপদ সময়।'
+                              : 'No marks have been entered for this class yet — now is the safest time to update.'}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-bold">
+                          {lang === 'bn'
+                            ? 'সতর্কতা: বর্তমান বিষয় কোড বা মোট নম্বর আদর্শ নয়'
+                            : 'Warning: Current subject codes or totals are non-standard'}
+                        </p>
+                        <p className="text-[11px] text-amber-800 mt-0.5">
+                          {lang === 'bn'
+                            ? classCurriculumMismatch?.summaryBn
+                            : classCurriculumMismatch?.summaryEn}
+                        </p>
+                        <p
+                          className={`text-[11px] font-semibold mt-1 ${
+                            selectedClassEnteredMarksCount > 0
+                              ? 'text-red-800'
+                              : 'text-emerald-800'
+                          }`}
+                        >
+                          {selectedClassEnteredMarksCount > 0
+                            ? lang === 'bn'
+                              ? `ঝুঁকি: এই শ্রেণিতে ${formatNumber(selectedClassEnteredMarksCount, 'bn')}টি ফলাফলে নম্বর বসানো আছে — হালনাগাদের আগে অবশ্যই ব্যাকআপ/CSV নিন।`
+                              : `Risk: ${selectedClassEnteredMarksCount} result(s) already have marks — export a backup/CSV before syncing.`
+                            : lang === 'bn'
+                              ? 'নিরাপদ: এই শ্রেণিতে এখনো কোনো নম্বর বসানো হয়নি — নম্বর বসানোর আগেই এখন হালনাগাদ করুন।'
+                              : 'Safe: No marks entered yet — update before entering marks.'}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
                   {confirmSyncSubj ? (
                     <>
-                      <p className="font-bold">
-                        {lang === 'bn'
-                          ? `নিশ্চিত করুন: ${formatNumber(classCurriculumMeta.totalSubjects, 'bn')}টি আদর্শ বিষয় (মোট ${formatNumber(classCurriculumMeta.totalFullMarks, 'bn')} নম্বর) দিয়ে প্রতিস্থাপন করা হবে`
-                          : `Confirm: Replace with ${classCurriculumMeta.totalSubjects} standard subjects (${classCurriculumMeta.totalFullMarks} total marks)`}
-                      </p>
-                      <p className="text-[11px] text-amber-800 mt-0.5">
-                        {lang === 'bn'
-                          ? 'হালনাগাদের পর পুরনো সংরক্ষিত পরীক্ষার নম্বরগুলো একবার মিলিয়ে পুনরায় সেভ করে নিন।'
-                          : 'Please review and re-save any existing exam marks after syncing.'}
-                      </p>
+                      <button
+                        type="button"
+                        disabled={
+                          seedingSubj ||
+                          (selectedClassEnteredMarksCount > 0 && !ackOverwriteMarks)
+                        }
+                        onClick={async () => {
+                          setSeedingSubj(true);
+                          await runWithErrorHandling(
+                            () => onSeedBoardSubjects(subjClassId),
+                            lang === 'bn'
+                              ? 'বোর্ড বিষয় হালনাগাদ করা যায়নি'
+                              : 'Failed to sync board subjects'
+                          );
+                          setSeedingSubj(false);
+                          setConfirmSyncSubj(false);
+                          setAckOverwriteMarks(false);
+                        }}
+                        className={`px-3 py-1.5 text-xs font-semibold text-white rounded-lg disabled:opacity-50 cursor-pointer ${
+                          selectedClassEnteredMarksCount > 0
+                            ? 'bg-red-700 hover:bg-red-800'
+                            : 'bg-amber-700 hover:bg-amber-800'
+                        }`}
+                      >
+                        {seedingSubj
+                          ? '...'
+                          : lang === 'bn'
+                            ? 'হালনাগাদ নিশ্চিত করুন'
+                            : 'Confirm Sync'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmSyncSubj(false);
+                          setAckOverwriteMarks(false);
+                        }}
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer"
+                      >
+                        {t.cancel}
+                      </button>
                     </>
                   ) : (
-                    <>
-                      <p className="font-bold">
-                        {lang === 'bn'
-                          ? 'সতর্কতা: বর্তমান বিষয় কোড বা মোট নম্বর আদর্শ নয়'
-                          : 'Warning: Current subject codes or totals are non-standard'}
-                      </p>
-                      <p className="text-[11px] text-amber-800 mt-0.5">
-                        {lang === 'bn'
-                          ? classCurriculumMismatch?.summaryBn
-                          : classCurriculumMismatch?.summaryEn}
-                      </p>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAckOverwriteMarks(false);
+                        setConfirmSyncSubj(true);
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 rounded-lg hover:bg-amber-800 cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'এখনই ঠিক করুন' : 'Fix Now'}
+                    </button>
                   )}
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {confirmSyncSubj ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={seedingSubj}
-                      onClick={async () => {
-                        setSeedingSubj(true);
-                        await runWithErrorHandling(
-                          () => onSeedBoardSubjects(subjClassId),
-                          lang === 'bn'
-                            ? 'বোর্ড বিষয় হালনাগাদ করা যায়নি'
-                            : 'Failed to sync board subjects'
-                        );
-                        setSeedingSubj(false);
-                        setConfirmSyncSubj(false);
-                      }}
-                      className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 rounded-lg hover:bg-amber-800 disabled:opacity-60 cursor-pointer"
-                    >
-                      {seedingSubj
-                        ? '...'
-                        : lang === 'bn'
-                          ? 'হালনাগাদ নিশ্চিত করুন'
-                          : 'Confirm Sync'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmSyncSubj(false)}
-                      className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer"
-                    >
-                      {t.cancel}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmSyncSubj(true)}
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 rounded-lg hover:bg-amber-800 cursor-pointer"
-                  >
-                    {lang === 'bn' ? 'এখনই ঠিক করুন' : 'Fix Now'}
-                  </button>
-                )}
-              </div>
+
+              {confirmSyncSubj && selectedClassEnteredMarksCount > 0 && (
+                <label className="flex items-start gap-2 pt-2 border-t border-red-200 text-[11px] font-semibold text-red-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ackOverwriteMarks}
+                    onChange={(e) => setAckOverwriteMarks(e.target.checked)}
+                    className="mt-0.5 rounded border-red-400"
+                  />
+                  <span>
+                    {lang === 'bn'
+                      ? 'আমি বুঝেছি যে পুরনো বিষয় মুছে নতুন বসবে এবং আগে ব্যাকআপ/CSV সংরক্ষণ করেছি।'
+                      : 'I understand old subjects will be replaced and I have backed up existing marks.'}
+                  </span>
+                </label>
+              )}
             </div>
           )}
 
