@@ -640,6 +640,57 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(item.remarkBn).toContain('বাংলা');
   });
 
+
+  test('individual marksheet opens for every student even with no marks entered', () => {
+    const base = {
+      examYear: '2026',
+      term: 'annual' as const,
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      madrasaNameBn: 'আন-নাহদা',
+      madrasaNameEn: 'An-Nahda',
+      classes,
+      students,
+      examSubjects: subjects,
+      examResults: [] as ExamResult[],
+    };
+    const single = buildMarksheetBatchBundle({
+      ...base,
+      scope: 'student',
+      selectedClassId: 'c1',
+      selectedStudentId: 's2',
+    });
+    expect(single.items).toHaveLength(1);
+    expect(single.items[0].student.id).toBe('s2');
+    expect(single.items[0].isComplete).toBe(false);
+    expect(single.items[0].enteredCount).toBe(0);
+    expect(single.items[0].missingCount).toBe(2);
+    expect(single.items[0].subjects.every((x) => !x.entered)).toBe(true);
+    expect(single.items[0].meritPosition).toBeNull();
+    expect(single.items[0].remarkBn).toContain('অসম্পূর্ণ');
+    expect(single.totalPassed).toBe(0);
+    expect(single.totalFailed).toBe(0);
+
+    const classBundle = buildMarksheetBatchBundle({
+      ...base,
+      scope: 'class',
+      selectedClassId: 'c1',
+    });
+    expect(classBundle.items.map((i) => i.student.id)).toEqual(['s1', 's2']);
+
+    const allBundle = buildMarksheetBatchBundle({ ...base, scope: 'all_classes' });
+    expect(allBundle.items.map((i) => i.student.id)).toEqual(['s1', 's2', 's3']);
+
+    const guardianBundle = buildMarksheetBatchBundle({
+      ...base,
+      scope: 'student',
+      students: [students[0]],
+      selectedClassId: 'c1',
+      selectedStudentId: 's1',
+      readOnlyGuardian: true,
+    });
+    expect(guardianBundle.items).toHaveLength(0);
+  });
+
   test('sanitizes Bengali and English print/export filenames safely', () => {
     expect(sanitizeFilename('  আন-নাহদা / বার্ষিক (২০২৬)  ')).toBe('আন-নাহদা_বার্ষিক_২০২৬');
     expect(sanitizeFilename('***')).toBe('annahda_document');

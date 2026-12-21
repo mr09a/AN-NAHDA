@@ -257,7 +257,12 @@ export function buildMarksheetBatchBundle(input: {
 
   for (const cls of targetClasses) {
     const classResults = dedupedYearTerm.filter((r) => r.classId === cls.id);
-    if (classResults.length === 0) continue;
+    const classStudentCount = students.filter((st) => st.classId === cls.id).length;
+    // Staff must always reach an individual marksheet, even before any mark
+    // is entered (sheet then prints অসম্পূর্ণ / নম্বর নেই). Guardians only
+    // ever see their own child's published result, so keep them gated.
+    if (classStudentCount === 0) continue;
+    if (readOnlyGuardian && classResults.length === 0) continue;
 
     const resultByStudentId = new Map<string, ExamResult>();
     for (const r of classResults) {
@@ -265,7 +270,7 @@ export function buildMarksheetBatchBundle(input: {
         resultByStudentId.set(r.studentId, r);
       }
     }
-    if (resultByStudentId.size === 0) continue;
+    if (readOnlyGuardian && resultByStudentId.size === 0) continue;
 
     const scopedResults = Array.from(resultByStudentId.values());
     const liveMeritMap = !readOnlyGuardian ? meritRanks(scopedResults) : new Map<string, number>();
@@ -344,8 +349,9 @@ export function buildMarksheetBatchBundle(input: {
     });
 
     // Determine target students within this class
-    let candidateStudents = students
-      .filter((s) => s.classId === cls.id && resultByStudentId.has(s.id));
+    let candidateStudents = students.filter(
+      (s) => s.classId === cls.id && (!readOnlyGuardian || resultByStudentId.has(s.id))
+    );
 
     if (effectiveScope === 'student') {
       candidateStudents = selectedStudentId
@@ -354,22 +360,26 @@ export function buildMarksheetBatchBundle(input: {
     }
 
     candidateStudents.sort((a, b) => {
-      const resA = resultByStudentId.get(a.id)!;
-      const resB = resultByStudentId.get(b.id)!;
+      const resA = resultByStudentId.get(a.id);
+      const resB = resultByStudentId.get(b.id);
+      if (sortMode === 'merit' && (!resA || !resB)) {
+        if (resA && !resB) return -1;
+        if (!resA && resB) return 1;
+      }
       if (sortMode === 'merit') {
         const rankA = !readOnlyGuardian
           ? liveMeritMap.get(a.id) ?? 9999
-          : resA.meritPosition && resA.meritPosition > 0
+          : resA?.meritPosition && resA.meritPosition > 0
             ? resA.meritPosition
             : 9999;
         const rankB = !readOnlyGuardian
           ? liveMeritMap.get(b.id) ?? 9999
-          : resB.meritPosition && resB.meritPosition > 0
+          : resB?.meritPosition && resB.meritPosition > 0
             ? resB.meritPosition
             : 9999;
         if (rankA !== rankB) return rankA - rankB;
-        if (resB.gpa !== resA.gpa) return resB.gpa - resA.gpa;
-        if (resB.totalObtained !== resA.totalObtained) return resB.totalObtained - resA.totalObtained;
+        if ((resB?.gpa ?? -1) !== (resA?.gpa ?? -1)) return (resB?.gpa ?? -1) - (resA?.gpa ?? -1);
+        if ((resB?.totalObtained ?? -1) !== (resA?.totalObtained ?? -1)) return (resB?.totalObtained ?? -1) - (resA?.totalObtained ?? -1);
       }
       const rollDiff = (a.classRoll ?? 9999) - (b.classRoll ?? 9999);
       if (rollDiff !== 0) return rollDiff;
@@ -377,8 +387,27 @@ export function buildMarksheetBatchBundle(input: {
     });
 
     for (const stu of candidateStudents) {
-      const res = resultByStudentId.get(stu.id);
-      if (!res) continue;
+      const existingRes = resultByStudentId.get(stu.id);
+      // No result yet: synthesize an empty, unpublished placeholder so the
+      // individual sheet still opens and prints নম্বর নেই / অসম্পূর্ণ.
+      const res: ExamResult = existingRes ?? {
+        id: `unentered_${year}_${term}_${stu.id}`,
+        examYear: year,
+        term,
+        examTitle,
+        studentId: stu.id,
+        classId: cls.id,
+        marksBySubject: {},
+        totalObtained: 0,
+        totalFullMarks: configuredSubjects.reduce((acc, x) => acc + x.fullMarks, 0),
+        gpa: 0,
+        letterGrade: 'F',
+        passed: false,
+        published: false,
+        meritPosition: null,
+        updatedBy: '',
+        updatedAt: null,
+      };
 
       const subjectsForSheet =
         configuredSubjects.length > 0 ? configuredSubjects : buildFallbackSubjectsForResult(res);
@@ -425,7 +454,7 @@ export function buildMarksheetBatchBundle(input: {
 
       const enteredCount = subjectRows.filter((r) => r.entered).length;
       const missingCount = subjectRows.length - enteredCount;
-      const isComplete = missingCount === 0;
+      const isComplete = subjectRows.length > 0 && missingCount === 0;
       const meritPosition = !isComplete
         ? null
         : !readOnlyGuardian
@@ -441,10 +470,18 @@ export function buildMarksheetBatchBundle(input: {
         academicYear: year,
         student: stu,
         className: cls.nameEn || cls.nameBn,
-        examLabel: `${examTitle} · GPA ${res.gpa.toFixed(2)} (${res.letterGrade})`,
+        examLabel: isComplete
+          ? `${examTitle} · GPA ${res.gpa.toFixed(2)} (${res.letterGrade})`
+          : `${examTitle} · অসম্পূর্ণ (নম্বর নেই) `,
       });
 
-      const { remarkBn, remarkEn } = buildAcademicRemarks(res, subjectRows, meritPosition);
+      const { remarkBn, remarkEn } =
+        subjectRows.length === 0
+          ? {
+              remarkBn: 'ফলাফল অসম্পূর্ণ — এই শ্রেণির বিষয় ও নম্বর এখনো বসানো হয়নি।',
+              remarkEn: 'Result incomplete — subjects and marks are not entered yet.',
+            }
+          : buildAcademicRemarks(res, subjectRows, meritPosition);
 
       items.push({
         student: stu,
@@ -473,8 +510,8 @@ export function buildMarksheetBatchBundle(input: {
     items,
     classSummaries,
     totalEvaluated: items.length,
-    totalPassed: items.filter((i) => i.result.passed).length,
-    totalFailed: items.filter((i) => !i.result.passed).length,
-    totalAPlus: items.filter((i) => i.result.letterGrade === 'A+').length,
+    totalPassed: items.filter((i) => i.isComplete && i.result.passed).length,
+    totalFailed: items.filter((i) => i.isComplete && !i.result.passed).length,
+    totalAPlus: items.filter((i) => i.isComplete && i.result.letterGrade === 'A+').length,
   };
 }
