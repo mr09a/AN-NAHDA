@@ -23,7 +23,8 @@ export function buildVerificationCode(
     character_cert: 'CHR',
     transfer_cert: 'TC',
   };
-  const cleanYear = academicYear.replace(/\D/g, '').slice(0, 4) || '2026';
+  const cleanYear =
+    academicYear.replace(/\D/g, '').slice(0, 4) || String(new Date().getFullYear());
   const raw = `${kind}:${studentId}:${cleanYear}`;
   let hash = 2166136261;
   for (let i = 0; i < raw.length; i += 1) {

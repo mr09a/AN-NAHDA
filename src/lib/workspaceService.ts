@@ -3812,12 +3812,16 @@ export async function promoteStudentsToClass(
 
 export async function seedBoardSubjectsForClass(
   workspaceId: string,
-  classId: string
+  classId: string,
+  existingIdsToClean?: string[]
 ): Promise<void> {
   const templates = getBoardSubjectsForClass(classId);
+  const totalFullMarks = templates.reduce((sum, t) => sum + t.fullMarks, 0);
+  const canonicalIds = new Set<string>();
   const batch = writeBatch(db);
   templates.forEach((tpl, idx) => {
     const subjId = `${classId}-subj-${idx + 1}`.replace(/[^a-zA-Z0-9_\-]/g, '');
+    canonicalIds.add(subjId);
     batch.set(doc(db, 'workspaces', workspaceId, 'examSubjects', subjId), {
       classId,
       code: tpl.code,
@@ -3833,6 +3837,14 @@ export async function seedBoardSubjectsForClass(
     });
   });
 
+  if (existingIdsToClean && existingIdsToClean.length > 0) {
+    for (const oldId of existingIdsToClean) {
+      if (!canonicalIds.has(oldId)) {
+        batch.delete(doc(db, 'workspaces', workspaceId, 'examSubjects', oldId));
+      }
+    }
+  }
+
   try {
     await batch.commit();
     void logWorkspaceActivity(workspaceId, {
@@ -3843,8 +3855,8 @@ export async function seedBoardSubjectsForClass(
       classId,
       targetId: classId,
       targetLabel: classId,
-      summaryBn: `শ্রেণির জন্য বোর্ড অনুযায়ী ${templates.length}টি পরীক্ষার বিষয় লোড করা হয়েছে`,
-      summaryEn: `Loaded ${templates.length} board exam subjects for class`,
+      summaryBn: `শ্রেণির জন্য আদর্শ বোর্ড পাঠ্যক্রম অনুযায়ী ${templates.length}টি বিষয় (মোট ${totalFullMarks} নম্বর) সেট করা হয়েছে`,
+      summaryEn: `Synced ${templates.length} standard board exam subjects (${totalFullMarks} total marks) for class`,
       scope: 'academic',
     });
   } catch (error) {
@@ -4719,14 +4731,6 @@ export async function seedDefaultRoutineForClass(
   actorName: string,
   classId: string
 ): Promise<number> {
-  const bnDigits = '০১২৩৪৫৬৭৮৯';
-  const classDigits = classId.replace(/\D+/g, '');
-  const derivedRoom = classDigits
-    ? `কক্ষ-${String(100 + Math.min(99, parseInt(classDigits, 10) || 1))
-        .split('')
-        .map((ch) => bnDigits[Number(ch)] ?? ch)
-        .join('')}`
-    : '';
   const batch = writeBatch(db);
   let count = 0;
   DEFAULT_ALIA_ROUTINE_TEMPLATE.forEach((tpl) => {
@@ -4739,8 +4743,8 @@ export async function seedDefaultRoutineForClass(
       classId,
       subjectBn: tpl.subjectBn,
       subjectEn: tpl.subjectEn,
-      teacherName: tpl.teacherName,
-      room: derivedRoom || tpl.room,
+      teacherName: tpl.teacherName || 'নির্ধারিত নয়',
+      room: '',
       updatedAt: serverTimestamp(),
     });
     count += 1;

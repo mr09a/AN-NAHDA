@@ -4034,11 +4034,14 @@ export default function App() {
               lang={lang}
               onSeedBoardSubjects={async (classId) => {
                 if (!verifyUnlockOrPrompt('বোর্ড বিষয় লোড')) return;
-                await seedBoardSubjectsForClass(workspace.id, classId);
+                const existingIds = examSubjects
+                  .filter((s) => s.classId === classId)
+                  .map((s) => s.id);
+                await seedBoardSubjectsForClass(workspace.id, classId, existingIds);
                 showToast(
                   lang === 'bn'
-                    ? 'মাদ্রাসা বোর্ড নির্ধারিত বিষয়সমূহ লোড হয়েছে'
-                    : 'Board subjects loaded'
+                    ? 'আদর্শ বোর্ড বিষয় ও নম্বর বণ্টন হালনাগাদ হয়েছে'
+                    : 'Standard board subjects synced'
                 );
               }}
               onSaveResult={async (result, studentName) => {
@@ -4390,9 +4393,14 @@ export default function App() {
               }}
               onSeedBoardSubjects={async (classId) => {
                 if (!verifyUnlockOrPrompt('বোর্ড বিষয় লোড')) return;
-                await seedBoardSubjectsForClass(workspace.id, classId);
+                const existingIds = examSubjects
+                  .filter((s) => s.classId === classId)
+                  .map((s) => s.id);
+                await seedBoardSubjectsForClass(workspace.id, classId, existingIds);
                 showToast(
-                  lang === 'bn' ? 'বোর্ড বিষয় লোড হয়েছে' : 'Board subjects loaded'
+                  lang === 'bn'
+                    ? 'আদর্শ বোর্ড বিষয় ও নম্বর বণ্টন হালনাগাদ হয়েছে'
+                    : 'Standard board subjects synced'
                 );
               }}
               onSaveSubject={async (subjectId, payload) => {

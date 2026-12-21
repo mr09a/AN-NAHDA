@@ -280,7 +280,7 @@ export function sanitizeBackupStudent(raw: unknown, fallbackActor: string) {
   const cleanClassId = str(r.classId, 64, 'play').replace(/[^a-zA-Z0-9_-]/g, '') || 'play';
 
   return {
-    admissionNo: str(r.admissionNo, 40, 'ADM-000'),
+    admissionNo: str(r.admissionNo, 40, '—'),
     classRoll: num(r.classRoll, 1, 5000, 1),
     studentType,
     nameBn: str(r.nameBn, 120, 'শিক্ষার্থী'),
@@ -291,10 +291,10 @@ export function sanitizeBackupStudent(raw: unknown, fallbackActor: string) {
     birthRegNo: str(r.birthRegNo, 40),
     bloodGroup: str(r.bloodGroup, 10),
     classId: cleanClassId,
-    section: str(r.section, 40, 'ক'),
+    section: str(r.section, 40),
     guardianName: str(r.guardianName, 120, 'অভিভাবক'),
-    guardianRelation: str(r.guardianRelation, 60, 'পিতা'),
-    guardianPhone: str(r.guardianPhone, 25, '01000000000'),
+    guardianRelation: str(r.guardianRelation, 60),
+    guardianPhone: str(r.guardianPhone, 25),
     guardianPhone2: str(r.guardianPhone2, 25),
     siblingGroupId: str(r.siblingGroupId, 64),
     siblingFeeRole,
@@ -316,7 +316,7 @@ export function sanitizeBackupSubject(raw: unknown) {
   const r = sanitizePlainRecord(raw);
   return {
     classId: str(r.classId, 64, 'class-1').replace(/[^a-zA-Z0-9_-]/g, '') || 'class-1',
-    code: str(r.code, 20, '101'),
+    code: str(r.code, 20),
     nameBn: str(r.nameBn, 120, 'বিষয়'),
     nameEn: str(r.nameEn, 120, 'Subject'),
     fullMarks: num(r.fullMarks, 10, 200, 100),
@@ -412,7 +412,7 @@ export function sanitizeBackupFeePayment(raw: unknown, fallbackActor: string) {
     studentId: str(r.studentId, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
     classId: str(r.classId, 64).replace(/[^a-zA-Z0-9_-]/g, ''),
     feeType,
-    periodKey: str(r.periodKey, 64, '2026-01'),
+    periodKey: str(r.periodKey, 64, new Date().toISOString().slice(0, 7)),
     periodLabelBn: str(r.periodLabelBn, 120, 'বেতন'),
     periodLabelEn: str(r.periodLabelEn, 120, 'Tuition'),
     expectedAmount: num(r.expectedAmount, 0, 200000, 0),
@@ -441,12 +441,12 @@ export function sanitizeBackupRoutine(raw: unknown, _fallbackActor: string) {
   return {
     dayOfWeek,
     periodOrder: num(r.periodOrder, 1, 20, 1),
-    startTime: str(r.startTime, 10, '08:30'),
-    endTime: str(r.endTime, 10, '09:15'),
+    startTime: str(r.startTime, 10, '09:00'),
+    endTime: str(r.endTime, 10, '09:45'),
     classId: str(r.classId, 64, 'play').replace(/[^a-zA-Z0-9_-]/g, '') || 'play',
     subjectBn: str(r.subjectBn, 120, 'বিষয়'),
     subjectEn: str(r.subjectEn, 120),
-    teacherName: str(r.teacherName, 120, 'শিক্ষক'),
+    teacherName: str(r.teacherName, 120, 'নির্ধারিত নয়'),
     // No teacherEmail/updatedBy: routines are publicly readable and staff
     // emails from an old backup must not be restored into them.
     room: str(r.room, 40),

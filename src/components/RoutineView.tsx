@@ -159,12 +159,22 @@ export function RoutineView({
     []
   );
 
+  const isAssignedTeacherName = (value: string) => {
+    const clean = value.trim();
+    return (
+      Boolean(clean) &&
+      clean !== 'নির্ধারিত নয়' &&
+      clean !== 'নির্ধারিত নয়' &&
+      clean !== 'Unassigned'
+    );
+  };
+
   // Unique teachers across routine entries + registered staff members
   const teacherList = useMemo(() => {
     const map = new Map<string, { name: string; count: number; classes: Set<string> }>();
     for (const r of routines) {
       const name = r.teacherName.trim();
-      if (!name) continue;
+      if (!isAssignedTeacherName(name)) continue;
       const existing = map.get(name) || { name, count: 0, classes: new Set<string>() };
       existing.count += 1;
       existing.classes.add(r.classId);
@@ -177,7 +187,11 @@ export function RoutineView({
     const emailLow = currentUserEmail.trim().toLowerCase();
     const nameLow = currentUserName.trim().toLowerCase();
     if (emailLow) {
-      const byEmail = routines.find((r) => (r.teacherEmail || '').trim().toLowerCase() === emailLow && r.teacherName.trim());
+      const byEmail = routines.find(
+        (r) =>
+          (r.teacherEmail || '').trim().toLowerCase() === emailLow &&
+          isAssignedTeacherName(r.teacherName)
+      );
       if (byEmail) return byEmail.teacherName.trim();
     }
     if (nameLow) {
@@ -199,8 +213,12 @@ export function RoutineView({
 
   const teacherNameSuggestions = useMemo(() => {
     const set = new Set<string>();
-    for (const r of routines) if (r.teacherName.trim()) set.add(r.teacherName.trim());
-    for (const m of members) if (m.displayName.trim()) set.add(m.displayName.trim());
+    for (const r of routines) {
+      if (isAssignedTeacherName(r.teacherName)) set.add(r.teacherName.trim());
+    }
+    for (const m of members) {
+      if (isAssignedTeacherName(m.displayName)) set.add(m.displayName.trim());
+    }
     return Array.from(set).sort();
   }, [routines, members]);
 

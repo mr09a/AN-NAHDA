@@ -61,6 +61,10 @@ import {
   getOfficialWebAppUrl,
 } from '../lib/v2/appShareGuide';
 import { getDualCalendarSnapshot } from '../lib/calendar';
+import {
+  detectCurriculumMismatch,
+  getCurriculumMetaForClass,
+} from '../lib/curriculum';
 import { formatNumber, LEVEL_LABELS, ROLE_LABELS, toLatinDigits, UI_TEXT } from '../lib/i18n';
 import type {
   NotificationPrefs,
@@ -467,6 +471,7 @@ export function SettingsView({
   const [subjPass, setSubjPass] = useState('33');
   const [savingSubj, setSavingSubj] = useState(false);
   const [seedingSubj, setSeedingSubj] = useState(false);
+  const [confirmSyncSubj, setConfirmSyncSubj] = useState(false);
 
   // Backup & Restore state
   const [pendingRestore, setPendingRestore] = useState<{
@@ -490,6 +495,18 @@ export function SettingsView({
         .filter((s) => s.classId === subjClassId)
         .sort((a, b) => a.order - b.order),
     [examSubjects, subjClassId]
+  );
+  const classCurriculumMeta = useMemo(
+    () => getCurriculumMetaForClass(subjClassId),
+    [subjClassId]
+  );
+  const classCurriculumMismatch = useMemo(
+    () => detectCurriculumMismatch(subjClassId, classSubjects),
+    [subjClassId, classSubjects]
+  );
+  const classSubjectsTotalMarks = useMemo(
+    () => classSubjects.reduce((sum, s) => sum + (Number(s.fullMarks) || 0), 0),
+    [classSubjects]
   );
 
   const tabs: Array<{
@@ -4045,13 +4062,22 @@ export function SettingsView({
             <div>
               <h2 className="font-display text-base font-bold text-slate-900">
                 {lang === 'bn'
-                  ? 'আলিয়া মাদ্রাসা বোর্ড বিষয় ও নম্বর বণ্টন (২০২৬)'
+                  ? 'আলিয়া মাদ্রাসা বোর্ড বিষয় ও নম্বর বণ্টন'
                   : 'Madrasa Board Subjects & Marks Distribution'}
               </h2>
               <p className="text-xs text-slate-500 mt-1">
                 {lang === 'bn'
-                  ? 'শ্রেণি নির্বাচন করে এক ক্লিকে বোর্ড নির্ধারিত বিষয় লোড বা কাস্টমাইজ করুন।'
-                  : 'Select a class to auto-load BMEB subjects or edit marks split.'}
+                  ? `${classCurriculumMeta.sourceTitleBn} · আদর্শ: ${formatNumber(classCurriculumMeta.totalSubjects, 'bn')}টি বিষয়, মোট ${formatNumber(classCurriculumMeta.totalFullMarks, 'bn')} নম্বর`
+                  : `${classCurriculumMeta.sourceTitleEn} · Standard: ${classCurriculumMeta.totalSubjects} subjects, ${classCurriculumMeta.totalFullMarks} marks`}
+                {classSubjects.length > 0 && (
+                  <span className="ml-2 font-semibold text-[#092C44]">
+                    ({lang === 'bn' ? 'বর্তমান' : 'Current'}:{' '}
+                    {formatNumber(classSubjects.length, lang)}/{formatNumber(classSubjectsTotalMarks, lang)})
+                  </span>
+                )}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {lang === 'bn' ? classCurriculumMeta.noteBn : classCurriculumMeta.noteEn}
               </p>
             </div>
 
@@ -4060,6 +4086,7 @@ export function SettingsView({
                 value={subjClassId}
                 onChange={(e) => {
                   setSubjClassId(e.target.value);
+                  setConfirmSyncSubj(false);
                   resetSubjectForm();
                 }}
                 className="px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
@@ -4071,7 +4098,7 @@ export function SettingsView({
                 ))}
               </select>
 
-              {classSubjects.length === 0 && (
+              {classSubjects.length === 0 ? (
                 <button
                   type="button"
                   disabled={seedingSubj}
@@ -4090,12 +4117,105 @@ export function SettingsView({
                   {seedingSubj
                     ? '...'
                     : lang === 'bn'
-                      ? 'বোর্ড বিষয় লোড করুন'
-                      : 'Load Board Subjects'}
+                      ? 'আদর্শ বোর্ড বিষয় লোড করুন'
+                      : 'Load Standard Subjects'}
                 </button>
-              )}
+              ) : !confirmSyncSubj ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmSyncSubj(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-[#092C44]/30 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'আদর্শ বোর্ড মানে হালনাগাদ'
+                      : 'Sync to Standard'}
+                  </span>
+                </button>
+              ) : null}
             </div>
           </div>
+
+          {(classCurriculumMismatch || confirmSyncSubj) && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-start gap-2.5 text-amber-900">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  {confirmSyncSubj ? (
+                    <>
+                      <p className="font-bold">
+                        {lang === 'bn'
+                          ? `নিশ্চিত করুন: ${formatNumber(classCurriculumMeta.totalSubjects, 'bn')}টি আদর্শ বিষয় (মোট ${formatNumber(classCurriculumMeta.totalFullMarks, 'bn')} নম্বর) দিয়ে প্রতিস্থাপন করা হবে`
+                          : `Confirm: Replace with ${classCurriculumMeta.totalSubjects} standard subjects (${classCurriculumMeta.totalFullMarks} total marks)`}
+                      </p>
+                      <p className="text-[11px] text-amber-800 mt-0.5">
+                        {lang === 'bn'
+                          ? 'হালনাগাদের পর পুরনো সংরক্ষিত পরীক্ষার নম্বরগুলো একবার মিলিয়ে পুনরায় সেভ করে নিন।'
+                          : 'Please review and re-save any existing exam marks after syncing.'}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-bold">
+                        {lang === 'bn'
+                          ? 'সতর্কতা: বর্তমান বিষয় কোড বা মোট নম্বর আদর্শ নয়'
+                          : 'Warning: Current subject codes or totals are non-standard'}
+                      </p>
+                      <p className="text-[11px] text-amber-800 mt-0.5">
+                        {lang === 'bn'
+                          ? classCurriculumMismatch?.summaryBn
+                          : classCurriculumMismatch?.summaryEn}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {confirmSyncSubj ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={seedingSubj}
+                      onClick={async () => {
+                        setSeedingSubj(true);
+                        await runWithErrorHandling(
+                          () => onSeedBoardSubjects(subjClassId),
+                          lang === 'bn'
+                            ? 'বোর্ড বিষয় হালনাগাদ করা যায়নি'
+                            : 'Failed to sync board subjects'
+                        );
+                        setSeedingSubj(false);
+                        setConfirmSyncSubj(false);
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 rounded-lg hover:bg-amber-800 disabled:opacity-60 cursor-pointer"
+                    >
+                      {seedingSubj
+                        ? '...'
+                        : lang === 'bn'
+                          ? 'হালনাগাদ নিশ্চিত করুন'
+                          : 'Confirm Sync'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSyncSubj(false)}
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSyncSubj(true)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 rounded-lg hover:bg-amber-800 cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'এখনই ঠিক করুন' : 'Fix Now'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="divide-y divide-slate-100">
             {classSubjects.map((s) => {
@@ -4107,7 +4227,15 @@ export function SettingsView({
                   className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                 >
                   <div>
-                    <span className="font-mono-tabular text-slate-400 mr-2">[{s.code}]</span>
+                    {s.code.trim() ? (
+                      <span className="font-mono-tabular text-slate-500 font-semibold mr-2">
+                        [{s.code.trim()}]
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-slate-400 mr-2">
+                        {lang === 'bn' ? '[কোড প্রযোজ্য নয়]' : '[No Code]'}
+                      </span>
+                    )}
                     <span className="font-semibold text-slate-900">{s.nameBn}</span>
                     <span className="text-slate-500 ml-2">
                       ({lang === 'bn' ? 'পূর্ণমান' : 'Full'}: {formatNumber(s.fullMarks, lang)} ·{' '}
@@ -4194,7 +4322,15 @@ export function SettingsView({
                 maxLength={FIELD_LIMITS.SUBJECT_CODE_MAX}
                 value={subjCode}
                 onChange={(e) => setSubjCode(e.target.value)}
-                placeholder={lang === 'bn' ? 'বিষয় কোড (যেমন 101)' : 'Code (e.g. 101)'}
+                placeholder={
+                  lang === 'bn'
+                    ? classCurriculumMeta.isBoardCoded
+                      ? 'বোর্ড কোড (যেমন 101)'
+                      : 'কোড (এ স্তরে ফাঁকা রাখুন)'
+                    : classCurriculumMeta.isBoardCoded
+                      ? 'BMEB Code (e.g. 101)'
+                      : 'Code (leave blank for Ebtedayee)'
+                }
                 className="px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
               />
               <input

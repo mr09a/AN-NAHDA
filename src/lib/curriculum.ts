@@ -4,8 +4,12 @@ import type {
   SubjectMarkEntry,
 } from '../types/madrasa';
 
+export type SubjectCodeSource = 'bmeb' | 'none';
+
 export interface SubjectTemplate {
+  /** Official 3-digit BMEB code for Junior/Senior Dakhil, or '' where no official board code exists (Play–Class 5). */
   code: string;
+  codeSource: SubjectCodeSource;
   nameBn: string;
   nameEn: string;
   fullMarks: number;
@@ -13,67 +17,108 @@ export interface SubjectTemplate {
   mcqMarks: number;
   oralPracticalMarks: number;
   passMarks: number;
+  isOptional?: boolean;
 }
 
+export interface CurriculumMeta {
+  levelKey: 'pre_primary' | 'ebtedayee_lower' | 'ebtedayee_upper' | 'dakhil_junior' | 'dakhil_senior';
+  labelBn: string;
+  labelEn: string;
+  sourceTitleBn: string;
+  sourceTitleEn: string;
+  isBoardCoded: boolean;
+  totalSubjects: number;
+  totalFullMarks: number;
+  noteBn: string;
+  noteEn: string;
+}
+
+/**
+ * প্রাক-প্রাথমিক (প্লে ও নার্সারি) — প্রাতিষ্ঠানিক আদর্শ পাঠ্যক্রম।
+ * বাংলাদেশ মাদ্রাসা শিক্ষা বোর্ড প্রাক-প্রাথমিক স্তরের জন্য কোনো ৩-অঙ্কের বিষয় কোড নির্ধারণ করে না।
+ * মোট ৫টি বিষয় · পূর্ণমান ৫০০
+ */
 const PLAY_NURSERY_SUBJECTS: SubjectTemplate[] = [
-  { code: '001', nameBn: 'কুরআন ও কায়দা', nameEn: 'Quran & Qaida', fullMarks: 100, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 50, passMarks: 33 },
-  { code: '002', nameBn: 'আরবি ও দোয়া-আদব', nameEn: 'Arabic & Dua-Adab', fullMarks: 100, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 50, passMarks: 33 },
-  { code: '003', nameBn: 'বাংলা', nameEn: 'Bangla', fullMarks: 100, writtenMarks: 70, mcqMarks: 0, oralPracticalMarks: 30, passMarks: 33 },
-  { code: '004', nameBn: 'ইংরেজি', nameEn: 'English', fullMarks: 100, writtenMarks: 70, mcqMarks: 0, oralPracticalMarks: 30, passMarks: 33 },
-  { code: '005', nameBn: 'গণিত', nameEn: 'Mathematics', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'কুরআন ও কায়দা', nameEn: 'Quran & Qaida', fullMarks: 100, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 50, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'আরবি ও দোয়া-আদব', nameEn: 'Arabic & Dua-Adab', fullMarks: 100, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 50, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'বাংলা', nameEn: 'Bangla', fullMarks: 100, writtenMarks: 70, mcqMarks: 0, oralPracticalMarks: 30, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'ইংরেজি', nameEn: 'English', fullMarks: 100, writtenMarks: 70, mcqMarks: 0, oralPracticalMarks: 30, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'গণিত', nameEn: 'Mathematics', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
 ];
 
+/**
+ * ইবতেদায়ী ১ম ও ২য় শ্রেণি — NCTB ও মাদ্রাসা শিক্ষা বোর্ড পাঠ্যপুস্তক তালিকা।
+ * ইবতেদায়ী স্তরে ৩-অঙ্কের বোর্ড বিষয় কোড প্রযোজ্য নয়।
+ * মোট ৬টি বিষয় · পূর্ণমান ৬০০
+ */
 const EBTEDAYEE_LOWER_SUBJECTS: SubjectTemplate[] = [
-  { code: '011', nameBn: 'কুরআন মাজিদ ও তাজবিদ', nameEn: 'Quran Majid & Tajvid', fullMarks: 100, writtenMarks: 70, mcqMarks: 0, oralPracticalMarks: 30, passMarks: 33 },
-  { code: '012', nameBn: 'আদ-দুরুসুল আরাবিয়্যাহ (আরবি)', nameEn: 'Ad-Durusul Arabiyyah (Arabic)', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
-  { code: '013', nameBn: 'আকাইদ ও ফিকহ', nameEn: 'Akaid & Fiqh', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
-  { code: '014', nameBn: 'আমার বাংলা বই (বাংলা)', nameEn: 'Bangla', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
-  { code: '015', nameBn: 'ইংরেজি (English For Today)', nameEn: 'English', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
-  { code: '016', nameBn: 'প্রাথমিক গণিত', nameEn: 'Mathematics', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'কুরআন মাজিদ ও তাজবিদ', nameEn: 'Quran Majid & Tajvid', fullMarks: 100, writtenMarks: 70, mcqMarks: 0, oralPracticalMarks: 30, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'আকাইদ ও ফিকহ', nameEn: 'Aqaid & Fiqh', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'আদ-দুরুসুল আরাবিয়্যাহ (আরবি)', nameEn: 'Ad-Durusul Arabiyyah (Arabic)', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'আমার বাংলা বই (বাংলা)', nameEn: 'Bangla', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'ইংরেজি (English For Today)', nameEn: 'English', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'প্রাথমিক গণিত', nameEn: 'Elementary Mathematics', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
 ];
 
+/**
+ * ইবতেদায়ী ৩য়, ৪র্থ ও ৫ম শ্রেণি — NCTB ও মাদ্রাসা শিক্ষা বোর্ড পাঠ্যপুস্তক তালিকা।
+ * ইবতেদায়ী স্তরে ৩-অঙ্কের বোর্ড বিষয় কোড প্রযোজ্য নয়।
+ * মোট ৮টি বিষয় · পূর্ণমান ৮০০
+ */
 const EBTEDAYEE_UPPER_SUBJECTS: SubjectTemplate[] = [
   ...EBTEDAYEE_LOWER_SUBJECTS,
-  { code: '017', nameBn: 'প্রাথমিক বিজ্ঞান', nameEn: 'Elementary Science', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '018', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', nameEn: 'Bangladesh & Global Studies', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'প্রাথমিক বিজ্ঞান', nameEn: 'Elementary Science', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '', codeSource: 'none', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', nameEn: 'Bangladesh & Global Studies', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
 ];
 
+/**
+ * দাখিল জুনিয়র স্তর (৬ষ্ঠ, ৭ম ও ৮ম শ্রেণি) — বাংলাদেশ মাদ্রাসা শিক্ষা বোর্ড (BMEB) অনুমোদিত বিষয় কোড ও আদর্শ মানবণ্টন।
+ * মোট ১২টি পত্র · পূর্ণমান ১০৫০ (বাংলা ২য়, ইংরেজি ২য় ও আইসিটি ৫০ করে; বাকি ৯টি ১০০ করে)
+ */
 const DAKHIL_JUNIOR_SUBJECTS: SubjectTemplate[] = [
-  { code: '071', nameBn: 'কুরআন মাজিদ ও তাজবিদ', nameEn: 'Quran Majid & Tajvid', fullMarks: 100, writtenMarks: 60, mcqMarks: 20, oralPracticalMarks: 20, passMarks: 33 },
-  { code: '072', nameBn: 'আকাইদ ও ফিকহ', nameEn: 'Akaid & Fiqh', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '073', nameBn: 'আরবি ১ম পত্র (লুগাতুল আরাবিয়্যাহ)', nameEn: 'Arabic 1st Paper', fullMarks: 100, writtenMarks: 80, mcqMarks: 0, oralPracticalMarks: 20, passMarks: 33 },
-  { code: '074', nameBn: 'আরবি ২য় পত্র (কাওয়াইদুল আরাবিয়্যাহ)', nameEn: 'Arabic 2nd Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '075', nameBn: 'বাংলা ১ম ও ২য় পত্র', nameEn: 'Bangla 1st & 2nd Paper', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '076', nameBn: 'ইংরেজি ১ম ও ২য় পত্র', nameEn: 'English 1st & 2nd Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '077', nameBn: 'গণিত', nameEn: 'Mathematics', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '078', nameBn: 'সাধারণ বিজ্ঞান', nameEn: 'General Science', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '079', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', nameEn: 'Bangladesh & Global Studies', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '080', nameBn: 'তথ্য ও যোগাযোগ প্রযুক্তি (আইসিটি)', nameEn: 'ICT', fullMarks: 50, writtenMarks: 25, mcqMarks: 15, oralPracticalMarks: 10, passMarks: 17 },
+  { code: '101', codeSource: 'bmeb', nameBn: 'কুরআন মাজিদ ও তাজবিদ', nameEn: 'Quran Majid & Tajvid', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '133', codeSource: 'bmeb', nameBn: 'আকাইদ ও ফিকহ', nameEn: 'Aqaid & Fiqh', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '103', codeSource: 'bmeb', nameBn: 'আরবি ১ম পত্র (লুগাতুল আরাবিয়্যাহ)', nameEn: 'Arabic 1st Paper', fullMarks: 100, writtenMarks: 90, mcqMarks: 0, oralPracticalMarks: 10, passMarks: 33 },
+  { code: '104', codeSource: 'bmeb', nameBn: 'আরবি ২য় পত্র (কাওয়াইদুল আরাবিয়্যাহ)', nameEn: 'Arabic 2nd Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '134', codeSource: 'bmeb', nameBn: 'বাংলা ১ম পত্র', nameEn: 'Bangla 1st Paper', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '135', codeSource: 'bmeb', nameBn: 'বাংলা ২য় পত্র', nameEn: 'Bangla 2nd Paper', fullMarks: 50, writtenMarks: 30, mcqMarks: 20, oralPracticalMarks: 0, passMarks: 17 },
+  { code: '136', codeSource: 'bmeb', nameBn: 'ইংরেজি ১ম পত্র', nameEn: 'English 1st Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '137', codeSource: 'bmeb', nameBn: 'ইংরেজি ২য় পত্র', nameEn: 'English 2nd Paper', fullMarks: 50, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 17 },
+  { code: '108', codeSource: 'bmeb', nameBn: 'গণিত', nameEn: 'Mathematics', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '117', codeSource: 'bmeb', nameBn: 'বিজ্ঞান', nameEn: 'Science', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '143', codeSource: 'bmeb', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', nameEn: 'Bangladesh & Global Studies', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '140', codeSource: 'bmeb', nameBn: 'তথ্য ও যোগাযোগ প্রযুক্তি (আইসিটি)', nameEn: 'ICT', fullMarks: 50, writtenMarks: 25, mcqMarks: 15, oralPracticalMarks: 10, passMarks: 17 },
 ];
 
+/**
+ * দাখিল সাধারণ বিভাগ (৯ম ও ১০ম শ্রেণি) — বাংলাদেশ মাদ্রাসা শিক্ষা বোর্ড (BMEB) অনুমোদিত বিষয় কোড ও আদর্শ মানবণ্টন।
+ * মোট ১৪টি পত্র · পূর্ণমান ১৩৫০ (আইসিটি ৫০, ঐচ্ছিক কৃষিশিক্ষা ১০০সহ; প্রয়োজনে পৌরনীতি ১১১ বা গার্হস্থ্য বিজ্ঞান ১১৪ সেট করা যাবে)
+ */
 const DAKHIL_SENIOR_SUBJECTS: SubjectTemplate[] = [
-  { code: '101', nameBn: 'কুরআন মাজিদ ও তাজবিদ', nameEn: 'Quran Majid & Tajvid', fullMarks: 100, writtenMarks: 60, mcqMarks: 40, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '102', nameBn: 'হাদিস শরিফ', nameEn: 'Hadith Sharif', fullMarks: 100, writtenMarks: 60, mcqMarks: 40, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '103', nameBn: 'আকাইদ ও ফিকহ', nameEn: 'Akaid & Fiqh', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '104', nameBn: 'আরবি ১ম পত্র', nameEn: 'Arabic 1st Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '105', nameBn: 'আরবি ২য় পত্র', nameEn: 'Arabic 2nd Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '134', nameBn: 'বাংলা ১ম ও ২য় পত্র', nameEn: 'Bangla (1st & 2nd)', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '136', nameBn: 'ইংরেজি ১ম ও ২য় পত্র', nameEn: 'English (1st & 2nd)', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '108', nameBn: 'সাধারণ গণিত', nameEn: 'General Mathematics', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '109', nameBn: 'ইসলামের ইতিহাস', nameEn: 'Islamic History', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '117', nameBn: 'পৌরনীতি ও নাগরিকতা / সাধারণ বিজ্ঞান', nameEn: 'Civics / General Science', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '140', nameBn: 'তথ্য ও যোগাযোগ প্রযুক্তি (আইসিটি)', nameEn: 'ICT', fullMarks: 50, writtenMarks: 25, mcqMarks: 15, oralPracticalMarks: 10, passMarks: 17 },
-  { code: '113', nameBn: 'কৃষি শিক্ষা / গার্হস্থ্য বিজ্ঞান', nameEn: 'Agriculture / Home Science', fullMarks: 100, writtenMarks: 50, mcqMarks: 25, oralPracticalMarks: 25, passMarks: 33 },
+  { code: '101', codeSource: 'bmeb', nameBn: 'কুরআন মাজিদ ও তাজবিদ', nameEn: 'Quran Majid & Tajvid', fullMarks: 100, writtenMarks: 60, mcqMarks: 40, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '102', codeSource: 'bmeb', nameBn: 'হাদিস শরিফ', nameEn: 'Hadith Sharif', fullMarks: 100, writtenMarks: 60, mcqMarks: 40, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '133', codeSource: 'bmeb', nameBn: 'আকাইদ ও ফিকহ', nameEn: 'Aqaid & Fiqh', fullMarks: 100, writtenMarks: 60, mcqMarks: 40, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '103', codeSource: 'bmeb', nameBn: 'আরবি ১ম পত্র', nameEn: 'Arabic 1st Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '104', codeSource: 'bmeb', nameBn: 'আরবি ২য় পত্র', nameEn: 'Arabic 2nd Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '134', codeSource: 'bmeb', nameBn: 'বাংলা ১ম পত্র', nameEn: 'Bangla 1st Paper', fullMarks: 100, writtenMarks: 60, mcqMarks: 40, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '135', codeSource: 'bmeb', nameBn: 'বাংলা ২য় পত্র', nameEn: 'Bangla 2nd Paper', fullMarks: 100, writtenMarks: 60, mcqMarks: 40, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '136', codeSource: 'bmeb', nameBn: 'ইংরেজি ১ম পত্র', nameEn: 'English 1st Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '137', codeSource: 'bmeb', nameBn: 'ইংরেজি ২য় পত্র', nameEn: 'English 2nd Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '108', codeSource: 'bmeb', nameBn: 'গণিত', nameEn: 'Mathematics', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '109', codeSource: 'bmeb', nameBn: 'ইসলামের ইতিহাস', nameEn: 'History of Islam', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '143', codeSource: 'bmeb', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', nameEn: 'Bangladesh & Global Studies', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '140', codeSource: 'bmeb', nameBn: 'তথ্য ও যোগাযোগ প্রযুক্তি (আইসিটি)', nameEn: 'ICT', fullMarks: 50, writtenMarks: 25, mcqMarks: 15, oralPracticalMarks: 10, passMarks: 17 },
+  { code: '113', codeSource: 'bmeb', nameBn: 'কৃষিশিক্ষা (ঐচ্ছিক)', nameEn: 'Agriculture Studies (Elective)', fullMarks: 100, writtenMarks: 50, mcqMarks: 25, oralPracticalMarks: 25, passMarks: 33, isOptional: true },
 ];
 
 export function getBoardSubjectsForClass(classId: string): SubjectTemplate[] {
   if (classId === 'play' || classId === 'nursery') {
     return PLAY_NURSERY_SUBJECTS;
   }
-  if (classId === 'class-1' || classId === 'class-2' || classId === 'class-3') {
+  if (classId === 'class-1' || classId === 'class-2') {
     return EBTEDAYEE_LOWER_SUBJECTS;
   }
-  if (classId === 'class-4' || classId === 'class-5') {
+  if (classId === 'class-3' || classId === 'class-4' || classId === 'class-5') {
     return EBTEDAYEE_UPPER_SUBJECTS;
   }
   if (classId === 'class-6' || classId === 'class-7' || classId === 'class-8') {
@@ -83,6 +128,218 @@ export function getBoardSubjectsForClass(classId: string): SubjectTemplate[] {
     return DAKHIL_SENIOR_SUBJECTS;
   }
   return EBTEDAYEE_LOWER_SUBJECTS;
+}
+
+export function getCurriculumMetaForClass(classId: string): CurriculumMeta {
+  const subjects = getBoardSubjectsForClass(classId);
+  const totalFullMarks = subjects.reduce((sum, s) => sum + s.fullMarks, 0);
+
+  if (classId === 'play' || classId === 'nursery') {
+    return {
+      levelKey: 'pre_primary',
+      labelBn: 'প্রাক-প্রাথমিক (প্লে–নার্সারি)',
+      labelEn: 'Pre-Primary (Play–Nursery)',
+      sourceTitleBn: 'আদর্শ প্রাতিষ্ঠানিক পাঠ্যক্রম',
+      sourceTitleEn: 'Standard Institutional Curriculum',
+      isBoardCoded: false,
+      totalSubjects: subjects.length,
+      totalFullMarks,
+      noteBn: 'প্রাক-প্রাথমিক স্তরে মাদ্রাসা শিক্ষা বোর্ডের কোনো ৩-অঙ্কের বিষয় কোড নেই।',
+      noteEn: 'No 3-digit BMEB subject codes apply at the Pre-Primary level.',
+    };
+  }
+  if (classId === 'class-1' || classId === 'class-2') {
+    return {
+      levelKey: 'ebtedayee_lower',
+      labelBn: 'ইবতেদায়ী (১ম–২য় শ্রেণি)',
+      labelEn: 'Ebtedayee (Classes 1–2)',
+      sourceTitleBn: 'NCTB ও মাদ্রাসা বোর্ড পাঠ্যপুস্তক তালিকা',
+      sourceTitleEn: 'NCTB & BMEB Textbook Curriculum',
+      isBoardCoded: false,
+      totalSubjects: subjects.length,
+      totalFullMarks,
+      noteBn: 'ইবতেদায়ী ১ম–২য় শ্রেণিতে ৬টি বিষয়ে মোট ৬০০ নম্বর। এই স্তরে ৩-অঙ্কের বোর্ড বিষয় কোড প্রযোজ্য নয়।',
+      noteEn: 'Classes 1–2 cover 6 subjects (600 marks total). 3-digit board codes do not apply at this level.',
+    };
+  }
+  if (classId === 'class-3' || classId === 'class-4' || classId === 'class-5') {
+    return {
+      levelKey: 'ebtedayee_upper',
+      labelBn: 'ইবতেদায়ী (৩য়–৫ম শ্রেণি)',
+      labelEn: 'Ebtedayee (Classes 3–5)',
+      sourceTitleBn: 'NCTB ও মাদ্রাসা বোর্ড পাঠ্যপুস্তক তালিকা',
+      sourceTitleEn: 'NCTB & BMEB Textbook Curriculum',
+      isBoardCoded: false,
+      totalSubjects: subjects.length,
+      totalFullMarks,
+      noteBn: 'ইবতেদায়ী ৩য়–৫ম শ্রেণিতে ৮টি বিষয়ে মোট ৮০০ নম্বর। এই স্তরে ৩-অঙ্কের বোর্ড বিষয় কোড প্রযোজ্য নয়।',
+      noteEn: 'Classes 3–5 cover 8 subjects (800 marks total). 3-digit board codes do not apply at this level.',
+    };
+  }
+  if (classId === 'class-6' || classId === 'class-7' || classId === 'class-8') {
+    return {
+      levelKey: 'dakhil_junior',
+      labelBn: 'দাখিল জুনিয়র (৬ষ্ঠ–৮ম শ্রেণি)',
+      labelEn: 'Junior Dakhil (Classes 6–8)',
+      sourceTitleBn: 'বাংলাদেশ মাদ্রাসা শিক্ষা বোর্ড (BMEB) অনুমোদিত বিষয় কোড ও মানবণ্টন',
+      sourceTitleEn: 'Bangladesh Madrasah Education Board (BMEB) Subject Codes & Marks',
+      isBoardCoded: true,
+      totalSubjects: subjects.length,
+      totalFullMarks,
+      noteBn: 'দাখিল ৬ষ্ঠ–৮ম শ্রেণিতে ১২টি পত্রে মোট ১০৫০ নম্বর (বাংলা ২য়, ইংরেজি ২য় ও আইসিটি ৫০ করে)।',
+      noteEn: 'Classes 6–8 cover 12 papers (1050 marks total; Bangla 2nd, English 2nd & ICT are 50 marks each).',
+    };
+  }
+  if (classId === 'class-9' || classId === 'class-10') {
+    return {
+      levelKey: 'dakhil_senior',
+      labelBn: 'দাখিল সাধারণ বিভাগ (৯ম–১০ম শ্রেণি)',
+      labelEn: 'Dakhil General (Classes 9–10)',
+      sourceTitleBn: 'বাংলাদেশ মাদ্রাসা শিক্ষা বোর্ড (BMEB) অনুমোদিত বিষয় কোড ও মানবণ্টন',
+      sourceTitleEn: 'Bangladesh Madrasah Education Board (BMEB) Subject Codes & Marks',
+      isBoardCoded: true,
+      totalSubjects: subjects.length,
+      totalFullMarks,
+      noteBn: 'দাখিল সাধারণ বিভাগে ১৪টি পত্রে মোট ১৩৫০ নম্বর (আইসিটি ৫০, ঐচ্ছিক কৃষিশিক্ষা ১০০সহ)।',
+      noteEn: 'Dakhil General covers 14 papers (1350 marks total; ICT 50, Agriculture elective 100).',
+    };
+  }
+
+  return {
+    levelKey: 'ebtedayee_lower',
+    labelBn: 'ইবতেদায়ী পাঠ্যক্রম',
+    labelEn: 'Ebtedayee Curriculum',
+    sourceTitleBn: 'মাদ্রাসা পাঠ্যক্রম',
+    sourceTitleEn: 'Madrasah Curriculum',
+    isBoardCoded: false,
+    totalSubjects: subjects.length,
+    totalFullMarks,
+    noteBn: 'এই শ্রেণিতে ৩-অঙ্কের বোর্ড বিষয় কোড প্রযোজ্য নয়।',
+    noteEn: '3-digit board codes do not apply to this class.',
+  };
+}
+
+export interface CurriculumMismatchReport {
+  reasonCount: number;
+  summaryBn: string;
+  summaryEn: string;
+  expectedSubjects: number;
+  actualSubjects: number;
+  expectedTotalMarks: number;
+  actualTotalMarks: number;
+  hasLegacyFabricatedCodes: boolean;
+  hasWrongBoardCodes: boolean;
+  hasWrongTotals: boolean;
+}
+
+const KNOWN_FABRICATED_CODE_PATTERN = /^(00[1-9]|01[0-9]|07[0-9]|080)$/;
+
+/**
+ * Checks whether a class's configured ExamSubjects still use legacy fabricated
+ * codes (001–005, 011–018, 071–080), wrong Dakhil codes (e.g., 103 for Akaid,
+ * 105 for Arabic 2nd), or mismatched subject count / total marks.
+ */
+export function detectCurriculumMismatch(
+  classId: string,
+  configured: ExamSubject[]
+): CurriculumMismatchReport | null {
+  if (configured.length === 0) return null;
+
+  const isKnownClass = [
+    'play',
+    'nursery',
+    'class-1',
+    'class-2',
+    'class-3',
+    'class-4',
+    'class-5',
+    'class-6',
+    'class-7',
+    'class-8',
+    'class-9',
+    'class-10',
+  ].includes(classId);
+  if (!isKnownClass) return null;
+
+  const expected = getBoardSubjectsForClass(classId);
+  const meta = getCurriculumMetaForClass(classId);
+  const expectedTotalMarks = meta.totalFullMarks;
+  const actualTotalMarks = configured.reduce((sum, s) => sum + (Number(s.fullMarks) || 0), 0);
+
+  let hasLegacyFabricatedCodes = false;
+  let hasWrongBoardCodes = false;
+  let hasWrongTotals = false;
+
+  if (!meta.isBoardCoded) {
+    // Any numeric fabricated code like 001, 011, 017 on Play–Class 5
+    if (configured.some((s) => (s.code || '').trim().length > 0 && KNOWN_FABRICATED_CODE_PATTERN.test(s.code.trim()))) {
+      hasLegacyFabricatedCodes = true;
+    }
+  } else {
+    // Class 6–10: detect old 071–080 fabricated codes or swapped Dakhil codes
+    for (const s of configured) {
+      const code = (s.code || '').trim();
+      const name = `${s.nameBn} ${s.nameEn}`.toLowerCase();
+      if (KNOWN_FABRICATED_CODE_PATTERN.test(code)) {
+        hasLegacyFabricatedCodes = true;
+      }
+      if (name.includes('আকাইদ') || name.includes('akaid') || name.includes('aqaid')) {
+        if (code !== '133') hasWrongBoardCodes = true;
+      }
+      if ((name.includes('আরবি ১ম') || name.includes('arabic 1st')) && code !== '103') {
+        hasWrongBoardCodes = true;
+      }
+      if ((name.includes('আরবি ২য়') || name.includes('আরবি ২য়') || name.includes('arabic 2nd')) && code !== '104') {
+        hasWrongBoardCodes = true;
+      }
+      if ((name.includes('বাংলা ২য়') || name.includes('বাংলা ২য়') || name.includes('bangla 2nd')) && code !== '135') {
+        hasWrongBoardCodes = true;
+      }
+      if ((name.includes('ইংরেজি ২য়') || name.includes('ইংরেজি ২য়') || name.includes('english 2nd')) && code !== '137') {
+        hasWrongBoardCodes = true;
+      }
+      if (code === '105') {
+        hasWrongBoardCodes = true;
+      }
+    }
+  }
+
+  if (configured.length !== expected.length || actualTotalMarks !== expectedTotalMarks) {
+    hasWrongTotals = true;
+  }
+
+  const reasons: string[] = [];
+  if (hasLegacyFabricatedCodes) reasons.push('পুরনো মনগড়া বিষয় কোড রয়েছে');
+  if (hasWrongBoardCodes) reasons.push('বোর্ড বিষয় কোডে অমিল রয়েছে');
+  if (hasWrongTotals) {
+    reasons.push(
+      `বিষয়/মোট নম্বর আদর্শ নয় (বর্তমান ${configured.length}টি/${actualTotalMarks}, আদর্শ ${expected.length}টি/${expectedTotalMarks})`
+    );
+  }
+
+  if (reasons.length === 0) return null;
+
+  const enReasons: string[] = [];
+  if (hasLegacyFabricatedCodes) enReasons.push('legacy non-standard subject codes');
+  if (hasWrongBoardCodes) enReasons.push('mismatched BMEB codes');
+  if (hasWrongTotals) {
+    enReasons.push(
+      `non-standard count/total (${configured.length}/${actualTotalMarks} vs ${expected.length}/${expectedTotalMarks})`
+    );
+  }
+
+  return {
+    reasonCount: reasons.length,
+    summaryBn: reasons.join(' · '),
+    summaryEn: enReasons.join(' · '),
+    expectedSubjects: expected.length,
+    actualSubjects: configured.length,
+    expectedTotalMarks,
+    actualTotalMarks,
+    hasLegacyFabricatedCodes,
+    hasWrongBoardCodes,
+    hasWrongTotals,
+  };
 }
 
 export function getGradeFromPercentage(pct: number): {

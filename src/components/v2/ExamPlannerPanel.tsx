@@ -58,14 +58,14 @@ export function ExamPlannerPanel({
   const [startTime, setStartTime] = useState<string>('10:00');
   const [endTime, setEndTime] = useState<string>('12:30');
   const [subjectBn, setSubjectBn] = useState<string>('');
-  const [room, setRoom] = useState<string>('কক্ষ-১');
+  const [room, setRoom] = useState<string>('');
   const [saving, setSaving] = useState(false);
 
   // Seat plan state
   const [seatClassIds, setSeatClassIds] = useState<string[]>(() =>
     sortedClasses.slice(0, 4).map((c) => c.id)
   );
-  const [roomsText, setRoomsText] = useState<string>('কক্ষ-১০১:24\nকক্ষ-১০২:24\nকক্ষ-১০৩:24');
+  const [roomsText, setRoomsText] = useState<string>('');
 
   const printRef = useRef<HTMLDivElement | null>(null);
 
@@ -379,6 +379,7 @@ export function ExamPlannerPanel({
                 value={roomsText}
                 onChange={(e) => setRoomsText(e.target.value)}
                 rows={3}
+                placeholder={bn ? 'উদাহরণ:\nকক্ষ-১০১:24\nকক্ষ-১০২:24' : 'Example:\nRoom-101:24\nRoom-102:24'}
                 className="w-full p-2.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
               />
             </div>
