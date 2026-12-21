@@ -425,21 +425,6 @@ export function ExamResultsView({
     [hijriOffsetDays]
   );
 
-  const allClassesEvaluatedCount = useMemo(() => {
-    if (readOnlyGuardian) return 0;
-    const allowedIds = new Set(students.map((s) => s.id));
-    const seen = new Set<string>();
-    for (const r of examResults) {
-      if (
-        normalizeExamYear(r.examYear) === examYear &&
-        resultTerm(r) === selectedTerm &&
-        allowedIds.has(r.studentId)
-      ) {
-        seen.add(r.studentId);
-      }
-    }
-    return seen.size;
-  }, [readOnlyGuardian, examResults, examYear, selectedTerm, students]);
 
   const marksheetBundle = useMemo(() => {
     if (!marksheetModal) return null;
@@ -621,7 +606,7 @@ export function ExamResultsView({
               </button>
             )}
 
-            {resultsByStudentId.size > 0 && (
+            {classStudents.length > 0 && (!readOnlyGuardian || resultsByStudentId.size > 0) && (
               <button
                 type="button"
                 onClick={() =>
@@ -642,13 +627,13 @@ export function ExamResultsView({
                       ? 'বিস্তারিত মার্কশীট'
                       : 'Detailed Marksheet'
                     : lang === 'bn'
-                      ? `শ্রেণির মার্কশীট (${formatNumber(resultsByStudentId.size, 'bn')})`
-                      : `Class Marksheets (${resultsByStudentId.size})`}
+                      ? `শ্রেণির মার্কশীট (${formatNumber(classStudents.length, 'bn')})`
+                      : `Class Marksheets (${classStudents.length})`}
                 </span>
               </button>
             )}
 
-            {!readOnlyGuardian && allClassesEvaluatedCount > 0 && (
+            {!readOnlyGuardian && students.length > 0 && (
               <button
                 type="button"
                 onClick={() => setMarksheetModal({ scope: 'all_classes' })}
@@ -657,8 +642,8 @@ export function ExamResultsView({
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>
                   {lang === 'bn'
-                    ? `সব ক্লাসের বিস্তারিত মার্কশীট (${formatNumber(allClassesEvaluatedCount, 'bn')})`
-                    : `All Classes Marksheets (${allClassesEvaluatedCount})`}
+                    ? `সব ক্লাসের মার্কশীট (${formatNumber(students.length, 'bn')})`
+                    : `All Classes Marksheets (${students.length})`}
                 </span>
               </button>
             )}
@@ -1109,7 +1094,7 @@ export function ExamResultsView({
                                 </span>
                               </button>
                             )}
-                            {res && (
+                            {(!readOnlyGuardian || res) && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1121,7 +1106,7 @@ export function ExamResultsView({
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer whitespace-nowrap shrink-0"
                               >
                                 <FileSpreadsheet className="w-3 h-3" />
-                                <span>{lang === 'bn' ? 'বিস্তারিত মার্কশীট' : 'Detailed Marksheet'}</span>
+                                <span>{lang === 'bn' ? 'মার্কশীট' : 'Marksheet'}</span>
                               </button>
                             )}
                           </div>
@@ -1538,8 +1523,8 @@ export function ExamResultsView({
                       {examTitle}
                       {marksheetBundle.totalEvaluated > 0
                         ? lang === 'bn'
-                          ? ` · উত্তীর্ণ: ${formatNumber(marksheetBundle.totalPassed, 'bn')} · অনুত্তীর্ণ: ${formatNumber(marksheetBundle.totalFailed, 'bn')} · A+: ${formatNumber(marksheetBundle.totalAPlus, 'bn')}`
-                          : ` · Passed: ${marksheetBundle.totalPassed} · Failed: ${marksheetBundle.totalFailed} · A+: ${marksheetBundle.totalAPlus}`
+                          ? ` · উত্তীর্ণ: ${formatNumber(marksheetBundle.totalPassed, 'bn')} · অনুত্তীর্ণ: ${formatNumber(marksheetBundle.totalFailed, 'bn')} · অসম্পূর্ণ: ${formatNumber(marksheetBundle.totalEvaluated - marksheetBundle.totalPassed - marksheetBundle.totalFailed, 'bn')}`
+                          : ` · Passed: ${marksheetBundle.totalPassed} · Failed: ${marksheetBundle.totalFailed} · Incomplete: ${marksheetBundle.totalEvaluated - marksheetBundle.totalPassed - marksheetBundle.totalFailed}`
                         : ''}
                     </p>
                   </div>
@@ -1599,8 +1584,9 @@ export function ExamResultsView({
                         scope: 'student',
                         studentId:
                           prev?.studentId ||
-                          classStudents.find((s) => resultsByStudentId.has(s.id))?.id ||
-                          Array.from(resultsByStudentId.keys())[0],
+                          classStudents.find(
+                            (s) => !readOnlyGuardian || resultsByStudentId.has(s.id)
+                          )?.id,
                       }))
                     }
                     className={`min-h-[32px] px-2.5 py-1 text-xs font-bold rounded-md cursor-pointer ${
@@ -1621,10 +1607,10 @@ export function ExamResultsView({
                     }`}
                   >
                     {lang === 'bn'
-                      ? `এই শ্রেণি (${formatNumber(resultsByStudentId.size, 'bn')})`
-                      : `This Class (${resultsByStudentId.size})`}
+                      ? `এই শ্রেণি (${formatNumber(classStudents.length, 'bn')})`
+                      : `This Class (${classStudents.length})`}
                   </button>
-                  {!readOnlyGuardian && allClassesEvaluatedCount > 0 && (
+                  {!readOnlyGuardian && students.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setMarksheetModal({ scope: 'all_classes' })}
@@ -1635,17 +1621,19 @@ export function ExamResultsView({
                       }`}
                     >
                       {lang === 'bn'
-                        ? `সব ক্লাস (${formatNumber(allClassesEvaluatedCount, 'bn')})`
-                        : `All Classes (${allClassesEvaluatedCount})`}
+                        ? `সব ক্লাস (${formatNumber(students.length, 'bn')})`
+                        : `All Classes (${students.length})`}
                     </button>
                   )}
                 </div>
 
-                {marksheetModal.scope === 'student' && resultsByStudentId.size > 0 && (
+                {marksheetModal.scope === 'student' && classStudents.length > 0 && (
                   <select
                     value={
                       marksheetModal.studentId ||
-                      classStudents.find((s) => resultsByStudentId.has(s.id))?.id ||
+                      classStudents.find(
+                        (s) => !readOnlyGuardian || resultsByStudentId.has(s.id)
+                      )?.id ||
                       ''
                     }
                     onChange={(e) =>
@@ -1658,7 +1646,7 @@ export function ExamResultsView({
                     className="min-h-[34px] px-2.5 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                   >
                     {classStudents
-                      .filter((s) => resultsByStudentId.has(s.id))
+                      .filter((s) => !readOnlyGuardian || resultsByStudentId.has(s.id))
                       .map((s) => (
                         <option key={s.id} value={s.id}>
                           {lang === 'bn' ? s.nameBn : s.nameEn || s.nameBn} ·{' '}
@@ -1957,9 +1945,11 @@ export function ExamResultsView({
                             <span className="font-mono-tabular font-bold text-[#136F46]">
                               {item.meritPosition
                                 ? `#${formatNumber(item.meritPosition, 'bn')} (মোট ${formatNumber(item.totalEvaluatedInClass, 'bn')} জনের মধ্যে)`
-                                : item.result.passed
-                                  ? '—'
-                                  : 'মেধাতালিকায় প্রযোজ্য নয়'}
+                                : !item.isComplete
+                                  ? '— (অসম্পূর্ণ)'
+                                  : item.result.passed
+                                    ? '—'
+                                    : 'মেধাতালিকায় প্রযোজ্য নয়'}
                             </span>
                             <span className="block text-[11px] text-slate-500">
                               শিক্ষাবর্ষ: {formatNumber(examYear, 'bn')}
@@ -2155,7 +2145,9 @@ export function ExamResultsView({
                                   </td>
                                 )}
                                 <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular text-sm">
-                                  {formatNumber(item.result.totalObtained, 'bn')}
+                                  {item.enteredCount > 0
+                                    ? formatNumber(item.result.totalObtained, 'bn')
+                                    : 'নম্বর নেই'}
                                 </td>
                                 <td className="marksheet-print-optional py-2 px-2 border-r border-slate-200 text-center font-mono-tabular">
                                   {item.isComplete ? `${formatNumber(item.averagePercent, 'bn')}%` : '—'}
@@ -2206,8 +2198,9 @@ export function ExamResultsView({
                           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                             <span className="text-slate-500 block">মোট নম্বর</span>
                             <strong className="font-mono-tabular text-sm text-[#092C44]">
-                              {formatNumber(item.result.totalObtained, 'bn')} /{' '}
-                              {formatNumber(item.result.totalFullMarks, 'bn')}
+                              {item.enteredCount > 0
+                                ? `${formatNumber(item.result.totalObtained, 'bn')} / ${formatNumber(item.result.totalFullMarks, 'bn')}`
+                                : `নম্বর নেই / ${formatNumber(item.result.totalFullMarks, 'bn')}`}
                             </strong>
                           </div>
                           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
