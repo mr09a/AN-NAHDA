@@ -1,10 +1,10 @@
 // Universal Print + Mobile WebView / APK Printable HTML & PDF Export Helper
 import type { LangMode } from '../types/madrasa';
-import { getAssetUrl } from './appVersion';
+import { getAssetUrl, isNativeAndroidApp } from './appVersion';
 import { escapeHtml, sanitizeStylesheetUrl, stripUnsafeDomNodes } from './security';
 
 export interface SmartPrintOptions {
-  /** CSS selector or HTMLElement to capture for standalone printable export fallback */
+  /** HTMLElement to capture for targeted printing or standalone printable export */
   targetElement?: HTMLElement | null;
   /** Document title shown in print/save header and downloaded filename */
   title: string;
@@ -12,6 +12,11 @@ export interface SmartPrintOptions {
   onNotify?: (msg: string) => void;
   /** Force standalone printable HTML export directly (instead of attempting window.print first) */
   forceDownloadHtml?: boolean;
+}
+
+export interface StandaloneHtmlOptions {
+  includeToolbar?: boolean;
+  autoPrint?: boolean;
 }
 
 let cachedMadrasaLogoDataUrl: string | null = null;
@@ -133,20 +138,48 @@ if (typeof window !== 'undefined') {
   }
 }
 
-function sanitizeFilename(name: string): string {
+export function sanitizeFilename(name: string): string {
   return (
     name
       .trim()
-      .replace(/[^\p{L}\p{N}_-]+/gu, '_')
+      .replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_')
       .replace(/^_+|_+$/g, '')
       .slice(0, 60) || 'annahda_document'
   );
 }
 
-function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): string {
+function stripScrollAndModalConstraints(el: HTMLElement): void {
+  const nodes = [el, ...Array.from(el.querySelectorAll<HTMLElement>('*'))];
+  for (const node of nodes) {
+    if (typeof node.className === 'string' && node.className.length > 0) {
+      const cleaned = node.className
+        .split(/\s+/)
+        .filter(
+          (cls) =>
+            cls &&
+            cls !== 'animate-modal-pop' &&
+            cls !== 'crest-tab-enter' &&
+            cls !== 'crest-sheet-enter' &&
+            cls !== 'overflow-hidden' &&
+            cls !== 'overflow-y-auto' &&
+            !/^max-h-\[/.test(cls)
+        )
+        .join(' ');
+      node.className = cleaned;
+    }
+  }
+}
+
+export function buildStandalonePrintableHtml(
+  sourceEl: HTMLElement,
+  title: string,
+  options: StandaloneHtmlOptions = {}
+): string {
+  const { includeToolbar = true, autoPrint = false } = options;
   const clone = sourceEl.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('.no-print').forEach((el) => el.remove());
   stripUnsafeDomNodes(clone);
+  stripScrollAndModalConstraints(clone);
   const hasAnyImage = inlinePrintableImages(sourceEl, clone);
   const fallbackLogoSrc = !hasAnyImage ? resolvePrintableLogoSrc() : '';
 
@@ -190,6 +223,26 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
        </div>`
     : '';
 
+  const toolbarHtml = includeToolbar
+    ? `<div class="ah-export-toolbar no-print">
+         <div>
+           <strong>${safeTitle}</strong>
+           <span class="ah-export-sub">সরাসরি প্রিন্ট বা PDF সেভ করতে ডানের বাটনে চাপুন</span>
+         </div>
+         <button class="ah-export-btn" type="button" onclick="window.print()">প্রিন্ট / PDF সেভ করুন</button>
+       </div>`
+    : '';
+
+  const autoPrintScript = autoPrint
+    ? `<script>
+         window.addEventListener('load', function () {
+           setTimeout(function () {
+             try { window.print(); } catch (e) {}
+           }, 250);
+         });
+       </script>`
+    : '';
+
   return `<!doctype html>
 <html lang="bn">
 <head>
@@ -201,17 +254,24 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
   <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   ${styleTags}
   <style>
-    body {
-      background: #f8fafc !important;
+    @page {
+      size: A4 portrait;
+      margin: 10mm;
+    }
+    html, body {
+      background: #f1f5f9 !important;
       color: #0f172a !important;
       font-family: "Hind Siliguri", system-ui, sans-serif;
       margin: 0;
-      padding: 16px;
+      padding: 14px;
+      height: auto !important;
+      overflow: visible !important;
     }
     .ah-export-toolbar {
-      max-width: 820px;
+      max-width: 920px;
       margin: 0 auto 14px auto;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
@@ -221,23 +281,48 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
       border-radius: 12px;
       font-size: 13px;
     }
+    .ah-export-sub {
+      display: block;
+      font-size: 11px;
+      color: #cbd5e1;
+      margin-top: 2px;
+    }
     .ah-export-btn {
       background: #E5A913;
       color: #092C44;
       border: none;
       border-radius: 8px;
-      padding: 7px 14px;
+      padding: 8px 16px;
       font-weight: 700;
-      font-size: 12px;
+      font-size: 13px;
       cursor: pointer;
     }
     .ah-sheet-wrap {
-      max-width: 820px;
+      max-width: 920px;
       margin: 0 auto;
       background: #ffffff;
       border-radius: 12px;
-      overflow: hidden;
+      overflow: visible !important;
       border: 1px solid #cbd5e1;
+      padding: 10px;
+    }
+    .ah-sheet-wrap .print-modal-sheet,
+    .ah-sheet-wrap .print-clean-container {
+      display: block !important;
+      max-width: 100% !important;
+      width: 100% !important;
+      max-height: none !important;
+      height: auto !important;
+      overflow: visible !important;
+      border: none !important;
+      box-shadow: none !important;
+      margin: 0 !important;
+    }
+    .ah-sheet-wrap .overflow-x-auto,
+    .ah-sheet-wrap .overflow-y-auto {
+      overflow: visible !important;
+      max-height: none !important;
+      height: auto !important;
     }
     .ah-fallback-letterhead {
       display: flex;
@@ -266,43 +351,77 @@ function buildStandalonePrintableHtml(sourceEl: HTMLElement, title: string): str
     .print-only {
       display: block !important;
     }
+    .print-only.flex {
+      display: flex !important;
+    }
+    .break-inside-avoid,
+    .print-sheet-page {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .break-after-page,
+    .print-sheet-page:not(:last-child) {
+      break-after: page;
+      page-break-after: always;
+    }
     @media print {
-      body {
+      html, body {
         background: #ffffff !important;
         padding: 0 !important;
       }
-      .ah-export-toolbar {
+      .ah-export-toolbar,
+      .no-print {
         display: none !important;
       }
       .ah-sheet-wrap {
         border: none !important;
+        border-radius: 0 !important;
         max-width: 100% !important;
+        width: 100% !important;
+        padding: 0 !important;
       }
-      img {
+      * {
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
+      }
+      img {
+        display: inline-block !important;
+        visibility: visible !important;
+        opacity: 1 !important;
       }
     }
   </style>
 </head>
 <body>
-  <div class="ah-export-toolbar">
-    <span><strong>${safeTitle}</strong></span>
-    <button class="ah-export-btn" onclick="window.print()">প্রিন্ট / PDF সেভ করুন</button>
-  </div>
+  ${toolbarHtml}
   <div class="ah-sheet-wrap">
     ${fallbackLetterhead}
     ${clone.outerHTML}
   </div>
-  <script>
-    window.addEventListener('load', function () {
-      setTimeout(function () {
-        try { window.print(); } catch (e) {}
-      }, 250);
-    });
-  </script>
+  ${autoPrintScript}
 </body>
 </html>`;
+}
+
+function resolvePrintableTarget(sourceEl?: HTMLElement | null): HTMLElement | null {
+  return (
+    sourceEl ||
+    (document.querySelector('[data-print-active="true"]') as HTMLElement | null) ||
+    (document.querySelector('.print-modal-sheet') as HTMLElement | null) ||
+    (document.querySelector('.print-clean-container') as HTMLElement | null) ||
+    (document.querySelector('main') as HTMLElement | null)
+  );
+}
+
+function triggerAnchorDownload(href: string, filename: string): void {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }
 
 export function exportPrintableHtmlFile(
@@ -311,37 +430,79 @@ export function exportPrintableHtmlFile(
   lang: LangMode,
   onNotify?: (msg: string) => void
 ): boolean {
-  const target =
-    sourceEl ||
-    (document.querySelector('.print-modal-sheet') as HTMLElement | null) ||
-    (document.querySelector('.print-clean-container') as HTMLElement | null) ||
-    (document.querySelector('main') as HTMLElement | null);
+  const target = resolvePrintableTarget(sourceEl);
 
   if (!target) {
     onNotify?.(
       lang === 'bn'
-        ? 'প্রিন্ট করার মতো কোনো ডকুমেন্ট পাওয়া যায়নি'
+        ? 'ডাউনলোড করার মতো কোনো ডকুমেন্ট পাওয়া যায়নি'
         : 'No printable document content found'
     );
     return false;
   }
 
   try {
-    const html = buildStandalonePrintableHtml(target, title);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${sanitizeFilename(title)}_${new Date().toISOString().slice(0, 10)}.html`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    const html = buildStandalonePrintableHtml(target, title, {
+      includeToolbar: true,
+      autoPrint: false,
+    });
+    const filename = `${sanitizeFilename(title)}_${new Date().toISOString().slice(0, 10)}.html`;
+    const blob = new Blob(['\uFEFF', html], { type: 'text/html;charset=utf-8' });
+
+    // Inside Android WebView APK, raw DownloadManager cannot fetch blob: URLs;
+    // try native Web Share File sheet first (Save to Files/Drive/Chrome) or native Print (Save as PDF).
+    if (isNativeAndroidApp()) {
+      try {
+        const nav = navigator as Navigator & {
+          canShare?: (data: ShareData) => boolean;
+          share?: (data: ShareData) => Promise<void>;
+        };
+        if (typeof File !== 'undefined' && nav.share) {
+          const file = new File([blob], filename, { type: 'text/html;charset=utf-8' });
+          if (!nav.canShare || nav.canShare({ files: [file] })) {
+            void nav
+              .share({
+                title,
+                files: [file],
+              })
+              .then(() => {
+                onNotify?.(
+                  lang === 'bn'
+                    ? 'ডকুমেন্ট শেয়ার / সেভ অপশন খোলা হয়েছে'
+                    : 'Document share/save opened'
+                );
+              })
+              .catch(() => {
+                // Fallback to native Android PrintManager (includes built-in "Save as PDF")
+                const androidBridge = (
+                  window as unknown as {
+                    AndroidPrint?: { printPage?: (jobTitle?: string) => void };
+                  }
+                ).AndroidPrint;
+                androidBridge?.printPage?.(title);
+              });
+            return true;
+          }
+        }
+      } catch {
+        // fall through to standard download attempts
+      }
+    }
+
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const url = URL.createObjectURL(blob);
+      triggerAnchorDownload(url, filename);
+      // Keep the blob URL alive for 60s so slower mobile browsers/downloads never cut off mid-stream
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } else {
+      const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+      triggerAnchorDownload(dataUrl, filename);
+    }
 
     onNotify?.(
       lang === 'bn'
-        ? 'প্রিন্ট / PDF ফাইল ডাউনলোড হয়েছে — Chrome বা Files অ্যাপে খুলে প্রিন্ট / Save as PDF করুন'
-        : 'Printable document saved (.html) — open in Chrome or Files to Print / Save as PDF'
+        ? 'প্রিন্ট / PDF-রেডি ডকুমেন্ট ফাইল ডাউনলোড হয়েছে — Chrome বা Files অ্যাপে খুলে প্রিন্ট / Save as PDF করুন'
+        : 'Printable document downloaded (.html) — open in Chrome or Files to Print / Save as PDF'
     );
     return true;
   } catch {
@@ -359,9 +520,29 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
 
   warmPrintableLogo();
 
+  const activeEl = resolvePrintableTarget(targetElement);
+
   if (forceDownloadHtml) {
-    exportPrintableHtmlFile(targetElement || null, title, lang, onNotify);
+    exportPrintableHtmlFile(activeEl, title, lang, onNotify);
     return;
+  }
+
+  hydrateDomPrintLogos(activeEl);
+
+  const cleanupPrintMarker = () => {
+    document.body.classList.remove('has-active-print-target');
+    document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
+      el.removeAttribute('data-print-active');
+    });
+  };
+
+  if (activeEl) {
+    document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
+      el.removeAttribute('data-print-active');
+    });
+    activeEl.setAttribute('data-print-active', 'true');
+    document.body.classList.add('has-active-print-target');
+    window.addEventListener('afterprint', cleanupPrintMarker, { once: true });
   }
 
   // Native Android WebView bridge (supported in newly built APKs)
@@ -374,27 +555,11 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
   if (androidBridge?.printPage) {
     try {
       androidBridge.printPage(title);
+      setTimeout(cleanupPrintMarker, 4000);
       return;
     } catch {
-      // fall through to standard/fallback paths
+      // fall through to standard browser print
     }
-  }
-
-  const activeEl = targetElement || null;
-  hydrateDomPrintLogos(activeEl);
-
-  const cleanupPrintMarker = () => {
-    document.body.classList.remove('has-active-print-target');
-    if (activeEl) activeEl.removeAttribute('data-print-active');
-  };
-
-  if (activeEl) {
-    document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
-      el.removeAttribute('data-print-active');
-    });
-    activeEl.setAttribute('data-print-active', 'true');
-    document.body.classList.add('has-active-print-target');
-    window.addEventListener('afterprint', cleanupPrintMarker, { once: true });
   }
 
   let beforePrintFired = false;
@@ -409,21 +574,24 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
   } catch {
     window.removeEventListener('beforeprint', onBeforePrint);
     cleanupPrintMarker();
-    exportPrintableHtmlFile(targetElement || null, title, lang, onNotify);
+    exportPrintableHtmlFile(activeEl, title, lang, onNotify);
     return;
   }
   const elapsed = performance.now() - startedAt;
 
-  // On desktop & real mobile Chrome, window.print() blocks JS or fires 'beforeprint'.
-  // Inside embedded WebViews where window.print() is a silent no-op, elapsed < 120ms and beforePrintFired stays false.
+  // IMPORTANT: Check synchronously right after window.print() returns so user activation
+  // has NOT expired! In sandboxed iframes/WebViews where window.print() is ignored,
+  // beforePrintFired stays false and elapsed < 40ms — calling exportPrintableHtmlFile
+  // immediately preserves the user gesture so browser download succeeds.
+  if (!beforePrintFired && elapsed < 40) {
+    window.removeEventListener('beforeprint', onBeforePrint);
+    cleanupPrintMarker();
+    exportPrintableHtmlFile(activeEl, title, lang, onNotify);
+    return;
+  }
+
   setTimeout(() => {
     window.removeEventListener('beforeprint', onBeforePrint);
-    if (!beforePrintFired && elapsed < 120) {
-      cleanupPrintMarker();
-      exportPrintableHtmlFile(targetElement || null, title, lang, onNotify);
-    } else if (!beforePrintFired) {
-      cleanupPrintMarker();
-    }
-  }, 450);
-  setTimeout(cleanupPrintMarker, 3000);
+  }, 500);
+  setTimeout(cleanupPrintMarker, 4000);
 }

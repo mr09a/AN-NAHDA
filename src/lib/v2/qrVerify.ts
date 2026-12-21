@@ -4,6 +4,7 @@ import type { StudentAdmission } from '../../types/madrasa';
 export type VerificationDocKind =
   | 'id_card'
   | 'admit_card'
+  | 'marksheet'
   | 'study_cert'
   | 'character_cert'
   | 'transfer_cert';
@@ -17,6 +18,7 @@ export function buildVerificationCode(
   const prefixMap: Record<VerificationDocKind, string> = {
     id_card: 'ID',
     admit_card: 'ADM',
+    marksheet: 'MS',
     study_cert: 'STC',
     character_cert: 'CHR',
     transfer_cert: 'TC',

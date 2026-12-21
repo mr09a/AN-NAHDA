@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
-import { Award, BarChart3, Copy, FileText, MessageCircle, Printer, QrCode, Receipt, Users } from 'lucide-react';
+import { Award, BarChart3, Copy, Download, FileText, MessageCircle, Printer, QrCode, Receipt, Users } from 'lucide-react';
 import { formatNumber } from '../lib/i18n';
 import { getFeeHeadLabel } from '../lib/feeLedger';
 import { buildPeriodReport, type ReportPeriodMode } from '../lib/monthlyReport';
 import { getAssetUrl } from '../lib/appVersion';
-import { triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import {
   buildFeeReminderText,
   buildSmsReminderUrl,
@@ -456,21 +456,38 @@ export function ReportsView({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() =>
-                triggerSmartPrint({
-                  targetElement: reportRef.current,
-                  title: periodTitle,
-                  lang,
-                  onNotify,
-                })
-              }
-              className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
-            >
-              <Printer className="w-5 h-5" />
-              {bn ? 'আর্থিক প্রতিবেদন মুদ্রণ / PDF সংরক্ষণ' : 'Print Report / Save PDF'}
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  exportPrintableHtmlFile(
+                    reportRef.current,
+                    periodTitle,
+                    lang,
+                    onNotify
+                  )
+                }
+                className="min-h-[50px] px-4 py-3 text-base font-bold rounded-xl bg-white border border-slate-300 text-[#092C44] hover:bg-slate-50 cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Download className="w-5 h-5" />
+                {bn ? 'ফাইল ডাউনলোড (.html / PDF)' : 'Download Document'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: reportRef.current,
+                    title: periodTitle,
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="min-h-[50px] px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Printer className="w-5 h-5" />
+                {bn ? 'আর্থিক প্রতিবেদন মুদ্রণ / PDF' : 'Print Report / Save PDF'}
+              </button>
+            </div>
           </div>
         )}
 
@@ -648,21 +665,38 @@ export function ReportsView({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() =>
-                triggerSmartPrint({
-                  targetElement: duesRef.current,
-                  title: bn ? `বকেয়া তালিকা - ${today}` : `Dues List - ${today}`,
-                  lang,
-                  onNotify,
-                })
-              }
-              className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
-            >
-              <Printer className="w-5 h-5" />
-              {bn ? 'বকেয়া তালিকা মুদ্রণ / PDF সংরক্ষণ' : 'Print Due List / Save PDF'}
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  exportPrintableHtmlFile(
+                    duesRef.current,
+                    bn ? `বকেয়া তালিকা - ${today}` : `Dues List - ${today}`,
+                    lang,
+                    onNotify
+                  )
+                }
+                className="min-h-[50px] px-4 py-3 text-base font-bold rounded-xl bg-white border border-slate-300 text-[#092C44] hover:bg-slate-50 cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Download className="w-5 h-5" />
+                {bn ? 'ফাইল ডাউনলোড' : 'Download File'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: duesRef.current,
+                    title: bn ? `বকেয়া তালিকা - ${today}` : `Dues List - ${today}`,
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="min-h-[50px] px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Printer className="w-5 h-5" />
+                {bn ? 'বকেয়া তালিকা মুদ্রণ / PDF' : 'Print Due List / Save PDF'}
+              </button>
+            </div>
           </div>
         )}
 
@@ -753,21 +787,38 @@ export function ReportsView({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() =>
-                triggerSmartPrint({
-                  targetElement: receiptsRef.current,
-                  title: bn ? `রসিদ নিবন্ধন - ${periodKey}` : `Receipt Register - ${periodKey}`,
-                  lang,
-                  onNotify,
-                })
-              }
-              className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
-            >
-              <Printer className="w-5 h-5" />
-              {bn ? 'রসিদ নিবন্ধন মুদ্রণ / PDF সংরক্ষণ' : 'Print Receipt Register / Save PDF'}
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  exportPrintableHtmlFile(
+                    receiptsRef.current,
+                    bn ? `রসিদ নিবন্ধন - ${periodKey}` : `Receipt Register - ${periodKey}`,
+                    lang,
+                    onNotify
+                  )
+                }
+                className="min-h-[50px] px-4 py-3 text-base font-bold rounded-xl bg-white border border-slate-300 text-[#092C44] hover:bg-slate-50 cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Download className="w-5 h-5" />
+                {bn ? 'ফাইল ডাউনলোড' : 'Download File'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: receiptsRef.current,
+                    title: bn ? `রসিদ নিবন্ধন - ${periodKey}` : `Receipt Register - ${periodKey}`,
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="min-h-[50px] px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Printer className="w-5 h-5" />
+                {bn ? 'রসিদ নিবন্ধন মুদ্রণ / PDF' : 'Print Receipt Register / Save PDF'}
+              </button>
+            </div>
           </div>
         )}
       </section>
@@ -887,21 +938,38 @@ export function ReportsView({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                triggerSmartPrint({
-                  targetElement: docRef.current,
-                  title: `${bn ? DOC_LABELS[docKind].bn : DOC_LABELS[docKind].en} - ${student.nameBn}`,
-                  lang,
-                  onNotify,
-                })
-              }
-              className="min-h-[50px] w-full px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
-            >
-              <Printer className="w-5 h-5" />
-              {bn ? 'ছাপান / PDF সেভ করুন' : 'Print / Save PDF'}
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  exportPrintableHtmlFile(
+                    docRef.current,
+                    `${bn ? DOC_LABELS[docKind].bn : DOC_LABELS[docKind].en} - ${student.nameBn}`,
+                    lang,
+                    onNotify
+                  )
+                }
+                className="min-h-[50px] px-4 py-3 text-base font-bold rounded-xl bg-white border border-slate-300 text-[#092C44] hover:bg-slate-50 cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Download className="w-5 h-5" />
+                {bn ? 'ফাইল ডাউনলোড' : 'Download File'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: docRef.current,
+                    title: `${bn ? DOC_LABELS[docKind].bn : DOC_LABELS[docKind].en} - ${student.nameBn}`,
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="min-h-[50px] px-4 py-3 text-base font-bold rounded-xl bg-[#092C44] text-white hover:bg-[#0E3D5E] cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Printer className="w-5 h-5" />
+                {bn ? 'ছাপান / PDF সেভ করুন' : 'Print / Save PDF'}
+              </button>
+            </div>
           </>
         ) : (
           <p className="text-sm text-slate-500">

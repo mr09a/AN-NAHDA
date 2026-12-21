@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Award, CreditCard, IdCard, Printer, QrCode } from 'lucide-react';
+import { Award, CreditCard, Download, IdCard, Printer, QrCode } from 'lucide-react';
 import { getAssetUrl } from '../../lib/appVersion';
 import { formatNumber } from '../../lib/i18n';
-import { triggerSmartPrint } from '../../lib/printDocument';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
 import { examTermLabel, normalizeExamYear } from '../../lib/reportCard';
 import { filterExamSchedules, formatClassLabel } from '../../lib/v2/examPlanner';
 import {
@@ -287,7 +287,23 @@ export function DigitalCardsHub({
           </label>
         )}
 
-        <div className="flex items-end">
+        <div className="flex items-end gap-2">
+          <button
+            type="button"
+            disabled={targetStudents.length === 0}
+            onClick={() =>
+              exportPrintableHtmlFile(
+                printRef.current,
+                `${madrasaTitle} - ${mode}_${classLabel}_${today}`,
+                lang,
+                onNotify
+              )
+            }
+            className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            <span>{bn ? 'ফাইল' : 'File'}</span>
+          </button>
           <button
             type="button"
             disabled={targetStudents.length === 0}
@@ -299,10 +315,10 @@ export function DigitalCardsHub({
                 onNotify,
               })
             }
-            className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-50 cursor-pointer"
+            className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             <Printer className="w-4 h-4" />
-            <span>{bn ? 'প্রিন্ট / PDF সেভ করুন' : 'Print / Save PDF'}</span>
+            <span>{bn ? 'প্রিন্ট / PDF' : 'Print / PDF'}</span>
           </button>
         </div>
       </div>

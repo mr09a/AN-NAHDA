@@ -29,7 +29,7 @@ import {
   toLocalDateKey,
 } from '../lib/calendar';
 import { formatNumber } from '../lib/i18n';
-import { triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import type {
   AcademicClass,
   ActivePortalRole,
@@ -351,6 +351,21 @@ export function DailyLogView({
               </div>
             )}
 
+            <button
+              type="button"
+              onClick={() =>
+                exportPrintableHtmlFile(
+                  dailyReportRef.current,
+                  `${madrasaName} - Activity_Log_${todayKey}`,
+                  lang,
+                  onNotify
+                )
+              }
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'ফাইল' : 'File'}</span>
+            </button>
             <button
               type="button"
               onClick={() =>

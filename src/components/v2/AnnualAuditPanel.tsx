@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { BarChart3, Download, Printer } from 'lucide-react';
 import { getAssetUrl } from '../../lib/appVersion';
 import { formatNumber } from '../../lib/i18n';
-import { triggerSmartPrint } from '../../lib/printDocument';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
 import { buildAnnualAuditCsv, buildAnnualAuditSummary } from '../../lib/v2/annualAudit';
 import type { AccountEntry, FeePayment, LangMode } from '../../types/madrasa';
 
@@ -110,6 +110,21 @@ export function AnnualAuditPanel({
           >
             <Download className="w-3.5 h-3.5" />
             <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              exportPrintableHtmlFile(
+                printRef.current,
+                `${madrasaName} - Annual_Audit_${selectedYear}`,
+                lang,
+                onNotify
+              )
+            }
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{bn ? 'ফাইল' : 'File'}</span>
           </button>
           <button
             type="button"

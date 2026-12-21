@@ -35,6 +35,13 @@ import {
   normalizeExamYear,
   resultTerm,
 } from '../lib/reportCard';
+import {
+  MADRASAH_GRADING_SCALE,
+  buildMarksheetBatchBundle,
+  type MarksheetScope,
+  type MarksheetSortMode,
+} from '../lib/v2/marksheetDocument';
+import { generateQrDataUrl } from '../lib/v2/qrVerify';
 import { DigitalCardsHub } from './v2/DigitalCardsHub';
 import { ExamPlannerPanel } from './v2/ExamPlannerPanel';
 import { StudentProgressChart } from './v2/StudentProgressChart';
@@ -171,7 +178,13 @@ export function ExamResultsView({
   const [savingMarks, setSavingMarks] = useState(false);
 
   // Printable Marksheet & Admit Card Modal State
-  const [marksheetStudent, setMarksheetStudent] = useState<StudentAdmission | null>(null);
+  const [marksheetModal, setMarksheetModal] = useState<{
+    scope: MarksheetScope;
+    studentId?: string;
+  } | null>(null);
+  const [marksheetSort, setMarksheetSort] = useState<MarksheetSortMode>('roll');
+  const [includeAllClassCover, setIncludeAllClassCover] = useState(true);
+  const [marksheetQrMap, setMarksheetQrMap] = useState<Record<string, string>>({});
   const [admitCardStudents, setAdmitCardStudents] = useState<StudentAdmission[] | null>(null);
   const [admitScheduleNote, setAdmitScheduleNote] = useState<string>('');
   const tabulationRef = useRef<HTMLElement | null>(null);
@@ -180,8 +193,8 @@ export function ExamResultsView({
   const admitSheetRef = useRef<HTMLDivElement | null>(null);
 
   useBackLayer(Boolean(editingStudent), 'exam-marks-modal', () => setEditingStudent(null));
-  useBackLayer(Boolean(marksheetStudent), 'exam-marksheet-modal', () =>
-    setMarksheetStudent(null)
+  useBackLayer(Boolean(marksheetModal), 'exam-marksheet-modal', () =>
+    setMarksheetModal(null)
   );
   useBackLayer(Boolean(admitCardStudents), 'exam-admit-modal', () =>
     setAdmitCardStudents(null)
@@ -412,9 +425,102 @@ export function ExamResultsView({
     [hijriOffsetDays]
   );
 
-  const marksheetResult = marksheetStudent
-    ? resultsByStudentId.get(marksheetStudent.id)
-    : undefined;
+  const allClassesEvaluatedCount = useMemo(() => {
+    if (readOnlyGuardian) return 0;
+    const allowedIds = new Set(students.map((s) => s.id));
+    const seen = new Set<string>();
+    for (const r of examResults) {
+      if (
+        normalizeExamYear(r.examYear) === examYear &&
+        resultTerm(r) === selectedTerm &&
+        allowedIds.has(r.studentId)
+      ) {
+        seen.add(r.studentId);
+      }
+    }
+    return seen.size;
+  }, [readOnlyGuardian, examResults, examYear, selectedTerm, students]);
+
+  const marksheetBundle = useMemo(() => {
+    if (!marksheetModal) return null;
+    return buildMarksheetBatchBundle({
+      scope: marksheetModal.scope,
+      sortMode: marksheetSort,
+      examYear,
+      term: selectedTerm,
+      examTitle,
+      madrasaNameEn,
+      madrasaNameBn,
+      classes: visibleClasses,
+      students,
+      examSubjects,
+      examResults,
+      selectedClassId,
+      selectedStudentId: marksheetModal.studentId,
+      readOnlyGuardian,
+    });
+  }, [
+    marksheetModal,
+    marksheetSort,
+    examYear,
+    selectedTerm,
+    examTitle,
+    madrasaNameEn,
+    madrasaNameBn,
+    visibleClasses,
+    students,
+    examSubjects,
+    examResults,
+    selectedClassId,
+    readOnlyGuardian,
+  ]);
+
+  const marksheetQrSignature = useMemo(() => {
+    if (!marksheetBundle) return '';
+    return marksheetBundle.items
+      .map((item) => `${item.verificationCode}:${item.result.totalObtained}:${item.result.gpa}`)
+      .join('|');
+  }, [marksheetBundle]);
+
+  useEffect(() => {
+    if (!marksheetBundle || marksheetBundle.items.length === 0) return;
+    let active = true;
+    Promise.all(
+      marksheetBundle.items.map(async (item) => {
+        const url = await generateQrDataUrl(item.qrPayload, 112);
+        return [item.verificationCode, url] as const;
+      })
+    )
+      .then((entries) => {
+        if (!active) return;
+        const next: Record<string, string> = {};
+        for (const [code, url] of entries) next[code] = url;
+        setMarksheetQrMap(next);
+      })
+      .catch(() => {
+        // Non-fatal: verification code remains printed cleanly
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marksheetQrSignature]);
+
+  const marksheetDocTitle = useMemo(() => {
+    if (!marksheetModal || !marksheetBundle) return `Marksheet_${examYear}`;
+    if (marksheetModal.scope === 'all_classes') {
+      return lang === 'bn'
+        ? `${madrasaNameBn}_সকল_শ্রেণির_বিস্তারিত_মার্কশীট_${examYear}`
+        : `${madrasaNameEn || madrasaNameBn}_All_Classes_Marksheets_${examYear}`;
+    }
+    if (marksheetModal.scope === 'class') {
+      return lang === 'bn'
+        ? `${classObj?.nameBn || selectedClassId}_বিস্তারিত_মার্কশীট_${examYear}`
+        : `${classObj?.nameEn || selectedClassId}_Class_Marksheets_${examYear}`;
+    }
+    const single = marksheetBundle.items[0];
+    return `Marksheet_${single?.student.nameBn || 'Student'}_${examYear}`;
+  }, [marksheetModal, marksheetBundle, examYear, lang, madrasaNameBn, madrasaNameEn, classObj, selectedClassId]);
 
   return (
     <div className="space-y-6">
@@ -515,22 +621,81 @@ export function ExamResultsView({
               </button>
             )}
 
-            {!readOnlyGuardian && (
+            {resultsByStudentId.size > 0 && (
               <button
                 type="button"
                 onClick={() =>
-                  triggerSmartPrint({
-                    targetElement: tabulationRef.current,
-                    title: `${madrasaNameBn} - ${examTitle} - ${classObj?.nameBn || ''}`,
-                    lang,
-                    onNotify,
+                  setMarksheetModal({
+                    scope: readOnlyGuardian && resultsByStudentId.size === 1 ? 'student' : 'class',
+                    studentId:
+                      readOnlyGuardian && resultsByStudentId.size === 1
+                        ? Array.from(resultsByStudentId.keys())[0]
+                        : undefined,
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Printer className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'ট্যাবুলেশন শিট প্রিন্ট' : 'Print Tabulation'}</span>
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#136F46]" />
+                <span>
+                  {readOnlyGuardian
+                    ? lang === 'bn'
+                      ? 'বিস্তারিত মার্কশীট'
+                      : 'Detailed Marksheet'
+                    : lang === 'bn'
+                      ? `শ্রেণির মার্কশীট (${formatNumber(resultsByStudentId.size, 'bn')})`
+                      : `Class Marksheets (${resultsByStudentId.size})`}
+                </span>
               </button>
+            )}
+
+            {!readOnlyGuardian && allClassesEvaluatedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setMarksheetModal({ scope: 'all_classes' })}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0f5838] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'bn'
+                    ? `সব ক্লাসের বিস্তারিত মার্কশীট (${formatNumber(allClassesEvaluatedCount, 'bn')})`
+                    : `All Classes Marksheets (${allClassesEvaluatedCount})`}
+                </span>
+              </button>
+            )}
+
+            {!readOnlyGuardian && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportPrintableHtmlFile(
+                      tabulationRef.current,
+                      `${madrasaNameBn} - ${examTitle} - ${classObj?.nameBn || ''}`,
+                      lang,
+                      onNotify
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'ট্যাবুলেশন ফাইল' : 'Download Tabulation'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerSmartPrint({
+                      targetElement: tabulationRef.current,
+                      title: `${madrasaNameBn} - ${examTitle} - ${classObj?.nameBn || ''}`,
+                      lang,
+                      onNotify,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'ট্যাবুলেশন শিট প্রিন্ট' : 'Print Tabulation'}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -789,7 +954,7 @@ export function ExamResultsView({
         /* Class Tabulation Table */
         <section
           ref={tabulationRef}
-          className={`${marksheetStudent || admitCardStudents ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
+          className={`${marksheetModal || admitCardStudents ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
         >
           <div className="hidden print-only p-4 border-b border-slate-300 text-center">
             <img
@@ -947,11 +1112,16 @@ export function ExamResultsView({
                             {res && (
                               <button
                                 type="button"
-                                onClick={() => setMarksheetStudent(stu)}
+                                onClick={() =>
+                                  setMarksheetModal({
+                                    scope: 'student',
+                                    studentId: stu.id,
+                                  })
+                                }
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer whitespace-nowrap shrink-0"
                               >
                                 <FileSpreadsheet className="w-3 h-3" />
-                                <span>{lang === 'bn' ? 'রিপোর্ট কার্ড' : 'Report Card'}</span>
+                                <span>{lang === 'bn' ? 'বিস্তারিত মার্কশীট' : 'Detailed Marksheet'}</span>
                               </button>
                             )}
                           </div>
@@ -970,7 +1140,7 @@ export function ExamResultsView({
       {!readOnlyGuardian && classSubjects.length > 0 && resultsByStudentId.size > 0 && (
         <section
           ref={meritRef}
-          className={`${marksheetStudent || admitCardStudents ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
+          className={`${marksheetModal || admitCardStudents ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
         >
           <div className="hidden print-only p-4 border-b border-slate-300 text-center">
             <img
@@ -990,21 +1160,38 @@ export function ExamResultsView({
                 ? `${classObj?.nameBn} — মেধাতালিকা (${examTitle})`
                 : `${classObj?.nameEn} — Merit List (${examTitle})`}
             </h3>
-            <button
-              type="button"
-              onClick={() =>
-                triggerSmartPrint({
-                  targetElement: meritRef.current,
-                  title: `${madrasaNameBn} - ${examTitle} - মেধাতালিকা - ${classObj?.nameBn || ''}`,
-                  lang,
-                  onNotify,
-                })
-              }
-              className="no-print inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'মেধাতালিকা প্রিন্ট' : 'Print Merit List'}</span>
-            </button>
+            <div className="no-print flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  exportPrintableHtmlFile(
+                    meritRef.current,
+                    `${madrasaNameBn} - ${examTitle} - মেধাতালিকা - ${classObj?.nameBn || ''}`,
+                    lang,
+                    onNotify
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'ডাউনলোড' : 'Download'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: meritRef.current,
+                    title: `${madrasaNameBn} - ${examTitle} - মেধাতালিকা - ${classObj?.nameBn || ''}`,
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'মেধাতালিকা প্রিন্ট' : 'Print Merit List'}</span>
+              </button>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -1318,8 +1505,8 @@ export function ExamResultsView({
         </div>
       )}
 
-      {/* Official Printable Marksheet Modal */}
-      {marksheetStudent && marksheetResult && (
+      {/* Detailed Printable Marksheet Document Modal (Individual / Class / All Classes) */}
+      {marksheetModal && marksheetBundle && (
         <div
           className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 flex items-start sm:items-center justify-center p-2 sm:p-4 pt-safe overflow-y-auto"
           role="dialog"
@@ -1327,218 +1514,764 @@ export function ExamResultsView({
         >
           <div
             ref={marksheetSheetRef}
-            className="print-modal-sheet animate-modal-pop bg-white border border-slate-200 rounded-xl w-full max-w-3xl max-h-[94dvh] flex flex-col overflow-hidden my-auto print-clean-container"
+            className="print-modal-sheet animate-modal-pop bg-white border border-slate-200 rounded-xl w-full max-w-4xl max-h-[94dvh] flex flex-col overflow-hidden my-auto"
           >
-            <div className="no-print sticky top-0 z-20 px-3 sm:px-6 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setMarksheetStudent(null)}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
-                </button>
-                <span className="text-xs font-semibold text-slate-700 truncate">
-                  {lang === 'bn' ? 'রিপোর্ট কার্ড' : 'Report Card'}
-                </span>
+            {/* Modal Controls Header (hidden in print / file export) */}
+            <div className="no-print sticky top-0 z-20 px-3 sm:px-6 py-3 border-b border-slate-200 space-y-2.5 bg-slate-50 shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMarksheetModal(null)}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
+                  </button>
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-[#092C44] truncate">
+                      {lang === 'bn'
+                        ? `বিস্তারিত মার্কশীট ডকুমেন্ট (${formatNumber(marksheetBundle.totalEvaluated, 'bn')}টি)`
+                        : `Detailed Marksheet Documents (${marksheetBundle.totalEvaluated})`}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {examTitle}
+                      {marksheetBundle.totalEvaluated > 0
+                        ? lang === 'bn'
+                          ? ` · উত্তীর্ণ: ${formatNumber(marksheetBundle.totalPassed, 'bn')} · অনুত্তীর্ণ: ${formatNumber(marksheetBundle.totalFailed, 'bn')} · A+: ${formatNumber(marksheetBundle.totalAPlus, 'bn')}`
+                          : ` · Passed: ${marksheetBundle.totalPassed} · Failed: ${marksheetBundle.totalFailed} · A+: ${marksheetBundle.totalAPlus}`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={marksheetBundle.items.length === 0}
+                    onClick={() =>
+                      exportPrintableHtmlFile(
+                        marksheetSheetRef.current,
+                        marksheetDocTitle,
+                        lang,
+                        onNotify
+                      )
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'ফাইল ডাউনলোড' : 'Download File'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={marksheetBundle.items.length === 0}
+                    onClick={() =>
+                      triggerSmartPrint({
+                        targetElement: marksheetSheetRef.current,
+                        title: marksheetDocTitle,
+                        lang,
+                        onNotify,
+                      })
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'প্রিন্ট / PDF' : 'Print / PDF'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMarksheetModal(null)}
+                    className="p-1.5 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+                    aria-label="Close"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    exportPrintableHtmlFile(
-                      marksheetSheetRef.current,
-                      `Marksheet_${marksheetStudent.nameBn}_${examYear}`,
-                      lang,
-                      onNotify
-                    )
-                  }
-                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'PDF / ফাইল' : 'PDF / File'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerSmartPrint({
-                      targetElement: marksheetSheetRef.current,
-                      title: `Marksheet_${marksheetStudent.nameBn}_${examYear}`,
-                      lang,
-                      onNotify,
-                    })
-                  }
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'প্রিন্ট করুন' : 'Print'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMarksheetStudent(null)}
-                  className="p-1.5 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
-                  aria-label="Close"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+
+              {/* Scope, Student Picker, Sort & Cover Page Controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center p-0.5 bg-slate-200/80 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMarksheetModal((prev) => ({
+                        scope: 'student',
+                        studentId:
+                          prev?.studentId ||
+                          classStudents.find((s) => resultsByStudentId.has(s.id))?.id ||
+                          Array.from(resultsByStudentId.keys())[0],
+                      }))
+                    }
+                    className={`min-h-[32px] px-2.5 py-1 text-xs font-bold rounded-md cursor-pointer ${
+                      marksheetModal.scope === 'student'
+                        ? 'bg-[#092C44] text-white'
+                        : 'text-slate-700 hover:text-[#092C44]'
+                    }`}
+                  >
+                    {lang === 'bn' ? 'একক শিক্ষার্থী' : 'Individual'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMarksheetModal({ scope: 'class' })}
+                    className={`min-h-[32px] px-2.5 py-1 text-xs font-bold rounded-md cursor-pointer ${
+                      marksheetModal.scope === 'class'
+                        ? 'bg-[#092C44] text-white'
+                        : 'text-slate-700 hover:text-[#092C44]'
+                    }`}
+                  >
+                    {lang === 'bn'
+                      ? `এই শ্রেণি (${formatNumber(resultsByStudentId.size, 'bn')})`
+                      : `This Class (${resultsByStudentId.size})`}
+                  </button>
+                  {!readOnlyGuardian && allClassesEvaluatedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setMarksheetModal({ scope: 'all_classes' })}
+                      className={`min-h-[32px] px-2.5 py-1 text-xs font-bold rounded-md cursor-pointer ${
+                        marksheetModal.scope === 'all_classes'
+                          ? 'bg-[#136F46] text-white'
+                          : 'text-slate-700 hover:text-[#092C44]'
+                      }`}
+                    >
+                      {lang === 'bn'
+                        ? `সব ক্লাস (${formatNumber(allClassesEvaluatedCount, 'bn')})`
+                        : `All Classes (${allClassesEvaluatedCount})`}
+                    </button>
+                  )}
+                </div>
+
+                {marksheetModal.scope === 'student' && resultsByStudentId.size > 0 && (
+                  <select
+                    value={
+                      marksheetModal.studentId ||
+                      classStudents.find((s) => resultsByStudentId.has(s.id))?.id ||
+                      ''
+                    }
+                    onChange={(e) =>
+                      setMarksheetModal({
+                        scope: 'student',
+                        studentId: e.target.value,
+                      })
+                    }
+                    aria-label={lang === 'bn' ? 'শিক্ষার্থী বাছাই করুন' : 'Select student'}
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  >
+                    {classStudents
+                      .filter((s) => resultsByStudentId.has(s.id))
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {lang === 'bn' ? s.nameBn : s.nameEn || s.nameBn} ·{' '}
+                          {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
+                          {formatNumber(s.classRoll ?? '-', lang)}
+                        </option>
+                      ))}
+                  </select>
+                )}
+
+                {marksheetModal.scope !== 'student' && (
+                  <select
+                    value={marksheetSort}
+                    onChange={(e) => setMarksheetSort(e.target.value as MarksheetSortMode)}
+                    aria-label={lang === 'bn' ? 'ক্রম' : 'Sort order'}
+                    className="min-h-[34px] px-2.5 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                  >
+                    <option value="roll">
+                      {lang === 'bn' ? 'ক্রম: রোল অনুযায়ী' : 'Sort: By Roll'}
+                    </option>
+                    <option value="merit">
+                      {lang === 'bn' ? 'ক্রম: মেধাক্রম অনুযায়ী' : 'Sort: By Merit'}
+                    </option>
+                  </select>
+                )}
+
+                {marksheetModal.scope === 'all_classes' &&
+                  marksheetBundle.classSummaries.length > 0 && (
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none ml-auto">
+                      <input
+                        type="checkbox"
+                        checked={includeAllClassCover}
+                        onChange={(e) => setIncludeAllClassCover(e.target.checked)}
+                        className="w-4 h-4 accent-[#136F46] cursor-pointer"
+                      />
+                      <span>
+                        {lang === 'bn'
+                          ? 'শুরুতে সব ক্লাসের সারসংক্ষেপ পেজ রাখুন'
+                          : 'Include all-classes summary cover sheet'}
+                      </span>
+                    </label>
+                  )}
               </div>
             </div>
 
-            <div className="p-5 sm:p-8 space-y-6 overflow-y-auto flex-1">
-              <div className="text-center border-b-2 border-[#092C44] pb-4">
-                <img
-                  src={getAssetUrl('assets/madrasa-logo.png')}
-                  alt="Madrasa Emblem"
-                  referrerPolicy="no-referrer"
-                  className="w-16 h-16 object-contain mx-auto mb-2"
-                />
-                <h2 className="font-display text-xl font-bold text-[#092C44]">
-                  {madrasaNameBn}
-                </h2>
-                <p className="text-xs text-slate-600">{madrasaNameEn}</p>
-                <p className="mt-2 text-sm font-bold text-slate-900 underline underline-offset-4">
-                  {examTitle} — রিপোর্ট কার্ড (Report Card)
-                </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  {todayCal.gregorian.fullBn} · {todayCal.hijri.fullBn}
-                </p>
-              </div>
+            {/* Scrollable Document Preview Canvas */}
+            <div className="p-4 sm:p-6 space-y-8 overflow-y-auto flex-1 bg-slate-100/70 print:bg-white print:p-0">
+              {marksheetBundle.items.length === 0 ? (
+                <div className="bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center text-sm text-slate-500">
+                  {lang === 'bn'
+                    ? 'এই নির্বাচনের জন্য কোনো শিক্ষার্থীর মূল্যায়িত ফলাফল পাওয়া যায়নি।'
+                    : 'No evaluated exam results found for this selection.'}
+                </div>
+              ) : (
+                <>
+                  {/* All-Classes Overview Cover Page */}
+                  {marksheetModal.scope === 'all_classes' &&
+                    includeAllClassCover &&
+                    marksheetBundle.classSummaries.length > 0 && (
+                      <section className="print-sheet-page bg-white border-2 border-[#092C44] rounded-xl p-5 sm:p-7 space-y-5 shadow-xs print:shadow-none">
+                        <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-[#092C44] pb-4">
+                          <div className="flex items-center gap-3">
+                            <img
+                              src={getAssetUrl('assets/madrasa-logo.png')}
+                              alt={madrasaNameBn}
+                              referrerPolicy="no-referrer"
+                              className="w-14 h-14 object-contain shrink-0"
+                            />
+                            <div>
+                              <h2 className="font-display text-lg sm:text-xl font-bold text-[#092C44]">
+                                {madrasaNameBn}
+                              </h2>
+                              <p className="text-xs text-slate-600">{madrasaNameEn}</p>
+                              <p className="text-xs sm:text-sm font-bold text-[#136F46] mt-0.5">
+                                {examTitle} —{' '}
+                                {lang === 'bn'
+                                  ? 'সকল শ্রেণির বিস্তারিত ফলাফল সারসংক্ষেপ'
+                                  : 'All Classes Result Overview'}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-xs text-slate-600 sm:text-right">
+                            <p className="font-semibold text-[#092C44]">
+                              {todayCal.gregorian.fullBn}
+                            </p>
+                            <p>{todayCal.hijri.fullBn}</p>
+                          </div>
+                        </div>
 
-              <div className="grid grid-cols-2 gap-4 text-xs bg-slate-50 border border-slate-200 rounded-lg p-4">
-                <div>
-                  <span className="text-slate-500">শিক্ষার্থীর নাম: </span>
-                  <span className="font-bold text-slate-900">{marksheetStudent.nameBn}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500">শ্রেণি ও রোল: </span>
-                  <span className="font-bold text-slate-900">
-                    {classObj?.nameBn} · রোল{' '}
-                    {formatNumber(marksheetStudent.classRoll ?? '-', 'bn')}
-                  </span>
-                </div>
-                {marksheetStudent.fatherName && (
-                  <div>
-                    <span className="text-slate-500">পিতার নাম: </span>
-                    <span className="font-semibold text-slate-800">
-                      {marksheetStudent.fatherName}
-                    </span>
-                  </div>
-                )}
-                {marksheetStudent.motherName && (
-                  <div>
-                    <span className="text-slate-500">মাতার নাম: </span>
-                    <span className="font-semibold text-slate-800">
-                      {marksheetStudent.motherName}
-                    </span>
-                  </div>
-                )}
-                <div>
-                  <span className="text-slate-500">অভিভাবক ও সম্পর্ক: </span>
-                  <span className="font-semibold text-slate-800">
-                    {marksheetStudent.guardianName}
-                    {marksheetStudent.guardianRelation
-                      ? ` (${marksheetStudent.guardianRelation})`
-                      : ''}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500">ভর্তি নং ও মেধাক্রম: </span>
-                  <span className="font-mono-tabular font-semibold text-[#092C44]">
-                    {marksheetStudent.admissionNo} ·{' '}
-                    {meritFor(marksheetStudent.id, marksheetResult)
-                      ? `মেধাক্রম #${formatNumber(
-                          meritFor(marksheetStudent.id, marksheetResult)!,
-                          'bn'
-                        )}`
-                      : '—'}
-                  </span>
-                </div>
-              </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                            <p className="text-xs text-slate-500">
+                              {lang === 'bn' ? 'মোট মূল্যায়িত' : 'Evaluated'}
+                            </p>
+                            <p className="font-mono-tabular text-lg font-bold text-[#092C44]">
+                              {formatNumber(marksheetBundle.totalEvaluated, lang)}
+                            </p>
+                          </div>
+                          <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+                            <p className="text-xs text-emerald-800">
+                              {lang === 'bn' ? 'মোট উত্তীর্ণ (পাস)' : 'Passed'}
+                            </p>
+                            <p className="font-mono-tabular text-lg font-bold text-[#136F46]">
+                              {formatNumber(marksheetBundle.totalPassed, lang)}
+                            </p>
+                          </div>
+                          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+                            <p className="text-xs text-amber-900">
+                              {lang === 'bn' ? 'মোট A+ প্রাপ্ত' : 'Total A+'}
+                            </p>
+                            <p className="font-mono-tabular text-lg font-bold text-amber-800">
+                              {formatNumber(marksheetBundle.totalAPlus, lang)}
+                            </p>
+                          </div>
+                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                            <p className="text-xs text-slate-500">
+                              {lang === 'bn' ? 'সার্বিক পাসের হার' : 'Overall Pass Rate'}
+                            </p>
+                            <p className="font-mono-tabular text-lg font-bold text-[#092C44]">
+                              {formatNumber(
+                                marksheetBundle.totalEvaluated > 0
+                                  ? Math.round(
+                                      (marksheetBundle.totalPassed /
+                                        marksheetBundle.totalEvaluated) *
+                                        1000
+                                    ) / 10
+                                  : 0,
+                                lang
+                              )}
+                              %
+                            </p>
+                          </div>
+                        </div>
 
-              <table className="w-full text-left border-collapse text-xs border border-slate-200">
-                <thead>
-                  <tr className="bg-slate-100 border-b border-slate-200 text-xs font-semibold text-slate-700">
-                    <th className="py-2 px-3 border-r border-slate-200">কোড</th>
-                    <th className="py-2 px-3 border-r border-slate-200">বিষয়ের নাম</th>
-                    <th className="py-2 px-3 border-r border-slate-200 text-center">পূর্ণমান</th>
-                    <th className="py-2 px-3 border-r border-slate-200 text-center">প্রাপ্ত নম্বর</th>
-                    <th className="py-2 px-3 border-r border-slate-200 text-center">গ্রেড</th>
-                    <th className="py-2 px-3 text-center">জিপিএ (GP)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {classSubjects.map((subj) => {
-                    const entry = marksheetResult.marksBySubject[subj.id];
-                    const total = entry ? entry.total : 0;
-                    const pct = (total / subj.fullMarks) * 100;
-                    const g =
-                      total < subj.passMarks
-                        ? { grade: 'F', gpa: 0 }
-                        : getGradeFromPercentage(pct);
+                        <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                          <table className="w-full text-xs text-left border-collapse">
+                            <thead>
+                              <tr className="bg-[#092C44] text-white">
+                                <th className="py-2.5 px-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
+                                <th className="py-2.5 px-3 text-center">
+                                  {lang === 'bn' ? 'পরীক্ষার্থী' : 'Evaluated'}
+                                </th>
+                                <th className="py-2.5 px-3 text-center">
+                                  {lang === 'bn' ? 'উত্তীর্ণ' : 'Passed'}
+                                </th>
+                                <th className="py-2.5 px-3 text-center">
+                                  {lang === 'bn' ? 'অনুত্তীর্ণ' : 'Failed'}
+                                </th>
+                                <th className="py-2.5 px-3 text-center">
+                                  {lang === 'bn' ? 'পাস হার' : 'Pass %'}
+                                </th>
+                                <th className="py-2.5 px-3 text-center">A+</th>
+                                <th className="py-2.5 px-3 text-center">
+                                  {lang === 'bn' ? 'শ্রেণি গড়' : 'Class Avg'}
+                                </th>
+                                <th className="py-2.5 px-3">
+                                  {lang === 'bn' ? '১ম স্থান (টপার)' : 'Class Topper (#1)'}
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {marksheetBundle.classSummaries.map((cs) => (
+                                <tr key={cs.classObj.id} className="hover:bg-slate-50">
+                                  <td className="py-2 px-3 font-bold text-[#092C44]">
+                                    {lang === 'bn' ? cs.classObj.nameBn : cs.classObj.nameEn}
+                                  </td>
+                                  <td className="py-2 px-3 text-center font-mono-tabular">
+                                    {formatNumber(cs.evaluatedCount, lang)}
+                                  </td>
+                                  <td className="py-2 px-3 text-center font-mono-tabular font-semibold text-emerald-700">
+                                    {formatNumber(cs.passedCount, lang)}
+                                  </td>
+                                  <td className="py-2 px-3 text-center font-mono-tabular text-red-700">
+                                    {formatNumber(cs.failedCount, lang)}
+                                  </td>
+                                  <td className="py-2 px-3 text-center font-mono-tabular font-semibold">
+                                    {formatNumber(cs.passRatePercent, lang)}%
+                                  </td>
+                                  <td className="py-2 px-3 text-center font-mono-tabular font-bold text-amber-800">
+                                    {formatNumber(cs.aPlusCount, lang)}
+                                  </td>
+                                  <td className="py-2 px-3 text-center font-mono-tabular">
+                                    {formatNumber(cs.averagePercent, lang)}%
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    {cs.topperNameBn ? (
+                                      <span>
+                                        <strong className="text-slate-900">
+                                          {lang === 'bn' ? cs.topperNameBn : cs.topperNameEn}
+                                        </strong>
+                                        {cs.topperGpa !== null && (
+                                          <span className="ml-1.5 font-mono-tabular text-slate-600">
+                                            (GPA {cs.topperGpa.toFixed(2)})
+                                          </span>
+                                        )}
+                                      </span>
+                                    ) : (
+                                      '—'
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="pt-8 flex items-center justify-between text-xs text-slate-600">
+                          <div className="border-t border-slate-400 pt-1.5 px-4">
+                            {lang === 'bn' ? 'পরীক্ষা নিয়ন্ত্রক' : 'Exam Controller'}
+                          </div>
+                          <div className="border-t border-slate-400 pt-1.5 px-4 font-semibold text-[#092C44]">
+                            {lang === 'bn' ? 'অধ্যক্ষ / মুহতামিমের স্বাক্ষর' : 'Principal Signature'}
+                          </div>
+                        </div>
+                      </section>
+                    )}
+
+                  {/* Per-Student Detailed Academic Transcript Pages */}
+                  {marksheetBundle.items.map((item) => {
+                    const qrSrc = marksheetQrMap[item.verificationCode];
                     return (
-                      <tr key={subj.id}>
-                        <td className="py-2 px-3 border-r border-slate-200 font-mono-tabular">
-                          {subj.code}
-                        </td>
-                        <td className="py-2 px-3 border-r border-slate-200 font-medium">
-                          {subj.nameBn}
-                        </td>
-                        <td className="py-2 px-3 border-r border-slate-200 text-center font-mono-tabular">
-                          {formatNumber(subj.fullMarks, 'bn')}
-                        </td>
-                        <td className="py-2 px-3 border-r border-slate-200 text-center font-mono-tabular font-semibold">
-                          {formatNumber(total, 'bn')}
-                        </td>
-                        <td className="py-2 px-3 border-r border-slate-200 text-center font-mono-tabular font-bold">
-                          {g.grade}
-                        </td>
-                        <td className="py-2 px-3 text-center font-mono-tabular">
-                          {g.gpa.toFixed(2)}
-                        </td>
-                      </tr>
+                      <article
+                        key={`${item.classObj.id}-${item.student.id}`}
+                        className="print-sheet-page bg-white border-2 border-[#092C44] rounded-xl p-5 sm:p-7 space-y-4 shadow-xs print:shadow-none"
+                      >
+                        <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
+
+                        {/* Official Letterhead & Verification QR */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-[#092C44] pb-3.5">
+                          <div className="flex items-center gap-3">
+                            <img
+                              src={getAssetUrl('assets/madrasa-logo.png')}
+                              alt={madrasaNameBn}
+                              referrerPolicy="no-referrer"
+                              className="w-14 h-14 object-contain shrink-0"
+                            />
+                            <div>
+                              <h2 className="font-display text-lg sm:text-xl font-bold text-[#092C44]">
+                                {madrasaNameBn}
+                              </h2>
+                              <p className="text-xs text-slate-600">{madrasaNameEn}</p>
+                              <p className="mt-1 text-xs sm:text-sm font-bold text-[#136F46]">
+                                {examTitle} — বিস্তারিত একাডেমিক নম্বরপত্র (Academic Transcript)
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                {todayCal.gregorian.fullBn} · {todayCal.hijri.fullBn}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+                            {qrSrc ? (
+                              <img
+                                src={qrSrc}
+                                alt={`QR ${item.verificationCode}`}
+                                className="w-14 h-14 border border-slate-200 rounded-md p-0.5 bg-white"
+                              />
+                            ) : (
+                              <div className="w-14 h-14 border border-slate-200 rounded-md bg-slate-50 flex items-center justify-center text-[10px] text-slate-400">
+                                QR
+                              </div>
+                            )}
+                            <p className="font-mono-tabular text-[10px] font-semibold text-slate-600">
+                              {item.verificationCode}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Detailed Student & Family Academic Info Grid */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-5 gap-y-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+                          <div>
+                            <span className="text-slate-500">শিক্ষার্থীর নাম: </span>
+                            <span className="font-bold text-slate-900">
+                              {item.student.nameBn}
+                            </span>
+                            {item.student.nameEn && (
+                              <span className="block text-[11px] text-slate-500">
+                                {item.student.nameEn}
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-slate-500">শ্রেণি ও শাখা: </span>
+                            <span className="font-bold text-[#092C44]">
+                              {item.classObj.nameBn}
+                              {item.student.section ? ` · শাখা: ${item.student.section}` : ''}
+                            </span>
+                            <span className="block text-[11px] text-slate-600 font-mono-tabular">
+                              রোল নং: {formatNumber(item.student.classRoll ?? '-', 'bn')} · ভর্তি:{' '}
+                              {item.student.admissionNo || '—'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500">মেধাক্রম ও অবস্থান: </span>
+                            <span className="font-mono-tabular font-bold text-[#136F46]">
+                              {item.meritPosition
+                                ? `#${formatNumber(item.meritPosition, 'bn')} (মোট ${formatNumber(item.totalEvaluatedInClass, 'bn')} জনের মধ্যে)`
+                                : item.result.passed
+                                  ? '—'
+                                  : 'মেধাতালিকায় প্রযোজ্য নয়'}
+                            </span>
+                            <span className="block text-[11px] text-slate-500">
+                              শিক্ষাবর্ষ: {formatNumber(examYear, 'bn')}
+                            </span>
+                          </div>
+
+                          {item.student.fatherName && (
+                            <div>
+                              <span className="text-slate-500">পিতার নাম: </span>
+                              <span className="font-semibold text-slate-800">
+                                {item.student.fatherName}
+                              </span>
+                            </div>
+                          )}
+                          {item.student.motherName && (
+                            <div>
+                              <span className="text-slate-500">মাতার নাম: </span>
+                              <span className="font-semibold text-slate-800">
+                                {item.student.motherName}
+                              </span>
+                            </div>
+                          )}
+                          <div>
+                            <span className="text-slate-500">অভিভাবক: </span>
+                            <span className="font-semibold text-slate-800">
+                              {item.student.guardianName || '—'}
+                              {item.student.guardianRelation
+                                ? ` (${item.student.guardianRelation})`
+                                : ''}
+                            </span>
+                          </div>
+                          {(item.student.birthDate || item.student.bloodGroup) && (
+                            <div className="sm:col-span-3 flex flex-wrap gap-x-6 gap-y-1 pt-1 border-t border-slate-200/70 text-[11px] text-slate-600">
+                              {item.student.birthDate && (
+                                <span className="font-mono-tabular">
+                                  জন্ম তারিখ: {item.student.birthDate}
+                                </span>
+                              )}
+                              {item.student.bloodGroup && (
+                                <span>
+                                  রক্তের গ্রুপ:{' '}
+                                  <strong className="text-red-700">{item.student.bloodGroup}</strong>
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Subject-wise Detailed Marks Breakdown Table */}
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs border border-slate-300">
+                            <thead>
+                              <tr className="bg-[#092C44] text-white text-[11px] font-semibold">
+                                <th className="py-2 px-2 border-r border-slate-500/40">কোড</th>
+                                <th className="py-2 px-2.5 border-r border-slate-500/40">
+                                  বিষয়ের নাম (Subject)
+                                </th>
+                                <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                  পূর্ণমান
+                                </th>
+                                <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                  পাস
+                                </th>
+                                {item.hasPartBreakdown && (
+                                  <>
+                                    <th className="py-2 px-1.5 border-r border-slate-500/40 text-center">
+                                      লিখিত
+                                    </th>
+                                    <th className="py-2 px-1.5 border-r border-slate-500/40 text-center">
+                                      MCQ
+                                    </th>
+                                    <th className="py-2 px-1.5 border-r border-slate-500/40 text-center">
+                                      মৌখিক
+                                    </th>
+                                  </>
+                                )}
+                                <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                  প্রাপ্ত নম্বর
+                                </th>
+                                <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                  শতকরা
+                                </th>
+                                {!readOnlyGuardian && item.classAveragePercent !== null && (
+                                  <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                    সর্বোচ্চ
+                                  </th>
+                                )}
+                                <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                  গ্রেড
+                                </th>
+                                <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                  GP
+                                </th>
+                                <th className="py-2 px-2 text-center">অবস্থা</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {item.subjects.map((subj) => (
+                                <tr
+                                  key={subj.subjectId}
+                                  className={!subj.passed ? 'bg-red-50/60' : undefined}
+                                >
+                                  <td className="py-1.5 px-2 border-r border-slate-200 font-mono-tabular text-slate-600">
+                                    {subj.code}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 border-r border-slate-200">
+                                    <span className="font-semibold text-slate-900">
+                                      {subj.nameBn}
+                                    </span>
+                                    {subj.nameEn && subj.nameEn !== subj.nameBn && (
+                                      <span className="block text-[10px] text-slate-500">
+                                        {subj.nameEn}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular">
+                                    {formatNumber(subj.fullMarks, 'bn')}
+                                  </td>
+                                  <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-500">
+                                    {formatNumber(subj.passMarks, 'bn')}
+                                  </td>
+                                  {item.hasPartBreakdown && (
+                                    <>
+                                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-center font-mono-tabular">
+                                        {subj.directTotal ? '—' : formatNumber(subj.written, 'bn')}
+                                      </td>
+                                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-center font-mono-tabular">
+                                        {subj.directTotal ? '—' : formatNumber(subj.mcq, 'bn')}
+                                      </td>
+                                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-center font-mono-tabular">
+                                        {subj.directTotal ? '—' : formatNumber(subj.oral, 'bn')}
+                                      </td>
+                                    </>
+                                  )}
+                                  <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular font-bold text-[#092C44]">
+                                    {formatNumber(subj.total, 'bn')}
+                                  </td>
+                                  <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-700">
+                                    {formatNumber(subj.percent, 'bn')}%
+                                  </td>
+                                  {!readOnlyGuardian && item.classAveragePercent !== null && (
+                                    <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-600">
+                                      {subj.highestInClass !== null
+                                        ? formatNumber(subj.highestInClass, 'bn')
+                                        : '—'}
+                                    </td>
+                                  )}
+                                  <td
+                                    className={`py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular font-bold ${
+                                      subj.passed ? 'text-emerald-700' : 'text-red-700'
+                                    }`}
+                                  >
+                                    {subj.grade}
+                                  </td>
+                                  <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular">
+                                    {subj.gpa.toFixed(2)}
+                                  </td>
+                                  <td
+                                    className={`py-1.5 px-2 text-center font-semibold ${
+                                      subj.passed ? 'text-emerald-700' : 'text-red-700'
+                                    }`}
+                                  >
+                                    {subj.passed ? 'পাস' : 'ফেল'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot>
+                              <tr className="bg-slate-100 border-t-2 border-slate-300 font-bold text-[#092C44]">
+                                <td className="py-2 px-2 border-r border-slate-200" colSpan={2}>
+                                  সর্বমোট (Grand Total)
+                                </td>
+                                <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular">
+                                  {formatNumber(item.result.totalFullMarks, 'bn')}
+                                </td>
+                                <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-600">
+                                  {formatNumber(item.totalPassMarks, 'bn')}
+                                </td>
+                                {item.hasPartBreakdown && (
+                                  <td
+                                    className="py-2 px-2 border-r border-slate-200 text-center text-slate-500"
+                                    colSpan={3}
+                                  >
+                                    —
+                                  </td>
+                                )}
+                                <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular text-sm">
+                                  {formatNumber(item.result.totalObtained, 'bn')}
+                                </td>
+                                <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular">
+                                  {formatNumber(item.averagePercent, 'bn')}%
+                                </td>
+                                {!readOnlyGuardian && item.classAveragePercent !== null && (
+                                  <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-600">
+                                    {item.classTopTotal !== null
+                                      ? formatNumber(item.classTopTotal, 'bn')
+                                      : '—'}
+                                  </td>
+                                )}
+                                <td
+                                  className={`py-2 px-2 border-r border-slate-200 text-center font-mono-tabular ${
+                                    item.result.passed ? 'text-emerald-700' : 'text-red-700'
+                                  }`}
+                                >
+                                  {item.result.letterGrade}
+                                </td>
+                                <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular">
+                                  {item.result.gpa.toFixed(2)}
+                                </td>
+                                <td
+                                  className={`py-2 px-2 text-center ${
+                                    item.result.passed ? 'text-emerald-700' : 'text-red-700'
+                                  }`}
+                                >
+                                  {item.result.passed ? 'উত্তীর্ণ' : 'অনুত্তীর্ণ'}
+                                </td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+
+                        {/* Result Summary & Class Benchmark Strip */}
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                            <span className="text-slate-500 block">মোট নম্বর</span>
+                            <strong className="font-mono-tabular text-sm text-[#092C44]">
+                              {formatNumber(item.result.totalObtained, 'bn')} /{' '}
+                              {formatNumber(item.result.totalFullMarks, 'bn')}
+                            </strong>
+                          </div>
+                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                            <span className="text-slate-500 block">শিক্ষার্থীর গড়</span>
+                            <strong className="font-mono-tabular text-sm text-[#092C44]">
+                              {formatNumber(item.averagePercent, 'bn')}%
+                            </strong>
+                          </div>
+                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                            <span className="text-slate-500 block">শ্রেণির গড়</span>
+                            <strong className="font-mono-tabular text-sm text-slate-700">
+                              {item.classAveragePercent !== null
+                                ? `${formatNumber(item.classAveragePercent, 'bn')}%`
+                                : '—'}
+                            </strong>
+                          </div>
+                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                            <span className="text-slate-500 block">চূড়ান্ত GPA</span>
+                            <strong className="font-mono-tabular text-sm text-[#092C44]">
+                              {item.result.gpa.toFixed(2)} / 5.00
+                            </strong>
+                          </div>
+                          <div
+                            className={`border rounded-lg p-2.5 col-span-2 sm:col-span-1 ${
+                              item.result.passed
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : 'bg-red-50 border-red-200 text-red-800'
+                            }`}
+                          >
+                            <span className="block text-[11px]">চূড়ান্ত ফলাফল</span>
+                            <strong className="text-sm">
+                              {item.result.passed ? 'উত্তীর্ণ' : 'অনুত্তীর্ণ'} (
+                              {item.result.letterGrade})
+                            </strong>
+                          </div>
+                        </div>
+
+                        {/* Academic Evaluation Remark */}
+                        <div className="bg-[#F6F8FA] border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs">
+                          <span className="font-bold text-[#092C44]">মূল্যায়ন ও মন্তব্য: </span>
+                          <span className="text-slate-800">
+                            {lang === 'bn' ? item.remarkBn : item.remarkEn}
+                          </span>
+                        </div>
+
+                        {/* Official 7-Tier Madrasah Grading Scale Legend */}
+                        <div className="border border-slate-200 rounded-lg p-2.5 bg-white">
+                          <p className="text-[11px] font-bold text-[#092C44] mb-1.5">
+                            মাদ্রাসা শিক্ষা বোর্ড গ্রেডিং পদ্ধতি (Grading Scale):
+                          </p>
+                          <div className="grid grid-cols-4 sm:grid-cols-7 gap-1 text-[10px] text-center">
+                            {MADRASAH_GRADING_SCALE.map((tier) => (
+                              <div
+                                key={tier.grade}
+                                className="border border-slate-200 rounded px-1 py-1 bg-slate-50"
+                              >
+                                <div className="font-bold text-[#092C44]">
+                                  {tier.grade} ({tier.gpa})
+                                </div>
+                                <div className="font-mono-tabular text-slate-600">
+                                  {tier.range}%
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Official Signatories */}
+                        <div className="pt-8 grid grid-cols-3 gap-4 text-center text-xs text-slate-600">
+                          <div className="border-t border-slate-400 pt-1.5">
+                            শ্রেণি শিক্ষকের স্বাক্ষর
+                          </div>
+                          <div className="border-t border-slate-400 pt-1.5">
+                            পরীক্ষা নিয়ন্ত্রক / অভিভাবক
+                          </div>
+                          <div className="border-t border-slate-400 pt-1.5 font-semibold text-[#092C44]">
+                            অধ্যক্ষ / মুহতামিমের স্বাক্ষর ও সিল
+                          </div>
+                        </div>
+                      </article>
                     );
                   })}
-                </tbody>
-              </table>
-
-              <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-50 border border-slate-200 rounded-lg p-4 text-xs font-bold">
-                <span>
-                  মোট প্রাপ্ত নম্বর:{' '}
-                  {formatNumber(marksheetResult.totalObtained, 'bn')} /{' '}
-                  {formatNumber(marksheetResult.totalFullMarks, 'bn')}
-                </span>
-                <span>
-                  গড় নম্বর: {formatNumber(averagePercent(marksheetResult), 'bn')}%
-                </span>
-                <span>চূড়ান্ত জিপিএ (GPA): {marksheetResult.gpa.toFixed(2)}</span>
-                <span>
-                  মেধাক্রম:{' '}
-                  {meritFor(marksheetStudent.id, marksheetResult)
-                    ? `#${formatNumber(meritFor(marksheetStudent.id, marksheetResult)!, 'bn')}`
-                    : '—'}
-                </span>
-                <span
-                  className={
-                    marksheetResult.passed ? 'text-emerald-700' : 'text-red-700'
-                  }
-                >
-                  ফলাফল: {marksheetResult.passed ? 'উত্তীর্ণ' : 'অনুত্তীর্ণ'} (
-                  {marksheetResult.letterGrade})
-                </span>
-              </div>
-
-              <div className="pt-10 flex items-center justify-between text-xs text-slate-600">
-                <div className="border-t border-slate-400 pt-1.5 px-4">
-                  শ্রেণি শিক্ষকের স্বাক্ষর
-                </div>
-                <div className="border-t border-slate-400 pt-1.5 px-4">
-                  অভিভাবকের স্বাক্ষর
-                </div>
-                <div className="border-t border-slate-400 pt-1.5 px-4">
-                  অধ্যক্ষ / মুহতামিমের স্বাক্ষর
-                </div>
-              </div>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1553,7 +2286,7 @@ export function ExamResultsView({
         >
           <div
             ref={admitSheetRef}
-            className="print-modal-sheet animate-modal-pop bg-white border border-slate-200 rounded-xl w-full max-w-4xl max-h-[94dvh] flex flex-col overflow-hidden my-auto print-clean-container"
+            className="print-modal-sheet animate-modal-pop bg-white border border-slate-200 rounded-xl w-full max-w-4xl max-h-[94dvh] flex flex-col overflow-hidden my-auto"
           >
             <div className="no-print sticky top-0 z-20 px-3 sm:px-6 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50 shrink-0">
               <div className="flex items-center gap-2 min-w-0">

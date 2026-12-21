@@ -1,0 +1,453 @@
+import { getGradeFromPercentage } from '../curriculum';
+import {
+  averagePercent as calcAveragePercent,
+  dedupeExamResults,
+  meritRanks,
+  normalizeExamYear,
+  resultTerm,
+} from '../reportCard';
+import { buildVerificationCode, buildVerificationPayload } from './qrVerify';
+import type {
+  AcademicClass,
+  ExamResult,
+  ExamSubject,
+  ExamTerm,
+  LetterGrade,
+  StudentAdmission,
+} from '../../types/madrasa';
+
+export type MarksheetScope = 'student' | 'class' | 'all_classes';
+export type MarksheetSortMode = 'roll' | 'merit';
+
+export interface GradingScaleRow {
+  range: string;
+  grade: LetterGrade;
+  gpa: string;
+  labelBn: string;
+  labelEn: string;
+}
+
+export const MADRASAH_GRADING_SCALE: GradingScaleRow[] = [
+  { range: '80–100', grade: 'A+', gpa: '5.00', labelBn: 'অসাধারণ', labelEn: 'Outstanding' },
+  { range: '70–79', grade: 'A', gpa: '4.00', labelBn: 'অতি উত্তম', labelEn: 'Very Good' },
+  { range: '60–69', grade: 'A-', gpa: '3.50', labelBn: 'উত্তম', labelEn: 'Good' },
+  { range: '50–59', grade: 'B', gpa: '3.00', labelBn: 'সন্তোষজনক', labelEn: 'Satisfactory' },
+  { range: '40–49', grade: 'C', gpa: '2.00', labelBn: 'গ্রহণযোগ্য', labelEn: 'Acceptable' },
+  { range: '33–39', grade: 'D', gpa: '1.00', labelBn: 'ন্যূনতম পাস', labelEn: 'Pass' },
+  { range: '0–32', grade: 'F', gpa: '0.00', labelBn: 'অকৃতকার্য', labelEn: 'Fail' },
+];
+
+export interface MarksheetSubjectRow {
+  subjectId: string;
+  code: string;
+  nameBn: string;
+  nameEn: string;
+  fullMarks: number;
+  passMarks: number;
+  written: number;
+  mcq: number;
+  oral: number;
+  directTotal: boolean;
+  total: number;
+  percent: number;
+  highestInClass: number | null;
+  grade: LetterGrade;
+  gpa: number;
+  passed: boolean;
+}
+
+export interface DetailedMarksheetItem {
+  student: StudentAdmission;
+  classObj: AcademicClass;
+  result: ExamResult;
+  subjects: MarksheetSubjectRow[];
+  hasPartBreakdown: boolean;
+  totalPassMarks: number;
+  averagePercent: number;
+  classAveragePercent: number | null;
+  classTopTotal: number | null;
+  meritPosition: number | null;
+  totalEvaluatedInClass: number;
+  verificationCode: string;
+  qrPayload: string;
+  remarkBn: string;
+  remarkEn: string;
+}
+
+export interface ClassMarksheetSummary {
+  classObj: AcademicClass;
+  evaluatedCount: number;
+  passedCount: number;
+  failedCount: number;
+  aPlusCount: number;
+  passRatePercent: number;
+  averagePercent: number;
+  topperNameBn: string | null;
+  topperNameEn: string | null;
+  topperGpa: number | null;
+  topperTotal: number | null;
+}
+
+export interface MarksheetBatchBundle {
+  items: DetailedMarksheetItem[];
+  classSummaries: ClassMarksheetSummary[];
+  totalEvaluated: number;
+  totalPassed: number;
+  totalFailed: number;
+  totalAPlus: number;
+}
+
+function buildFallbackSubjectsForResult(result: ExamResult): ExamSubject[] {
+  const keys = Object.keys(result.marksBySubject || {});
+  return keys.map((key, idx) => ({
+    id: key,
+    classId: result.classId,
+    code: String(101 + idx),
+    nameBn: key,
+    nameEn: key,
+    fullMarks: 100,
+    writtenMarks: 70,
+    mcqMarks: 30,
+    oralPracticalMarks: 0,
+    passMarks: 33,
+    order: idx + 1,
+    updatedAt: null,
+  }));
+}
+
+function buildAcademicRemarks(
+  result: ExamResult,
+  rows: MarksheetSubjectRow[],
+  meritPosition: number | null
+): { remarkBn: string; remarkEn: string } {
+  if (!result.passed) {
+    const failedRows = rows.filter((r) => !r.passed);
+    const bnNames = failedRows
+      .slice(0, 3)
+      .map((r) => r.nameBn)
+      .join(', ');
+    const enNames = failedRows
+      .slice(0, 3)
+      .map((r) => r.nameEn || r.nameBn)
+      .join(', ');
+    const extraBn = failedRows.length > 3 ? ` ও আরও ${failedRows.length - 3}টি বিষয়ে` : '';
+    const extraEn = failedRows.length > 3 ? ` and ${failedRows.length - 3} more` : '';
+    return {
+      remarkBn: bnNames
+        ? `${bnNames}${extraBn} বিশেষ অনুশীলন ও শিক্ষকের নিবিড় তত্ত্বাবধান প্রয়োজন।`
+        : 'অকৃতকার্য বিষয়সমূহে বাড়তি অনুশীলন প্রয়োজন।',
+      remarkEn: enNames
+        ? `Focused revision and extra practice needed in ${enNames}${extraEn}.`
+        : 'Focused revision needed in failed subjects.',
+    };
+  }
+
+  const bestRow = [...rows].sort((a, b) => b.percent - a.percent)[0];
+  const weakestRow = [...rows].sort((a, b) => a.percent - b.percent)[0];
+
+  if (result.letterGrade === 'A+' || result.gpa >= 4.75) {
+    return {
+      remarkBn:
+        meritPosition && meritPosition <= 3
+          ? `অসাধারণ কৃতিত্ব! শ্রেণিতে #${meritPosition} স্থান অর্জন করেছে — এই ধারাবাহিকতা বজায় থাকুক।`
+          : bestRow
+            ? `অত্যন্ত প্রশংসনীয় ফলাফল! বিশেষত ${bestRow.nameBn}-এ চমৎকার দক্ষতা প্রদর্শিত হয়েছে।`
+            : 'অত্যন্ত প্রশংসনীয় ও কৃতিত্বপূর্ণ ফলাফল।',
+      remarkEn:
+        meritPosition && meritPosition <= 3
+          ? `Outstanding achievement securing merit rank #${meritPosition}. Keep up the excellence.`
+          : bestRow
+            ? `Excellent performance across subjects, especially in ${bestRow.nameEn || bestRow.nameBn}.`
+            : 'Outstanding academic performance.',
+    };
+  }
+
+  if (result.gpa >= 3.5) {
+    return {
+      remarkBn:
+        weakestRow && weakestRow.percent < 75
+          ? `ভালো ফলাফল। ${weakestRow.nameBn}-এ আরেকটু মনোযোগ দিলে A+ অর্জন সম্ভব।`
+          : 'উত্তম ফলাফল। নিয়মিত অধ্যবসায় ধরে রাখলে আরও ভালো করবে।',
+      remarkEn:
+        weakestRow && weakestRow.percent < 75
+          ? `Good result. Slightly more attention to ${weakestRow.nameEn || weakestRow.nameBn} can lift to A+.`
+          : 'Good academic progress. Keep consistent effort.',
+    };
+  }
+
+  return {
+    remarkBn: weakestRow
+      ? `উত্তীর্ণ হয়েছে; তবে ${weakestRow.nameBn}-এ নিয়মিত চর্চা ও অভিভাবকের তদারকি বাড়ালে ফলাফল আরও উন্নত হবে।`
+      : 'উত্তীর্ণ হয়েছে; নিয়মিত পড়াশোনা ও চর্চা অব্যাহত রাখা প্রয়োজন।',
+    remarkEn: weakestRow
+      ? `Passed; regular practice in ${weakestRow.nameEn || weakestRow.nameBn} will further improve overall results.`
+      : 'Passed; consistent daily study is recommended to improve grades.',
+  };
+}
+
+export function buildMarksheetBatchBundle(input: {
+  scope: MarksheetScope;
+  sortMode?: MarksheetSortMode;
+  examYear: string;
+  term: ExamTerm;
+  examTitle: string;
+  madrasaNameEn: string;
+  madrasaNameBn: string;
+  classes: AcademicClass[];
+  students: StudentAdmission[];
+  examSubjects: ExamSubject[];
+  examResults: ExamResult[];
+  selectedClassId?: string;
+  selectedStudentId?: string;
+  readOnlyGuardian?: boolean;
+}): MarksheetBatchBundle {
+  const {
+    scope,
+    sortMode = 'roll',
+    examYear,
+    term,
+    examTitle,
+    madrasaNameEn,
+    madrasaNameBn,
+    classes,
+    students,
+    examSubjects,
+    examResults,
+    selectedClassId,
+    selectedStudentId,
+    readOnlyGuardian = false,
+  } = input;
+
+  const year = normalizeExamYear(examYear);
+  const effectiveScope: MarksheetScope =
+    readOnlyGuardian && scope === 'all_classes' ? 'class' : scope;
+
+  const sortedClasses = [...classes].sort((a, b) => a.order - b.order);
+  const targetClasses =
+    effectiveScope === 'all_classes'
+      ? sortedClasses
+      : sortedClasses.filter((c) => c.id === selectedClassId);
+
+  const dedupedYearTerm = dedupeExamResults(examResults).filter(
+    (r) => normalizeExamYear(r.examYear) === year && resultTerm(r) === term
+  );
+
+  const studentById = new Map<string, StudentAdmission>();
+  for (const s of students) studentById.set(s.id, s);
+
+  const items: DetailedMarksheetItem[] = [];
+  const classSummaries: ClassMarksheetSummary[] = [];
+
+  for (const cls of targetClasses) {
+    const classResults = dedupedYearTerm.filter((r) => r.classId === cls.id);
+    if (classResults.length === 0) continue;
+
+    const resultByStudentId = new Map<string, ExamResult>();
+    for (const r of classResults) {
+      if (studentById.has(r.studentId)) {
+        resultByStudentId.set(r.studentId, r);
+      }
+    }
+    if (resultByStudentId.size === 0) continue;
+
+    const scopedResults = Array.from(resultByStudentId.values());
+    const liveMeritMap = !readOnlyGuardian ? meritRanks(scopedResults) : new Map<string, number>();
+
+    const configuredSubjects = examSubjects
+      .filter((s) => s.classId === cls.id)
+      .sort((a, b) => a.order - b.order);
+
+    const canShowClassStats = !readOnlyGuardian && scopedResults.length >= 2;
+
+    const highestBySubject = new Map<string, number>();
+    if (canShowClassStats) {
+      for (const res of scopedResults) {
+        for (const [subjId, entry] of Object.entries(res.marksBySubject || {})) {
+          const val = Math.max(0, Number(entry?.total) || 0);
+          const cur = highestBySubject.get(subjId) ?? -1;
+          if (val > cur) highestBySubject.set(subjId, val);
+        }
+      }
+    }
+
+    const classAvgPercent = canShowClassStats
+      ? Math.round(
+          (scopedResults.reduce((acc, r) => acc + calcAveragePercent(r), 0) /
+            scopedResults.length) *
+            10
+        ) / 10
+      : null;
+
+    const classTopTotal = canShowClassStats
+      ? Math.max(...scopedResults.map((r) => r.totalObtained || 0))
+      : null;
+
+    // Class-level summary metrics
+    const passedCount = scopedResults.filter((r) => r.passed).length;
+    const failedCount = scopedResults.length - passedCount;
+    const aPlusCount = scopedResults.filter((r) => r.letterGrade === 'A+').length;
+    const passRatePercent =
+      scopedResults.length > 0
+        ? Math.round((passedCount / scopedResults.length) * 1000) / 10
+        : 0;
+    const avgPctSummary =
+      scopedResults.length > 0
+        ? Math.round(
+            (scopedResults.reduce((acc, r) => acc + calcAveragePercent(r), 0) /
+              scopedResults.length) *
+              10
+          ) / 10
+        : 0;
+
+    let topperStudent: StudentAdmission | null = null;
+    let topperResult: ExamResult | null = null;
+    if (!readOnlyGuardian) {
+      for (const res of scopedResults) {
+        if (!res.passed) continue;
+        if (liveMeritMap.get(res.studentId) === 1) {
+          topperStudent = studentById.get(res.studentId) || null;
+          topperResult = res;
+          break;
+        }
+      }
+    }
+
+    classSummaries.push({
+      classObj: cls,
+      evaluatedCount: scopedResults.length,
+      passedCount,
+      failedCount,
+      aPlusCount,
+      passRatePercent,
+      averagePercent: avgPctSummary,
+      topperNameBn: topperStudent?.nameBn || null,
+      topperNameEn: topperStudent?.nameEn || topperStudent?.nameBn || null,
+      topperGpa: topperResult ? topperResult.gpa : null,
+      topperTotal: topperResult ? topperResult.totalObtained : null,
+    });
+
+    // Determine target students within this class
+    let candidateStudents = students
+      .filter((s) => s.classId === cls.id && resultByStudentId.has(s.id));
+
+    if (effectiveScope === 'student') {
+      candidateStudents = selectedStudentId
+        ? candidateStudents.filter((s) => s.id === selectedStudentId)
+        : candidateStudents.slice(0, 1);
+    }
+
+    candidateStudents.sort((a, b) => {
+      const resA = resultByStudentId.get(a.id)!;
+      const resB = resultByStudentId.get(b.id)!;
+      if (sortMode === 'merit') {
+        const rankA = !readOnlyGuardian
+          ? liveMeritMap.get(a.id) ?? 9999
+          : resA.meritPosition && resA.meritPosition > 0
+            ? resA.meritPosition
+            : 9999;
+        const rankB = !readOnlyGuardian
+          ? liveMeritMap.get(b.id) ?? 9999
+          : resB.meritPosition && resB.meritPosition > 0
+            ? resB.meritPosition
+            : 9999;
+        if (rankA !== rankB) return rankA - rankB;
+        if (resB.gpa !== resA.gpa) return resB.gpa - resA.gpa;
+        if (resB.totalObtained !== resA.totalObtained) return resB.totalObtained - resA.totalObtained;
+      }
+      const rollDiff = (a.classRoll ?? 9999) - (b.classRoll ?? 9999);
+      if (rollDiff !== 0) return rollDiff;
+      return a.nameBn.localeCompare(b.nameBn, 'bn');
+    });
+
+    for (const stu of candidateStudents) {
+      const res = resultByStudentId.get(stu.id);
+      if (!res) continue;
+
+      const subjectsForSheet =
+        configuredSubjects.length > 0 ? configuredSubjects : buildFallbackSubjectsForResult(res);
+
+      let hasPartBreakdown = false;
+      let totalPassMarks = 0;
+
+      const subjectRows: MarksheetSubjectRow[] = subjectsForSheet.map((subj) => {
+        const entry = res.marksBySubject?.[subj.id];
+        const total = entry ? Math.max(0, Math.min(subj.fullMarks, Number(entry.total) || 0)) : 0;
+        const written = entry ? Math.max(0, Number(entry.written) || 0) : 0;
+        const mcq = entry ? Math.max(0, Number(entry.mcq) || 0) : 0;
+        const oral = entry ? Math.max(0, Number(entry.oral) || 0) : 0;
+        const directTotal = Boolean(entry?.directTotal) || (written === 0 && mcq === 0 && oral === 0 && total > 0);
+        if (!directTotal && (written > 0 || mcq > 0 || oral > 0)) {
+          hasPartBreakdown = true;
+        }
+        const pct = subj.fullMarks > 0 ? Math.round((total / subj.fullMarks) * 1000) / 10 : 0;
+        const passed = total >= subj.passMarks;
+        const gradeInfo = passed ? getGradeFromPercentage(pct) : { grade: 'F' as LetterGrade, gpa: 0 };
+        totalPassMarks += subj.passMarks;
+
+        return {
+          subjectId: subj.id,
+          code: subj.code,
+          nameBn: subj.nameBn,
+          nameEn: subj.nameEn || subj.nameBn,
+          fullMarks: subj.fullMarks,
+          passMarks: subj.passMarks,
+          written,
+          mcq,
+          oral,
+          directTotal,
+          total,
+          percent: pct,
+          highestInClass: canShowClassStats ? (highestBySubject.get(subj.id) ?? null) : null,
+          grade: gradeInfo.grade,
+          gpa: gradeInfo.gpa,
+          passed,
+        };
+      });
+
+      const meritPosition = !readOnlyGuardian
+        ? (liveMeritMap.get(stu.id) ?? null)
+        : typeof res.meritPosition === 'number' && res.meritPosition > 0
+          ? res.meritPosition
+          : null;
+
+      const verificationCode = buildVerificationCode('marksheet', stu.id, year);
+      const qrPayload = buildVerificationPayload({
+        kind: 'marksheet',
+        madrasaName: madrasaNameEn || madrasaNameBn,
+        academicYear: year,
+        student: stu,
+        className: cls.nameEn || cls.nameBn,
+        examLabel: `${examTitle} · GPA ${res.gpa.toFixed(2)} (${res.letterGrade})`,
+      });
+
+      const { remarkBn, remarkEn } = buildAcademicRemarks(res, subjectRows, meritPosition);
+
+      items.push({
+        student: stu,
+        classObj: cls,
+        result: res,
+        subjects: subjectRows,
+        hasPartBreakdown,
+        totalPassMarks,
+        averagePercent: calcAveragePercent(res),
+        classAveragePercent: classAvgPercent,
+        classTopTotal,
+        meritPosition,
+        totalEvaluatedInClass: scopedResults.length,
+        verificationCode,
+        qrPayload,
+        remarkBn,
+        remarkEn,
+      });
+    }
+  }
+
+  return {
+    items,
+    classSummaries,
+    totalEvaluated: items.length,
+    totalPassed: items.filter((i) => i.result.passed).length,
+    totalFailed: items.filter((i) => !i.result.passed).length,
+    totalAPlus: items.filter((i) => i.result.letterGrade === 'A+').length,
+  };
+}

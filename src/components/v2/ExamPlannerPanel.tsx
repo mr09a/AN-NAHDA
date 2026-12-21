@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { CalendarClock, LayoutGrid, Plus, Printer, Trash2 } from 'lucide-react';
+import { CalendarClock, Download, LayoutGrid, Plus, Printer, Trash2 } from 'lucide-react';
 import { formatNumber } from '../../lib/i18n';
-import { triggerSmartPrint } from '../../lib/printDocument';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
 import { examTermLabel, normalizeExamYear } from '../../lib/reportCard';
 import {
   filterExamSchedules,
@@ -198,21 +198,38 @@ export function ExamPlannerPanel({
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={() =>
-                triggerSmartPrint({
-                  targetElement: printRef.current,
-                  title: `${madrasaName} - Exam_Routine_${term}_${year}`,
-                  lang,
-                  onNotify,
-                })
-              }
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer ml-auto"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{bn ? 'রুটিন প্রিন্ট' : 'Print Routine'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() =>
+                  exportPrintableHtmlFile(
+                    printRef.current,
+                    `${madrasaName} - Exam_Routine_${term}_${year}`,
+                    lang,
+                    onNotify
+                  )
+                }
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{bn ? 'রুটিন ফাইল' : 'Download'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: printRef.current,
+                    title: `${madrasaName} - Exam_Routine_${term}_${year}`,
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{bn ? 'রুটিন প্রিন্ট' : 'Print Routine'}</span>
+              </button>
+            </div>
           </div>
 
           {canManage && (
@@ -373,21 +390,38 @@ export function ExamPlannerPanel({
                 ? `মোট বিন্যস্ত শিক্ষার্থী: ${formatNumber(totalSeated, 'bn')} জন · কক্ষ: ${formatNumber(seatPlans.length, 'bn')}টি`
                 : `Total seated: ${totalSeated} · Rooms: ${seatPlans.length}`}
             </p>
-            <button
-              type="button"
-              onClick={() =>
-                triggerSmartPrint({
-                  targetElement: printRef.current,
-                  title: `${madrasaName} - Seat_Plan_${year}`,
-                  lang,
-                  onNotify,
-                })
-              }
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{bn ? 'সিট প্ল্যান প্রিন্ট' : 'Print Seat Plan'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  exportPrintableHtmlFile(
+                    printRef.current,
+                    `${madrasaName} - Seat_Plan_${year}`,
+                    lang,
+                    onNotify
+                  )
+                }
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{bn ? 'ফাইল ডাউনলোড' : 'Download File'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: printRef.current,
+                    title: `${madrasaName} - Seat_Plan_${year}`,
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{bn ? 'সিট প্ল্যান প্রিন্ট' : 'Print Seat Plan'}</span>
+              </button>
+            </div>
           </div>
 
           <div ref={printRef} className="print-clean-container space-y-5">

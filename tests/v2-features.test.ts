@@ -37,12 +37,19 @@ import {
   getOfficialReleasePageUrl,
 } from '../src/lib/v2/appShareGuide';
 import { buildGuardianReminderText } from '../src/lib/i18n';
+import {
+  MADRASAH_GRADING_SCALE,
+  buildMarksheetBatchBundle,
+} from '../src/lib/v2/marksheetDocument';
+import { sanitizeFilename } from '../src/lib/printDocument';
 import type {
+  AcademicClass,
   AccessProfile,
   AccountEntry,
   ActivityLog,
   ExamResult,
   ExamScheduleEntry,
+  ExamSubject,
   FeePayment,
   GuardianRequest,
   StudentAdmission,
@@ -438,5 +445,174 @@ describe('v2 appShareGuide', () => {
     expect(docReminder).toContain('সমস্যা হলে করণীয়');
   });
 });
+
+describe('v2 marksheetDocument & printDocument', () => {
+  const classes: AcademicClass[] = [
+    { id: 'c1', nameBn: '১ম শ্রেণি', nameEn: 'Class 1', level: 'ebtedayee', order: 1, targetSeats: 40, updatedAt: null },
+    { id: 'c2', nameBn: '২য় শ্রেণি', nameEn: 'Class 2', level: 'ebtedayee', order: 2, targetSeats: 40, updatedAt: null },
+  ];
+
+  const subjects: ExamSubject[] = [
+    { id: 'sub1', classId: 'c1', code: '101', nameBn: 'কুরআন মাজিদ', nameEn: 'Quran', fullMarks: 100, writtenMarks: 70, mcqMarks: 20, oralPracticalMarks: 10, passMarks: 33, order: 1, updatedAt: null },
+    { id: 'sub2', classId: 'c1', code: '102', nameBn: 'বাংলা', nameEn: 'Bangla', fullMarks: 100, writtenMarks: 80, mcqMarks: 20, oralPracticalMarks: 0, passMarks: 33, order: 2, updatedAt: null },
+    { id: 'sub3', classId: 'c2', code: '201', nameBn: 'গণিত', nameEn: 'Math', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33, order: 1, updatedAt: null },
+  ];
+
+  const students: StudentAdmission[] = [
+    makeStudent({ id: 's1', classId: 'c1', classRoll: 1, nameBn: 'আব্দুল্লাহ', nameEn: 'Abdullah' }),
+    makeStudent({ id: 's2', classId: 'c1', classRoll: 2, nameBn: 'ফাতেমা', nameEn: 'Fatema' }),
+    makeStudent({ id: 's3', classId: 'c2', classRoll: 1, nameBn: 'জাকারিয়া', nameEn: 'Zakaria' }),
+  ];
+
+  const results: ExamResult[] = [
+    {
+      id: '2026_annual_s1',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      studentId: 's1',
+      classId: 'c1',
+      marksBySubject: {
+        sub1: { written: 60, mcq: 18, oral: 9, total: 87 },
+        sub2: { written: 65, mcq: 15, oral: 0, total: 80 },
+      },
+      totalObtained: 167,
+      totalFullMarks: 200,
+      gpa: 5.0,
+      letterGrade: 'A+',
+      passed: true,
+      published: true,
+      updatedBy: 't1',
+      updatedAt: null,
+    },
+    {
+      id: '2026_annual_s2',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      studentId: 's2',
+      classId: 'c1',
+      marksBySubject: {
+        sub1: { written: 40, mcq: 10, oral: 5, total: 55 },
+        sub2: { written: 20, mcq: 5, oral: 0, total: 25 },
+      },
+      totalObtained: 80,
+      totalFullMarks: 200,
+      gpa: 0,
+      letterGrade: 'F',
+      passed: false,
+      published: true,
+      updatedBy: 't1',
+      updatedAt: null,
+    },
+    {
+      id: '2026_annual_s3',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      studentId: 's3',
+      classId: 'c2',
+      marksBySubject: {
+        sub3: { written: 0, mcq: 0, oral: 0, total: 92, directTotal: true },
+      },
+      totalObtained: 92,
+      totalFullMarks: 100,
+      gpa: 5.0,
+      letterGrade: 'A+',
+      passed: true,
+      published: true,
+      updatedBy: 't1',
+      updatedAt: null,
+    },
+  ];
+
+  test('builds detailed marksheet across individual, class, and all_classes scopes', () => {
+    expect(MADRASAH_GRADING_SCALE).toHaveLength(7);
+
+    const single = buildMarksheetBatchBundle({
+      scope: 'student',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      madrasaNameBn: 'আন-নাহদা',
+      madrasaNameEn: 'An-Nahda',
+      classes,
+      students,
+      examSubjects: subjects,
+      examResults: results,
+      selectedClassId: 'c1',
+      selectedStudentId: 's1',
+    });
+    expect(single.items).toHaveLength(1);
+    expect(single.items[0].hasPartBreakdown).toBe(true);
+    expect(single.items[0].subjects[0].highestInClass).toBe(87);
+    expect(single.items[0].classAveragePercent).toBe(61.8);
+    expect(single.items[0].meritPosition).toBe(1);
+    expect(single.items[0].verificationCode).toMatch(/^ANH-MS-2026-/);
+
+    const classBundle = buildMarksheetBatchBundle({
+      scope: 'class',
+      sortMode: 'merit',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      madrasaNameBn: 'আন-নাহদা',
+      madrasaNameEn: 'An-Nahda',
+      classes,
+      students,
+      examSubjects: subjects,
+      examResults: results,
+      selectedClassId: 'c1',
+    });
+    expect(classBundle.items.map((i) => i.student.id)).toEqual(['s1', 's2']);
+    expect(classBundle.items[1].remarkBn).toContain('বাংলা');
+
+    const allBundle = buildMarksheetBatchBundle({
+      scope: 'all_classes',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      madrasaNameBn: 'আন-নাহদা',
+      madrasaNameEn: 'An-Nahda',
+      classes,
+      students,
+      examSubjects: subjects,
+      examResults: results,
+    });
+    expect(allBundle.totalEvaluated).toBe(3);
+    expect(allBundle.totalPassed).toBe(2);
+    expect(allBundle.totalFailed).toBe(1);
+    expect(allBundle.classSummaries).toHaveLength(2);
+    expect(allBundle.classSummaries[0].topperNameBn).toBe('আব্দুল্লাহ');
+    expect(allBundle.classSummaries[1].topperNameBn).toBe('জাকারিয়া');
+  });
+
+  test('blocks all_classes scope and peer class stats for readOnlyGuardian', () => {
+    const guardianBundle = buildMarksheetBatchBundle({
+      scope: 'all_classes',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      madrasaNameBn: 'আন-নাহদা',
+      madrasaNameEn: 'An-Nahda',
+      classes,
+      students: [students[0]],
+      examSubjects: subjects,
+      examResults: [{ ...results[0], meritPosition: 1 }],
+      selectedClassId: 'c1',
+      readOnlyGuardian: true,
+    });
+    expect(guardianBundle.items).toHaveLength(1);
+    expect(guardianBundle.items[0].classAveragePercent).toBeNull();
+    expect(guardianBundle.items[0].subjects[0].highestInClass).toBeNull();
+    expect(guardianBundle.items[0].meritPosition).toBe(1);
+  });
+
+  test('sanitizes Bengali and English print/export filenames safely', () => {
+    expect(sanitizeFilename('  আন-নাহদা / বার্ষিক (২০২৬)  ')).toBe('আন-নাহদা_বার্ষিক_২০২৬');
+    expect(sanitizeFilename('***')).toBe('annahda_document');
+  });
+});
+
 
 

@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Bell,
   CalendarDays,
+  Download,
   Edit3,
   Pin,
   Plus,
@@ -14,7 +15,7 @@ import {
 import { useBackLayer } from '../lib/backNavigation';
 import { toLocalDateKey } from '../lib/calendar';
 import { getAssetUrl } from '../lib/appVersion';
-import { triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import {
   formatNumber,
   HOLIDAY_CATEGORY_LABELS,
@@ -407,6 +408,21 @@ export function HolidaysAndNoticesView({
                     </span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportPrintableHtmlFile(
+                      holidaysListRef.current,
+                      `${madrasaName} - Holidays_${academicYear}`,
+                      lang,
+                      onNotify
+                    )
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'ফাইল' : 'File'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() =>

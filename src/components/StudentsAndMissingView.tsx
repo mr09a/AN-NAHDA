@@ -118,6 +118,7 @@ export function StudentsAndMissingView({
   const [includeAppGuide, setIncludeAppGuide] = useState(true);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [profileStudent, setProfileStudent] = useState<StudentAdmission | null>(null);
+  const [showDangerActions, setShowDangerActions] = useState(false);
   const [removingStudent, setRemovingStudent] = useState<StudentAdmission | null>(null);
   const [removeStatus, setRemoveStatus] = useState<'transferred' | 'dropped' | 'graduated' | 'archived'>('transferred');
   const [removeReason, setRemoveReason] = useState('অভিভাবকের আবেদনে অন্যত্র ভর্তি / ছাড়পত্র');
@@ -135,9 +136,16 @@ export function StudentsAndMissingView({
   const tcSheetRef = useRef<HTMLDivElement | null>(null);
   const rosterPrintRef = useRef<HTMLDivElement | null>(null);
 
-  useBackLayer(Boolean(profileStudent), 'student-profile-modal', () => setProfileStudent(null));
+  useBackLayer(Boolean(profileStudent), 'student-profile-modal', () => {
+    setShowDangerActions(false);
+    setProfileStudent(null);
+  });
   useBackLayer(Boolean(removingStudent), 'student-remove-modal', () => setRemovingStudent(null));
   useBackLayer(Boolean(tcModal), 'student-tc-modal', () => setTcModal(null));
+
+  useEffect(() => {
+    setShowDangerActions(false);
+  }, [profileStudent?.id]);
 
   useEffect(() => {
     if (filterResetNonce > 0) {
@@ -702,29 +710,14 @@ export function StudentsAndMissingView({
                         </button>
                       )}
                       {editable && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => onEditStudent(stu)}
-                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                            <span>{t.edit}</span>
-                          </button>
-                          {canArchive && onRemoveStudent && (!stu.enrollmentStatus || stu.enrollmentStatus === 'active') && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRemoveError(null);
-                                setRemovingStudent(stu);
-                              }}
-                              className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
-                            >
-                              <UserMinus className="w-3 h-3" />
-                              <span>{lang === 'bn' ? 'বিদায় / মাইনাস' : 'Remove / TC'}</span>
-                            </button>
-                          )}
-                        </>
+                        <button
+                          type="button"
+                          onClick={() => onEditStudent(stu)}
+                          className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>{t.edit}</span>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -976,31 +969,15 @@ export function StudentsAndMissingView({
                                 </button>
                               )}
                             {editable ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => onEditStudent(stu)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer"
-                                  title={t.edit}
-                                >
-                                  <Edit3 className="w-3 h-3" />
-                                  <span>{t.edit}</span>
-                                </button>
-                                {canArchive && onRemoveStudent && (!stu.enrollmentStatus || stu.enrollmentStatus === 'active') && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setRemoveError(null);
-                                      setRemovingStudent(stu);
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
-                                    title={lang === 'bn' ? 'বিদায় / তালিকা থেকে মাইনাস' : 'Remove / TC'}
-                                  >
-                                    <UserMinus className="w-3 h-3" />
-                                    <span>{lang === 'bn' ? 'মাইনাস' : 'Remove'}</span>
-                                  </button>
-                                )}
-                              </>
+                              <button
+                                type="button"
+                                onClick={() => onEditStudent(stu)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer"
+                                title={t.edit}
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>{t.edit}</span>
+                              </button>
                             ) : (
                               <span className="text-xs text-slate-400">
                                 {lang === 'bn' ? 'শুধু দেখা' : 'Read-only'}
@@ -1434,6 +1411,53 @@ export function StudentsAndMissingView({
                   </div>
                 </div>
               </div>
+
+              {canArchive &&
+                onRemoveStudent &&
+                canModifyClass(profileStudent.classId) &&
+                (!profileStudent.enrollmentStatus || profileStudent.enrollmentStatus === 'active') && (
+                  <div className="no-print border-t border-slate-200 bg-slate-50 px-5 sm:px-7 py-3.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowDangerActions((prev) => !prev)}
+                      className="text-xs font-medium text-slate-500 hover:text-slate-800 underline underline-offset-2 cursor-pointer"
+                    >
+                      {showDangerActions
+                        ? lang === 'bn'
+                          ? 'অপশন লুকান'
+                          : 'Hide advanced actions'
+                        : lang === 'bn'
+                          ? 'আরও অপশন (বিদায় / ছাড়পত্র)'
+                          : 'More options (Remove / TC)'}
+                    </button>
+
+                    {showDangerActions && (
+                      <div className="mt-3 p-3.5 rounded-lg border border-red-200 bg-red-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-xs text-red-900 leading-relaxed">
+                          {lang === 'bn'
+                            ? 'সতর্কতা: ভুলবশত বিদায় রোধে এই অপশনটি বিস্তারিত প্রোফাইলের ভেতরে রাখা হয়েছে। পরবর্তী ধাপে বিদায়ের ধরন ও কারণ নিশ্চিত করে তবেই তালিকা থেকে মাইনাস করা যাবে।'
+                            : 'This action is tucked inside student details to prevent accidental removal. You will confirm the departure reason in the next step.'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const stu = profileStudent;
+                            setShowDangerActions(false);
+                            setProfileStudent(null);
+                            setRemoveError(null);
+                            setRemovingStudent(stu);
+                          }}
+                          className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded-lg hover:bg-red-100 cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          <UserMinus className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {lang === 'bn' ? 'বিদায় / ছাড়পত্র (মাইনাস)' : 'Remove / Issue TC'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
           </div>
         );

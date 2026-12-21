@@ -205,13 +205,38 @@
 
 @media print {
   @page {
-    margin: 12mm;
+    size: A4 portrait;
+    margin: 10mm;
   }
 
   html,
   body {
     background-color: #ffffff !important;
+    background-image: none !important;
     color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  #root,
+  #root > div,
+  #root > div > div,
+  main {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    position: static !important;
+    background: #ffffff !important;
+    background-image: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
   }
 
   .no-print {
@@ -222,6 +247,10 @@
     display: block !important;
   }
 
+  .print-only.flex {
+    display: flex !important;
+  }
+
   img {
     display: inline-block !important;
     visibility: visible !important;
@@ -230,7 +259,14 @@
     print-color-adjust: exact !important;
   }
 
-  .crest-tab-enter {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .crest-tab-enter,
+  .animate-modal-pop,
+  .crest-sheet-enter {
     animation: none !important;
     transform: none !important;
   }
@@ -242,29 +278,70 @@
     margin: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
+    overflow: visible !important;
   }
 
   .print-modal-backdrop {
     position: static !important;
+    inset: auto !important;
     background: transparent !important;
     padding: 0 !important;
+    margin: 0 !important;
     overflow: visible !important;
     display: block !important;
+    width: 100% !important;
+    height: auto !important;
   }
 
-  #root:has(.print-modal-backdrop) .print-clean-container,
+  /* When a print modal is open, hide everything in main outside the modal backdrop,
+     and NEVER hide .print-clean-container if it IS or IS INSIDE .print-modal-sheet. */
+  #root:has(.print-modal-backdrop) main *:not(.print-modal-backdrop):not(.print-modal-backdrop *):not(:has(.print-modal-backdrop)),
+  #root:has(.print-modal-backdrop) .print-clean-container:not(.print-modal-sheet):not(.print-modal-backdrop *),
   #root:has(.print-modal-backdrop) .print-page-header {
+    display: none !important;
+  }
+
+  /* When a targeted element is triggered via triggerSmartPrint (and no modal backdrop overrides it),
+     isolate only that target container and its descendants. */
+  body.has-active-print-target:not(:has(.print-modal-backdrop)) main *:not([data-print-active="true"]):not([data-print-active="true"] *):not(:has([data-print-active="true"])),
+  body.has-active-print-target:not(:has(.print-modal-backdrop)) .print-clean-container:not([data-print-active="true"]):not(:has([data-print-active="true"])) {
     display: none !important;
   }
 
   .print-modal-sheet {
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
     max-height: none !important;
     max-width: 100% !important;
     width: 100% !important;
+    height: auto !important;
     margin: 0 !important;
+    padding: 0 !important;
     overflow: visible !important;
+    display: block !important;
+  }
+
+  .print-modal-sheet > *,
+  [data-print-active="true"] .overflow-y-auto,
+  [data-print-active="true"] .overflow-x-auto,
+  .print-modal-sheet .overflow-y-auto,
+  .print-modal-sheet .overflow-x-auto {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .break-inside-avoid,
+  .print-sheet-page {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .break-after-page,
+  .print-sheet-page:not(:last-child) {
+    break-after: page;
+    page-break-after: always;
   }
 }
 
