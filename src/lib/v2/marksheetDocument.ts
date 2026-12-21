@@ -48,6 +48,9 @@ export interface MarksheetSubjectRow {
   mcq: number;
   oral: number;
   directTotal: boolean;
+  /** False when no mark was entered for this subject (absent / not yet entered).
+   * Such a row must never print as 0 / Fail. */
+  entered: boolean;
   total: number;
   percent: number;
   highestInClass: number | null;
@@ -62,6 +65,11 @@ export interface DetailedMarksheetItem {
   result: ExamResult;
   subjects: MarksheetSubjectRow[];
   hasPartBreakdown: boolean;
+  /** Subjects with an entered mark / without one. Incomplete sheets must
+   * print as অসম্পূর্ণ, never as passed/failed with invented zeros. */
+  enteredCount: number;
+  missingCount: number;
+  isComplete: boolean;
   totalPassMarks: number;
   averagePercent: number;
   classAveragePercent: number | null;
@@ -120,6 +128,15 @@ function buildAcademicRemarks(
   rows: MarksheetSubjectRow[],
   meritPosition: number | null
 ): { remarkBn: string; remarkEn: string } {
+  const missingRows = rows.filter((r) => !r.entered);
+  if (missingRows.length > 0) {
+    const bnNames = missingRows.map((r) => r.nameBn).join(', ');
+    const enNames = missingRows.map((r) => r.nameEn || r.nameBn).join(', ');
+    return {
+      remarkBn: `ফলাফল অসম্পূর্ণ — ${bnNames} বিষয়ে নম্বর এখনো বসানো হয়নি। সব বিষয়ের নম্বর বসলে চূড়ান্ত ফলাফল জানানো হবে।`,
+      remarkEn: `Result incomplete — marks not yet entered for ${enNames}. Final result will follow once all subjects are entered.`,
+    };
+  }
   if (!result.passed) {
     const failedRows = rows.filter((r) => !r.passed);
     const bnNames = failedRows
@@ -380,7 +397,8 @@ export function buildMarksheetBatchBundle(input: {
           hasPartBreakdown = true;
         }
         const pct = subj.fullMarks > 0 ? Math.round((total / subj.fullMarks) * 1000) / 10 : 0;
-        const passed = total >= subj.passMarks;
+        const entered = Boolean(entry);
+        const passed = entered && total >= subj.passMarks;
         const gradeInfo = passed ? getGradeFromPercentage(pct) : { grade: 'F' as LetterGrade, gpa: 0 };
         totalPassMarks += subj.passMarks;
 
@@ -395,6 +413,7 @@ export function buildMarksheetBatchBundle(input: {
           mcq,
           oral,
           directTotal,
+          entered,
           total,
           percent: pct,
           highestInClass: canShowClassStats ? (highestBySubject.get(subj.id) ?? null) : null,
@@ -404,11 +423,16 @@ export function buildMarksheetBatchBundle(input: {
         };
       });
 
-      const meritPosition = !readOnlyGuardian
-        ? (liveMeritMap.get(stu.id) ?? null)
-        : typeof res.meritPosition === 'number' && res.meritPosition > 0
-          ? res.meritPosition
-          : null;
+      const enteredCount = subjectRows.filter((r) => r.entered).length;
+      const missingCount = subjectRows.length - enteredCount;
+      const isComplete = missingCount === 0;
+      const meritPosition = !isComplete
+        ? null
+        : !readOnlyGuardian
+          ? (liveMeritMap.get(stu.id) ?? null)
+          : typeof res.meritPosition === 'number' && res.meritPosition > 0
+            ? res.meritPosition
+            : null;
 
       const verificationCode = buildVerificationCode('marksheet', stu.id, year);
       const qrPayload = buildVerificationPayload({
@@ -428,6 +452,9 @@ export function buildMarksheetBatchBundle(input: {
         result: res,
         subjects: subjectRows,
         hasPartBreakdown,
+        enteredCount,
+        missingCount,
+        isComplete,
         totalPassMarks,
         averagePercent: calcAveragePercent(res),
         classAveragePercent: classAvgPercent,

@@ -1883,7 +1883,7 @@ export function ExamResultsView({
                     return (
                       <article
                         key={`${item.classObj.id}-${item.student.id}`}
-                        className="print-sheet-page bg-white border-2 border-[#092C44] rounded-xl p-5 sm:p-7 space-y-4 shadow-xs print:shadow-none"
+                        className="print-sheet-page marksheet-sheet bg-white border-2 border-[#092C44] rounded-xl p-5 sm:p-7 space-y-4 shadow-xs print:shadow-none"
                       >
                         <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
 
@@ -2039,11 +2039,11 @@ export function ExamResultsView({
                                 <th className="py-2 px-2 border-r border-slate-500/40 text-center">
                                   প্রাপ্ত নম্বর
                                 </th>
-                                <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                <th className="marksheet-print-optional py-2 px-2 border-r border-slate-500/40 text-center">
                                   শতকরা
                                 </th>
                                 {!readOnlyGuardian && item.classAveragePercent !== null && (
-                                  <th className="py-2 px-2 border-r border-slate-500/40 text-center">
+                                  <th className="marksheet-print-optional py-2 px-2 border-r border-slate-500/40 text-center">
                                     সর্বোচ্চ
                                   </th>
                                 )}
@@ -2060,7 +2060,7 @@ export function ExamResultsView({
                               {item.subjects.map((subj) => (
                                 <tr
                                   key={subj.subjectId}
-                                  className={!subj.passed ? 'bg-red-50/60' : undefined}
+                                  className={!subj.entered ? 'bg-amber-50/70' : !subj.passed ? 'bg-red-50/60' : undefined}
                                 >
                                   <td className="py-1.5 px-2 border-r border-slate-200 font-mono-tabular text-slate-600">
                                     {subj.code}
@@ -2095,13 +2095,13 @@ export function ExamResultsView({
                                     </>
                                   )}
                                   <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular font-bold text-[#092C44]">
-                                    {formatNumber(subj.total, 'bn')}
+                                    {subj.entered ? formatNumber(subj.total, 'bn') : '—'}
                                   </td>
-                                  <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-700">
-                                    {formatNumber(subj.percent, 'bn')}%
+                                  <td className="marksheet-print-optional py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-700">
+                                    {subj.entered ? `${formatNumber(subj.percent, 'bn')}%` : '—'}
                                   </td>
                                   {!readOnlyGuardian && item.classAveragePercent !== null && (
-                                    <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-600">
+                                    <td className="marksheet-print-optional py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-600">
                                       {subj.highestInClass !== null
                                         ? formatNumber(subj.highestInClass, 'bn')
                                         : '—'}
@@ -2109,20 +2109,28 @@ export function ExamResultsView({
                                   )}
                                   <td
                                     className={`py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular font-bold ${
-                                      subj.passed ? 'text-emerald-700' : 'text-red-700'
+                                      !subj.entered
+                                        ? 'text-amber-700'
+                                        : subj.passed
+                                          ? 'text-emerald-700'
+                                          : 'text-red-700'
                                     }`}
                                   >
-                                    {subj.grade}
+                                    {subj.entered ? subj.grade : '—'}
                                   </td>
                                   <td className="py-1.5 px-2 border-r border-slate-200 text-center font-mono-tabular">
-                                    {subj.gpa.toFixed(2)}
+                                    {subj.entered ? subj.gpa.toFixed(2) : '—'}
                                   </td>
                                   <td
                                     className={`py-1.5 px-2 text-center font-semibold ${
-                                      subj.passed ? 'text-emerald-700' : 'text-red-700'
+                                      !subj.entered
+                                        ? 'text-amber-700'
+                                        : subj.passed
+                                          ? 'text-emerald-700'
+                                          : 'text-red-700'
                                     }`}
                                   >
-                                    {subj.passed ? 'পাস' : 'ফেল'}
+                                    {!subj.entered ? 'নম্বর নেই' : subj.passed ? 'পাস' : 'ফেল'}
                                   </td>
                                 </tr>
                               ))}
@@ -2149,11 +2157,11 @@ export function ExamResultsView({
                                 <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular text-sm">
                                   {formatNumber(item.result.totalObtained, 'bn')}
                                 </td>
-                                <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular">
-                                  {formatNumber(item.averagePercent, 'bn')}%
+                                <td className="marksheet-print-optional py-2 px-2 border-r border-slate-200 text-center font-mono-tabular">
+                                  {item.isComplete ? `${formatNumber(item.averagePercent, 'bn')}%` : '—'}
                                 </td>
                                 {!readOnlyGuardian && item.classAveragePercent !== null && (
-                                  <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-600">
+                                  <td className="marksheet-print-optional py-2 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-600">
                                     {item.classTopTotal !== null
                                       ? formatNumber(item.classTopTotal, 'bn')
                                       : '—'}
@@ -2161,20 +2169,32 @@ export function ExamResultsView({
                                 )}
                                 <td
                                   className={`py-2 px-2 border-r border-slate-200 text-center font-mono-tabular ${
-                                    item.result.passed ? 'text-emerald-700' : 'text-red-700'
+                                    !item.isComplete
+                                      ? 'text-amber-700'
+                                      : item.result.passed
+                                        ? 'text-emerald-700'
+                                        : 'text-red-700'
                                   }`}
                                 >
-                                  {item.result.letterGrade}
+                                  {item.isComplete ? item.result.letterGrade : '—'}
                                 </td>
                                 <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular">
-                                  {item.result.gpa.toFixed(2)}
+                                  {item.isComplete ? item.result.gpa.toFixed(2) : '—'}
                                 </td>
                                 <td
                                   className={`py-2 px-2 text-center ${
-                                    item.result.passed ? 'text-emerald-700' : 'text-red-700'
+                                    !item.isComplete
+                                      ? 'text-amber-700'
+                                      : item.result.passed
+                                        ? 'text-emerald-700'
+                                        : 'text-red-700'
                                   }`}
                                 >
-                                  {item.result.passed ? 'উত্তীর্ণ' : 'অনুত্তীর্ণ'}
+                                  {!item.isComplete
+                                    ? 'অসম্পূর্ণ'
+                                    : item.result.passed
+                                      ? 'উত্তীর্ণ'
+                                      : 'অনুত্তীর্ণ'}
                                 </td>
                               </tr>
                             </tfoot>
@@ -2193,7 +2213,7 @@ export function ExamResultsView({
                           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                             <span className="text-slate-500 block">শিক্ষার্থীর গড়</span>
                             <strong className="font-mono-tabular text-sm text-[#092C44]">
-                              {formatNumber(item.averagePercent, 'bn')}%
+                              {item.isComplete ? `${formatNumber(item.averagePercent, 'bn')}%` : '—'}
                             </strong>
                           </div>
                           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
@@ -2207,20 +2227,23 @@ export function ExamResultsView({
                           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                             <span className="text-slate-500 block">চূড়ান্ত GPA</span>
                             <strong className="font-mono-tabular text-sm text-[#092C44]">
-                              {item.result.gpa.toFixed(2)} / 5.00
+                              {item.isComplete ? `${item.result.gpa.toFixed(2)} / 5.00` : '—'}
                             </strong>
                           </div>
                           <div
                             className={`border rounded-lg p-2.5 col-span-2 sm:col-span-1 ${
-                              item.result.passed
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                : 'bg-red-50 border-red-200 text-red-800'
+                              !item.isComplete
+                                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                : item.result.passed
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : 'bg-red-50 border-red-200 text-red-800'
                             }`}
                           >
                             <span className="block text-[11px]">চূড়ান্ত ফলাফল</span>
                             <strong className="text-sm">
-                              {item.result.passed ? 'উত্তীর্ণ' : 'অনুত্তীর্ণ'} (
-                              {item.result.letterGrade})
+                              {!item.isComplete
+                                ? `অসম্পূর্ণ (${formatNumber(item.missingCount, 'bn')} বিষয়ে নম্বর নেই)`
+                                : `${item.result.passed ? 'উত্তীর্ণ' : 'অনুত্তীর্ণ'} (${item.result.letterGrade})`}
                             </strong>
                           </div>
                         </div>
