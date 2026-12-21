@@ -1,4 +1,8 @@
-import { getGradeFromPercentage } from '../curriculum';
+import {
+  getCurriculumMetaForClass,
+  getGradeFromPercentage,
+  type CurriculumMeta,
+} from '../curriculum';
 import {
   averagePercent as calcAveragePercent,
   dedupeExamResults,
@@ -70,7 +74,10 @@ export interface DetailedMarksheetItem {
   enteredCount: number;
   missingCount: number;
   isComplete: boolean;
+  totalFullMarks: number;
   totalPassMarks: number;
+  hasResultTotalMismatch: boolean;
+  curriculumMeta: CurriculumMeta;
   averagePercent: number;
   classAveragePercent: number | null;
   classTopTotal: number | null;
@@ -110,7 +117,8 @@ function buildFallbackSubjectsForResult(result: ExamResult): ExamSubject[] {
   return keys.map((key, idx) => ({
     id: key,
     classId: result.classId,
-    code: String(101 + idx),
+    // Never fabricate numeric board codes (101, 102, ...) when class subjects are missing.
+    code: '',
     nameBn: key,
     nameEn: key,
     fullMarks: 100,
@@ -413,6 +421,7 @@ export function buildMarksheetBatchBundle(input: {
         configuredSubjects.length > 0 ? configuredSubjects : buildFallbackSubjectsForResult(res);
 
       let hasPartBreakdown = false;
+      let totalFullMarks = 0;
       let totalPassMarks = 0;
 
       const subjectRows: MarksheetSubjectRow[] = subjectsForSheet.map((subj) => {
@@ -429,6 +438,7 @@ export function buildMarksheetBatchBundle(input: {
         const entered = Boolean(entry);
         const passed = entered && total >= subj.passMarks;
         const gradeInfo = passed ? getGradeFromPercentage(pct) : { grade: 'F' as LetterGrade, gpa: 0 };
+        totalFullMarks += subj.fullMarks;
         totalPassMarks += subj.passMarks;
 
         return {
@@ -452,9 +462,14 @@ export function buildMarksheetBatchBundle(input: {
         };
       });
 
+      const curriculumMeta = getCurriculumMetaForClass(cls.id);
       const enteredCount = subjectRows.filter((r) => r.entered).length;
       const missingCount = subjectRows.length - enteredCount;
       const isComplete = subjectRows.length > 0 && missingCount === 0;
+      const hasResultTotalMismatch =
+        isComplete &&
+        configuredSubjects.length > 0 &&
+        res.totalFullMarks !== totalFullMarks;
       const meritPosition = !isComplete
         ? null
         : !readOnlyGuardian
@@ -492,8 +507,14 @@ export function buildMarksheetBatchBundle(input: {
         enteredCount,
         missingCount,
         isComplete,
+        totalFullMarks,
         totalPassMarks,
-        averagePercent: calcAveragePercent(res),
+        hasResultTotalMismatch,
+        curriculumMeta,
+        averagePercent:
+          totalFullMarks > 0
+            ? Math.round((res.totalObtained / totalFullMarks) * 1000) / 10
+            : calcAveragePercent(res),
         classAveragePercent: classAvgPercent,
         classTopTotal,
         meritPosition,

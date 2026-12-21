@@ -41,6 +41,7 @@ import {
 import { filterPaymentsForAcademicYear, getFeeHeadLabel } from '../lib/feeLedger';
 import { summarizeAccounts } from '../lib/accounts';
 import { latestPublishedResult, studentDuesTotal } from '../lib/guardianMessages';
+import { isAssignedTeacherName } from '../lib/v2/teacherTools';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
 import {
@@ -443,7 +444,11 @@ export function RoleDashboards({
       const rEmail = (r.teacherEmail || '').trim().toLowerCase();
       const rName = (r.teacherName || '').trim().toLowerCase();
       if (emailLow && rEmail && rEmail === emailLow) return true;
-      if (nameLow && rName && (rName === nameLow || rName.includes(nameLow) || nameLow.includes(rName))) {
+      if (
+        nameLow &&
+        isAssignedTeacherName(r.teacherName) &&
+        (rName === nameLow || rName.includes(nameLow) || nameLow.includes(rName))
+      ) {
         return true;
       }
       return false;
@@ -498,7 +503,7 @@ export function RoleDashboards({
   const dayActiveTeachersCount = useMemo(() => {
     const set = new Set<string>();
     for (const r of routines) {
-      if (r.dayOfWeek === routineDay && r.teacherName.trim()) {
+      if (r.dayOfWeek === routineDay && isAssignedTeacherName(r.teacherName)) {
         set.add(r.teacherName.trim());
       }
     }

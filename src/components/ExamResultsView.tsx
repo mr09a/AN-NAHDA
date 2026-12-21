@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
 import { useBackLayer } from '../lib/backNavigation';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintableHtmlFile, sanitizeFilename, triggerSmartPrint } from '../lib/printDocument';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import {
   calculateStudentExamSummary,
@@ -41,10 +41,15 @@ import {
   type MarksheetScope,
   type MarksheetSortMode,
 } from '../lib/v2/marksheetDocument';
+import { buildTabulationCsv } from '../lib/v2/teacherTools';
 import { generateQrDataUrl } from '../lib/v2/qrVerify';
 import { DigitalCardsHub } from './v2/DigitalCardsHub';
 import { ExamPlannerPanel } from './v2/ExamPlannerPanel';
 import { StudentProgressChart } from './v2/StudentProgressChart';
+import {
+  TeacherExamToolsPanel,
+  type TeacherToolMode,
+} from './v2/TeacherExamToolsPanel';
 import type {
   AcademicClass,
   ExamResult,
@@ -147,8 +152,9 @@ export function ExamResultsView({
   );
   const [selectedTerm, setSelectedTerm] = useState<ExamTerm>('annual');
   const [selectedYear, setSelectedYear] = useState<string>(() =>
-    normalizeExamYear(academicYear || '2026')
+    normalizeExamYear(academicYear || String(new Date().getFullYear()))
   );
+  const [teacherToolMode, setTeacherToolMode] = useState<TeacherToolMode | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -206,7 +212,7 @@ export function ExamResultsView({
       ? `${examTermLabel(selectedTerm, 'bn')} পরীক্ষা ${formatNumber(examYear, 'bn')}`
       : `${examTermLabel(selectedTerm, 'en')} Exam ${examYear}`;
   const yearOptions = useMemo(() => {
-    const years = new Set<string>([normalizeExamYear(academicYear || '2026')]);
+    const years = new Set<string>([normalizeExamYear(academicYear || String(new Date().getFullYear()))]);
     for (const r of examResults) years.add(normalizeExamYear(r.examYear));
     return Array.from(years).sort().reverse();
   }, [academicYear, examResults]);
@@ -648,8 +654,86 @@ export function ExamResultsView({
               </button>
             )}
 
+            {!readOnlyGuardian && classSubjects.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTeacherToolMode((prev) => (prev === 'bulk_entry' ? null : 'bulk_entry'))
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer whitespace-nowrap shrink-0 ${
+                    teacherToolMode === 'bulk_entry'
+                      ? 'bg-[#092C44] text-white border-[#092C44]'
+                      : 'text-[#092C44] bg-indigo-50 border-indigo-200 hover:bg-indigo-100'
+                  }`}
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'একসাথে নম্বর এন্ট্রি' : 'Bulk Marks'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTeacherToolMode((prev) => (prev === 'analytics' ? null : 'analytics'))
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer whitespace-nowrap shrink-0 ${
+                    teacherToolMode === 'analytics'
+                      ? 'bg-[#092C44] text-white border-[#092C44]'
+                      : 'text-slate-700 bg-white border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'বিষয় বিশ্লেষণ' : 'Analytics'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTeacherToolMode((prev) => (prev === 'blank_sheet' ? null : 'blank_sheet'))
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer whitespace-nowrap shrink-0 ${
+                    teacherToolMode === 'blank_sheet'
+                      ? 'bg-[#092C44] text-white border-[#092C44]'
+                      : 'text-slate-700 bg-white border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'ফাঁকা নম্বরপত্র' : 'Blank Sheet'}</span>
+                </button>
+              </>
+            )}
+
             {!readOnlyGuardian && (
               <>
+                <button
+                  type="button"
+                  disabled={classStudents.length === 0 || classSubjects.length === 0}
+                  onClick={() => {
+                    const csv = buildTabulationCsv({
+                      classObj,
+                      classStudents,
+                      classSubjects,
+                      resultsByStudentId,
+                      meritRankByStudentId,
+                    });
+                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${sanitizeFilename(`${classObj?.nameBn || selectedClassId}_${examTitle}_tabulation`)}.csv`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 10000);
+                    onNotify?.(
+                      lang === 'bn'
+                        ? 'ট্যাবুলেশন CSV ফাইল ডাউনলোড হয়েছে'
+                        : 'Tabulation CSV downloaded'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'CSV এক্সপোর্ট' : 'CSV Export'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -935,6 +1019,24 @@ export function ExamResultsView({
             </p>
           )}
         </section>
+      ) : teacherToolMode && !readOnlyGuardian ? (
+        <TeacherExamToolsPanel
+          mode={teacherToolMode}
+          onModeChange={(next) => setTeacherToolMode(next)}
+          lang={lang}
+          madrasaNameBn={madrasaNameBn}
+          madrasaNameEn={madrasaNameEn}
+          examTitle={examTitle}
+          examYear={examYear}
+          term={selectedTerm}
+          classObj={classObj}
+          classSubjects={classSubjects}
+          classStudents={classStudents}
+          resultsByStudentId={resultsByStudentId}
+          canEdit={canEditSelectedClass}
+          onSaveResult={onSaveResult}
+          onNotify={onNotify}
+        />
       ) : (
         /* Class Tabulation Table */
         <section
@@ -1871,6 +1973,7 @@ export function ExamResultsView({
                     return (
                       <article
                         key={`${item.classObj.id}-${item.student.id}`}
+                        data-high-subject-count={item.subjects.length >= 12 ? 'true' : undefined}
                         className="print-sheet-page marksheet-sheet bg-white border-2 border-[#092C44] rounded-xl p-5 sm:p-7 space-y-4 shadow-xs print:shadow-none"
                       >
                         <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
@@ -1997,6 +2100,14 @@ export function ExamResultsView({
                             </div>
                           )}
                         </div>
+
+                        {item.hasResultTotalMismatch && (
+                          <div className="no-print bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 text-[11px] font-medium text-amber-900">
+                            {lang === 'bn'
+                              ? `সতর্কতা: সংরক্ষিত ফলাফলের মোট পূর্ণমান (${formatNumber(item.result.totalFullMarks, 'bn')}) বর্তমান অফিসিয়াল বিষয়ের যোগফল (${formatNumber(item.totalFullMarks, 'bn')}) থেকে ভিন্ন। সঠিক যোগফল এখানে দেখানো হয়েছে — নম্বরটি পুনরায় সংরক্ষণ করুন।`
+                              : `Notice: Saved result total (${item.result.totalFullMarks}) differs from current subject sum (${item.totalFullMarks}). Showing the accurate subject sum — please re-save this result.`}
+                          </div>
+                        )}
 
                         {/* Subject-wise Detailed Marks Breakdown Table */}
                         <div className="overflow-x-auto">
@@ -2131,7 +2242,7 @@ export function ExamResultsView({
                                   সর্বমোট (Grand Total)
                                 </td>
                                 <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular">
-                                  {formatNumber(item.result.totalFullMarks, 'bn')}
+                                  {formatNumber(item.totalFullMarks, 'bn')}
                                 </td>
                                 <td className="py-2 px-2 border-r border-slate-200 text-center font-mono-tabular text-slate-600">
                                   {formatNumber(item.totalPassMarks, 'bn')}
@@ -2199,8 +2310,8 @@ export function ExamResultsView({
                             <span className="text-slate-500 block">মোট নম্বর</span>
                             <strong className="font-mono-tabular text-sm text-[#092C44]">
                               {item.enteredCount > 0
-                                ? `${formatNumber(item.result.totalObtained, 'bn')} / ${formatNumber(item.result.totalFullMarks, 'bn')}`
-                                : `নম্বর নেই / ${formatNumber(item.result.totalFullMarks, 'bn')}`}
+                                ? `${formatNumber(item.result.totalObtained, 'bn')} / ${formatNumber(item.totalFullMarks, 'bn')}`
+                                : `নম্বর নেই / ${formatNumber(item.totalFullMarks, 'bn')}`}
                             </strong>
                           </div>
                           <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">

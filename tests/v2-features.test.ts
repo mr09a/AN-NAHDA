@@ -36,7 +36,23 @@ import {
   buildStaffShareMessage,
   getOfficialReleasePageUrl,
 } from '../src/lib/v2/appShareGuide';
-import { buildGuardianReminderText } from '../src/lib/i18n';
+import { DEFAULT_ALIA_ROUTINE_TEMPLATE, buildGuardianReminderText } from '../src/lib/i18n';
+import {
+  sanitizeBackupRoutine,
+  sanitizeBackupStudent,
+  sanitizeBackupSubject,
+} from '../src/lib/security';
+import {
+  detectCurriculumMismatch,
+  getBoardSubjectsForClass,
+  getCurriculumMetaForClass,
+} from '../src/lib/curriculum';
+import {
+  buildSubjectAnalyticsRows,
+  buildTabulationCsv,
+  isAssignedTeacherName,
+  mergeSubjectMarkIntoResult,
+} from '../src/lib/v2/teacherTools';
 import {
   MADRASAH_GRADING_SCALE,
   buildMarksheetBatchBundle,
@@ -754,4 +770,273 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(sanitizeFilename('  আন-নাহদা / বার্ষিক (২০২৬)  ')).toBe('আন-নাহদা_বার্ষিক_২০২৬');
     expect(sanitizeFilename('***')).toBe('annahda_document');
   });
+
+  test('print CSS has no duplicated marksheet rules and handles AbortError on share cancel', () => {
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    const cssDup = css.match(/\.marksheet-sheet\s*>\s*\*\s*\+\s*\*/g) || [];
+    expect(cssDup.length).toBe(1);
+    expect(css).toContain('data-high-subject-count="true"');
+
+    const pd = readFileSync(new URL('../src/lib/printDocument.ts', import.meta.url), 'utf8');
+    const pdDup = pd.match(/\.marksheet-sheet\s*>\s*\*\s*\+\s*\*/g) || [];
+    expect(pdDup.length).toBe(1);
+    expect(pd).toContain('data-high-subject-count="true"');
+    expect(pd).toContain("err.name === 'AbortError'");
+    expect(pd).toContain('resolveNativePrint()');
+  });
 });
+
+describe('official NCTB/BMEB curriculum accuracy', () => {
+  const expectedTotals: Record<string, { count: number; total: number; coded: boolean }> = {
+    play: { count: 5, total: 500, coded: false },
+    nursery: { count: 5, total: 500, coded: false },
+    'class-1': { count: 6, total: 600, coded: false },
+    'class-2': { count: 6, total: 600, coded: false },
+    'class-3': { count: 8, total: 800, coded: false },
+    'class-4': { count: 8, total: 800, coded: false },
+    'class-5': { count: 8, total: 800, coded: false },
+    'class-6': { count: 12, total: 1050, coded: true },
+    'class-7': { count: 12, total: 1050, coded: true },
+    'class-8': { count: 12, total: 1050, coded: true },
+    'class-9': { count: 14, total: 1350, coded: true },
+    'class-10': { count: 14, total: 1350, coded: true },
+  };
+
+  test('every class has accurate subject count, total marks, pass marks, and part sums', () => {
+    for (const [classId, exp] of Object.entries(expectedTotals)) {
+      const list = getBoardSubjectsForClass(classId);
+      const meta = getCurriculumMetaForClass(classId);
+      const totalMarks = list.reduce((sum, s) => sum + s.fullMarks, 0);
+      expect(list.length).toBe(exp.count);
+      expect(totalMarks).toBe(exp.total);
+      expect(meta.totalSubjects).toBe(exp.count);
+      expect(meta.totalFullMarks).toBe(exp.total);
+      expect(meta.isBoardCoded).toBe(exp.coded);
+      const seenCodes = new Set<string>();
+      for (const subj of list) {
+        expect(subj.writtenMarks + subj.mcqMarks + subj.oralPracticalMarks).toBe(subj.fullMarks);
+        if (exp.coded) {
+          expect(subj.code.length).toBeGreaterThanOrEqual(3);
+          expect(seenCodes.has(subj.code)).toBe(false);
+          seenCodes.add(subj.code);
+        } else {
+          expect(subj.code).toBe('');
+        }
+      }
+    }
+  });
+
+  test('verifies exact official BMEB Dakhil subject codes and detects legacy mismatches', () => {
+    const c9 = getBoardSubjectsForClass('class-9');
+    expect(c9.map((s) => s.code)).toEqual([
+      '101', '102', '133', '103', '104', '134', '135',
+      '136', '137', '108', '109', '143', '140', '113',
+    ]);
+    const legacy = c9.slice(0, 2).map((s, i) => ({
+      ...s,
+      id: `class-9-subj-${i + 1}`,
+      code: i === 0 ? '105' : '199',
+      updatedAt: null,
+    }));
+    expect(detectCurriculumMismatch('class-9', legacy)?.hasWrongBoardCodes).toBe(true);
+  });
+
+  test('marksheet fallback subjects never fabricate numeric board codes and flags total mismatch', () => {
+    const cls: AcademicClass = {
+      id: 'class-5',
+      nameBn: '৫ম শ্রেণি',
+      nameEn: 'Class 5',
+      level: 'ebtedayee',
+      order: 7,
+      targetSeats: 40,
+      previousCount: 0,
+      monthlyFee: 800,
+      admissionFee: 800,
+      sessionFee: 500,
+      developmentFee: 500,
+      examFee: 500,
+      updatedAt: null,
+    };
+    const stu = makeStudent({ id: 'stu-fb', classId: 'class-5', classRoll: 1 });
+    const res: ExamResult = {
+      id: 'res-fb',
+      studentId: 'stu-fb',
+      classId: 'class-5',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      marksBySubject: { Bangla: { written: 70, mcq: 0, oral: 0, total: 70 } },
+      totalObtained: 70,
+      totalFullMarks: 100,
+      gpa: 4,
+      letterGrade: 'A',
+      passed: true,
+      updatedBy: 'Admin',
+      updatedAt: null,
+    };
+    const bundle = buildMarksheetBatchBundle({
+      scope: 'student',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      madrasaNameBn: 'আন-নাহদা',
+      madrasaNameEn: 'An-Nahda',
+      classes: [cls],
+      students: [stu],
+      examSubjects: [],
+      examResults: [res],
+      selectedClassId: 'class-5',
+      selectedStudentId: 'stu-fb',
+    });
+    expect(bundle.items[0].subjects[0].code).toBe('');
+    expect(bundle.items[0].totalFullMarks).toBe(100);
+    expect(bundle.items[0].curriculumMeta.isBoardCoded).toBe(false);
+    expect(bundle.items[0].hasResultTotalMismatch).toBe(false);
+  });
+});
+
+describe('No fabricated defaults in routine templates and backup sanitizers', () => {
+  test('DEFAULT_ALIA_ROUTINE_TEMPLATE has no fake teacher names, rooms, or diary periods', () => {
+    const forbiddenTeachers = [
+      'মাওলানা আবুল কালাম',
+      'মুফতি রাশেদুল ইসলাম',
+      'মোঃ সাইফুল ইসলাম',
+      'মোঃ তানভীর আহমেদ',
+      'মোঃ নাজমুল হাসান',
+      'মোঃ কামরুল হাসান',
+      'মাওলানা মাহমুদুল হক',
+      'শ্রেণি শিক্ষক',
+      'সকল শ্রেণি শিক্ষক',
+    ];
+    expect(DEFAULT_ALIA_ROUTINE_TEMPLATE.length).toBeGreaterThan(0);
+    for (const slot of DEFAULT_ALIA_ROUTINE_TEMPLATE) {
+      expect(slot.room).toBe('');
+      expect(forbiddenTeachers).not.toContain(slot.teacherName);
+      expect(slot.teacherName).toBe('নির্ধারিত নয়');
+      expect(isAssignedTeacherName(slot.teacherName)).toBe(false);
+      expect(slot.subjectBn).not.toContain('ডায়েরি');
+      expect(slot.subjectBn).not.toContain('ডায়েরি');
+      expect(slot.subjectEn.toLowerCase()).not.toContain('diary');
+    }
+  });
+
+  test('backup sanitizers leave missing codes, phones, sections, relations, and rooms blank', () => {
+    expect(sanitizeBackupSubject('subj-1', { classId: 'class-6', nameBn: 'কুরআন' })?.code).toBe('');
+    const stu = sanitizeBackupStudent('stu-1', { classId: 'class-6', name: 'Test Student' });
+    expect(stu?.admissionNo).toBe('—');
+    expect(stu?.section).toBe('');
+    expect(stu?.guardianRelation).toBe('');
+    expect(stu?.guardianPhone).toBe('');
+    const rtn = sanitizeBackupRoutine('rtn-1', { classId: 'class-6', subjectBn: 'বাংলা' });
+    expect(rtn?.teacherName).toBe('নির্ধারিত নয়');
+    expect(rtn?.room).toBe('');
+  });
+});
+
+describe('Teacher exam tools (bulk merge, analytics, tabulation CSV)', () => {
+  const cls: AcademicClass = {
+    id: 'class-6',
+    nameBn: '৬ষ্ঠ শ্রেণি',
+    nameEn: 'Class 6',
+    level: 'dakhil',
+    order: 8,
+    targetSeats: 40,
+    previousCount: 0,
+    monthlyFee: 1000,
+    admissionFee: 1000,
+    sessionFee: 500,
+    developmentFee: 500,
+    examFee: 500,
+    updatedAt: null,
+  };
+  const subjects: ExamSubject[] = [
+    {
+      id: 's1', classId: 'class-6', code: '101', nameBn: 'কুরআন মাজিদ', nameEn: 'Quran',
+      fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33, order: 1, updatedAt: null,
+    },
+    {
+      id: 's2', classId: 'class-6', code: '108', nameBn: 'গণিত', nameEn: 'Math',
+      fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33, order: 2, updatedAt: null,
+    },
+  ];
+  const stu1 = makeStudent({ id: 't1', classId: 'class-6', classRoll: 1, nameBn: 'রাহিম' });
+  const stu2 = makeStudent({ id: 't2', classId: 'class-6', classRoll: 2, nameBn: '=SUM(A1)' });
+
+  test('mergeSubjectMarkIntoResult preserves other subjects and recomputes totals accurately', () => {
+    const existing: ExamResult = {
+      id: 'er-1', studentId: 't1', classId: 'class-6', examYear: '2026', term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      marksBySubject: { s1: { written: 80, mcq: 0, oral: 0, total: 80, directTotal: true } },
+      totalObtained: 80, totalFullMarks: 200, gpa: 5, letterGrade: 'A+', passed: true,
+      published: true, meritPosition: 1, updatedBy: 'T', updatedAt: null,
+    };
+    const merged = mergeSubjectMarkIntoResult({
+      student: stu1,
+      classId: 'class-6',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+      classSubjects: subjects,
+      existingResult: existing,
+      subjectId: 's2',
+      entry: { written: 20, mcq: 0, oral: 0, total: 20, directTotal: true },
+    });
+    expect(merged.marksBySubject.s1?.total).toBe(80);
+    expect(merged.marksBySubject.s2?.total).toBe(20);
+    expect(merged.totalObtained).toBe(100);
+    expect(merged.totalFullMarks).toBe(200);
+    expect(merged.passed).toBe(false);
+    expect(merged.published).toBe(true);
+  });
+
+  test('buildSubjectAnalyticsRows computes missing, avg, high, low, and failed student list', () => {
+    const rMap = new Map<string, ExamResult>([
+      [
+        't1',
+        {
+          id: 'r1', studentId: 't1', classId: 'class-6', examYear: '2026', term: 'annual',
+          examTitle: 'বার্ষিক',
+          marksBySubject: { s1: { written: 85, mcq: 0, oral: 0, total: 85, directTotal: true } },
+          totalObtained: 85, totalFullMarks: 200, gpa: 5, letterGrade: 'A+', passed: true,
+          updatedBy: 'T', updatedAt: null,
+        },
+      ],
+      [
+        't2',
+        {
+          id: 'r2', studentId: 't2', classId: 'class-6', examYear: '2026', term: 'annual',
+          examTitle: 'বার্ষিক',
+          marksBySubject: { s1: { written: 25, mcq: 0, oral: 0, total: 25, directTotal: true } },
+          totalObtained: 25, totalFullMarks: 200, gpa: 0, letterGrade: 'F', passed: false,
+          updatedBy: 'T', updatedAt: null,
+        },
+      ],
+    ]);
+    const rows = buildSubjectAnalyticsRows({
+      classSubjects: subjects,
+      classStudents: [stu1, stu2],
+      resultsByStudentId: rMap,
+    });
+    expect(rows[0].enteredCount).toBe(2);
+    expect(rows[0].missingCount).toBe(0);
+    expect(rows[0].averageMark).toBe(55);
+    expect(rows[0].highestMark).toBe(85);
+    expect(rows[0].lowestMark).toBe(25);
+    expect(rows[0].passRatePercent).toBe(50);
+    expect(rows[0].failedStudents).toHaveLength(1);
+    expect(rows[1].enteredCount).toBe(0);
+    expect(rows[1].missingCount).toBe(2);
+
+    const csv = buildTabulationCsv({
+      classObj: cls,
+      classStudents: [stu1, stu2],
+      classSubjects: subjects,
+      resultsByStudentId: rMap,
+      meritRankByStudentId: new Map(),
+    });
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain("'=SUM(A1)");
+    expect(csv).toContain('Incomplete (1 missing)');
+  });
+});
+

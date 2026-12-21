@@ -389,13 +389,6 @@
     padding-top: 12px !important;
   }
 
-.marksheet-sheet > * + * {
-    margin-top: 6px !important;
-  }
-  .marksheet-sheet > *:last-child {
-    margin-top: auto !important;
-    padding-top: 12px !important;
-  }
   .marksheet-sheet img {
     width: 48px !important;
     height: 48px !important;
@@ -427,6 +420,32 @@
     padding: 2px 5px !important;
     line-height: 1.25 !important;
     overflow-wrap: break-word;
+  }
+
+  /* Compact spacing for 12-14 subject Junior Dakhil & Dakhil sheets so signatures fit A4 portrait without clipping */
+  .marksheet-sheet[data-high-subject-count="true"] {
+    padding: 9px 14px !important;
+  }
+  .marksheet-sheet[data-high-subject-count="true"] > * + * {
+    margin-top: 4px !important;
+  }
+  .marksheet-sheet[data-high-subject-count="true"] img {
+    width: 42px !important;
+    height: 42px !important;
+  }
+  .marksheet-sheet[data-high-subject-count="true"] h2 {
+    font-size: 16px !important;
+  }
+  .marksheet-sheet[data-high-subject-count="true"] table {
+    font-size: 10.5px !important;
+  }
+  .marksheet-sheet[data-high-subject-count="true"] th,
+  .marksheet-sheet[data-high-subject-count="true"] td {
+    padding: 1.5px 4px !important;
+    line-height: 1.18 !important;
+  }
+  .marksheet-sheet[data-high-subject-count="true"] > *:last-child {
+    padding-top: 8px !important;
   }
 
   .print-modal-sheet .space-y-8 > :not([hidden]) ~ :not([hidden]) {

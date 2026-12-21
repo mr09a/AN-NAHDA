@@ -47,7 +47,7 @@ export function ExamPlannerPanel({
     () => [...classes].sort((a, b) => a.order - b.order),
     [classes]
   );
-  const year = normalizeExamYear(academicYear || '2026');
+  const year = normalizeExamYear(academicYear || String(new Date().getFullYear()));
 
   const [subTab, setSubTab] = useState<'routine' | 'seat_plan'>('routine');
   const [term, setTerm] = useState<ExamTerm>('annual');

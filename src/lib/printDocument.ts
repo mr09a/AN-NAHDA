@@ -416,13 +416,6 @@ export function buildStandalonePrintableHtml(
         margin-top: auto !important;
         padding-top: 12px !important;
       }
-.marksheet-sheet > * + * {
-        margin-top: 6px !important;
-      }
-      .marksheet-sheet > *:last-child {
-        margin-top: auto !important;
-        padding-top: 12px !important;
-      }
       .marksheet-sheet img {
         width: 48px !important;
         height: 48px !important;
@@ -451,6 +444,30 @@ export function buildStandalonePrintableHtml(
         padding: 2px 5px !important;
         line-height: 1.25 !important;
         overflow-wrap: break-word;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] {
+        padding: 9px 14px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] > * + * {
+        margin-top: 4px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] img {
+        width: 42px !important;
+        height: 42px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] h2 {
+        font-size: 16px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] table {
+        font-size: 10.5px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] th,
+      .marksheet-sheet[data-high-subject-count="true"] td {
+        padding: 1.5px 4px !important;
+        line-height: 1.18 !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] > *:last-child {
+        padding-top: 8px !important;
       }
       img {
         display: inline-block !important;
@@ -540,14 +557,22 @@ export function exportPrintableHtmlFile(
                     : 'Document share/save opened'
                 );
               })
-              .catch(() => {
-                // Fallback to native Android PrintManager (includes built-in "Save as PDF")
-                const androidBridge = (
-                  window as unknown as {
-                    AndroidPrint?: { printPage?: (jobTitle?: string) => void };
-                  }
-                ).AndroidPrint;
-                androidBridge?.printPage?.(title);
+              .catch((err: unknown) => {
+                // Respect explicit user cancellation instead of unexpectedly popping PrintManager
+                if (err instanceof Error && err.name === 'AbortError') {
+                  return;
+                }
+                // Fallback to unified native Android print bridge (includes built-in "Save as PDF")
+                const nativePrint = resolveNativePrint();
+                if (nativePrint) {
+                  void nativePrint(title);
+                } else {
+                  onNotify?.(
+                    lang === 'bn'
+                      ? 'ডকুমেন্ট শেয়ার করা যায়নি — প্রিন্ট / PDF বাটন ব্যবহার করুন'
+                      : 'Could not share document — please use Print / PDF'
+                  );
+                }
               });
             return true;
           }
