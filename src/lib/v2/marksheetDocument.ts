@@ -73,6 +73,7 @@ export interface DetailedMarksheetItem {
    * print as অসম্পূর্ণ, never as passed/failed with invented zeros. */
   enteredCount: number;
   missingCount: number;
+  failedSubjectCount: number;
   isComplete: boolean;
   totalFullMarks: number;
   totalPassMarks: number;
@@ -465,6 +466,7 @@ export function buildMarksheetBatchBundle(input: {
       const curriculumMeta = getCurriculumMetaForClass(cls.id);
       const enteredCount = subjectRows.filter((r) => r.entered).length;
       const missingCount = subjectRows.length - enteredCount;
+      const failedSubjectCount = subjectRows.filter((r) => r.entered && !r.passed).length;
       const isComplete = subjectRows.length > 0 && missingCount === 0;
       const hasResultTotalMismatch =
         isComplete &&
@@ -506,6 +508,7 @@ export function buildMarksheetBatchBundle(input: {
         hasPartBreakdown,
         enteredCount,
         missingCount,
+        failedSubjectCount,
         isComplete,
         totalFullMarks,
         totalPassMarks,

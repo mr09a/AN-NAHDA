@@ -841,3 +841,84 @@ export function teacherCanEditClass(
     access.assignedClassIds.includes(classId)
   );
 }
+
+function timestampToMillis(value: unknown): number | null {
+  if (!value) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : null;
+  if (typeof value === 'object') {
+    const obj = value as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      const ms = obj.toMillis();
+      return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      const nanos = typeof obj.nanoseconds === 'number' && Number.isFinite(obj.nanoseconds) ? obj.nanoseconds : 0;
+      return obj.seconds * 1000 + Math.floor(nanos / 1_000_000);
+    }
+  }
+  return null;
+}
+
+export interface MemberManageDecision {
+  allowed: boolean;
+  reason?: 'owner' | 'senior_admin' | 'self' | 'not_admin';
+}
+
+/**
+ * Mirrors Firestore `canManageMemberTarget`:
+ * - Workspace owner can manage every non-self member (and edit own record).
+ * - A non-owner admin has full management power over non-admin staff and
+ *   over admins created strictly AFTER them, but can NEVER edit, demote,
+ *   suspend, or delete the workspace owner or any earlier admin (or an
+ *   admin whose createdAt timestamp is missing/equal — fail closed).
+ */
+export function canManageMemberRecord(input: {
+  actorUid: string;
+  actorRole: StaffRole | null | undefined;
+  actorCreatedAt?: unknown;
+  isOwner: boolean;
+  ownerId?: string | null;
+  ownerEmail?: string | null;
+  target: {
+    id?: string;
+    uid?: string;
+    email?: string;
+    role: StaffRole;
+    createdAt?: unknown;
+  };
+  action: 'edit' | 'suspend' | 'remove';
+}): MemberManageDecision {
+  if (!input.isOwner && input.actorRole !== 'admin') {
+    return { allowed: false, reason: 'not_admin' };
+  }
+  const targetUid = input.target.uid || input.target.id || '';
+  const targetEmail = normalizeEmail(input.target.email || '');
+  const ownerEmail = normalizeEmail(input.ownerEmail || '');
+  const isTargetOwner =
+    Boolean(input.ownerId && targetUid === input.ownerId) ||
+    Boolean(ownerEmail && targetEmail === ownerEmail);
+
+  if (input.actorUid && targetUid === input.actorUid) {
+    if (input.action === 'suspend' || input.action === 'remove') {
+      return { allowed: false, reason: 'self' };
+    }
+    return { allowed: true };
+  }
+  if (input.isOwner) {
+    return { allowed: true };
+  }
+  if (isTargetOwner) {
+    return { allowed: false, reason: 'owner' };
+  }
+  if (input.target.role !== 'admin') {
+    return { allowed: true };
+  }
+  const actorMs = timestampToMillis(input.actorCreatedAt);
+  const targetMs = timestampToMillis(input.target.createdAt);
+  if (actorMs !== null && targetMs !== null && actorMs < targetMs) {
+    return { allowed: true };
+  }
+  return { allowed: false, reason: 'senior_admin' };
+}
+

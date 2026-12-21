@@ -795,9 +795,9 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     'class-3': { count: 8, total: 800, coded: false },
     'class-4': { count: 8, total: 800, coded: false },
     'class-5': { count: 8, total: 800, coded: false },
-    'class-6': { count: 12, total: 1050, coded: true },
-    'class-7': { count: 12, total: 1050, coded: true },
-    'class-8': { count: 12, total: 1050, coded: true },
+    'class-6': { count: 14, total: 1300, coded: true },
+    'class-7': { count: 14, total: 1300, coded: true },
+    'class-8': { count: 14, total: 1300, coded: true },
     'class-9': { count: 14, total: 1350, coded: true },
     'class-10': { count: 14, total: 1350, coded: true },
   };
@@ -815,7 +815,8 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
       const seenCodes = new Set<string>();
       for (const subj of list) {
         expect(subj.writtenMarks + subj.mcqMarks + subj.oralPracticalMarks).toBe(subj.fullMarks);
-        if (exp.coded) {
+        if (subj.codeSource === 'bmeb') {
+          expect(exp.coded).toBe(true);
           expect(subj.code.length).toBeGreaterThanOrEqual(3);
           expect(seenCodes.has(subj.code)).toBe(false);
           seenCodes.add(subj.code);
@@ -827,6 +828,19 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
   });
 
   test('verifies exact official BMEB Dakhil subject codes and detects legacy mismatches', () => {
+    const c6 = getBoardSubjectsForClass('class-6');
+    expect(c6.map((s) => s.code)).toEqual([
+      '101', '103', '104', '133', '108', '117', '134',
+      '135', '136', '137', '143', '140', '113', '',
+    ]);
+    const guessedGk = c6.map((s, i) => ({
+      ...s,
+      id: `class-6-subj-${i + 1}`,
+      code: s.nameEn === 'General Knowledge' ? '149' : s.code,
+      updatedAt: null,
+    }));
+    expect(detectCurriculumMismatch('class-6', guessedGk)?.hasLegacyFabricatedCodes).toBe(true);
+
     const c9 = getBoardSubjectsForClass('class-9');
     expect(c9.map((s) => s.code)).toEqual([
       '101', '102', '133', '103', '104', '134', '135',
@@ -839,6 +853,40 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
       updatedAt: null,
     }));
     expect(detectCurriculumMismatch('class-9', legacy)?.hasWrongBoardCodes).toBe(true);
+  });
+
+  test('academic transcript removes Student ID, date, বিস্তারিত, and মুহতামিম labels', () => {
+    const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
+    const sheetStart = examSrc.indexOf('{/* Per-Student A4 Academic Transcript Pages */}');
+    const sheetEnd = examSrc.indexOf('{/* Official Printable Exam Admit Card Modal');
+    expect(sheetStart).toBeGreaterThan(-1);
+    const sheetJsx = examSrc.slice(sheetStart, sheetEnd);
+    expect(sheetJsx).toContain('একাডেমিক ট্রান্সক্রিপ্ট (Academic Transcript)');
+    expect(sheetJsx).toContain('marksheet-watermark');
+    expect(sheetJsx).toContain('marksheet-grading-table');
+    expect(sheetJsx).toContain('খেলাধুলা (Sports)');
+    expect(sheetJsx).toContain('শিক্ষার্থীর স্বাক্ষর');
+    expect(sheetJsx).toContain('শ্রেণি শিক্ষক');
+    expect(sheetJsx).toContain('অধ্যক্ষ');
+    expect(sheetJsx).not.toContain('Spots');
+    expect(sheetJsx).not.toContain('বিস্তারিত');
+    expect(sheetJsx).not.toContain('Student ID');
+    expect(sheetJsx).not.toContain('জন্ম তারিখ:');
+    expect(sheetJsx).not.toContain('todayCal.gregorian.fullBn');
+    expect(sheetJsx).not.toContain('মুহতামিম');
+
+    const c5 = getBoardSubjectsForClass('class-5');
+    expect(c5.some((s) => s.nameBn.includes('ওয়াল কাওয়াইদ') && s.code === '')).toBe(true);
+
+    for (const rel of [
+      '../src/components/ExamResultsView.tsx',
+      '../src/components/StudentsAndMissingView.tsx',
+      '../src/components/v2/DigitalCardsHub.tsx',
+      '../src/components/RoutineView.tsx',
+    ]) {
+      const content = readFileSync(new URL(rel, import.meta.url), 'utf8');
+      expect(content).not.toMatch(/মুহতামিম|muhtamim/i);
+    }
   });
 
   test('marksheet fallback subjects never fabricate numeric board codes and flags total mismatch', () => {

@@ -1964,7 +1964,7 @@ export function RoutineView({
                   {lang === 'bn' ? 'শিক্ষা সচিব / রুটিন কমিটি' : 'Academic Coordinator'}
                 </div>
                 <div className="border-t border-slate-400 pt-1.5 px-4">
-                  {lang === 'bn' ? 'অধ্যক্ষ / মুহতামিমের স্বাক্ষর' : 'Principal Signature'}
+                  {lang === 'bn' ? 'অধ্যক্ষের স্বাক্ষর' : 'Principal Signature'}
                 </div>
               </div>
             </div>

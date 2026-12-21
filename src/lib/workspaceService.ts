@@ -48,6 +48,7 @@ import {
 } from './firebase';
 import {
   authEmailVerified,
+  canManageMemberRecord,
   resolveAuthEmail,
   emailToInviteId,
   memberInviteId,
@@ -630,12 +631,54 @@ async function writeMemberRecord(
   return member;
 }
 
+async function assertCanManageMemberTarget(
+  workspaceId: string,
+  actorUid: string,
+  targetUid: string,
+  action: 'edit' | 'suspend' | 'remove'
+): Promise<void> {
+  const [ws, actorMember, targetMember] = await Promise.all([
+    getWorkspaceById(workspaceId).catch(() => null),
+    getWorkspaceMemberByUid(workspaceId, actorUid, { preferCache: false }),
+    getWorkspaceMemberByUid(workspaceId, targetUid, { preferCache: false }),
+  ]);
+  if (!targetMember) return;
+  const decision = canManageMemberRecord({
+    actorUid,
+    actorRole: actorMember?.role,
+    actorCreatedAt: actorMember?.createdAt,
+    isOwner: Boolean(ws?.ownerId && ws.ownerId === actorUid),
+    ownerId: ws?.ownerId,
+    ownerEmail: ws?.ownerEmail,
+    target: targetMember,
+    action,
+  });
+  if (!decision.allowed) {
+    if (decision.reason === 'owner') {
+      throw new Error('প্রধান অ্যাডমিনের (মালিক) অনুমতি পরিবর্তন, বন্ধ বা অপসারণ করা যাবে না।');
+    }
+    if (decision.reason === 'senior_admin') {
+      throw new Error('আগের অ্যাডমিনের অনুমতি পরিবর্তন, বন্ধ বা অপসারণ করা যাবে না।');
+    }
+    if (decision.reason === 'self') {
+      throw new Error('নিজের অ্যাকাউন্ট বন্ধ বা অপসারণ করা যাবে না।');
+    }
+    throw new Error('শুধু অনুমোদিত অ্যাডমিন এই কাজটি করতে পারবেন।');
+  }
+}
+
 /** Creates/updates the UID-keyed member record. Admin-only. */
 export async function saveWorkspaceMemberByUid(
   workspaceId: string,
   payload: SaveMemberPayload
 ): Promise<WorkspaceMember> {
-  await requireWorkspaceAdmin(workspaceId);
+  const actorUid = await requireWorkspaceAdmin(workspaceId);
+  await assertCanManageMemberTarget(
+    workspaceId,
+    actorUid,
+    payload.uid.trim(),
+    payload.status === 'suspended' ? 'suspend' : 'edit'
+  );
   return writeMemberRecord(workspaceId, payload);
 }
 
@@ -689,6 +732,12 @@ export async function setWorkspaceMemberStatus(
   if (uid === actorUid && status === 'suspended') {
     throw new Error('নিজের অ্যাকাউন্ট স্থগিত করা যাবে না। (You cannot suspend yourself)');
   }
+  await assertCanManageMemberTarget(
+    workspaceId,
+    actorUid,
+    uid,
+    status === 'suspended' ? 'suspend' : 'edit'
+  );
   const path = `workspaces/${workspaceId}/members/${uid}`;
   try {
     await updateDoc(doc(db, 'workspaces', workspaceId, 'members', uid), {
@@ -737,6 +786,7 @@ export async function removeWorkspaceMember(
   if (memberId === actorUid) {
     throw new Error('নিজের সদস্য রেকর্ড মুছে ফেলা যাবে না। (You cannot remove yourself)');
   }
+  await assertCanManageMemberTarget(workspaceId, actorUid, memberId, 'remove');
   const path = `workspaces/${workspaceId}/members/${memberId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', memberId));
@@ -1119,7 +1169,7 @@ export async function claimWorkspaceMemberInvite(
         role: member.role,
         assignedClassIds: member.assignedClassIds,
         status: member.status,
-        createdAt: serverTimestamp(),
+        createdAt: existingMember?.createdAt ?? serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       tx.update(inviteRef, {

@@ -574,7 +574,7 @@ export function DigitalCardsHub({
                     {bn ? `তারিখ: ${today}` : `Date: ${today}`}
                   </p>
                   <p className="border-t border-slate-400 pt-1.5 px-6 font-bold text-[#092C44]">
-                    {bn ? 'অধ্যক্ষ / মুহতামিমের স্বাক্ষর' : 'Principal Signature'}
+                    {bn ? 'অধ্যক্ষের স্বাক্ষর' : 'Principal Signature'}
                   </p>
                 </div>
               </article>

@@ -171,6 +171,31 @@ service cloud.firestore {
       return memberRole(workspaceId) == 'admin' || isWorkspaceOwner(workspaceId);
     }
 
+    function isOwnerMemberId(workspaceId, targetMemberId) {
+      return workspaceExists(workspaceId)
+        && targetMemberId == workspaceData(workspaceId).get('ownerId', '');
+    }
+
+    // Admin hierarchy: a non-owner admin has full management power over
+    // non-admin staff and over admins added AFTER them, but can never
+    // edit, demote, suspend, or delete the workspace owner or any admin
+    // whose member record existed earlier (or lacks a createdAt timestamp).
+    function canManageMemberTarget(workspaceId, targetMemberId, targetData) {
+      return isWorkspaceOwner(workspaceId)
+        || (
+          !isOwnerMemberId(workspaceId, targetMemberId)
+          && (
+            lowerOrEmpty(targetData.get('role', '')) != 'admin'
+            || (
+              hasMemberDoc(workspaceId)
+              && memberData(workspaceId).get('createdAt', null) is timestamp
+              && targetData.get('createdAt', null) is timestamp
+              && memberData(workspaceId).createdAt < targetData.createdAt
+            )
+          )
+        );
+    }
+
     function isModerator(workspaceId) {
       return memberRole(workspaceId) == 'moderator';
     }
@@ -905,12 +930,14 @@ service cloud.firestore {
     // A verified invitee may create exactly the member record an admin
     // invited: same email, role and class assignment, status active.
     function claimableInviteFor(workspaceId, data) {
-      let invite = exists(invitePath(workspaceId, data.email))
-        ? get(invitePath(workspaceId, data.email)).data : {};
+      let emailKey = lowerOrEmpty(data.email);
+      let invite = exists(invitePath(workspaceId, emailKey))
+        ? get(invitePath(workspaceId, emailKey)).data : {};
       return emailVerified()
-        && data.email.lower() == authEmail().lower()
+        && emailKey != ''
+        && emailKey == authEmail().lower()
         && invite.get('status', '') == 'pending'
-        && lowerOrEmpty(invite.get('email', '')) == data.email.lower()
+        && lowerOrEmpty(invite.get('email', '')) == emailKey
         && lowerOrEmpty(invite.get('role', '')) == data.role
         && invite.get('assignedClassIds', []) == data.assignedClassIds;
     }
@@ -1151,18 +1178,16 @@ service cloud.firestore {
               isAdmin(workspaceId)
               && incoming().uid == existing().get('uid', memberId)
               && incoming().createdAt == existing().get('createdAt', incoming().createdAt)
-              && (
-                memberId != workspaceData(workspaceId).get('ownerId', '')
-                || (incoming().role == 'admin' && incoming().status == 'active')
-              )
+              && canManageMemberTarget(workspaceId, memberId, existing())
             )
           );
 
-        // Admin only; never delete yourself or the workspace owner.
+        // Admin only; never delete yourself, the workspace owner, or an
+        // earlier admin (non-owner admins can remove only staff or newer admins).
         allow delete: if isValidId(workspaceId) && isValidId(memberId)
           && isAdmin(workspaceId)
           && memberId != authUid()
-          && memberId != workspaceData(workspaceId).get('ownerId', '');
+          && canManageMemberTarget(workspaceId, memberId, existing());
       }
 
       // ---- member invites ---------------------------------------------------
@@ -1186,7 +1211,9 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            isAdmin(workspaceId)
+            (isAdmin(workspaceId)
+              && (isWorkspaceOwner(workspaceId)
+                  || lowerOrEmpty(existing().get('email', '')) != lowerOrEmpty(workspaceData(workspaceId).get('ownerEmail', ''))))
             || (
               emailVerified()
               && existing().status == 'pending'
@@ -1198,7 +1225,10 @@ service cloud.firestore {
                    .hasOnly(['status', 'claimedByUid', 'claimedAt', 'updatedAt'])
             )
           );
-        allow delete: if isValidId(workspaceId) && isAdmin(workspaceId);
+        allow delete: if isValidId(workspaceId)
+          && isAdmin(workspaceId)
+          && (isWorkspaceOwner(workspaceId)
+              || lowerOrEmpty(existing().get('email', '')) != lowerOrEmpty(workspaceData(workspaceId).get('ownerEmail', '')));
       }
 
       // ---- staff access requests (self-registered pending accounts) --------
@@ -1251,7 +1281,8 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            isAdmin(workspaceId)
+            (isAdmin(workspaceId) && !isOwnerMemberId(workspaceId, requestUid))
+            || isWorkspaceOwner(workspaceId)
             || (
               isSignedIn()
               && request.auth.token.firebase.sign_in_provider != 'anonymous'
@@ -1263,7 +1294,9 @@ service cloud.firestore {
             )
           );
         allow delete: if isValidId(workspaceId) && isValidId(requestUid)
-          && (isAdmin(workspaceId) || requestUid == authUid());
+          && (isWorkspaceOwner(workspaceId)
+              || (isAdmin(workspaceId) && !isOwnerMemberId(workspaceId, requestUid))
+              || requestUid == authUid());
       }
 
       // ---- guardians --------------------------------------------------------

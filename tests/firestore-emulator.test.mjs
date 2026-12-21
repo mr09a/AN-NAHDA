@@ -67,6 +67,8 @@ async function createAuthUser(email) {
 
 const emails = {
   admin: 'admin@demo.invalid',
+  adminSenior: 'admin-senior@demo.invalid',
+  adminNew: 'admin-new@demo.invalid',
   moderator: 'moderator@demo.invalid',
   teacher: 'teacher@demo.invalid',
   classTeacher: 'class-teacher@demo.invalid',
@@ -191,6 +193,14 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     createdAt: now, updatedAt: now,
   });
   await put(`workspaces/${ws}/members/${uids.admin}`, member(uids.admin, emails.admin, 'admin'));
+  await put(`workspaces/${ws}/members/${uids.adminSenior}`, {
+    ...member(uids.adminSenior, emails.adminSenior, 'admin'),
+    createdAt: new Date('2026-12-16T00:00:00Z'), updatedAt: new Date('2026-12-16T00:00:00Z'),
+  });
+  await put(`workspaces/${ws}/members/${uids.adminNew}`, {
+    ...member(uids.adminNew, emails.adminNew, 'admin'),
+    createdAt: new Date('2026-12-17T00:00:00Z'), updatedAt: new Date('2026-12-17T00:00:00Z'),
+  });
   await put(`workspaces/${ws}/members/${uids.moderator}`, member(uids.moderator, emails.moderator, 'moderator'));
   await put(`workspaces/${ws}/members/${uids.teacher}`, member(uids.teacher, emails.teacher, 'teacher', ['class-5']));
   await put(`workspaces/${ws}/members/${uids.classTeacher}`, member(uids.classTeacher, emails.classTeacher, 'class_teacher', ['class-5']));
@@ -710,6 +720,45 @@ try {
     status: 'suspended', updatedAt: serverTimestamp(),
   }));
   await allow('admin reactivates moderator', updateDoc(doc(admin, path(`members/${uids.moderator}`)), {
+    status: 'active', updatedAt: serverTimestamp(),
+  }));
+
+  // Admin hierarchy protection: new admins manage staff & newer admins,
+  // but cannot touch, suspend, demote, or delete the owner or earlier admins.
+  const adminSenior = ctx('adminSenior');
+  const adminNew = ctx('adminNew');
+  await allow('new admin suspends moderator', updateDoc(doc(adminNew, path(`members/${uids.moderator}`)), {
+    status: 'suspended', updatedAt: serverTimestamp(),
+  }));
+  await allow('new admin reactivates moderator', updateDoc(doc(adminNew, path(`members/${uids.moderator}`)), {
+    status: 'active', updatedAt: serverTimestamp(),
+  }));
+  await allow('new admin creates another admin invite', setDoc(doc(adminNew, path('memberInvites/third-admin@demo.invalid')), {
+    email: 'third-admin@demo.invalid', displayName: 'Third Admin', role: 'admin',
+    assignedClassIds: [], status: 'pending', invitedByUid: uids.adminNew,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  }));
+  await deny('new admin cannot edit owner displayName', updateDoc(doc(adminNew, path(`members/${uids.admin}`)), {
+    displayName: 'Hacked', updatedAt: serverTimestamp(),
+  }));
+  await deny('new admin cannot suspend owner', updateDoc(doc(adminNew, path(`members/${uids.admin}`)), {
+    status: 'suspended', updatedAt: serverTimestamp(),
+  }));
+  await deny('new admin cannot delete owner', deleteDoc(doc(adminNew, path(`members/${uids.admin}`))));
+  await deny('new admin cannot edit earlier non-owner admin', updateDoc(doc(adminNew, path(`members/${uids.adminSenior}`)), {
+    displayName: 'Changed', updatedAt: serverTimestamp(),
+  }));
+  await deny('new admin cannot suspend earlier non-owner admin', updateDoc(doc(adminNew, path(`members/${uids.adminSenior}`)), {
+    status: 'suspended', updatedAt: serverTimestamp(),
+  }));
+  await deny('new admin cannot demote earlier non-owner admin', updateDoc(doc(adminNew, path(`members/${uids.adminSenior}`)), {
+    role: 'teacher', updatedAt: serverTimestamp(),
+  }));
+  await deny('new admin cannot delete earlier non-owner admin', deleteDoc(doc(adminNew, path(`members/${uids.adminSenior}`))));
+  await allow('earlier non-owner admin suspends newer admin', updateDoc(doc(adminSenior, path(`members/${uids.adminNew}`)), {
+    status: 'suspended', updatedAt: serverTimestamp(),
+  }));
+  await allow('earlier non-owner admin reactivates newer admin', updateDoc(doc(adminSenior, path(`members/${uids.adminNew}`)), {
     status: 'active', updatedAt: serverTimestamp(),
   }));
 

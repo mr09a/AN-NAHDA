@@ -21,6 +21,7 @@ import {
   GraduationCap,
   HardDrive,
   KeyRound,
+  Lock,
   Mail,
   MessageCircle,
   Plus,
@@ -66,6 +67,7 @@ import {
   getCurriculumMetaForClass,
 } from '../lib/curriculum';
 import { formatNumber, LEVEL_LABELS, ROLE_LABELS, toLatinDigits, UI_TEXT } from '../lib/i18n';
+import { canManageMemberRecord } from '../lib/authAccess';
 import type {
   NotificationPrefs,
   StorageHealthSnapshot,
@@ -130,6 +132,8 @@ interface SettingsViewProps {
   examResults?: ExamResult[];
   students?: StudentAdmission[];
   currentUserRole: StaffRole;
+  currentUserUid?: string;
+  currentMemberCreatedAt?: unknown;
   isOwner: boolean;
   lang: LangMode;
   initialSection?: SettingsSection;
@@ -270,6 +274,8 @@ export function SettingsView({
   examResults = [],
   students = [],
   currentUserRole,
+  currentUserUid = '',
+  currentMemberCreatedAt,
   isOwner,
   lang,
   initialSection,
@@ -428,9 +434,14 @@ export function SettingsView({
   } | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [copiedInviteEmail, setCopiedInviteEmail] = useState<string | null>(null);
-  // Quick Admin: name + email + one button (see handleQuickAdminSubmit).
+  // Quick Admin: direct instant password account OR Gmail (Google sign-in).
+  const [quickAdminMode, setQuickAdminMode] = useState<'direct' | 'invite'>(
+    onCreateDirectMember ? 'direct' : 'invite'
+  );
   const [quickAdminName, setQuickAdminName] = useState('');
   const [quickAdminEmail, setQuickAdminEmail] = useState('');
+  const [quickAdminPassword, setQuickAdminPassword] = useState('');
+  const [showQuickAdminPassword, setShowQuickAdminPassword] = useState(true);
   const [savingQuickAdmin, setSavingQuickAdmin] = useState(false);
   const [revokingInviteEmail, setRevokingInviteEmail] = useState<string | null>(null);
   const [resettingMemberEmail, setResettingMemberEmail] = useState<string | null>(null);
@@ -733,12 +744,12 @@ export function SettingsView({
   const handleQuickAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = quickAdminEmail.trim().toLowerCase();
-    const cleanName = quickAdminName.trim();
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(cleanEmail)) {
+    const cleanName = quickAdminName.trim() || cleanEmail.split('@')[0];
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
       setActionError(
         lang === 'bn'
-          ? 'ইমেইলটা ঠিক মনে হচ্ছে না। যেমন: name@gmail.com — এই ইমেইল দিয়েই তিনি Admin হিসেবে লগইন করবেন, তাই বানান মিলিয়ে লিখুন।'
-          : 'That email looks incorrect (e.g. name@gmail.com). They will sign in as Admin with it, so please check the spelling.'
+          ? 'ইমেইলটা ঠিক মনে হচ্ছে না। যেমন: name@gmail.com — বানান মিলিয়ে লিখুন।'
+          : 'That email looks incorrect (e.g. name@gmail.com). Please check the spelling.'
       );
       return;
     }
@@ -753,9 +764,92 @@ export function SettingsView({
       );
       return;
     }
+    const matchingRequest = accessRequests.find(
+      (req) => req.status === 'pending' && req.email.toLowerCase() === cleanEmail
+    );
     setSavingQuickAdmin(true);
     setActionError(null);
     try {
+      // If they already tapped "Request Approval" in the app, approve them immediately!
+      if (matchingRequest && onApproveAccessRequest) {
+        await onApproveAccessRequest({
+          requestUid: matchingRequest.uid,
+          email: matchingRequest.email,
+          displayName: cleanName || matchingRequest.displayName,
+          role: 'admin',
+          assignedClassIds: [],
+        });
+        setInviteSuccess({
+          email: cleanEmail,
+          name: cleanName,
+          role: 'admin',
+          mode: 'invite',
+        });
+        setInviteCopied(false);
+        setQuickAdminName('');
+        setQuickAdminEmail('');
+        setQuickAdminPassword('');
+        return;
+      }
+
+      if (quickAdminMode === 'direct' && onCreateDirectMember) {
+        const pwd = quickAdminPassword.trim() || makeStaffPassword();
+        if (pwd.length < 6) {
+          setActionError(
+            lang === 'bn'
+              ? 'কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন (অথবা স্বয়ংক্রিয় পাসওয়ার্ড তৈরি করুন)।'
+              : 'Enter at least a 6-character password (or auto-generate one).'
+          );
+          return;
+        }
+        try {
+          await onCreateDirectMember({
+            email: cleanEmail,
+            password: pwd,
+            displayName: cleanName,
+            role: 'admin',
+            assignedClassIds: [],
+          });
+          setInviteSuccess({
+            email: cleanEmail,
+            name: cleanName,
+            role: 'admin',
+            mode: 'direct',
+            password: pwd,
+          });
+          setInviteCopied(false);
+          setQuickAdminName('');
+          setQuickAdminEmail('');
+          setQuickAdminPassword('');
+          return;
+        } catch (err) {
+          const code = (err as { code?: string })?.code || '';
+          if (code !== 'auth/email-already-in-use') {
+            throw err;
+          }
+          // Existing Firebase/Google account: immediately save a Gmail Admin invite instead.
+          await onSaveMember({
+            email: cleanEmail,
+            displayName: cleanName,
+            role: 'admin',
+            assignedClassIds: [],
+            status: 'active',
+            inviteState: 'pending',
+          });
+          setInviteSuccess({
+            email: cleanEmail,
+            name: cleanName,
+            role: 'admin',
+            mode: 'invite',
+          });
+          setInviteCopied(false);
+          setQuickAdminName('');
+          setQuickAdminEmail('');
+          setQuickAdminPassword('');
+          return;
+        }
+      }
+
       await onSaveMember({
         email: cleanEmail,
         displayName: cleanName,
@@ -2612,12 +2706,64 @@ export function SettingsView({
             className="bg-[#092C44] rounded-xl p-4 sm:p-5 space-y-3 border-b-4 border-[#E5A913]"
           >
             <h3 className="text-base sm:text-lg font-bold text-white">
-              {lang === 'bn' ? '👑 নতুন Admin বানাও' : '👑 Make a New Admin'}
+              {lang === 'bn' ? '👑 সরাসরি নতুন Admin যুক্ত করুন' : '👑 Add a New Admin Directly'}
             </h3>
+            {onCreateDirectMember && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-white/10 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickAdminMode('direct');
+                    if (!quickAdminPassword) {
+                      setQuickAdminPassword(makeStaffPassword());
+                      setShowQuickAdminPassword(true);
+                    }
+                    setActionError(null);
+                  }}
+                  className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
+                    quickAdminMode === 'direct'
+                      ? 'bg-[#136F46] text-white shadow-xs'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  {lang === 'bn'
+                    ? '🔑 পাসওয়ার্ডসহ তাৎক্ষণিক Admin (সবচেয়ে সহজ)'
+                    : '🔑 Instant Admin with Password'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickAdminMode('invite');
+                    setActionError(null);
+                  }}
+                  className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
+                    quickAdminMode === 'invite'
+                      ? 'bg-[#E5A913] text-[#092C44] shadow-xs'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  {lang === 'bn'
+                    ? '✉️ Gmail দিয়ে Admin (Google লগইন)'
+                    : '✉️ Admin via Gmail (Google sign-in)'}
+                </button>
+              </div>
+            )}
             <p className="text-sm text-slate-200 leading-relaxed">
-              {lang === 'bn'
-                ? 'শুধু নাম আর ইমেইল লিখে বোতামে চাপ দিন। তিনি ওই ইমেইল দিয়ে Google বা ইমেইল-পাসওয়ার্ডে লগইন করলেই Admin প্যানেল চালু হবে।'
-                : 'Just enter a name and email, then tap the button. Their Admin panel activates when they sign in with that email.'}
+              {quickAdminMode === 'direct' && onCreateDirectMember
+                ? lang === 'bn'
+                  ? 'এখান থেকেই নতুন Admin-এর ইমেইল ও পাসওয়ার্ড তৈরি করে দিলে কোনো ভেরিফিকেশন বা অনুমোদনের ঝামেলা ছাড়াই তিনি সাথে সাথে পূর্ণ ক্ষমতায় লগইন করতে পারবেন।'
+                  : 'Create an email & password right here so the new Admin signs in immediately with full management access — no verification screen.'
+                : lang === 'bn'
+                  ? 'শুধু নাম ও Gmail লিখে বোতামে চাপ দিন। তিনি ওই Gmail দিয়ে Google লগইন করলেই Admin প্যানেল সরাসরি চালু হবে (ইমেইল আগে থেকে অনুরোধ পাঠানো থাকলে সাথে সাথেই অনুমোদন হয়ে যাবে)।'
+                  : 'Enter a name and Gmail. Signing in with Google activates their Admin panel immediately (or auto-approves their pending request).'}
+            </p>
+            <p className="text-xs text-amber-200 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {lang === 'bn'
+                  ? 'নতুন Admin ব্যবস্থাপনায় পূর্ণ ক্ষমতা পাবেন, তবে প্রধান বা আগের কোনো Admin-কে পরিবর্তন, বন্ধ বা অপসারণ করতে পারবেন না।'
+                  : 'New Admins get full management power, but cannot edit, suspend, or remove the primary or any earlier Admin.'}
+              </span>
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
@@ -2639,6 +2785,39 @@ export function SettingsView({
                 autoComplete="off"
                 className="w-full min-h-[52px] px-3.5 py-2.5 text-base bg-white border border-slate-300 rounded-lg"
               />
+              {quickAdminMode === 'direct' && onCreateDirectMember && (
+                <div className="sm:col-span-2 flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type={showQuickAdminPassword ? 'text' : 'password'}
+                      value={quickAdminPassword}
+                      onChange={(e) => setQuickAdminPassword(e.target.value)}
+                      placeholder={lang === 'bn' ? 'সাময়িক পাসওয়ার্ড (ফাঁকা রাখলে স্বয়ংক্রিয় তৈরি হবে)' : 'Temporary password (blank = auto-generate)'}
+                      aria-label={lang === 'bn' ? 'নতুন Admin-এর পাসওয়ার্ড' : 'New Admin password'}
+                      autoComplete="new-password"
+                      className="w-full min-h-[52px] pl-3.5 pr-12 py-2.5 text-base font-mono-tabular bg-white border border-slate-300 rounded-lg"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickAdminPassword((v) => !v)}
+                      aria-label={showQuickAdminPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-500 hover:text-slate-900 cursor-pointer"
+                    >
+                      {showQuickAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAdminPassword(makeStaffPassword());
+                      setShowQuickAdminPassword(true);
+                    }}
+                    className="min-h-[52px] px-4 py-2 text-sm font-bold text-[#092C44] bg-amber-300 rounded-lg hover:bg-amber-200 cursor-pointer whitespace-nowrap"
+                  >
+                    {lang === 'bn' ? '🔑 পাসওয়ার্ড তৈরি' : '🔑 Generate'}
+                  </button>
+                </div>
+              )}
             </div>
             <button
               type="submit"
@@ -2651,9 +2830,13 @@ export function SettingsView({
                   ? lang === 'bn'
                     ? 'অপেক্ষা করুন…'
                     : 'Please wait…'
-                  : lang === 'bn'
-                    ? 'Admin বানাও'
-                    : 'Make Admin'}
+                  : quickAdminMode === 'direct' && onCreateDirectMember
+                    ? lang === 'bn'
+                      ? 'তাৎক্ষণিক Admin চালু করুন'
+                      : 'Create & Activate Admin'
+                    : lang === 'bn'
+                      ? 'Gmail Admin যুক্ত করুন'
+                      : 'Add Gmail Admin'}
               </span>
             </button>
           </form>
@@ -3182,6 +3365,39 @@ export function SettingsView({
                 !auth.uid;
               const isLinked = !isPendingMember;
               const isSuspended = auth.status === 'suspended';
+              const editDecision = canManageMemberRecord({
+                actorUid: currentUserUid,
+                actorRole: currentUserRole,
+                actorCreatedAt: currentMemberCreatedAt,
+                isOwner,
+                ownerId: workspace.ownerId,
+                ownerEmail: workspace.ownerEmail,
+                target: m,
+                action: 'edit',
+              });
+              const suspendDecision = canManageMemberRecord({
+                actorUid: currentUserUid,
+                actorRole: currentUserRole,
+                actorCreatedAt: currentMemberCreatedAt,
+                isOwner,
+                ownerId: workspace.ownerId,
+                ownerEmail: workspace.ownerEmail,
+                target: m,
+                action: 'suspend',
+              });
+              const removeDecision = canManageMemberRecord({
+                actorUid: currentUserUid,
+                actorRole: currentUserRole,
+                actorCreatedAt: currentMemberCreatedAt,
+                isOwner,
+                ownerId: workspace.ownerId,
+                ownerEmail: workspace.ownerEmail,
+                target: m,
+                action: 'remove',
+              });
+              const isProtectedRow =
+                !editDecision.allowed &&
+                (editDecision.reason === 'owner' || editDecision.reason === 'senior_admin');
               return (
                 <div
                   key={m.id}
@@ -3244,17 +3460,32 @@ export function SettingsView({
                     </p>
                   </div>
 
-                  {m.email.toLowerCase() !== workspace.ownerEmail.toLowerCase() && (
+                  {isProtectedRow ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg shrink-0">
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>
+                        {editDecision.reason === 'owner'
+                          ? lang === 'bn'
+                            ? 'সুরক্ষিত (প্রধান অ্যাডমিন)'
+                            : 'Protected (Primary Admin)'
+                          : lang === 'bn'
+                            ? 'সুরক্ষিত (আগের অ্যাডমিন)'
+                            : 'Protected (Senior Admin)'}
+                      </span>
+                    </span>
+                  ) : m.email.toLowerCase() !== workspace.ownerEmail.toLowerCase() ? (
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleEditMember(m)}
-                        className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                        <span>{lang === 'bn' ? 'বদলান' : 'Edit'}</span>
-                      </button>
-                      {onSendStaffPasswordReset && isLinked && (
+                      {editDecision.allowed && (
+                        <button
+                          type="button"
+                          onClick={() => handleEditMember(m)}
+                          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                          <span>{lang === 'bn' ? 'বদলান' : 'Edit'}</span>
+                        </button>
+                      )}
+                      {onSendStaffPasswordReset && isLinked && editDecision.allowed && (
                         <button
                           type="button"
                           disabled={resettingMemberEmail === m.email}
@@ -3290,66 +3521,70 @@ export function SettingsView({
                           </span>
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => void toggleMemberStatus(m)}
-                        className={`min-h-[44px] px-3.5 py-2 text-sm font-semibold border rounded-lg cursor-pointer ${
-                          isSuspended
-                            ? 'text-emerald-800 border-emerald-300 hover:bg-emerald-50'
-                            : 'text-red-700 border-red-300 hover:bg-red-50'
-                        }`}
-                      >
-                        {isSuspended
-                          ? lang === 'bn'
-                            ? 'চালু করুন'
-                            : 'Activate'
-                          : lang === 'bn'
-                            ? 'বন্ধ করুন'
-                            : 'Suspend'}
-                      </button>
-                      {isConfirming ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={deletingKey === delKey}
-                            onClick={() =>
-                              void handleConfirmDelete(delKey, () =>
-                                onRemoveMember(m.id, m.email)
-                              )
-                            }
-                            className="min-h-[48px] px-4 py-2 text-sm font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 cursor-pointer"
-                          >
-                            {deletingKey === delKey
-                              ? '...'
-                              : isPendingMember
-                                ? lang === 'bn'
-                                  ? 'হ্যাঁ, আমন্ত্রণ বাতিল'
-                                  : 'Yes, cancel invite'
-                                : lang === 'bn'
-                                  ? 'হ্যাঁ, সরিয়ে দিন'
-                                  : 'Yes, remove'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteKey(null)}
-                            className="min-h-[48px] px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
-                          >
-                            {t.cancel}
-                          </button>
-                        </>
-                      ) : (
+                      {suspendDecision.allowed && (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteKey(delKey)}
-                          className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center text-slate-500 hover:text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
-                          title={lang === 'bn' ? 'অপসারণ' : 'Remove'}
-                          aria-label={lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                          onClick={() => void toggleMemberStatus(m)}
+                          className={`min-h-[44px] px-3.5 py-2 text-sm font-semibold border rounded-lg cursor-pointer ${
+                            isSuspended
+                              ? 'text-emerald-800 border-emerald-300 hover:bg-emerald-50'
+                              : 'text-red-700 border-red-300 hover:bg-red-50'
+                          }`}
                         >
-                          <Trash2 className="w-5 h-5" />
+                          {isSuspended
+                            ? lang === 'bn'
+                              ? 'চালু করুন'
+                              : 'Activate'
+                            : lang === 'bn'
+                              ? 'বন্ধ করুন'
+                              : 'Suspend'}
                         </button>
                       )}
+                      {removeDecision.allowed && (
+                        isConfirming ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={deletingKey === delKey}
+                              onClick={() =>
+                                void handleConfirmDelete(delKey, () =>
+                                  onRemoveMember(m.id, m.email)
+                                )
+                              }
+                              className="min-h-[48px] px-4 py-2 text-sm font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 cursor-pointer"
+                            >
+                              {deletingKey === delKey
+                                ? '...'
+                                : isPendingMember
+                                  ? lang === 'bn'
+                                    ? 'হ্যাঁ, আমন্ত্রণ বাতিল'
+                                    : 'Yes, cancel invite'
+                                  : lang === 'bn'
+                                    ? 'হ্যাঁ, সরিয়ে দিন'
+                                    : 'Yes, remove'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(null)}
+                              className="min-h-[48px] px-4 py-2 text-sm font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                            >
+                              {t.cancel}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteKey(delKey)}
+                            className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center text-slate-500 hover:text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
+                            title={lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                            aria-label={lang === 'bn' ? 'অপসারণ' : 'Remove'}
+                          >
+                            <Trash2 className="w-5 h-5" />
+                          </button>
+                        )
+                      )}
                     </div>
-                  )}
+                  ) : null}
                 </div>
               );
             })}
@@ -4421,10 +4656,10 @@ export function SettingsView({
                   lang === 'bn'
                     ? classCurriculumMeta.isBoardCoded
                       ? 'বোর্ড কোড (যেমন 101)'
-                      : 'কোড (এ স্তরে ফাঁকা রাখুন)'
+                      : 'নিজস্ব কোড (ঐচ্ছিক — এ স্তরে বোর্ড কোড নেই)'
                     : classCurriculumMeta.isBoardCoded
                       ? 'BMEB Code (e.g. 101)'
-                      : 'Code (leave blank for Ebtedayee)'
+                      : 'Optional code (no BMEB code at this level)'
                 }
                 className="px-3 py-2 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
               />

@@ -166,6 +166,7 @@ import {
   UI_TEXT,
 } from './lib/i18n';
 import { isSafeHttpsUrl } from './lib/security';
+import { authEmailVerified } from './lib/authAccess';
 import {
   approveGuardianLinkById,
   backfillEnrollmentHistory,
@@ -591,7 +592,11 @@ export default function App() {
             }
           }
 
-          if (authUser.emailVerified && (!ws.ownerId || (wsOwnerEmail && wsOwnerEmail === userEmail))) {
+          // Check authoritative ID-token email_verified claim (Google's
+          // client emailVerified flag can be stale-false right after login).
+          const isEmailVerified = await authEmailVerified(authUser);
+
+          if (isEmailVerified && (!ws.ownerId || (wsOwnerEmail && wsOwnerEmail === userEmail))) {
             try {
               const claimed = await claimLegacyWorkspaceOwnership(ws.id, authUser);
               if (claimed) {
@@ -607,13 +612,13 @@ export default function App() {
           // Verified-email self-repair/claim (Google or password): copies
           // role only from an existing active record matching the verified
           // email (own malformed, email-keyed, or legacy workspace).
-          if (authUser.emailVerified) {
+          if (isEmailVerified) {
             const repaired = await repairOwnMemberRecord(ws.id, authUser).catch(() => null);
             if (repaired) changed = true;
           }
 
           let claimErrorMsg: string | null = null;
-          if (authUser.emailVerified && !changed) {
+          if (!changed) {
             const claimedMember = await claimWorkspaceMemberInvite(ws.id, authUser).catch((err) => {
               claimErrorMsg = err instanceof Error ? err.message : null;
               return null;
@@ -3204,7 +3209,11 @@ export default function App() {
                 <button
                   type="button"
                   disabled={accessLoading}
-                  onClick={() => setAccessRefreshNonce((n) => n + 1)}
+                  onClick={async () => {
+                    await reloadCurrentUser().catch(() => null);
+                    await authUser.getIdToken(true).catch(() => null);
+                    setAccessRefreshNonce((n) => n + 1);
+                  }}
                   className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer disabled:opacity-60"
                 >
                   {accessLoading
@@ -4226,7 +4235,11 @@ export default function App() {
               examResults={examResults}
               students={students}
               currentUserRole={currentUserRole}
-              isOwner={canAdmin}
+              currentUserUid={authUser?.uid}
+              currentMemberCreatedAt={activeMember?.createdAt}
+              isOwner={Boolean(
+                authUser?.uid && workspace.ownerId && authUser.uid === workspace.ownerId
+              )}
               lang={lang}
               initialSection={settingsSection}
               sectionNonce={settingsSectionNonce}

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   buildStudentDirectoryEntry,
   canEnterStudentClass,
+  canManageMemberRecord,
   canPublishResults,
   guardianLinkId,
   ownMemberRepairPlan,
@@ -457,3 +458,48 @@ describe('Google source-select (2026-12-20 live: email shown, source-select)', (
     expect(src?.sourceUid).toBe('cJWOp3w4TMUhG06uwkvi8KOPvCg2');
   });
 });
+
+describe('admin hierarchy protection (canManageMemberRecord)', () => {
+  const ownerId = 'owner-uid';
+  const ownerEmail = 'owner@gmail.com';
+  const ownerTarget = { id: ownerId, uid: ownerId, email: ownerEmail, role: 'admin' as const, createdAt: { seconds: 100, nanoseconds: 0 } };
+  const seniorAdmin = { id: 'admin-senior', uid: 'admin-senior', email: 'senior@gmail.com', role: 'admin' as const, createdAt: { seconds: 200, nanoseconds: 0 } };
+  const newerAdmin = { id: 'admin-newer', uid: 'admin-newer', email: 'newer@gmail.com', role: 'admin' as const, createdAt: { seconds: 300, nanoseconds: 0 } };
+  const legacyNoTsAdmin = { id: 'admin-legacy', uid: 'admin-legacy', email: 'legacy@gmail.com', role: 'admin' as const, createdAt: null };
+  const teacherTarget = { id: 'teacher-1', uid: 'teacher-1', email: 'teacher@gmail.com', role: 'teacher' as const, createdAt: { seconds: 150, nanoseconds: 0 } };
+
+  test('owner can manage all non-self admins and staff, but not suspend/remove self', () => {
+    expect(canManageMemberRecord({ actorUid: ownerId, actorRole: 'admin', isOwner: true, ownerId, ownerEmail, target: seniorAdmin, action: 'remove' }).allowed).toBe(true);
+    expect(canManageMemberRecord({ actorUid: ownerId, actorRole: 'admin', isOwner: true, ownerId, ownerEmail, target: newerAdmin, action: 'suspend' }).allowed).toBe(true);
+    expect(canManageMemberRecord({ actorUid: ownerId, actorRole: 'admin', isOwner: true, ownerId, ownerEmail, target: legacyNoTsAdmin, action: 'remove' }).allowed).toBe(true);
+    expect(canManageMemberRecord({ actorUid: ownerId, actorRole: 'admin', isOwner: true, ownerId, ownerEmail, target: ownerTarget, action: 'edit' }).allowed).toBe(true);
+    expect(canManageMemberRecord({ actorUid: ownerId, actorRole: 'admin', isOwner: true, ownerId, ownerEmail, target: ownerTarget, action: 'remove' })).toEqual({ allowed: false, reason: 'self' });
+    expect(canManageMemberRecord({ actorUid: ownerId, actorRole: 'admin', isOwner: true, ownerId, ownerEmail, target: ownerTarget, action: 'suspend' })).toEqual({ allowed: false, reason: 'self' });
+  });
+
+  test('new admin has full control over staff and newer admins, but cannot touch owner or earlier admins', () => {
+    // Newer admin vs owner
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: newerAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: ownerTarget, action: 'edit' })).toEqual({ allowed: false, reason: 'owner' });
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: newerAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: ownerTarget, action: 'remove' })).toEqual({ allowed: false, reason: 'owner' });
+    // Newer admin vs earlier non-owner admin
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: newerAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: seniorAdmin, action: 'edit' })).toEqual({ allowed: false, reason: 'senior_admin' });
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: newerAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: seniorAdmin, action: 'suspend' })).toEqual({ allowed: false, reason: 'senior_admin' });
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: newerAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: seniorAdmin, action: 'remove' })).toEqual({ allowed: false, reason: 'senior_admin' });
+    // Fail-closed when target admin has missing createdAt
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: newerAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: legacyNoTsAdmin, action: 'remove' })).toEqual({ allowed: false, reason: 'senior_admin' });
+    // Earlier non-owner admin CAN manage newer admin
+    expect(canManageMemberRecord({ actorUid: seniorAdmin.uid, actorRole: 'admin', actorCreatedAt: seniorAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: newerAdmin, action: 'edit' }).allowed).toBe(true);
+    expect(canManageMemberRecord({ actorUid: seniorAdmin.uid, actorRole: 'admin', actorCreatedAt: seniorAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: newerAdmin, action: 'suspend' }).allowed).toBe(true);
+    expect(canManageMemberRecord({ actorUid: seniorAdmin.uid, actorRole: 'admin', actorCreatedAt: seniorAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: newerAdmin, action: 'remove' }).allowed).toBe(true);
+    // Newer admin HAS full control over non-admin staff (even older teachers)
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: newerAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: teacherTarget, action: 'edit' }).allowed).toBe(true);
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: newerAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: teacherTarget, action: 'remove' }).allowed).toBe(true);
+    // Equal timestamp fails closed
+    expect(canManageMemberRecord({ actorUid: newerAdmin.uid, actorRole: 'admin', actorCreatedAt: seniorAdmin.createdAt, isOwner: false, ownerId, ownerEmail, target: seniorAdmin, action: 'remove' })).toEqual({ allowed: false, reason: 'senior_admin' });
+  });
+
+  test('non-admin cannot manage any member', () => {
+    expect(canManageMemberRecord({ actorUid: 'teacher-1', actorRole: 'teacher', isOwner: false, ownerId, ownerEmail, target: newerAdmin, action: 'edit' })).toEqual({ allowed: false, reason: 'not_admin' });
+  });
+});
+

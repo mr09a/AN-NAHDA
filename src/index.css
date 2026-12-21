@@ -368,6 +368,7 @@
   .marksheet-sheet {
     break-inside: avoid;
     page-break-inside: avoid;
+    position: relative !important;
     width: 100% !important;
     max-width: none !important;
     height: 280mm;
@@ -384,27 +385,61 @@
     margin-top: 6px !important;
   }
 
-  .marksheet-sheet > *:last-child {
-    margin-top: auto !important;
-    padding-top: 12px !important;
+  .marksheet-sheet .marksheet-watermark {
+    position: absolute !important;
+    left: 50% !important;
+    top: 50% !important;
+    transform: translate(-50%, -50%) !important;
+    width: 340px !important;
+    height: 340px !important;
+    max-width: none !important;
+    margin-top: 0 !important;
+    opacity: 0.07 !important;
+    z-index: 0 !important;
+    pointer-events: none !important;
   }
 
-  .marksheet-sheet img {
-    width: 48px !important;
-    height: 48px !important;
+  .marksheet-sheet > *:last-child {
+    margin-top: auto !important;
+    padding-top: 18px !important;
+  }
+
+  .marksheet-sheet img:not(.marksheet-watermark):not(.marksheet-footer-qr) {
+    width: 52px !important;
+    height: 52px !important;
+  }
+  .marksheet-sheet .marksheet-footer-qr {
+    width: 38px !important;
+    height: 38px !important;
   }
   .marksheet-sheet h2 {
     font-size: 18px !important;
-    line-height: 1.25 !important;
+    line-height: 1.2 !important;
+  }
+  .marksheet-sheet .marksheet-grading-table {
+    width: auto !important;
+    font-size: 8.5px !important;
+  }
+  .marksheet-sheet .marksheet-grading-table th,
+  .marksheet-sheet .marksheet-grading-table td {
+    padding: 1px 4px !important;
+    line-height: 1.15 !important;
+    white-space: nowrap;
+  }
+  .marksheet-sheet .marksheet-bottom-boxes {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    font-size: 9.5px !important;
+  }
+  .marksheet-sheet .marksheet-bottom-boxes th,
+  .marksheet-sheet .marksheet-bottom-boxes td {
+    padding: 2px 5px !important;
+    line-height: 1.2 !important;
   }
   .marksheet-sheet .rounded-lg {
     padding: 7px 10px !important;
   }
-  .marksheet-sheet > div:nth-child(2) { padding-bottom: 6px !important; }
-  .marksheet-sheet > div:nth-child(3) { row-gap: 4px !important; }
-  .marksheet-sheet > div:nth-last-child(2),
-  .marksheet-sheet > div:nth-last-child(3) { font-size: 10px !important; }
-  .marksheet-sheet > div:nth-last-child(2) .grid > div { padding: 4px 2px !important; }
   .marksheet-sheet .marksheet-print-optional {
     display: none !important;
   }
@@ -412,40 +447,50 @@
   .marksheet-sheet table {
     width: 100% !important;
     table-layout: auto;
-    font-size: 11.5px !important;
+    font-size: 11px !important;
   }
 
   .marksheet-sheet th,
   .marksheet-sheet td {
-    padding: 2px 5px !important;
+    padding: 2.5px 5px !important;
     line-height: 1.25 !important;
     overflow-wrap: break-word;
   }
 
-  /* Compact spacing for 12-14 subject Junior Dakhil & Dakhil sheets so signatures fit A4 portrait without clipping */
+  /* Compact spacing for 12-14 subject transcripts so watermark, bottom boxes & signatures fit A4 portrait without clipping */
   .marksheet-sheet[data-high-subject-count="true"] {
     padding: 9px 14px !important;
   }
   .marksheet-sheet[data-high-subject-count="true"] > * + * {
-    margin-top: 4px !important;
+    margin-top: 5px !important;
   }
-  .marksheet-sheet[data-high-subject-count="true"] img {
-    width: 42px !important;
-    height: 42px !important;
+  .marksheet-sheet[data-high-subject-count="true"] img:not(.marksheet-watermark):not(.marksheet-footer-qr) {
+    width: 46px !important;
+    height: 46px !important;
   }
   .marksheet-sheet[data-high-subject-count="true"] h2 {
-    font-size: 16px !important;
+    font-size: 16.5px !important;
   }
   .marksheet-sheet[data-high-subject-count="true"] table {
     font-size: 10.5px !important;
   }
   .marksheet-sheet[data-high-subject-count="true"] th,
   .marksheet-sheet[data-high-subject-count="true"] td {
+    padding: 2px 4px !important;
+    line-height: 1.2 !important;
+  }
+  .marksheet-sheet[data-high-subject-count="true"] .marksheet-grading-table th,
+  .marksheet-sheet[data-high-subject-count="true"] .marksheet-grading-table td {
+    padding: 1px 3.5px !important;
+    font-size: 8px !important;
+  }
+  .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes th,
+  .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes td {
     padding: 1.5px 4px !important;
-    line-height: 1.18 !important;
+    font-size: 9px !important;
   }
   .marksheet-sheet[data-high-subject-count="true"] > *:last-child {
-    padding-top: 8px !important;
+    padding-top: 12px !important;
   }
 
   .print-modal-sheet .space-y-8 > :not([hidden]) ~ :not([hidden]) {

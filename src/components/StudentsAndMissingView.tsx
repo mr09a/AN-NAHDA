@@ -1407,7 +1407,7 @@ export function StudentsAndMissingView({
                     {lang === 'bn' ? 'শ্রেণি শিক্ষকের স্বাক্ষর' : 'Class Teacher'}
                   </div>
                   <div className="border-t border-slate-400 pt-1.5 px-3">
-                    {lang === 'bn' ? 'অধ্যক্ষ / মুহতামিম' : 'Principal Signature'}
+                    {lang === 'bn' ? 'অধ্যক্ষ' : 'Principal Signature'}
                   </div>
                 </div>
               </div>
@@ -1771,7 +1771,7 @@ export function StudentsAndMissingView({
                     {lang === 'bn' ? 'অফিস সহকারী / শ্রেণি শিক্ষক' : 'Office / Class Teacher'}
                   </div>
                   <div className="border-t border-slate-400 pt-1.5 px-4 text-right font-semibold text-[#092C44]">
-                    {lang === 'bn' ? 'অধ্যক্ষ / মুহতামিম (সিল ও স্বাক্ষর)' : 'Principal / Muhtamim'}
+                    {lang === 'bn' ? 'অধ্যক্ষ (সিল ও স্বাক্ষর)' : 'Principal'}
                   </div>
                 </div>
               </div>
