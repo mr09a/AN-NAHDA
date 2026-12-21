@@ -258,9 +258,11 @@ export function buildStandalonePrintableHtml(
   <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   ${styleTags}
   <style>
+    /* A4 portrait, full page. Explicit 210x297mm so Android Chrome
+       cannot pick landscape and shrink the sheet into white space. */
     @page {
-      size: A4 portrait;
-      margin: 10mm;
+      size: 210mm 297mm;
+      margin: 8mm;
     }
     html, body {
       background: #f1f5f9 !important;
@@ -388,13 +390,22 @@ export function buildStandalonePrintableHtml(
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
+      .print-sheet-page {
+        width: 100% !important;
+        max-width: none !important;
+        margin: 0 !important;
+      }
       .marksheet-sheet {
         break-inside: avoid;
         page-break-inside: avoid;
-        height: 276mm;
+        width: 100% !important;
+        max-width: none !important;
+        height: 280mm;
+        box-sizing: border-box;
+        margin: 0 !important;
         display: flex !important;
         flex-direction: column;
-        padding: 10px 14px !important;
+        padding: 12px 16px !important;
         border-radius: 4px !important;
         overflow: hidden;
       }
@@ -413,11 +424,11 @@ export function buildStandalonePrintableHtml(
         padding-top: 12px !important;
       }
       .marksheet-sheet img {
-        width: 44px !important;
-        height: 44px !important;
+        width: 48px !important;
+        height: 48px !important;
       }
       .marksheet-sheet h2 {
-        font-size: 17px !important;
+        font-size: 18px !important;
         line-height: 1.25 !important;
       }
       .marksheet-sheet .rounded-lg {
@@ -433,11 +444,11 @@ export function buildStandalonePrintableHtml(
       }
       .marksheet-sheet table {
         width: 100% !important;
-        font-size: 10px !important;
+        font-size: 11.5px !important;
       }
       .marksheet-sheet th,
       .marksheet-sheet td {
-        padding: 1px 4px !important;
+        padding: 2px 5px !important;
         line-height: 1.25 !important;
         overflow-wrap: break-word;
       }

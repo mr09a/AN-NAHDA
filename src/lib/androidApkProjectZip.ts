@@ -285,7 +285,10 @@ public class MainActivity extends AppCompatActivity {
                     String name = (jobTitle != null && !jobTitle.trim().isEmpty())
                         ? jobTitle.trim()
                         : "An-Nahda-Document";
-                    pm.print(name, webView.createPrintDocumentAdapter(name), new PrintAttributes.Builder().build());
+                    pm.print(name, webView.createPrintDocumentAdapter(name), new PrintAttributes.Builder()
+                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                        .setMinMargins(new PrintAttributes.Margins(315, 315, 315, 315))
+                        .build());
                 }
             });
         }

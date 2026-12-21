@@ -203,11 +203,18 @@
   }
 }
 
+/* A4 PORTRAIT, full page. @page must stay at the TOP level: nested
+   inside @media print it is ignored by Android Chrome, which then
+   chose landscape and shrank the portrait sheet into the middle of
+   the page with huge white gaps on both sides (user's phone PDF,
+   841x595pt landscape). Explicit 210x297mm dimensions leave no
+   orientation ambiguity. */
+@page {
+  size: 210mm 297mm;
+  margin: 8mm;
+}
+
 @media print {
-  @page {
-    size: A4 portrait;
-    margin: 10mm;
-  }
 
   html,
   body {
@@ -347,16 +354,28 @@
   /* Official A4 marksheet: one student per page, table must never clip
      on the right. Optional percent/highest columns are screen-only;
      the sheet is compacted so 10-12 subjects fit a single A4 page. */
-  /* Exactly one A4 page per student: @page margin is 10mm, so the
-     printable height is 277mm. The sheet fills it as a column and the
-     signature row is pushed to the bottom of the page. */
+  /* Exactly one A4 portrait page per student, filling the whole
+     printable area: @page margin is 8mm, so the printable box is
+     194mm x 281mm. The sheet takes the full width and height (no
+     shrink-to-fit, no small box floating in white space) as a
+     column, and the signature row is pushed to the page bottom. */
+  .print-sheet-page {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+  }
+
   .marksheet-sheet {
     break-inside: avoid;
     page-break-inside: avoid;
-    height: 276mm;
+    width: 100% !important;
+    max-width: none !important;
+    height: 280mm;
+    box-sizing: border-box;
+    margin: 0 !important;
     display: flex !important;
     flex-direction: column;
-    padding: 10px 14px !important;
+    padding: 12px 16px !important;
     border-radius: 4px !important;
     overflow: hidden;
   }
@@ -378,11 +397,11 @@
     padding-top: 12px !important;
   }
   .marksheet-sheet img {
-    width: 44px !important;
-    height: 44px !important;
+    width: 48px !important;
+    height: 48px !important;
   }
   .marksheet-sheet h2 {
-    font-size: 17px !important;
+    font-size: 18px !important;
     line-height: 1.25 !important;
   }
   .marksheet-sheet .rounded-lg {
@@ -400,12 +419,12 @@
   .marksheet-sheet table {
     width: 100% !important;
     table-layout: auto;
-    font-size: 11px !important;
+    font-size: 11.5px !important;
   }
 
   .marksheet-sheet th,
   .marksheet-sheet td {
-    padding: 1px 4px !important;
+    padding: 2px 5px !important;
     line-height: 1.25 !important;
     overflow-wrap: break-word;
   }

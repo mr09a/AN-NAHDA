@@ -109,9 +109,12 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
                     call.reject("Print service is not available.", "print/unavailable");
                     return;
                 }
+                // ISO_A4 is portrait (210x297mm); 315 mils = 8mm margins,
+                // matching the print CSS @page so the sheet fills the page
+                // instead of shrinking into white space.
                 PrintAttributes attributes = new PrintAttributes.Builder()
                     .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
-                    .setMinMargins(new PrintAttributes.Margins(394, 394, 394, 394))
+                    .setMinMargins(new PrintAttributes.Margins(315, 315, 315, 315))
                     .build();
                 printManager.print(
                     title,
