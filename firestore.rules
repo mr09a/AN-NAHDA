@@ -1521,7 +1521,8 @@ service cloud.firestore {
       // Staff and teachers (broad academic read) see every result; a
       // guardian sees only their linked child's PUBLISHED report. Guardian
       // list queries must therefore filter studentId == child AND
-      // published == true. Teachers edit only assigned classes.
+      // published == true. Both class teachers and subject teachers may
+      // enter marks for any class/subject and publish or unpublish results.
       match /examResults/{resultId} {
         allow get: if isValidId(workspaceId) && isValidId(resultId)
           && (
@@ -1542,29 +1543,16 @@ service cloud.firestore {
           && examResultIdMatches(resultId, incoming())
           && isValidExamResult(incoming())
           && (isAdmin(workspaceId)
-              || (teacherAssignedTo(workspaceId, incoming().classId)
-                  && studentInClass(workspaceId, incoming().studentId, incoming().classId)
-                  // Subject teachers enter marks unpublished; only the
-                  // class teacher (or admin) may create published results.
-                  && (incoming().get('published', false) == false
-                      || isClassTeacher(workspaceId))));
+              || (isTeacher(workspaceId)
+                  && studentInClass(workspaceId, incoming().studentId, incoming().classId)));
         allow update: if isValidId(workspaceId) && isValidId(resultId)
           && incoming().updatedAt == request.time
           && incoming().studentId == existing().studentId
           && examResultIdMatches(resultId, incoming())
           && isValidExamResult(incoming())
-          && (
-            isAdmin(workspaceId)
-            || (teacherAssignedTo(workspaceId, existing().get('classId', ''))
-                && teacherAssignedTo(workspaceId, incoming().classId)
-                && studentInClass(workspaceId, incoming().studentId, incoming().classId)
-                // Publishing is class-teacher (or admin) only. A subject
-                // teacher may edit marks only into the unpublished state,
-                // so guardians never see a half-corrected published report;
-                // the class teacher/admin republishes after checking.
-                && (isClassTeacher(workspaceId)
-                    || incoming().get('published', false) == false))
-          );
+          && (isAdmin(workspaceId)
+              || (isTeacher(workspaceId)
+                  && studentInClass(workspaceId, incoming().studentId, incoming().classId)));
         allow delete: if isValidId(workspaceId) && isValidId(resultId)
           && isAdmin(workspaceId);
       }

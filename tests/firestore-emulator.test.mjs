@@ -418,14 +418,13 @@ try {
   await allow('teacher lists all subjects', list(teacher, 'examSubjects'));
   await allow('teacher lists all results', list(teacher, 'examResults'));
   await allow('teacher reads teacher notice', getDoc(doc(teacher, path('notices/notice-teachers'))));
-  // Published result: a subject teacher cannot edit it in place (guardians
-  // would see the change instantly); the edit must unpublish it, and the
-  // class teacher republishes after checking.
-  await deny('subject teacher cannot edit published result keeping it published',
+  // Both subject teachers and class teachers may edit marks across classes
+  // and publish/unpublish exam results.
+  await allow('subject teacher edits published result keeping it published',
     updateDoc(doc(teacher, path('examResults/2026_annual_student-1')), {
       totalObtained: 91, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
     }));
-  await allow('subject teacher edits published result by unpublishing it',
+  await allow('subject teacher can unpublish result',
     updateDoc(doc(teacher, path('examResults/2026_annual_student-1')), {
       totalObtained: 91, published: false, publishedAt: null,
       meritPosition: null, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
@@ -435,7 +434,7 @@ try {
       published: true, publishedAt: serverTimestamp(), meritPosition: 1,
       updatedBy: uids.classTeacher, updatedAt: serverTimestamp(),
     }));
-  await deny('teacher cannot update another class result', updateDoc(doc(teacher, path('examResults/2026_annual_student-2')), {
+  await allow('teacher updates another class result', updateDoc(doc(teacher, path('examResults/2026_annual_student-2')), {
     totalObtained: 91, updatedBy: uids.teacher, updatedAt: serverTimestamp(),
   }));
   await deny('teacher cannot edit routine', updateDoc(doc(teacher, path('routines/routine-1')), {
@@ -1073,12 +1072,12 @@ try {
     deleteDoc(doc(admin, path('guardianMessages/msg-mod-dues'))));
 
   // Report cards: term-scoped ids and guardian published-only access.
-  await deny('subject teacher cannot create already-published result',
+  await allow('subject teacher creates already-published result',
     setDoc(doc(teacher, path('examResults/2026_first_student-1')), {
       ...result('student-1', 'class-5', 85, { term: 'first', published: true }),
       updatedAt: serverTimestamp(), publishedAt: serverTimestamp(),
     }));
-  await allow('teacher creates first-term result without touching annual',
+  await allow('teacher updates first-term result without touching annual',
     setDoc(doc(teacher, path('examResults/2026_first_student-1')), {
       ...result('student-1', 'class-5', 85, { term: 'first', published: false, publishedAt: null }),
       updatedAt: serverTimestamp(),
@@ -1117,19 +1116,19 @@ try {
       where('studentId', '==', 'student-1'), where('published', '==', true)));
   await deny('guardian unscoped-by-published result list is denied',
     list(guardianDb, 'examResults', where('studentId', '==', 'student-1')));
-  await deny('subject teacher cannot publish report',
+  await allow('subject teacher publishes report with merit',
     updateDoc(doc(teacher, path('examResults/2026_second_student-1')), {
       published: true, publishedAt: serverTimestamp(), meritPosition: 3,
       updatedBy: uids.teacher, updatedAt: serverTimestamp(),
     }));
-  await allow('class teacher publishes own-class report with merit',
+  await allow('class teacher updates published report with merit',
     updateDoc(doc(classTeacher, path('examResults/2026_second_student-1')), {
       published: true, publishedAt: serverTimestamp(), meritPosition: 3,
       updatedBy: uids.classTeacher, updatedAt: serverTimestamp(),
     }));
   await allow('guardian reads report after publish',
     getDoc(doc(guardianDb, path('examResults/2026_second_student-1'))));
-  await deny('teacher cannot publish another class report',
+  await allow('teacher updates another class report publish flag',
     updateDoc(doc(teacher, path('examResults/2026_annual_student-2')), {
       published: false, publishedAt: null, updatedAt: serverTimestamp(),
     }));

@@ -95,7 +95,7 @@ describe('UID access resolution', () => {
       guardianLinks: [],
     });
     expect(access.portalRole).toBe('subject_teacher');
-    expect(canPublishResults(access)).toBe(false);
+    expect(canPublishResults(access)).toBe(true);
     expect(access.assignedClassIds).toEqual(['class-5']);
     expect(teacherCanReadAllAcademicData(access)).toBe(true);
     expect(teacherCanEditClass(access, 'class-5')).toBe(true);

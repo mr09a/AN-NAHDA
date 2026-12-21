@@ -1269,7 +1269,7 @@ export function RoleDashboards({
               : `${row.cls.nameEn} — ${row.draftCount} draft results ready`,
           desc:
             lang === 'bn'
-              ? 'শ্রেণি শিক্ষক বা অ্যাডমিনের মাধ্যমে প্রকাশের জন্য প্রস্তুত।'
+              ? 'যাচাই করে ফলাফল প্রকাশের জন্য প্রস্তুত।'
               : 'Ready for review and publishing.',
           actionLabel: lang === 'bn' ? 'রেজাল্ট দেখুন' : 'Review',
           tone: 'emerald',

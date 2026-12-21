@@ -74,8 +74,10 @@ interface ExamResultsViewProps {
   editableClassIds: string[] | null;
   defaultClassId?: string;
   canManageSubjects: boolean;
-  /** Only Admin / class teacher may publish; subject teachers enter marks. */
+  /** Admin, class teacher, and subject teacher may publish/unpublish results. */
   canPublish?: boolean;
+  /** Admin and assigned class teachers may edit exam schedules. */
+  canManageSchedules?: boolean;
   readOnlyGuardian?: boolean;
   lang: LangMode;
   onSeedBoardSubjects: (classId: string) => Promise<void>;
@@ -117,6 +119,7 @@ export function ExamResultsView({
   defaultClassId,
   canManageSubjects,
   canPublish = false,
+  canManageSchedules,
   readOnlyGuardian = false,
   lang,
   onSeedBoardSubjects,
@@ -393,10 +396,7 @@ export function ExamResultsView({
       const wasPublished = existingResult
         ? isPublishedResult(existingResult)
         : false;
-      // Only Admin/class teacher keep a result published while editing.
-      // A subject teacher's edit always lands unpublished (Rules enforce
-      // the same), so guardians never see a half-corrected report; the
-      // class teacher/Admin republishes after checking.
+      // Preserve published state when the actor has publish permission.
       const published = canPublish && wasPublished;
       await onSaveResult(
         {
@@ -1075,10 +1075,14 @@ export function ExamResultsView({
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
                     {lang === 'bn'
                       ? canPublish
-                        ? '✓ আপনার দায়িত্বের শ্রেণি — নম্বর এন্ট্রি ও ফলাফল প্রকাশ করতে পারবেন'
+                        ? editableClassIds === null
+                          ? '✓ নম্বর এন্ট্রি ও ফলাফল প্রকাশ করতে পারবেন'
+                          : '✓ আপনার দায়িত্বের শ্রেণি — নম্বর এন্ট্রি ও ফলাফল প্রকাশ করতে পারবেন'
                         : '✓ আপনার দায়িত্বের শ্রেণি — নম্বর এন্ট্রি ও সম্পাদনা করতে পারবেন'
                       : canPublish
-                        ? '✓ Assigned Class — Edit marks & publish results'
+                        ? editableClassIds === null
+                          ? '✓ Enter marks & publish results'
+                          : '✓ Assigned Class — Edit marks & publish results'
                         : '✓ Assigned Class — Enter & edit marks'}
                   </span>
                 ) : (
@@ -2681,7 +2685,9 @@ export function ExamResultsView({
           classes={classes}
           students={students}
           examSchedules={examSchedules}
-          canManage={Boolean(onSaveExamSchedule && (canManageSubjects || canPublish))}
+          canManage={Boolean(
+            onSaveExamSchedule && (canManageSchedules ?? (canManageSubjects || canPublish))
+          )}
           onSaveSchedule={async (payload) => {
             if (!onSaveExamSchedule) return;
             await onSaveExamSchedule(payload);

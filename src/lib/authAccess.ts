@@ -821,11 +821,13 @@ export function teacherCanReadAllAcademicData(access: AccessProfile): boolean {
   );
 }
 
-/** Only Admin and the class teacher may publish/unpublish results. */
+/** Active Admin, class teacher, and subject teacher may publish/unpublish results. */
 export function canPublishResults(access: AccessProfile): boolean {
   return (
     access.status === 'active' &&
-    (access.kind === 'admin' || access.kind === 'class_teacher')
+    (access.kind === 'admin' ||
+      access.kind === 'class_teacher' ||
+      access.kind === 'teacher')
   );
 }
 

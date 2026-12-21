@@ -4026,10 +4026,19 @@ export default function App() {
                   ? examResults.filter((r) => guardianStudentIdSet.has(r.studentId))
                   : examResults
               }
-              editableClassIds={editableClassIds}
+              editableClassIds={
+                portalRole === 'class_teacher' || portalRole === 'subject_teacher'
+                  ? null
+                  : editableClassIds
+              }
               defaultClassId={filterClassId !== 'all' ? filterClassId : undefined}
               canManageSubjects={canAdmin}
-              canPublish={portalRole === 'admin' || portalRole === 'class_teacher'}
+              canPublish={
+                portalRole === 'admin' ||
+                portalRole === 'class_teacher' ||
+                portalRole === 'subject_teacher'
+              }
+              canManageSchedules={portalRole === 'admin' || portalRole === 'class_teacher'}
               readOnlyGuardian={portalRole === 'guardian'}
               lang={lang}
               onSeedBoardSubjects={async (classId) => {
