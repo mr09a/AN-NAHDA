@@ -41,3 +41,10 @@ No new composite indexes are required (equality filters only). Sending to
 all guardians writes one document per student, which counts against the
 free Firestore daily write quota — fine at madrasa scale on the no-cost
 Starter plan, but avoid repeated whole-school sends in one day.
+
+## Official marksheet print (2026-12-21)
+
+The detailed marksheet (individual / whole class / all classes) prints as
+an official A4 sheet per student. A subject with no entered mark prints as
+"নম্বর নেই" and the sheet is marked অসম্পূর্ণ — never as 0/Fail — and
+GPA/merit stay blank until every subject is entered.
