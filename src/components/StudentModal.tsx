@@ -337,6 +337,14 @@ export function StudentModal({
     return candidate;
   }, [allStudents, classId, classes, studentType]);
 
+  const parsedBulkNames = useMemo(() => {
+    return bulkNamesText
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*([0-9০-৯]+[.)।:-]\s*|[-*•]\s*)/, '').trim())
+      .filter((line) => line.length > 0)
+      .slice(0, 200);
+  }, [bulkNamesText]);
+
   if (!isOpen) return null;
 
   const handleClassChange = (nextClassId: string) => {
@@ -502,14 +510,6 @@ export function StudentModal({
       setSaving(false);
     }
   };
-
-  const parsedBulkNames = useMemo(() => {
-    return bulkNamesText
-      .split(/\r?\n/)
-      .map((line) => line.replace(/^\s*([0-9০-৯]+[.)।:-]\s*|[-*•]\s*)/, '').trim())
-      .filter((line) => line.length > 0)
-      .slice(0, 200);
-  }, [bulkNamesText]);
 
   const handleBulkSave = async () => {
     if (studentToEdit || !classId) return;
