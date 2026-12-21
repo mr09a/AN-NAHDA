@@ -1,5 +1,6 @@
 import { summarizeAccounts } from '../accounts';
 import { sanitizeCsvCell } from '../security';
+import { buildGuardianAppGuideBlock } from './appShareGuide';
 import type { AccountEntry, FeePayment, LangMode } from '../../types/madrasa';
 
 export interface AnnualAuditMonthRow {
@@ -164,14 +165,19 @@ export function buildFeeReminderText(input: {
   roll?: number;
   dueAmount: number;
   lang: LangMode;
+  includeAppGuide?: boolean;
+  compactGuide?: boolean;
 }): string {
   const amt = Math.round(input.dueAmount).toLocaleString(input.lang === 'bn' ? 'bn-BD' : 'en-US');
+  const guideSuffix = input.includeAppGuide
+    ? buildGuardianAppGuideBlock({ lang: input.lang, compact: input.compactGuide })
+    : '';
   if (input.lang === 'bn') {
     const rollText = input.roll ? `, রোল: ${input.roll}` : '';
-    return `আসসালামু আলাইকুম। ${input.madrasaName} থেকে জানানো যাচ্ছে যে, ${input.studentName} (${input.className}${rollText})-এর বর্তমান বকেয়া ফি ৳${amt}। অনুগ্রহ করে দ্রুত অফিস কাউন্টারে পরিশোধ করার অনুরোধ করা হলো। জাযাকাল্লাহু খাইরান।`;
+    return `আসসালামু আলাইকুম। ${input.madrasaName} থেকে জানানো যাচ্ছে যে, ${input.studentName} (${input.className}${rollText})-এর বর্তমান বকেয়া ফি ৳${amt}। অনুগ্রহ করে দ্রুত অফিস কাউন্টারে পরিশোধ করার অনুরোধ করা হলো। জাযাকাল্লাহু খাইরান।${guideSuffix}`;
   }
   const rollText = input.roll ? `, Roll: ${input.roll}` : '';
-  return `Assalamu Alaikum. From ${input.madrasaName}: ${input.studentName} (${input.className}${rollText}) currently has an outstanding fee due of BDT ${amt}. Kindly arrange payment at the office counter. JazakAllah Khair.`;
+  return `Assalamu Alaikum. From ${input.madrasaName}: ${input.studentName} (${input.className}${rollText}) currently has an outstanding fee due of BDT ${amt}. Kindly arrange payment at the office counter. JazakAllah Khair.${guideSuffix}`;
 }
 
 export function buildWhatsAppReminderUrl(phone: string | undefined, message: string): string | null {

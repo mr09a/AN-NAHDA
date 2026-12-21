@@ -9,6 +9,12 @@ import {
   X,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
+import {
+  OFFICIAL_APK_DOWNLOAD_URL,
+  buildAppShareMessage,
+  getOfficialReleasePageUrl,
+  getOfficialWebAppUrl,
+} from '../lib/v2/appShareGuide';
 import { useBackLayer } from '../lib/backNavigation';
 import { useOnlineStatus, usePWAInstall } from '../lib/usePWAInstall';
 import type { LangMode } from '../types/madrasa';
@@ -30,9 +36,13 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
     return null;
   }
 
-  // Always share the canonical public link, never a preview/AI Studio
-  // origin the app happens to be opened from.
-  const appUrl = 'https://mr09a.github.io/AN-NAHDA/';
+  // Always share the official direct APK release link and web app link,
+  // never a GitHub repository root or preview origin.
+  const appUrl = getOfficialWebAppUrl();
+  const apkUrl = OFFICIAL_APK_DOWNLOAD_URL;
+  const releasePageUrl = getOfficialReleasePageUrl();
+  const shareMessage = buildAppShareMessage({ lang, appUrl, apkUrl });
+  const shareWhatsAppUrl = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
 
   const handlePrimaryClick = async () => {
     if (isInstallable) {
@@ -42,11 +52,11 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
     setOpenGuide(true);
   };
 
-  const handleCopyLink = async () => {
+  const handleCopyText = async (text: string) => {
     let ok = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(appUrl);
+        await navigator.clipboard.writeText(text);
         ok = true;
       }
     } catch {
@@ -55,7 +65,7 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
     if (!ok) {
       try {
         const ta = document.createElement('textarea');
-        ta.value = appUrl;
+        ta.value = text;
         ta.style.position = 'fixed';
         ta.style.opacity = '0';
         document.body.appendChild(ta);
@@ -78,16 +88,16 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
         await navigator.share({
           title:
             lang === 'bn'
-              ? 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা অফিস'
-              : 'An-Nahda Global Model Madrasa Office',
-          url: appUrl,
+              ? 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপ'
+              : 'An-Nahda Global Model Madrasa App',
+          text: shareMessage,
         });
         return;
       } catch {
         // Fallback to copy
       }
     }
-    await handleCopyLink();
+    await handleCopyText(shareMessage);
   };
 
   return (
@@ -168,54 +178,94 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
                 </button>
               )}
 
-              {/* Shareable App URL Box */}
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+              {/* Primary 1-Click Direct APK Download */}
+              <a
+                href={apkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] whitespace-nowrap"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'bn'
+                    ? 'Android APK সরাসরি ডাউনলোড'
+                    : 'Direct Download Android APK'}
+                </span>
+              </a>
+
+              {/* Shareable Guide & Links Box */}
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
                 <p className="font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-[#092C44]" />
+                  <Smartphone className="w-3.5 h-3.5 text-[#092C44] shrink-0" />
                   <span>
                     {lang === 'bn'
-                      ? 'মোবাইলে খোলার সরাসরি লিংক:'
-                      : 'Direct Mobile App Link:'}
+                      ? 'ডাউনলোড ও ওয়েব লিংক শেয়ার করুন:'
+                      : 'Share Direct Download & Web Link:'}
                   </span>
                 </p>
                 <p className="font-mono-tabular text-xs text-slate-600 bg-white border border-slate-200 rounded px-2.5 py-1.5 break-all">
-                  {appUrl}
+                  {apkUrl}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void handleCopyLink()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    onClick={() => void handleCopyText(shareMessage)}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedUrl ? <Check className="w-3.5 h-3.5 text-[#136F46]" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>
                       {copiedUrl
                         ? lang === 'bn'
-                          ? 'লিংক কপি হয়েছে'
-                          : 'Copied'
+                          ? 'পূর্ণ গাইড কপি হয়েছে'
+                          : 'Guide Copied'
                         : lang === 'bn'
-                          ? 'লিংক কপি করুন'
-                          : 'Copy Link'}
+                          ? 'পূর্ণ গাইড কপি'
+                          : 'Copy Full Guide'}
                     </span>
                   </button>
+                  <a
+                    href={shareWhatsAppUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#136F46] bg-white border border-emerald-200 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'WhatsApp-এ শেয়ার' : 'WhatsApp'}</span>
+                  </a>
                   <button
                     type="button"
                     onClick={() => void handleShareLink()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'হোয়াটসঅ্যাপে শেয়ার' : 'Share'}</span>
+                    <span>{lang === 'bn' ? 'অন্য অ্যাপে শেয়ার' : 'Share'}</span>
                   </button>
                   <a
-                    href={appUrl}
+                    href={releasePageUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
+                    className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'নতুন ট্যাবে খুলুন' : 'Open Tab'}</span>
+                    <span>{lang === 'bn' ? 'রিলিজ নোট' : 'Release Notes'}</span>
                   </a>
                 </div>
+              </div>
+
+              {/* Login summary */}
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3 space-y-1 text-slate-800 leading-relaxed">
+                <p className="font-bold text-slate-900">
+                  {lang === 'bn' ? 'সহজ লগইন নিয়ম:' : 'Simple Sign-In Guide:'}
+                </p>
+                <p>
+                  {lang === 'bn'
+                    ? '• শিক্ষক/স্টাফ: অফিস থেকে দেওয়া ইমেইল ও পাসওয়ার্ড (অথবা Google) দিয়ে ঢুকুন।'
+                    : '• Staff/Teachers: sign in with provided email & password (or Google).'}
+                </p>
+                <p>
+                  {lang === 'bn'
+                    ? '• অভিভাবক: কোনো পাসওয়ার্ড লাগবে না — মোবাইল নম্বর ও সন্তানের রোল নম্বর দিন।'
+                    : '• Guardians: no password needed — enter mobile number + child’s roll.'}
+                </p>
               </div>
 
               {/* Android Instructions */}
@@ -223,24 +273,24 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
                 <div className="border border-slate-200 rounded-lg p-3.5 space-y-1.5">
                   <p className="font-bold text-slate-900">
                     {lang === 'bn'
-                      ? 'Android (অ্যান্ড্রয়েড) মোবাইলে ইনস্টল নিয়ম:'
-                      : 'Android Chrome Installation:'}
+                      ? 'Android (.APK) ইনস্টল ও সমস্যা সমাধান:'
+                      : 'Android (.APK) Install & Help:'}
                   </p>
                   <ol className="list-decimal list-inside space-y-1 text-slate-600 leading-relaxed">
                     <li>
                       {lang === 'bn'
-                        ? 'উপরের লিংকটি Google Chrome ব্রাউজারে খুলুন।'
-                        : 'Open the link above in Google Chrome.'}
+                        ? 'উপরের সবুজ "Android APK সরাসরি ডাউনলোড" বাটনে চাপ দিয়ে ফাইলটি নামান।'
+                        : 'Tap the green direct download button above to download the APK.'}
                     </li>
                     <li>
                       {lang === 'bn'
-                        ? 'ব্রাউজারের ডান দিকের উপরের ৩-ডট (⋮) মেনুতে ট্যাপ করুন।'
-                        : 'Tap the 3-dot menu (⋮) in the top right corner.'}
+                        ? 'Downloads ফোল্ডার থেকে ফাইলটি খুলে প্রয়োজন হলে "Install unknown apps" চালু করে Install দিন।'
+                        : 'Open it from Downloads, allow "Install unknown apps" if asked, and tap Install.'}
                     </li>
                     <li>
                       {lang === 'bn'
-                        ? '"Install app" বা "Add to Home screen" এ ক্লিক করে Install চাপুন।'
-                        : 'Tap "Install app" or "Add to Home screen" and confirm.'}
+                        ? 'ইনস্টল না হলে Chrome ব্রাউজারে খুলে আবার ডাউনলোড করুন এবং ফোনে খালি জায়গা দেখুন।'
+                        : 'If blocked, retry in Google Chrome and check available storage space.'}
                     </li>
                   </ol>
                 </div>
@@ -250,19 +300,15 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
               <div className="border border-slate-200 rounded-lg p-3.5 space-y-1.5">
                 <p className="font-bold text-slate-900">
                   {lang === 'bn'
-                    ? 'iPhone / iPad (আইফোন Safari) ইনস্টল নিয়ম:'
-                    : 'iPhone / iPad Safari Installation:'}
+                    ? 'iPhone / কম্পিউটার (বিকল্প ওয়েব লিংক):'
+                    : 'iPhone / Desktop (Web App Link):'}
                 </p>
+                <p className="font-mono-tabular text-xs text-slate-600 break-all">{appUrl}</p>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 leading-relaxed">
                   <li>
                     {lang === 'bn'
-                      ? 'লিংকটি Safari ব্রাউজারে খুলুন এবং নিচের Share (↑) আইকনে ট্যাপ করুন।'
-                      : 'Open in Safari and tap the Share (↑) button in the toolbar.'}
-                  </li>
-                  <li>
-                    {lang === 'bn'
-                      ? 'নিচে স্ক্রল করে "Add to Home Screen" সিলেক্ট করে Add দিন।'
-                      : 'Scroll down and tap "Add to Home Screen", then tap Add.'}
+                      ? 'Safari/Chrome-এ খুলে Share (↑) → "Add to Home Screen" সিলেক্ট করে Add দিন।'
+                      : 'Open in Safari/Chrome, tap Share (↑), and choose "Add to Home Screen".'}
                   </li>
                 </ol>
               </div>

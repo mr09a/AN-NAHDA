@@ -55,6 +55,15 @@ import { dedupeExamResults } from './lib/reportCard';
 import { unreadGuardianMessageCount } from './lib/guardianMessages';
 import { buildV2BackupCompanionJson } from './lib/v2/backupV2';
 import {
+  clearCachedAccess,
+  formatFirestoreLoadError,
+  isSameAccessProfile,
+  readCachedAccess,
+  withTimeout,
+  writeCachedAccess,
+  type FormattedLoadError,
+} from './lib/v2/fastLoad';
+import {
   deleteExamScheduleEntry,
   deleteGuardianRequest,
   respondGuardianRequest,
@@ -88,10 +97,10 @@ const FeesView = lazyWithRetry(() => import('./components/FeesView').then((m) =>
 const GuardianMessagesView = lazyWithRetry(() => import('./components/GuardianMessagesView').then((m) => ({ default: m.GuardianMessagesView })));
 const HolidaysAndNoticesView = lazyWithRetry(() => import('./components/HolidaysAndNoticesView').then((m) => ({ default: m.HolidaysAndNoticesView })));
 import { OverviewAndClassesView } from './components/OverviewAndClassesView';
+import { StudentModal } from './components/StudentModal';
+import { StudentsAndMissingView } from './components/StudentsAndMissingView';
 const RoutineView = lazyWithRetry(() => import('./components/RoutineView').then((m) => ({ default: m.RoutineView })));
 const SettingsView = lazyWithRetry(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
-const StudentModal = lazyWithRetry(() => import('./components/StudentModal').then((m) => ({ default: m.StudentModal })));
-const StudentsAndMissingView = lazyWithRetry(() => import('./components/StudentsAndMissingView').then((m) => ({ default: m.StudentsAndMissingView })));
 const AndroidAppGuideModal = lazyWithRetry(() => import('./components/AndroidAppGuideModal').then((m) => ({ default: m.AndroidAppGuideModal })));
 import {
   applyCleanWebUpdateAndReload,
@@ -294,6 +303,7 @@ export default function App() {
   // Firebase Auth is the only identity source. Role/access is resolved from
   // members/{uid} or approved guardianLinks; browser storage never grants a role.
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
   const [access, setAccess] = useState<AccessProfile | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -341,6 +351,8 @@ export default function App() {
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+  const [loadErrors, setLoadErrors] = useState<FormattedLoadError[]>([]);
+  const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
   const [pagedDataNotice, setPagedDataNotice] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => tabFromHash(window.location.hash) || 'overview');
@@ -419,6 +431,9 @@ export default function App() {
   const [enablingNotifyStorage, setEnablingNotifyStorage] = useState<boolean>(false);
 
   const workspaceInitStarted = useRef(false);
+  const hasLoadedDataRef = useRef(false);
+  const workspaceIdRef = useRef<string>(workspace?.id || 'madrasa-annahda-global');
+  workspaceIdRef.current = workspace?.id || 'madrasa-annahda-global';
   const handleBackRef = useRef<(fromSystemBack?: boolean) => void>(() => {});
   const exitConfirmUntilRef = useRef<number>(0);
   const lastBackHandledAtRef = useRef<number>(0);
@@ -490,17 +505,26 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Firebase Auth session + UID-based access resolution.
+  // Firebase Auth session + instant cached UID-based access hydration.
   useEffect(() => {
     let active = true;
     void consumePendingGoogleRedirect().catch(() => null);
     const unsub = subscribeAuthState((user) => {
       if (!active) return;
       setAuthUser(user);
+      setAuthResolved(true);
       if (!user) {
+        if (workspaceIdRef.current) {
+          clearCachedAccess(workspaceIdRef.current, '');
+        }
         setAccess(null);
         setAccessError(null);
         setPreviewRole(null);
+        return;
+      }
+      const cached = readCachedAccess(workspaceIdRef.current, user.uid);
+      if (cached) {
+        setAccess((prev) => (isSameAccessProfile(prev, cached) ? prev : cached));
       }
     });
     return () => {
@@ -512,12 +536,27 @@ export default function App() {
   useEffect(() => {
     if (!workspace || !authUser) return;
     let active = true;
-    setAccessLoading(true);
+    const isExplicitRecheck = accessRefreshNonce > 0;
+    const cached = readCachedAccess(workspace.id, authUser.uid);
+    // Returning users with a cached access profile never see a blocking loader;
+    // live verification runs quietly in the background with a 10s timeout guard.
+    if (!cached || isExplicitRecheck) {
+      setAccessLoading(true);
+    }
     setAccessError(null);
     void (async () => {
       try {
         let ws = workspace;
-        let resolved = await resolveWorkspaceAccess(ws.id, authUser);
+        const preferCache = !isExplicitRecheck;
+        const timeoutMsg =
+          lang === 'bn'
+            ? 'অনুমতি যাচাই হতে বেশি সময় লাগছে — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+            : 'Access verification timed out — check your connection and try again.';
+        let resolved = await withTimeout(
+          resolveWorkspaceAccess(ws.id, authUser, { preferCache }),
+          10_000,
+          timeoutMsg
+        );
 
         // Fast path: already-active staff/guardian skips ownership claims,
         // invite transactions, and redundant owner writes on every load.
@@ -536,7 +575,7 @@ export default function App() {
 
         if (needsOwnerBootstrap) {
           await bootstrapFirstAdmin(ws.id, authUser).catch(() => null);
-          resolved = await resolveWorkspaceAccess(ws.id, authUser);
+          resolved = await resolveWorkspaceAccess(ws.id, authUser, { preferCache: false });
         } else if (resolved.kind === 'none' && !isSuspended && !authUser.isAnonymous && !isAlreadyActiveOwnerAdmin) {
           let changed = false;
           const userEmail = (authUser.email || '').trim().toLowerCase();
@@ -583,25 +622,37 @@ export default function App() {
           }
 
           if (changed) {
-            resolved = await resolveWorkspaceAccess(ws.id, authUser);
+            resolved = await resolveWorkspaceAccess(ws.id, authUser, { preferCache: false });
           } else if (claimErrorMsg && active) {
             setAccessError(claimErrorMsg);
           }
         }
 
         if (active) {
-          setAccess(resolved);
+          writeCachedAccess(ws.id, authUser.uid, resolved);
+          setAccess((prev) => (isSameAccessProfile(prev, resolved) ? prev : resolved));
+        }
+
+        // If we hydrated quickly from cache, silently confirm with the server
+        // so revocations or role updates take effect right away without flicker.
+        if (active && preferCache && resolved.kind !== 'none' && !authUser.isAnonymous) {
+          void resolveWorkspaceAccess(ws.id, authUser, { preferCache: false })
+            .then((fresh) => {
+              if (!active) return;
+              writeCachedAccess(ws.id, authUser.uid, fresh);
+              setAccess((prev) => (isSameAccessProfile(prev, fresh) ? prev : fresh));
+            })
+            .catch(() => {
+              // Keep cached access silently when offline or transiently unreachable.
+            });
         }
       } catch (err) {
         if (active) {
-          setAccess(null);
-          setAccessError(
-            err instanceof Error
-              ? err.message
-              : lang === 'bn'
-                ? 'আপনার অনুমতি যাচাই করা যায়নি। অফিসে যোগাযোগ করুন।'
-                : 'Your access could not be verified. Please contact the office.'
-          );
+          const formatted = formatFirestoreLoadError(err, 'members', lang);
+          if (!cached) {
+            setAccess(null);
+          }
+          setAccessError(`${formatted.title} — ${formatted.detail} (${formatted.code})`);
         }
       } finally {
         if (active) setAccessLoading(false);
@@ -613,19 +664,134 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace?.id, authUser?.uid, authUser?.emailVerified, accessRefreshNonce]);
 
-  // 2. Role-scoped Firestore listeners. Public data loads for everyone;
-  // private collections load only for the resolved UID access profile.
+  // 2a. Public Firestore listeners: depend only on workspace?.id so signing in
+  // or switching roles never tears down and reloads public data.
   useEffect(() => {
     if (!workspace) return;
     const activeWorkspaceId = workspace.id;
+    let disposed = false;
     const unsubs: Array<() => void> = [];
-    setDataLoading(true);
+    if (!hasLoadedDataRef.current) {
+      setDataLoading(true);
+    }
+
+    const markDataLoaded = () => {
+      hasLoadedDataRef.current = true;
+      setDataLoading(false);
+    };
+
+    const recordError = (path: string, err: unknown) => {
+      if (disposed) return;
+      const formatted = formatFirestoreLoadError(err, path, lang);
+      setLoadErrors((prev) => [
+        ...prev.filter((e) => e.path !== path),
+        formatted,
+      ]);
+      markDataLoaded();
+    };
+    const clearError = (path: string) => {
+      if (disposed) return;
+      setLoadErrors((prev) =>
+        prev.some((e) => e.path === path) ? prev.filter((e) => e.path !== path) : prev
+      );
+    };
+
+    // Safety timer: never trap users on the initial skeleton if network hangs.
+    const safetyTimer = window.setTimeout(() => {
+      if (!disposed && !hasLoadedDataRef.current) {
+        markDataLoaded();
+        recordError(
+          'classes',
+          Object.assign(new Error('Initial server connection timed out'), { code: 'timeout' })
+        );
+      }
+    }, 5000);
+
+    const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
+    const listenPublic = <T,>(
+      baseQuery: Query,
+      path: string,
+      setter: (rows: T[]) => void
+    ) => {
+      unsubs.push(
+        onSnapshot(
+          query(baseQuery, limit(500)),
+          (snap) => {
+            if (disposed) return;
+            window.clearTimeout(safetyTimer);
+            clearError(path);
+            setter(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+            markDataLoaded();
+          },
+          (err) => {
+            console.warn('Public listener unavailable', path, err);
+            recordError(path, err);
+          }
+        )
+      );
+    };
+
+    listenPublic<AcademicClass>(query(col('classes'), orderBy('order', 'asc')), 'classes', setClasses);
+    listenPublic<RoutineEntry>(query(col('routines')), 'routines', setRoutines);
+    listenPublic<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc')), 'holidays', setHolidays);
+    listenPublic<ExamScheduleEntry>(query(col('examSchedules'), orderBy('dateKey', 'asc')), 'examSchedules', setExamSchedules);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(safetyTimer);
+      unsubs.forEach((u) => u());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace?.id, listenerRetryNonce]);
+
+  // 2b. Silently preload secondary lazy tabs after first load so switching tabs is instant.
+  useEffect(() => {
+    if (dataLoading) return;
+    const timer = window.setTimeout(() => {
+      void Promise.allSettled([
+        import('./components/ExamResultsView'),
+        import('./components/ReportsView'),
+        import('./components/FeesView'),
+        import('./components/RoutineView'),
+        import('./components/HolidaysAndNoticesView'),
+        import('./components/DailyLogView'),
+        import('./components/GuardianMessagesView'),
+      ]);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [dataLoading]);
+
+  // 2c. Role-scoped Firestore listeners. Private collections load only for the
+  // resolved UID access profile and never trigger full-page loading skeletons.
+  useEffect(() => {
+    if (!workspace) return;
+    const activeWorkspaceId = workspace.id;
+    let disposed = false;
+    const unsubs: Array<() => void> = [];
+
+    const markDataLoaded = () => {
+      hasLoadedDataRef.current = true;
+      setDataLoading(false);
+    };
+
+    const clearError = (path: string) => {
+      if (disposed) return;
+      setLoadErrors((prev) =>
+        prev.some((e) => e.path === path) ? prev.filter((e) => e.path !== path) : prev
+      );
+    };
 
     const onErr = (path: string) => (err: unknown) => {
-      // Permission-scoped listeners must never crash the public app. Rules
-      // are the enforcement layer; an empty scoped view is the safe result.
+      if (disposed) return;
+      // Permission-scoped listeners must never crash the public app, but we
+      // always expose a clear localized reason with a Retry button.
       console.warn('Scoped listener unavailable', path, err);
-      setDataLoading(false);
+      const formatted = formatFirestoreLoadError(err, path, lang);
+      setLoadErrors((prev) => [
+        ...prev.filter((e) => e.path !== path),
+        formatted,
+      ]);
+      markDataLoaded();
     };
     // Paginated listener: first page (500) is realtime; further pages are
     // fetched with startAfter so dues/reports never silently lose records
@@ -659,9 +825,10 @@ export default function App() {
                 if (next.size < PAGE_SIZE) break;
               }
               if (cancelled || gen !== generation) return;
+              clearError(path);
               if (docs.length > PAGE_SIZE) setPagedDataNotice(true);
               setter(docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
-              setDataLoading(false);
+              markDataLoaded();
             })().catch(onErr(path));
           },
           onErr(path)
@@ -676,11 +843,6 @@ export default function App() {
     const assigned = access?.assignedClassIds || [];
     const approvedStudentIds = access?.studentIds || [];
 
-    // Public: class/fee structure, routine, holidays, exam schedules, public notices.
-    listen<AcademicClass>(query(col('classes'), orderBy('order', 'asc')), 'classes', setClasses);
-    listen<RoutineEntry>(query(col('routines')), 'routines', setRoutines);
-    listen<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc')), 'holidays', setHolidays);
-    listen<ExamScheduleEntry>(query(col('examSchedules'), orderBy('dateKey', 'asc')), 'examSchedules', setExamSchedules);
     const noticeAudiences =
       kind === 'guardian'
         ? ['all', 'guardians']
@@ -697,7 +859,7 @@ export default function App() {
       setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setMemberInvites([]); setAccessRequests([]); setGuardians([]); setGuardianLinks([]);
       setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setActivityLogs([]);
       setGuardianMessages([]); setGuardianMessageReads([]); setGuardianRequests([]);
-      setDataLoading(false);
+      markDataLoaded();
       return () => unsubs.forEach((u) => u());
     }
 
@@ -855,7 +1017,7 @@ export default function App() {
                   studentRows.delete(studentId);
                 }
                 setStudents(Array.from(studentRows.values()));
-                setDataLoading(false);
+                markDataLoaded();
               },
               onErr(`students/${studentId}`)
             )
@@ -898,8 +1060,12 @@ export default function App() {
       }
     }
 
-    return () => unsubs.forEach((u) => u());
-  }, [workspace?.id, authUser?.uid, access?.kind, access?.studentIds.join(','), access?.assignedClassIds.join(',')]);
+    return () => {
+      disposed = true;
+      unsubs.forEach((u) => u());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace?.id, authUser?.uid, access?.kind, access?.studentIds.join(','), access?.assignedClassIds.join(','), listenerRetryNonce]);
 
   const effectiveGithubRepo = useMemo(
     () =>
@@ -1098,19 +1264,14 @@ export default function App() {
   );
 
   const isOfficeManager = portalRole === 'admin' || portalRole === 'moderator';
-  // Student entry: admin/accountant/subject teacher any class, class
-  // teacher own class only, guardian/general none.
+  // Student entry: admin, accountant, subject teacher, and class teacher
+  // can all add new students in any class; guardian/general none.
   const canManageStudents =
     portalRole === 'admin' ||
     portalRole === 'moderator' ||
     portalRole === 'subject_teacher' ||
     portalRole === 'class_teacher';
-  const studentEntryClassIds: string[] | null =
-    portalRole === 'class_teacher'
-      ? editableClassIds || []
-      : canManageStudents
-        ? null
-        : [];
+  const studentEntryClassIds: string[] | null = canManageStudents ? null : [];
 
   const hijriOffsetDays = workspace?.hijriOffsetDays ?? 0;
   const solar = useMemo(() => getSolarAmbience(now, lang), [now, lang]);
@@ -1665,11 +1826,14 @@ export default function App() {
   }, [portalRole]);
 
   useEffect(() => {
+    // Wait until Firebase Auth and access finish resolving before redirecting
+    // away from a tab so deep links like #students never bounce on refresh.
+    if (!authResolved || accessLoading || (authUser && !access)) return;
     if (!allowedTabsForRole.includes(activeTab)) {
       setActiveTab('overview');
       setNavHistory([]);
     }
-  }, [allowedTabsForRole, activeTab]);
+  }, [authResolved, accessLoading, authUser, access, allowedTabsForRole, activeTab]);
 
   const t = UI_TEXT[lang];
 
@@ -1715,14 +1879,19 @@ export default function App() {
             ? 'আপনার অনুমোদনের অনুরোধ অ্যাডমিনের কাছে স্বয়ংক্রিয়ভাবে পাঠানো হয়েছে।'
             : 'Your approval request has been sent to the admin automatically.'
         );
-        setAccessRefreshNonce((n) => n + 1);
+        // subscribeAuthState already triggers access resolution for the new UID.
+        if (authUser?.uid === user.uid) {
+          setAccessRefreshNonce((n) => n + 1);
+        }
         finishLogin(
           'অ্যাকাউন্ট তৈরি হয়েছে এবং অ্যাডমিনের কাছে অনুরোধ পাঠানো হয়েছে। অ্যাডমিন ১ ক্লিকে অনুমোদন দিলেই আপনার পর্দা খুলবে।',
           'Account created and approval request sent to the admin. Your dashboard opens as soon as they approve.'
         );
       } else {
-        await signInWithEmailPassword(loginEmail.trim(), loginPassword);
-        setAccessRefreshNonce((n) => n + 1);
+        const cred = await signInWithEmailPassword(loginEmail.trim(), loginPassword);
+        if (authUser?.uid === cred.uid) {
+          setAccessRefreshNonce((n) => n + 1);
+        }
         finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
       }
     } catch (err) {
@@ -1743,7 +1912,9 @@ export default function App() {
         guardianRollInput.trim(),
         guardianStudentNameInput.trim()
       );
-      setAccessRefreshNonce((n) => n + 1);
+      if (authUser?.isAnonymous) {
+        setAccessRefreshNonce((n) => n + 1);
+      }
       finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
     } catch (err) {
       setPinError(
@@ -1765,7 +1936,9 @@ export default function App() {
     try {
       const user = await signInWithGoogle();
       if (!user) return; // redirect flow; auth listener will resolve access
-      setAccessRefreshNonce((n) => n + 1);
+      if (authUser?.uid === user.uid) {
+        setAccessRefreshNonce((n) => n + 1);
+      }
       finishLogin('Google দিয়ে সফলভাবে লগইন হয়েছে।', 'Signed in with Google.');
     } catch (err) {
       setPinError(formatGoogleAuthError(err, lang));
@@ -2895,6 +3068,64 @@ export default function App() {
               {lang === 'bn' ? 'অনেক তথ্য আছে — সব রেকর্ড ধাপে ধাপে (৫০০ করে) লোড করা হয়েছে, তাই বকেয়া ও রিপোর্টে সব তথ্যই ধরা হয়েছে।' : 'Large data set: all records were loaded page by page (500 at a time), so dues and reports include everything.'}
             </div>
           )}
+          {loadErrors.length > 0 && (
+            <div
+              role="alert"
+              className="no-print mb-4 rounded-2xl border border-red-300 bg-red-50 px-4 py-3.5 text-sm text-red-950 space-y-2"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                  <div className="space-y-1 min-w-0">
+                    <p className="font-bold">
+                      {lang === 'bn'
+                        ? `তথ্য লোড করতে সমস্যা হয়েছে (${formatNumber(loadErrors.length, 'bn')}টি অংশ)`
+                        : `Some data failed to load (${loadErrors.length})`}
+                    </p>
+                    <ul className="space-y-1 text-xs text-red-900">
+                      {loadErrors.slice(0, 4).map((item) => (
+                        <li key={item.path} className="leading-relaxed">
+                          <b>{item.title}:</b> {item.detail}{' '}
+                          <span className="font-mono-tabular text-[11px] text-red-700/90">
+                            [{item.code}]
+                          </span>
+                        </li>
+                      ))}
+                      {loadErrors.length > 4 && (
+                        <li className="font-medium">
+                          {lang === 'bn'
+                            ? `আরও ${formatNumber(loadErrors.length - 4, 'bn')}টি ত্রুটি রয়েছে।`
+                            : `${loadErrors.length - 4} more error(s).`}
+                        </li>
+                      )}
+                    </ul>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLoadErrors([])}
+                  className="p-1 text-red-600 hover:bg-red-100 rounded-lg cursor-pointer shrink-0"
+                  aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Dismiss'}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2 pl-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoadErrors([]);
+                    setListenerRetryNonce((n) => n + 1);
+                    if (authUser) setAccessRefreshNonce((n) => n + 1);
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-red-700 rounded-lg hover:bg-red-800 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry loading'}</span>
+                </button>
+              </div>
+            </div>
+          )}
           {portalRole === 'guardian' && unreadMessageCount > 0 && activeTab !== 'messages' && (
             <button
               type="button"
@@ -3183,14 +3414,14 @@ export default function App() {
 
           <Suspense
             fallback={
-              <MadrasaLoader
-                variant="panel"
-                lang={lang}
-                messageBn="পর্দা খুলছে..."
-                messageEn="Opening page..."
-                subtextBn="মাদ্রাসার নির্ধারিত বিভাগ প্রস্তুত করা হচ্ছে"
-                subtextEn="Preparing your madrasa module"
-              />
+              <div
+                role="status"
+                aria-live="polite"
+                className="min-h-[200px] rounded-2xl border border-slate-200 bg-white p-6 flex items-center justify-center gap-3 text-sm font-medium text-slate-600"
+              >
+                <RefreshCw className="w-4 h-4 animate-spin text-[#092C44]" />
+                <span>{lang === 'bn' ? 'পর্দা প্রস্তুত হচ্ছে…' : 'Preparing view…'}</span>
+              </div>
             }
           >
           <div key={activeTab} className="crest-tab-enter">

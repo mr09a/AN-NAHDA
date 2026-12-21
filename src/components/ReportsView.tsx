@@ -80,6 +80,7 @@ export function ReportsView({
   const [selectedYear, setSelectedYear] = useState(today.slice(0, 4));
   const [reportTab, setReportTab] = useState<ReportTab>('summary');
   const [dueClassFilter, setDueClassFilter] = useState<string>('all');
+  const [includeAppGuide, setIncludeAppGuide] = useState(true);
 
   const docRef = useRef<HTMLDivElement>(null);
   const reportRef = useRef<HTMLDivElement>(null);
@@ -504,19 +505,32 @@ export function ReportsView({
         {reportTab === 'dues' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <select
-                value={dueClassFilter}
-                onChange={(e) => setDueClassFilter(e.target.value)}
-                aria-label={bn ? 'শ্রেণি অনুযায়ী বাছাই করুন' : 'Filter by class'}
-                className="min-h-[44px] px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-200 rounded-xl"
-              >
-                <option value="all">{bn ? 'সকল শ্রেণি' : 'All Classes'}</option>
-                {[...classes].sort((a, b) => a.order - b.order).map((cls) => (
-                  <option key={cls.id} value={cls.id}>
-                    {bn ? cls.nameBn : cls.nameEn || cls.nameBn}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  value={dueClassFilter}
+                  onChange={(e) => setDueClassFilter(e.target.value)}
+                  aria-label={bn ? 'শ্রেণি অনুযায়ী বাছাই করুন' : 'Filter by class'}
+                  className="min-h-[44px] px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-200 rounded-xl"
+                >
+                  <option value="all">{bn ? 'সকল শ্রেণি' : 'All Classes'}</option>
+                  {[...classes].sort((a, b) => a.order - b.order).map((cls) => (
+                    <option key={cls.id} value={cls.id}>
+                      {bn ? cls.nameBn : cls.nameEn || cls.nameBn}
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeAppGuide}
+                    onChange={(e) => setIncludeAppGuide(e.target.checked)}
+                    className="w-4 h-4 accent-[#136F46] cursor-pointer"
+                  />
+                  <span>
+                    {bn ? 'বার্তায় অ্যাপ ডাউনলোড গাইড যুক্ত করুন' : 'Include app download guide'}
+                  </span>
+                </label>
+              </div>
               <p className="text-sm font-bold text-amber-800 font-mono-tabular">
                 {bn
                   ? `মোট ${num(filteredDueStudents.length)} জন · সর্বমোট বকেয়া: ${money(filteredDueTotal)}`
@@ -569,9 +583,20 @@ export function ReportsView({
                           roll: row.classRoll,
                           dueAmount: row.dueAmount,
                           lang,
+                          includeAppGuide,
+                        });
+                        const smsText = buildFeeReminderText({
+                          madrasaName: bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn,
+                          studentName: bn ? row.nameBn : row.nameEn,
+                          className: classLabel(row.classId),
+                          roll: row.classRoll,
+                          dueAmount: row.dueAmount,
+                          lang,
+                          includeAppGuide,
+                          compactGuide: true,
                         });
                         const waUrl = buildWhatsAppReminderUrl(row.guardianPhone, msgText);
-                        const smsUrl = buildSmsReminderUrl(row.guardianPhone, msgText);
+                        const smsUrl = buildSmsReminderUrl(row.guardianPhone, smsText);
                         return (
                           <tr key={row.studentId} className="border-b border-slate-100">
                             <td className="py-2 pr-3 font-semibold text-slate-900">{bn ? row.nameBn : row.nameEn}</td>

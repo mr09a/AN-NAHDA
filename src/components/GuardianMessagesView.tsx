@@ -9,6 +9,7 @@ import {
   unreadGuardianMessageCount,
 } from '../lib/guardianMessages';
 import { formatNumber } from '../lib/i18n';
+import { buildAppShareMessage, buildGuardianAppGuideBlock } from '../lib/v2/appShareGuide';
 import { GuardianRequestBox } from './v2/GuardianRequestBox';
 import { countPendingGuardianRequests } from '../lib/v2/guardianRequests';
 import type {
@@ -141,6 +142,7 @@ export function GuardianMessagesView({
   const [type, setType] = useState<GuardianMessageType>('notice');
   const [titleBn, setTitleBn] = useState('');
   const [bodyBn, setBodyBn] = useState('');
+  const [includeAppGuide, setIncludeAppGuide] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | GuardianMessageType>('all');
@@ -169,6 +171,14 @@ export function GuardianMessagesView({
     return classStudents.filter((s) => s.id === effectiveStudentId);
   }, [scope, sendableStudents, classStudents, effectiveStudentId]);
 
+  const withGuideBody = (raw: string) => {
+    if (!includeAppGuide) return raw;
+    const suffix = buildGuardianAppGuideBlock({ lang: 'bn', compact: true });
+    if (raw.includes('An-Nahda-Madrasa.apk')) return raw;
+    const combined = `${raw}${suffix}`;
+    return combined.length <= 1000 ? combined : raw;
+  };
+
   const recipients = useMemo(
     () =>
       senderRole
@@ -181,9 +191,10 @@ export function GuardianMessagesView({
             titleBn,
             bodyBn,
             personalize: false,
-          })
+          }).map((r) => ({ ...r, bodyBn: withGuideBody(r.bodyBn) }))
         : [],
-    [senderRole, type, scopedStudents, feePayments, examResults, academicYear, titleBn, bodyBn]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [senderRole, type, scopedStudents, feePayments, examResults, academicYear, titleBn, bodyBn, includeAppGuide]
   );
 
   const [duesClassId, setDuesClassId] = useState<string>('');
@@ -232,7 +243,7 @@ export function GuardianMessagesView({
           classId: r.student.classId,
           type: 'dues' as const,
           titleBn: r.titleBn,
-          bodyBn: r.bodyBn,
+          bodyBn: withGuideBody(r.bodyBn),
         }))
       );
       onNotify?.(
@@ -638,6 +649,30 @@ export function GuardianMessagesView({
               />
             </label>
           )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeAppGuide}
+                onChange={(e) => setIncludeAppGuide(e.target.checked)}
+                className="w-4 h-4 accent-[#136F46] cursor-pointer"
+              />
+              <span>
+                {bn
+                  ? 'অ্যাপ ডাউনলোড লিংক ও সহজ লগইন গাইড যুক্ত করুন'
+                  : 'Include APK download link & login hint'}
+              </span>
+            </label>
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(buildAppShareMessage({ lang }))}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold text-[#136F46] underline whitespace-nowrap"
+            >
+              {bn ? 'WhatsApp-এ পূর্ণ অ্যাপ গাইড পাঠান' : 'Send Full App Guide on WhatsApp'}
+            </a>
+          </div>
 
           {recipients[0] && (
             <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1">

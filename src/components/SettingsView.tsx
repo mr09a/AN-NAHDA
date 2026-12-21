@@ -7,6 +7,8 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   Download,
@@ -23,6 +25,7 @@ import {
   MessageCircle,
   Plus,
   RefreshCw,
+  Share2,
   Shield,
   Smartphone,
   Sparkles,
@@ -39,10 +42,8 @@ import {
   BUILT_GITHUB_REPO,
   BUILT_GIT_SHA,
   DEFAULT_GITHUB_REPO,
-  getGithubLatestApkUrl,
   OFFICIAL_APK_DOWNLOAD_URL,
   getGithubPagesDomain,
-  getGithubPagesUrl,
   getRememberedGithubRepo,
   inferGithubRepoFromLocation,
   normalizeGithubRepo,
@@ -52,6 +53,13 @@ import {
   type LiveWebUpdateInfo,
   type UpdateSafetySelfCheckReport,
 } from '../lib/appVersion';
+import {
+  buildAppShareMessage,
+  buildStaffShareMessage,
+  getOfficialApkDownloadUrl,
+  getOfficialReleasePageUrl,
+  getOfficialWebAppUrl,
+} from '../lib/v2/appShareGuide';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import { formatNumber, LEVEL_LABELS, ROLE_LABELS, toLatinDigits, UI_TEXT } from '../lib/i18n';
 import type {
@@ -357,6 +365,8 @@ export function SettingsView({
     normalizeGithubRepo(inferGithubRepoFromLocation()) ||
     DEFAULT_GITHUB_REPO;
   const [copiedDomain, setCopiedDomain] = useState(false);
+  const [copiedShareMsg, setCopiedShareMsg] = useState(false);
+  const [showAdvancedUpdate, setShowAdvancedUpdate] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [selfCheckReport, setSelfCheckReport] = useState<UpdateSafetySelfCheckReport | null>(null);
   const [runningSelfCheck, setRunningSelfCheck] = useState(false);
@@ -380,13 +390,15 @@ export function SettingsView({
   );
 
   // 2. Staff & Role Management
-  // Easiest path first: name + email + role, teacher signs in with
-  // Google. Direct password account is only for someone without Gmail.
-  const [memberCreateMode, setMemberCreateMode] = useState<'direct' | 'invite'>('invite');
+  // Default to direct email + password account creation so new teachers can
+  // log in immediately without waiting for Google popups or verification mails.
+  const [memberCreateMode, setMemberCreateMode] = useState<'direct' | 'invite'>(
+    onCreateDirectMember ? 'direct' : 'invite'
+  );
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
   const [memberPassword, setMemberPassword] = useState('');
-  const [showMemberPassword, setShowMemberPassword] = useState(false);
+  const [showMemberPassword, setShowMemberPassword] = useState(true);
   const [memberRole, setMemberRole] = useState<StaffRole>('teacher');
   const [memberUid, setMemberUid] = useState('');
   const [memberStatus, setMemberStatus] = useState<MemberStatus>('active');
@@ -566,12 +578,13 @@ export function SettingsView({
     return `Nahda@${suffix}`;
   };
 
-  const resetMemberForm = (withAutoPassword = false) => {
-    setMemberCreateMode('invite');
+  const resetMemberForm = (withAutoPassword = true) => {
+    const useDirect = Boolean(onCreateDirectMember);
+    setMemberCreateMode(useDirect ? 'direct' : 'invite');
     setMemberEmail('');
     setMemberName('');
-    setMemberPassword(withAutoPassword ? makeStaffPassword() : '');
-    setShowMemberPassword(withAutoPassword);
+    setMemberPassword(withAutoPassword && useDirect ? makeStaffPassword() : '');
+    setShowMemberPassword(withAutoPassword && useDirect);
     setMemberRole('teacher');
     setMemberUid('');
     setMemberStatus('active');
@@ -614,30 +627,21 @@ export function SettingsView({
     mode: 'direct' | 'invite' = 'invite',
     password?: string
   ) => {
-    const roleLabelBn = ROLE_LABELS[role]?.bn || role;
-    const roleLabelEn = ROLE_LABELS[role]?.en || role;
-    const rawOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-    const rawPath = typeof window !== 'undefined' ? window.location.pathname : '/';
-    const isGithubPagesHost = typeof window !== 'undefined' && /\.github\.io$/i.test(window.location.hostname);
-    const officialGithubUrl = getGithubPagesUrl(
-      BUILT_GITHUB_REPO || getRememberedGithubRepo() || DEFAULT_GITHUB_REPO
-    );
-    const defaultPublicUrl = isGithubPagesHost
-      ? `${rawOrigin}${rawPath}`
-      : officialGithubUrl || 'https://mr09a.github.io/AN-NAHDA/';
-    // Only the official app link and the direct GitHub Release APK link
-    // ever go into invite/share messages — never a typed-in/guessed URL.
-    const appUrl = defaultPublicUrl;
+    const roleLabel =
+      lang === 'bn' ? ROLE_LABELS[role]?.bn || role : ROLE_LABELS[role]?.en || role;
+    const appUrl = getOfficialWebAppUrl(officialGithubRepo);
     const apkUrl = OFFICIAL_APK_DOWNLOAD_URL;
-
-    if (mode === 'direct' && password) {
-      return lang === 'bn'
-        ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনার ${roleLabelBn} অ্যাকাউন্ট চালু করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📱 Android অ্যাপ ডাউনলোড:\n${apkUrl}\n\n📧 ইমেইল: ${email}\n🔑 পাসওয়ার্ড: ${password}\n\nলগইন নিয়ম: অ্যাপটি খুলে "অফিস / শিক্ষক" ট্যাবে গিয়ে উপরের ইমেইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।`
-        : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYour ${roleLabelEn} account is now active in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📱 Android app download:\n${apkUrl}\n\n📧 Email: ${email}\n🔑 Password: ${password}\n\nOpen the app, go to "Office / Teacher", and sign in right away.`;
-    }
-    return lang === 'bn'
-      ? `আসসালামু আলাইকুম${name ? ` ${name}` : ''}।\nআন-নাহদা গ্লোবাল মডেল মাদ্রাসা অ্যাপে আপনাকে ${roleLabelBn} হিসেবে যুক্ত করা হয়েছে।\n\n🔗 অ্যাপ লিংক:\n${appUrl}\n\n📱 Android অ্যাপ ডাউনলোড:\n${apkUrl}\n\n📧 অনুমোদিত ইমেইল: ${email}\n\nলগইন নিয়ম (সবচেয়ে সহজ): উপরের লিংকে ঢুকে "অফিস / শিক্ষক" ট্যাবে "Google দিয়ে প্রবেশ করুন" বোতামে চাপ দিন, তারপর এই ইমেইলের (${email}) Google অ্যাকাউন্টটা বেছে নিন — সাথে সাথে আপনার প্যানেল খুলবে। পাসওয়ার্ড লাগবে না। অন্য ইমেইল বাছলে প্যানেল খুলবে না।`
-      : `Assalamu alaikum${name ? ` ${name}` : ''}.\nYou have been invited as ${roleLabelEn} in the An-Nahda Global Model Madrasa portal.\n\n🔗 App Link:\n${appUrl}\n\n📱 Android app download:\n${apkUrl}\n\n📧 Authorized Email: ${email}\n\nOpen the link and sign in with this email to activate your panel.`;
+    return buildStaffShareMessage({
+      lang,
+      email,
+      name,
+      roleLabel,
+      mode,
+      password,
+      madrasaName: lang === 'bn' ? madrasaNameBn : madrasaNameEn || madrasaNameBn,
+      appUrl,
+      apkUrl,
+    });
   };
 
   const buildInviteMailtoHref = (
@@ -1407,206 +1411,239 @@ export function SettingsView({
 
             {(() => {
               const activeRepo = officialGithubRepo;
-              const latestApkUrl = getGithubLatestApkUrl(activeRepo);
-              const pagesUrl = getGithubPagesUrl(activeRepo);
+              const latestApkUrl = getOfficialApkDownloadUrl(activeRepo);
+              const releasePageUrl = getOfficialReleasePageUrl(activeRepo);
+              const pagesUrl = getOfficialWebAppUrl(activeRepo);
               const pagesDomain = getGithubPagesDomain(activeRepo);
+              const fullShareText = buildAppShareMessage({
+                lang,
+                madrasaName: lang === 'bn' ? madrasaNameBn : madrasaNameEn || madrasaNameBn,
+                appUrl: pagesUrl,
+                apkUrl: latestApkUrl,
+              });
+              const shareWaUrl = `https://wa.me/?text=${encodeURIComponent(fullShareText)}`;
 
               return (
                 <div className="space-y-3">
-                  {onCheckForUpdate && (
-                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 min-w-0">
-                          <GitBranch className="w-3.5 h-3.5 text-[#092C44] shrink-0" />
-                          <span className="truncate">
-                            {activeRepo || (lang === 'bn' ? 'GitHub রিপো যুক্ত নেই' : 'Repo not set')}
-                          </span>
-                        </span>
+                  {/* Primary user-facing APK download & share actions */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900">
+                          {releaseInfo?.hasNewerBuild
+                            ? lang === 'bn'
+                              ? `নতুন আপডেট প্রস্তুত — v${releaseInfo.version}`
+                              : `New Update Ready — v${releaseInfo.version}`
+                            : releaseInfo
+                              ? lang === 'bn'
+                                ? `সর্বশেষ রিলিজ — v${releaseInfo.version}`
+                                : `Latest Release — v${releaseInfo.version}`
+                              : lang === 'bn'
+                                ? 'সরাসরি Android অ্যাপ ডাউনলোড ও শেয়ার'
+                                : 'Direct Android App Download & Share'}
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                          {lang === 'bn'
+                            ? `ইনস্টল করা ভার্সন: v${APP_VERSION}`
+                            : `Installed version: v${APP_VERSION}`}
+                          {releaseInfo?.version ? ` · Latest: v${releaseInfo.version}` : ''}
+                        </p>
+                      </div>
+                      {onCheckForUpdate && (
                         <button
                           type="button"
                           disabled={checkingUpdate}
                           onClick={() => void onCheckForUpdate()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded hover:bg-slate-100 disabled:opacity-50 cursor-pointer shrink-0"
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
                         >
                           <RefreshCw
-                            className={`w-3 h-3 ${checkingUpdate ? 'animate-spin' : ''}`}
+                            className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`}
                           />
                           <span>{lang === 'bn' ? 'আপডেট চেক' : 'Check Update'}</span>
                         </button>
-                      </div>
-
-                      {!activeRepo && (
-                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-950 leading-relaxed">
-                          {lang === 'bn'
-                            ? 'এই বিল্ডে অফিসিয়াল রিপো নির্ধারিত নেই, তাই অটো-আপডেট বন্ধ আছে। সেটিংস থেকে রিপো বসানো যাবে না; অ্যাপের বিল্ড সেটিংসে অফিসিয়াল রিপো দিয়ে আবার বিল্ড করতে হবে।'
-                            : 'No official repository is set in this build, so auto-update is off. It cannot be set from Settings; rebuild with the official repository in the build config.'}
-                        </div>
                       )}
-
-                      {liveWebUpdate?.hasNewerWebBuild && onApplyLiveWebUpdate && (
-                        <div className="bg-emerald-50 border border-[#136F46]/30 rounded-lg p-2.5 space-y-2">
-                          <p className="text-xs font-bold text-[#136F46] inline-flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {lang === 'bn'
-                                ? `নতুন ওয়েব আপডেট (v${liveWebUpdate.version}) প্রস্তুত!`
-                                : `Live Web Update (v${liveWebUpdate.version}) Ready!`}
-                            </span>
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => void onApplyLiveWebUpdate()}
-                            className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            <span>
-                              {lang === 'bn'
-                                ? 'এখনই অটো-সিঙ্ক ও আপডেট করুন'
-                                : 'Sync & Update App Now'}
-                            </span>
-                          </button>
-                        </div>
-                      )}
-
-                      {commitInfo && (
-                        <div
-                          className={`rounded-lg p-2.5 border text-xs space-y-1.5 ${
-                            commitInfo.hasNewerCommit
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                              : 'bg-white border-slate-200 text-slate-700'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold inline-flex items-center gap-1.5">
-                              <GitBranch className="w-3 h-3 shrink-0" />
-                              <span>
-                                {commitInfo.hasNewerCommit
-                                  ? lang === 'bn'
-                                    ? `GitHub-এ নতুন কোড পুশ হয়েছে (#${commitInfo.shortSha})`
-                                    : `New Commit on GitHub (#${commitInfo.shortSha})`
-                                  : lang === 'bn'
-                                    ? `সর্বশেষ GitHub কমিট: #${commitInfo.shortSha}`
-                                    : `Latest GitHub Commit: #${commitInfo.shortSha}`}
-                              </span>
-                            </span>
-                            {commitInfo.hasNewerCommit && onMarkCommitSeen && (
-                              <button
-                                type="button"
-                                onClick={() => onMarkCommitSeen(commitInfo.sha)}
-                                className="text-xs font-bold text-[#136F46] underline cursor-pointer shrink-0"
-                              >
-                                {lang === 'bn' ? 'দেখা হয়েছে' : 'Mark Seen'}
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-xs opacity-90 truncate">{commitInfo.message}</p>
-                        </div>
-                      )}
-
-                      {releaseInfo?.hasNewerBuild ? (
-                        <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 space-y-2">
-                          <p className="text-xs font-bold text-emerald-900">
-                            {lang === 'bn'
-                              ? `নতুন আপডেট (v${releaseInfo.version}) GitHub-এ তৈরি হয়েছে!`
-                              : `New Update (v${releaseInfo.version}) Available on GitHub!`}
-                          </p>
-                          <a
-                            href={releaseInfo.apkDownloadUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E]"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>
-                              {lang === 'bn'
-                                ? 'নতুন .APK ডাউনলোড ও আপডেট করুন'
-                                : 'Download Latest .APK Update'}
-                            </span>
-                          </a>
-                        </div>
-                      ) : releaseInfo ? (
-                        <div className="text-xs text-slate-600 flex items-center justify-between gap-2">
-                          <span>
-                            {lang === 'bn'
-                              ? `সর্বশেষ রিলিজ: v${releaseInfo.version}`
-                              : `Latest Release: v${releaseInfo.version}`}
-                          </span>
-                          <a
-                            href={releaseInfo.apkDownloadUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-semibold text-[#092C44] underline inline-flex items-center gap-1"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>APK</span>
-                          </a>
-                        </div>
-                      ) : activeRepo ? (
-                        <a
-                          href={latestApkUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>
-                            {lang === 'bn'
-                              ? 'সরাসরি সর্বশেষ .APK ডাউনলোড'
-                              : 'Direct Latest .APK Download'}
-                          </span>
-                        </a>
-                      ) : null}
                     </div>
-                  )}
 
-                  {activeRepo && (
-                    <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-2 text-xs text-amber-950">
-                      <p className="font-bold">
-                        {lang === 'bn'
-                          ? 'GitHub Pages লাইভ ওয়েব ও Google লগইন সেটআপ:'
-                          : 'GitHub Pages Live Web & Google Login Setup:'}
-                      </p>
-                      <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded px-2.5 py-1.5">
-                        <span className="font-mono-tabular truncate text-slate-700">
-                          {pagesDomain}
+                    {liveWebUpdate?.hasNewerWebBuild && onApplyLiveWebUpdate && (
+                      <button
+                        type="button"
+                        onClick={() => void onApplyLiveWebUpdate()}
+                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer whitespace-nowrap"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {lang === 'bn'
+                            ? `নতুন ওয়েব আপডেট (v${liveWebUpdate.version}) এখনই সিঙ্ক করুন`
+                            : `Sync Live Web Update (v${liveWebUpdate.version})`}
                         </span>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(pagesDomain);
-                              setCopiedDomain(true);
-                              setTimeout(() => setCopiedDomain(false), 2000);
-                            } catch {
-                              // ignore
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#092C44] shrink-0 cursor-pointer"
-                        >
-                          {copiedDomain ? (
-                            <Check className="w-3 h-3 text-emerald-700" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                          <span>{copiedDomain ? 'কপি' : 'ডোমেইন কপি'}</span>
-                        </button>
-                      </div>
-                      <p className="leading-relaxed text-amber-900">
-                        {lang === 'bn'
-                          ? '১) GitHub Repo → Settings → Pages থেকে Source: "GitHub Actions" দিলে এই ওয়েব লিংক সর্বদা অটো-আপডেট হবে। ২) সেখানে Google লগইন চালু করতে Firebase Console → Authentication → Authorized domains-এ উপরের ডোমেইনটি যোগ করুন।'
-                          : 'Enable GitHub Pages (GitHub Actions) for auto-updating live web, and add the domain above to Firebase Authorized Domains for Google Login.'}
-                      </p>
+                      </button>
+                    )}
+
+                    <a
+                      href={releaseInfo?.apkDownloadUrl || latestApkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] whitespace-nowrap"
+                    >
+                      <Download className="w-4 h-4 shrink-0" />
+                      <span>
+                        {releaseInfo?.hasNewerBuild
+                          ? lang === 'bn'
+                            ? `নতুন .APK (v${releaseInfo.version}) সরাসরি ডাউনলোড`
+                            : `Direct Download .APK (v${releaseInfo.version})`
+                          : lang === 'bn'
+                            ? 'সর্বশেষ Android .APK সরাসরি ডাউনলোড'
+                            : 'Direct Download Latest Android .APK'}
+                      </span>
+                    </a>
+
+                    <div className="flex flex-wrap items-center gap-2">
                       <a
-                        href={pagesUrl}
+                        href={releaseInfo?.releasePageUrl || releasePageUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold text-[#092C44] underline"
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0"
                       >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>{pagesUrl}</span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === 'bn' ? 'রিলিজ নোট দেখুন' : 'Release Notes'}</span>
                       </a>
+                      <a
+                        href={shareWaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#136F46] bg-white border border-emerald-300 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0"
+                      >
+                        <Share2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{lang === 'bn' ? 'WhatsApp-এ অ্যাপ শেয়ার' : 'Share on WhatsApp'}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(fullShareText);
+                            setCopiedShareMsg(true);
+                            window.setTimeout(() => setCopiedShareMsg(false), 2000);
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {copiedShareMsg ? (
+                          <Check className="w-3.5 h-3.5 text-[#136F46] shrink-0" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {copiedShareMsg
+                            ? lang === 'bn'
+                              ? 'বার্তা কপি হয়েছে'
+                              : 'Message Copied'
+                            : lang === 'bn'
+                              ? 'শেয়ার বার্তা কপি'
+                              : 'Copy Share Guide'}
+                        </span>
+                      </button>
                     </div>
-                  )}
+                  </div>
+
+                  {/* Collapsible technical/developer details (repo, commit, domain) */}
+                  <div className="border-t border-slate-200 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedUpdate((prev) => !prev)}
+                      className="w-full min-h-[38px] flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      <span>
+                        {lang === 'bn'
+                          ? 'অ্যাডভান্সড তথ্য ও ডোমেইন সেটআপ (অ্যাডমিন)'
+                          : 'Advanced Info & Domain Setup (Admin)'}
+                      </span>
+                      {showAdvancedUpdate ? (
+                        <ChevronUp className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 shrink-0" />
+                      )}
+                    </button>
+
+                    {showAdvancedUpdate && (
+                      <div className="mt-2 space-y-2.5 text-xs text-slate-700">
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                            <GitBranch className="w-3.5 h-3.5 text-[#092C44] shrink-0" />
+                            <span className="truncate font-mono">
+                              {activeRepo || (lang === 'bn' ? 'রিপো যুক্ত নেই' : 'Repo not set')}
+                            </span>
+                          </div>
+                          {commitInfo && (
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="font-mono text-slate-600 truncate">
+                                #{commitInfo.shortSha} · {commitInfo.message}
+                              </span>
+                              {commitInfo.hasNewerCommit && onMarkCommitSeen && (
+                                <button
+                                  type="button"
+                                  onClick={() => onMarkCommitSeen(commitInfo.sha)}
+                                  className="text-xs font-semibold text-[#136F46] underline cursor-pointer shrink-0"
+                                >
+                                  {lang === 'bn' ? 'দেখা হয়েছে' : 'Mark Seen'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {activeRepo && (
+                          <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-2 text-amber-950">
+                            <p className="font-semibold">
+                              {lang === 'bn'
+                                ? 'GitHub Pages লাইভ ওয়েব ও Google লগইন ডোমেইন:'
+                                : 'GitHub Pages Live Web & Google Login Domain:'}
+                            </p>
+                            <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded px-2.5 py-1.5">
+                              <span className="font-mono-tabular truncate text-slate-700">
+                                {pagesDomain}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(pagesDomain);
+                                    setCopiedDomain(true);
+                                    setTimeout(() => setCopiedDomain(false), 2000);
+                                  } catch {
+                                    // ignore
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#092C44] shrink-0 cursor-pointer"
+                              >
+                                {copiedDomain ? (
+                                  <Check className="w-3 h-3 text-emerald-700" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                <span>{copiedDomain ? (lang === 'bn' ? 'কপি' : 'Copied') : (lang === 'bn' ? 'কপি' : 'Copy')}</span>
+                              </button>
+                            </div>
+                            <p className="leading-relaxed text-amber-900">
+                              {lang === 'bn'
+                                ? 'Firebase Console → Authentication → Authorized domains-এ উপরের ডোমেইনটি যোগ করলে Google লগইন কাজ করবে।'
+                                : 'Add the domain above to Firebase Authorized Domains so Google sign-in works on live web.'}
+                            </p>
+                            <a
+                              href={pagesUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-[#092C44] underline break-all"
+                            >
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                              <span>{pagesUrl}</span>
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })()}
@@ -2638,6 +2675,25 @@ export function SettingsView({
                     ? `তাঁর অনুমতি অ্যাপে সংরক্ষিত হয়েছে। এই অ্যাপ থেকে স্বয়ংক্রিয়ভাবে Google-এ মেইল যায় না — নিচের "Gmail / ইমেইলে পাঠান" অথবা "WhatsApp-এ পাঠান" বাটনে চাপ দিয়ে বার্তাটি পাঠিয়ে দিন। তিনি ${inviteSuccess.email} দিয়ে লগইন করলেই প্যানেল চালু হবে।`
                     : `Permission is saved in the app. No background email is auto-sent — tap "Send via Email" or "WhatsApp" below to deliver it. Their panel activates once they sign in with ${inviteSuccess.email}.`}
               </p>
+              {inviteSuccess.mode === 'direct' && inviteSuccess.password && (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-1.5 text-xs sm:text-sm text-amber-950">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tabular">
+                    <span>
+                      <strong className="font-sans">{lang === 'bn' ? 'ইমেইল:' : 'Email:'}</strong>{' '}
+                      {inviteSuccess.email}
+                    </span>
+                    <span>
+                      <strong className="font-sans">{lang === 'bn' ? 'পাসওয়ার্ড:' : 'Password:'}</strong>{' '}
+                      {inviteSuccess.password}
+                    </span>
+                  </div>
+                  <p className="text-xs text-amber-900">
+                    {lang === 'bn'
+                      ? 'নিরাপত্তার জন্য এই পাসওয়ার্ড কোথাও সেভ থাকে না—পর্দা বন্ধ করার আগেই নিচের বাটন থেকে পাঠিয়ে বা কপি করে নিন।'
+                      : 'For security, this password is not stored—copy or send it before closing this card.'}
+                  </p>
+                </div>
+              )}
               <pre className="whitespace-pre-wrap break-words bg-white border border-emerald-200 rounded-lg p-3.5 text-sm text-slate-800 leading-relaxed">
                 {inviteMessageFor(
                   inviteSuccess.email,
@@ -2718,36 +2774,40 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={() => {
+                      setMemberCreateMode('direct');
+                      if (!memberPassword) {
+                        setMemberPassword(makeStaffPassword());
+                        setShowMemberPassword(true);
+                      }
+                      setExistingAuthFallback(null);
+                      setActionError(null);
+                    }}
+                    className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
+                      memberCreateMode === 'direct'
+                        ? 'bg-[#136F46] text-white shadow-xs'
+                        : 'text-slate-700 hover:bg-white/60'
+                    }`}
+                  >
+                    {lang === 'bn'
+                      ? '🔑 পাসওয়ার্ডসহ সরাসরি অ্যাকাউন্ট (সবচেয়ে সহজ)'
+                      : '🔑 Direct account with password (Easiest)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setMemberCreateMode('invite');
                       setExistingAuthFallback(null);
                       setActionError(null);
                     }}
                     className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
                       memberCreateMode === 'invite'
-                        ? 'bg-[#136F46] text-white shadow-xs'
-                        : 'text-slate-700 hover:bg-white/60'
-                    }`}
-                  >
-                    {lang === 'bn'
-                      ? '✅ সহজ উপায়: শুধু নাম+ইমেইল (শিক্ষক Google দিয়ে ঢুকবেন)'
-                      : '✅ Easiest: name + email (Google sign-in)'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMemberCreateMode('direct');
-                      setExistingAuthFallback(null);
-                      setActionError(null);
-                    }}
-                    className={`min-h-[48px] px-3 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors ${
-                      memberCreateMode === 'direct'
                         ? 'bg-[#092C44] text-white shadow-xs'
                         : 'text-slate-700 hover:bg-white/60'
                     }`}
                   >
                     {lang === 'bn'
-                      ? '🔑 পাসওয়ার্ডসহ অ্যাকাউন্ট (Gmail না থাকলে)'
-                      : '🔑 Password account (no Gmail)'}
+                      ? '✉️ শুধু ইমেইল আমন্ত্রণ (Google লগইন)'
+                      : '✉️ Email invite only (Google sign-in)'}
                   </button>
                 </div>
               )}
@@ -3309,10 +3369,10 @@ export function SettingsView({
                           <button
                             type="button"
                             onClick={() => startDirectActivateFromInvite(inv)}
-                            className="min-h-[40px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer whitespace-nowrap"
                           >
-                            <KeyRound className="w-3.5 h-3.5" />
-                            <span>{lang === 'bn' ? 'সরাসরি চালু করুন' : 'Create Directly'}</span>
+                            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                            <span>{lang === 'bn' ? 'পাসওয়ার্ডসহ চালু ও পাঠান' : 'Activate with Password'}</span>
                           </button>
                         )}
                         <a

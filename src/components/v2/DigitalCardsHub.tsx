@@ -108,6 +108,22 @@ export function DigitalCardsHub({
     [examSchedules, academicYear, examTerm, selectedClassId]
   );
 
+  const qrSignature = useMemo(
+    () =>
+      [
+        docKind,
+        mode,
+        examTerm,
+        academicYear,
+        selectedClassId,
+        madrasaNameEn || madrasaNameBn,
+        targetStudents
+          .map((s) => `${s.id}:${s.admissionNo || ''}:${s.classRoll ?? ''}:${s.nameEn || s.nameBn}`)
+          .join('|'),
+      ].join('::'),
+    [docKind, mode, examTerm, academicYear, selectedClassId, madrasaNameEn, madrasaNameBn, targetStudents]
+  );
+
   useEffect(() => {
     let active = true;
     const examLabel =
@@ -142,7 +158,8 @@ export function DigitalCardsHub({
     return () => {
       active = false;
     };
-  }, [targetStudents, docKind, mode, examTerm, academicYear, classes, selectedClassId, madrasaNameEn, madrasaNameBn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qrSignature]);
 
   const today = new Date().toISOString().slice(0, 10);
   const classLabel = formatClassLabel(classes, selectedClassId, lang);

@@ -197,15 +197,12 @@ service cloud.firestore {
       return role in ['admin', 'moderator'] || isWorkspaceOwner(workspaceId);
     }
 
-    // Student name entry (user rule): admin, accountant (moderator) and
-    // subject teacher in any class; class teacher only own assigned
-    // class(es); guardian/general never.
+    // Student name entry (user rule 2026-12-20): admin, accountant
+    // (moderator), subject teacher and class teacher may enter new students
+    // in any class; guardian/general never.
     function canEnterStudentClass(workspaceId, classId) {
       let role = memberRole(workspaceId);
-      return role in ['admin', 'moderator', 'teacher']
-        || (role == 'class_teacher'
-            && classId is string
-            && classId in memberData(workspaceId).get('assignedClassIds', []))
+      return role in ['admin', 'moderator', 'teacher', 'class_teacher']
         || isWorkspaceOwner(workspaceId);
     }
 

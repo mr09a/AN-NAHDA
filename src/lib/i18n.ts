@@ -1,4 +1,5 @@
 import { posterFeeRowForClass } from './madrasaInfo';
+import { buildGuardianAppGuideBlock } from './v2/appShareGuide';
 import type {
   AcademicClass,
   ActivePortalRole,
@@ -251,21 +252,25 @@ export function buildGuardianReminderText(
   madrasaClass: AcademicClass | undefined,
   missingDocs: DocumentType[],
   madrasaName: string,
-  lang: LangMode
+  lang: LangMode,
+  options?: { includeAppGuide?: boolean; compactGuide?: boolean }
 ): string {
   const classLabel = madrasaClass
     ? lang === 'bn'
       ? madrasaClass.nameBn
       : madrasaClass.nameEn
     : student.classId;
+  const guideSuffix = options?.includeAppGuide
+    ? buildGuardianAppGuideBlock({ lang, compact: options.compactGuide })
+    : '';
 
   if (lang === 'bn') {
     const docList = missingDocs.map((d, i) => `${formatNumber(i + 1, 'bn')}. ${d.nameBn}`).join('\n');
-    return `আসসালামু আলাইকুম,\n${madrasaName}-এর অফিস থেকে জানানো যাচ্ছে যে, ${classLabel}-এর শিক্ষার্থী ${student.nameBn} (রোল: ${formatNumber(student.classRoll ?? student.admissionNo, 'bn')})-এর নিচের প্রয়োজনীয় কাগজপত্র এখনো অফিসে জমা হয়নি:\n${docList}\n\nঅনুগ্রহ করে দ্রুত অফিস কক্ষে ডকুমেন্টগুলো জমা দেওয়ার অনুরোধ করা হলো। জাযাকাল্লাহু খাইরান।`;
+    return `আসসালামু আলাইকুম,\n${madrasaName}-এর অফিস থেকে জানানো যাচ্ছে যে, ${classLabel}-এর শিক্ষার্থী ${student.nameBn} (রোল: ${formatNumber(student.classRoll ?? student.admissionNo, 'bn')})-এর নিচের প্রয়োজনীয় কাগজপত্র এখনো অফিসে জমা হয়নি:\n${docList}\n\nঅনুগ্রহ করে দ্রুত অফিস কক্ষে ডকুমেন্টগুলো জমা দেওয়ার অনুরোধ করা হলো। জাযাকাল্লাহু খাইরান।${guideSuffix}`;
   }
 
   const docList = missingDocs.map((d, i) => `${i + 1}. ${d.nameEn}`).join('\n');
-  return `Assalamu Alaikum,\nThis is from ${madrasaName} Office. For ${student.nameEn || student.nameBn} (Roll: ${student.classRoll ?? student.admissionNo}, ${classLabel}), the following documents are still pending:\n${docList}\n\nPlease submit these documents to the office at your earliest convenience. JazakAllahu Khairan.`;
+  return `Assalamu Alaikum,\nThis is from ${madrasaName} Office. For ${student.nameEn || student.nameBn} (Roll: ${student.classRoll ?? student.admissionNo}, ${classLabel}), the following documents are still pending:\n${docList}\n\nPlease submit these documents to the office at your earliest convenience. JazakAllahu Khairan.${guideSuffix}`;
 }
 
 export const LEVEL_LABELS: Record<ClassLevel, { bn: string; en: string }> = {

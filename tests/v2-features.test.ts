@@ -19,7 +19,26 @@ import {
   sortGuardianRequestsNewestFirst,
 } from '../src/lib/v2/guardianRequests';
 import { getActivityYears, isSensitiveActivityAction } from '../src/lib/activityLog';
+import {
+  clearCachedAccess,
+  formatFirestoreLoadError,
+  getCollectionLabel,
+  isSameAccessProfile,
+  readCachedAccess,
+  withTimeout,
+  writeCachedAccess,
+} from '../src/lib/v2/fastLoad';
+import {
+  OFFICIAL_APK_DOWNLOAD_URL,
+  OFFICIAL_RELEASE_PAGE_URL,
+  buildAppShareMessage,
+  buildGuardianAppGuideBlock,
+  buildStaffShareMessage,
+  getOfficialReleasePageUrl,
+} from '../src/lib/v2/appShareGuide';
+import { buildGuardianReminderText } from '../src/lib/i18n';
 import type {
+  AccessProfile,
   AccountEntry,
   ActivityLog,
   ExamResult,
@@ -222,3 +241,202 @@ describe('v2 guardianRequests & activityLog 2.0', () => {
     expect(getActivityYears(logs)).toEqual(['2026', '2025']);
   });
 });
+
+describe('v2 fastLoad', () => {
+  test('formats Firestore load errors with localized reasons and codes', () => {
+    expect(getCollectionLabel('students', 'bn')).toBe('শিক্ষার্থী তালিকা');
+    expect(getCollectionLabel('students', 'en')).toBe('Students');
+
+    const denied = formatFirestoreLoadError({ code: 'permission-denied' }, 'students', 'bn');
+    expect(denied.code).toBe('permission-denied');
+    expect(denied.title).toContain('অনুমতি নেই');
+
+    const offline = formatFirestoreLoadError({ code: 'unavailable' }, 'feePayments', 'en');
+    expect(offline.code).toBe('unavailable');
+    expect(offline.title).toContain('unreachable');
+
+    const indexErr = formatFirestoreLoadError(
+      { code: 'failed-precondition', message: 'index required' },
+      'examResults',
+      'en'
+    );
+    expect(indexErr.code).toBe('failed-precondition');
+    expect(indexErr.detail).toContain('index required');
+
+    const timeout = formatFirestoreLoadError({ code: 'timeout' }, 'members', 'bn');
+    expect(timeout.code).toBe('timeout');
+    expect(timeout.title).toContain('বেশি সময়');
+
+    const fallback = formatFirestoreLoadError({ code: 'internal', message: 'Boom' }, 'classes', 'en');
+    expect(fallback.code).toBe('internal');
+    expect(fallback.detail).toBe('Boom');
+  });
+
+  test('withTimeout resolves fast promises and rejects slow ones with timeout code', async () => {
+    const ok = await withTimeout(Promise.resolve(42), 200, 'timed out');
+    expect(ok).toBe(42);
+
+    let caughtCode = '';
+    try {
+      await withTimeout(new Promise(() => {}), 25, 'slow server');
+    } catch (err) {
+      caughtCode = (err as { code?: string }).code || '';
+    }
+    expect(caughtCode).toBe('timeout');
+  });
+
+  test('compares AccessProfile equality without spurious updates', () => {
+    const a: AccessProfile = {
+      uid: 'u1',
+      kind: 'teacher',
+      portalRole: 'teacher',
+      status: 'active',
+      member: {
+        uid: 'u1',
+        email: 't@example.com',
+        name: 'Teacher',
+        role: 'teacher',
+        status: 'active',
+        assignedClassIds: ['c1'],
+        createdAt: null,
+        updatedAt: null,
+      },
+      assignedClassIds: ['c1'],
+      studentIds: [],
+    };
+    const b: AccessProfile = { ...a, assignedClassIds: ['c1'], studentIds: [] };
+    const c: AccessProfile = { ...a, assignedClassIds: ['c1', 'c2'] };
+    expect(isSameAccessProfile(a, b)).toBe(true);
+    expect(isSameAccessProfile(a, c)).toBe(false);
+    expect(isSameAccessProfile(a, null)).toBe(false);
+  });
+
+  test('caches, reads, and clears workspace access entries on sign-out', () => {
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+      get length() {
+        return store.size;
+      },
+      key(i: number) {
+        return Array.from(store.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return store.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        store.set(k, v);
+      },
+      removeItem(k: string) {
+        store.delete(k);
+      },
+      clear() {
+        store.clear();
+      },
+    };
+    try {
+      const profile: AccessProfile = {
+        uid: 'u1',
+        kind: 'admin',
+        portalRole: 'admin',
+        status: 'active',
+        assignedClassIds: [],
+        studentIds: [],
+      };
+      writeCachedAccess('ws-1', 'u1', profile);
+      expect(readCachedAccess('ws-1', 'u1')?.kind).toBe('admin');
+
+      // Clearing without uid wipes the previous user's cached entry on sign-out
+      clearCachedAccess('ws-1', '');
+      expect(readCachedAccess('ws-1', 'u1')).toBeNull();
+
+      // Does not cache 'none'
+      writeCachedAccess('ws-1', 'u2', { ...profile, uid: 'u2', kind: 'none' });
+      expect(readCachedAccess('ws-1', 'u2')).toBeNull();
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as { sessionStorage?: Storage }).sessionStorage;
+      } else {
+        (globalThis as { sessionStorage?: Storage }).sessionStorage = prevStorage;
+      }
+    }
+  });
+});
+
+describe('v2 appShareGuide', () => {
+  test('uses direct APK release link and never exposes bare repository root in staff messages', () => {
+    const directMsg = buildStaffShareMessage({
+      lang: 'bn',
+      email: 'teacher@example.com',
+      name: 'উস্তাদ',
+      roleLabel: 'শিক্ষক',
+      mode: 'direct',
+      password: 'Nahda@Ab12',
+    });
+    expect(directMsg).toContain(OFFICIAL_APK_DOWNLOAD_URL);
+    expect(directMsg).toContain('teacher@example.com');
+    expect(directMsg).toContain('Nahda@Ab12');
+    expect(directMsg).toContain('Install unknown apps');
+    expect(directMsg).toContain('সমস্যা হলে করণীয়');
+    expect(directMsg).not.toMatch(/https:\/\/github\.com\/mr09a\/AN-NAHDA(?!\/releases\/)/);
+
+    const inviteMsg = buildStaffShareMessage({
+      lang: 'bn',
+      email: 'staff@example.com',
+      roleLabel: 'অ্যাডমিন',
+      mode: 'invite',
+    });
+    expect(inviteMsg).toContain(OFFICIAL_APK_DOWNLOAD_URL);
+    expect(inviteMsg).toContain('পাসওয়ার্ড ভুলে গেছেন?');
+    expect(inviteMsg).not.toMatch(/https:\/\/github\.com\/mr09a\/AN-NAHDA(?!\/releases\/)/);
+  });
+
+  test('builds clear general share message and release page link', () => {
+    expect(getOfficialReleasePageUrl('mr09a/AN-NAHDA')).toBe(OFFICIAL_RELEASE_PAGE_URL);
+    const shareBn = buildAppShareMessage({ lang: 'bn' });
+    expect(shareBn).toContain(OFFICIAL_APK_DOWNLOAD_URL);
+    expect(shareBn).toContain('কোনো পাসওয়ার্ড বা অ্যাকাউন্ট লাগবে না');
+    expect(shareBn).toContain('সমস্যা হলে করণীয়');
+  });
+
+  test('keeps reminder helpers backward compatible and appends full/compact guide on request', () => {
+    const plainFee = buildFeeReminderText({
+      madrasaName: 'An-Nahda',
+      studentName: 'Tariq',
+      className: 'Class 1',
+      roll: 5,
+      dueAmount: 1000,
+      lang: 'en',
+    });
+    expect(plainFee).not.toContain('An-Nahda-Madrasa.apk');
+
+    const fullFee = buildFeeReminderText({
+      madrasaName: 'An-Nahda',
+      studentName: 'Tariq',
+      className: 'Class 1',
+      roll: 5,
+      dueAmount: 1000,
+      lang: 'bn',
+      includeAppGuide: true,
+    });
+    expect(fullFee).toContain(OFFICIAL_APK_DOWNLOAD_URL);
+    expect(fullFee).toContain('কোনো পাসওয়ার্ড');
+
+    const compactGuide = buildGuardianAppGuideBlock({ lang: 'bn', compact: true });
+    expect(compactGuide).toContain(OFFICIAL_APK_DOWNLOAD_URL);
+    expect(compactGuide.length).toBeLessThan(260);
+
+    const docReminder = buildGuardianReminderText(
+      makeStudent({ nameBn: 'আলিফ', classRoll: 3 }),
+      { id: 'c1', nameBn: '১ম শ্রেণি', nameEn: 'Class 1', level: 'ebtedayee', order: 1 },
+      [{ id: 'd1', nameBn: 'জন্ম নিবন্ধন', nameEn: 'Birth Cert', required: true, order: 1, appliesTo: 'all' }],
+      'আন-নাহদা',
+      'bn',
+      { includeAppGuide: true }
+    );
+    expect(docReminder).toContain(OFFICIAL_APK_DOWNLOAD_URL);
+    expect(docReminder).toContain('সমস্যা হলে করণীয়');
+  });
+});
+
+

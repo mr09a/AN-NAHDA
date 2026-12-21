@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { generateAndroidApkProjectZip } from '../lib/androidApkProjectZip';
 import { OFFICIAL_APK_DOWNLOAD_URL } from '../lib/appVersion';
+import { buildAppShareMessage, getOfficialReleasePageUrl } from '../lib/v2/appShareGuide';
 import { useBackLayer } from '../lib/backNavigation';
 import { isSafeHttpsUrl } from '../lib/security';
 import { usePWAInstall } from '../lib/usePWAInstall';
@@ -271,7 +272,7 @@ export function AndroidAppGuideModal({
   const isPrivatePreview = isPrivatePreviewUrl(currentOrigin);
   const defaultPublicUrl = isPrivatePreview ? OFFICIAL_GITHUB_PAGES_URL : `${currentOrigin}${(import.meta.env.BASE_URL || '/').replace(/\/?$/, '/')}`;
 
-  const [copiedKey, setCopiedKey] = useState<'url' | 'public' | 'yml' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'url' | 'public' | 'yml' | 'share_guide' | null>(null);
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [apkProjectUrl, setApkProjectUrl] = useState(defaultPublicUrl);
   const [publicDeployUrl, setPublicDeployUrl] = useState(defaultPublicUrl);
@@ -283,7 +284,7 @@ export function AndroidAppGuideModal({
 
   if (!isOpen) return null;
 
-  const copyText = async (text: string, key: 'url' | 'public' | 'yml') => {
+  const copyText = async (text: string, key: 'url' | 'public' | 'yml' | 'share_guide') => {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -429,19 +430,57 @@ export function AndroidAppGuideModal({
 
         <div className="p-5 sm:p-6 space-y-5 max-h-[78vh] overflow-y-auto text-sm sm:text-base text-slate-700 leading-relaxed">
           {/* Direct official APK download: GitHub latest release asset */}
-          <a
-            href={OFFICIAL_APK_DOWNLOAD_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full min-h-[56px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base sm:text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A]"
-          >
-            <Download className="w-5 h-5 sm:w-6 sm:h-6" />
-            <span>
-              {lang === 'bn'
-                ? 'Android অ্যাপ ডাউনলোড করুন'
-                : 'Download the Android App'}
-            </span>
-          </a>
+          <div className="space-y-2.5">
+            <a
+              href={OFFICIAL_APK_DOWNLOAD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[54px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base sm:text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A]"
+            >
+              <Download className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+              <span>
+                {lang === 'bn'
+                  ? 'Android অ্যাপ সরাসরি ডাউনলোড করুন'
+                  : 'Direct Download Android App'}
+              </span>
+            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(buildAppShareMessage({ lang }))}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-4 h-4 shrink-0" />
+                <span>{lang === 'bn' ? 'WhatsApp-এ গাইডসহ শেয়ার' : 'Share Guide on WhatsApp'}</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => void copyText(buildAppShareMessage({ lang }), 'share_guide')}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {copiedKey === 'share_guide' ? <Check className="w-4 h-4 text-[#136F46]" /> : <Copy className="w-4 h-4" />}
+                <span>
+                  {copiedKey === 'share_guide'
+                    ? lang === 'bn'
+                      ? 'বার্তা কপি হয়েছে'
+                      : 'Copied'
+                    : lang === 'bn'
+                      ? 'পূর্ণ গাইড কপি'
+                      : 'Copy Full Guide'}
+                </span>
+              </button>
+              <a
+                href={getOfficialReleasePageUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-4 h-4 shrink-0" />
+                <span>{lang === 'bn' ? 'সর্বশেষ রিলিজ নোট' : 'Release Notes'}</span>
+              </a>
+            </div>
+          </div>
 
           {/* Account guidance: own Google / email-password account for everyone */}
           <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-4 sm:p-5 space-y-2.5 text-sm sm:text-base">

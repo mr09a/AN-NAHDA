@@ -33,17 +33,20 @@ import type {
   WorkspaceMember,
 } from '../types/madrasa';
 
-/** Student name entry scope (user rule 2026-12-19): admin, accountant
- * (moderator) and subject teacher may enter students in any class; a
- * class teacher only in their assigned class(es); guardian/general none. */
+/** Student name entry scope (user rule 2026-12-20): admin, accountant
+ * (moderator), subject teacher and class teacher may enter students in any
+ * class; guardian/general none. */
 export function canEnterStudentClass(
   role: string | null | undefined,
-  assignedClassIds: string[] | null | undefined,
-  classId: string
+  _assignedClassIds: string[] | null | undefined,
+  _classId: string
 ): boolean {
-  if (role === 'admin' || role === 'moderator' || role === 'teacher') return true;
-  if (role === 'class_teacher') return (assignedClassIds || []).includes(classId);
-  return false;
+  return (
+    role === 'admin' ||
+    role === 'moderator' ||
+    role === 'teacher' ||
+    role === 'class_teacher'
+  );
 }
 
 /** Field names that must never enter the client model or a backup file. */

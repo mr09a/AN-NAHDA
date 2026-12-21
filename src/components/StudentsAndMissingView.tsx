@@ -115,6 +115,7 @@ export function StudentsAndMissingView({
   const [statusFilter, setStatusFilter] = useState<'all' | 'complete' | 'incomplete'>('all');
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [includeAppGuide, setIncludeAppGuide] = useState(true);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [profileStudent, setProfileStudent] = useState<StudentAdmission | null>(null);
   const [removingStudent, setRemovingStudent] = useState<StudentAdmission | null>(null);
@@ -220,7 +221,8 @@ export function StudentsAndMissingView({
       classMap.get(student.classId),
       list,
       madrasaName,
-      lang
+      lang,
+      { includeAppGuide }
     );
 
     let ok = false;
@@ -447,6 +449,20 @@ export function StudentsAndMissingView({
                 </button>
               ))}
             </div>
+          )}
+
+          {mode === 'missing_docs' && (
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeAppGuide}
+                onChange={(e) => setIncludeAppGuide(e.target.checked)}
+                className="w-4 h-4 accent-[#136F46] cursor-pointer"
+              />
+              <span>
+                {lang === 'bn' ? 'অ্যাপ ডাউনলোড গাইড যুক্ত করুন' : 'Include app download guide'}
+              </span>
+            </label>
           )}
 
           <span className="ml-auto text-xs font-mono-tabular text-slate-500">

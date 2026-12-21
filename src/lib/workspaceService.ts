@@ -535,14 +535,18 @@ export interface SaveMemberPayload {
 
 export async function getWorkspaceMemberByUid(
   workspaceId: string,
-  uid: string
+  uid: string,
+  options?: { preferCache?: boolean }
 ): Promise<WorkspaceMember | null> {
   const path = `workspaces/${workspaceId}/members/${uid}`;
   try {
-    // Server first: a stale persistent-cache copy (old pending record)
-    // must not hide a just-claimed active record on re-resolve.
     const ref = doc(db, 'workspaces', workspaceId, 'members', uid);
-    const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+    // When preferCache is requested (initial fast boot), read cache/default
+    // first and avoid blocking on a slow server round-trip. Explicit rechecks
+    // still read server-first so just-claimed active records win immediately.
+    const snap = options?.preferCache
+      ? await getDoc(ref)
+      : await getDocFromServer(ref).catch(() => getDoc(ref));
     return snap.exists() ? sanitizeMemberRecord(snap.id, snap.data()) : null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -2395,7 +2399,8 @@ export async function getGuardianSessionStudentIds(
  */
 export async function resolveWorkspaceAccess(
   workspaceId: string,
-  user: AuthUser | { uid: string; email?: string | null; displayName?: string | null; isAnonymous?: boolean } | string
+  user: AuthUser | { uid: string; email?: string | null; displayName?: string | null; isAnonymous?: boolean } | string,
+  options?: { preferCache?: boolean }
 ): Promise<ResolvedAccess> {
   const uid = typeof user === 'string' ? user : user.uid;
   const email = typeof user === 'string' ? null : user.email ?? null;
@@ -2407,7 +2412,7 @@ export async function resolveWorkspaceAccess(
   // Fast path: returning staff (admin/teacher/class_teacher/accountant/suspended)
   // resolves in a single cached/server doc read instead of four reads.
   if (!isAnonymous) {
-    const member = await getWorkspaceMemberByUid(workspaceId, uid);
+    const member = await getWorkspaceMemberByUid(workspaceId, uid, options);
     if (member) {
       return resolveAccessFromRecords({
         uid,

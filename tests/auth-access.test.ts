@@ -58,12 +58,10 @@ const link = (status: GuardianLink['status']): GuardianLink => ({
 });
 
 describe('student entry permission', () => {
-  test('admin/accountant/subject teacher any class, class teacher own only', () => {
-    for (const role of ['admin', 'moderator', 'teacher']) {
+  test('admin/accountant/all teachers can enter students in any class', () => {
+    for (const role of ['admin', 'moderator', 'teacher', 'class_teacher']) {
       expect(canEnterStudentClass(role, [], 'class-9')).toBe(true);
     }
-    expect(canEnterStudentClass('class_teacher', ['class-5'], 'class-5')).toBe(true);
-    expect(canEnterStudentClass('class_teacher', ['class-5'], 'class-6')).toBe(false);
     expect(canEnterStudentClass('guardian', ['class-5'], 'class-5')).toBe(false);
     expect(canEnterStudentClass(null, null, 'class-5')).toBe(false);
   });
