@@ -36,13 +36,18 @@ import {
   buildStaffShareMessage,
   getOfficialReleasePageUrl,
 } from '../src/lib/v2/appShareGuide';
-import { DEFAULT_ALIA_ROUTINE_TEMPLATE, buildGuardianReminderText } from '../src/lib/i18n';
+import {
+  DEFAULT_ALIA_ROUTINE_TEMPLATE,
+  buildGuardianReminderText,
+  getAcademicSeasonPhase,
+} from '../src/lib/i18n';
 import {
   sanitizeBackupRoutine,
   sanitizeBackupStudent,
   sanitizeBackupSubject,
 } from '../src/lib/security';
 import {
+  calculateStudentExamSummary,
   detectCurriculumMismatch,
   getBoardSubjectsForClass,
   getCurriculumMetaForClass,
@@ -58,7 +63,7 @@ import {
   buildMarksheetBatchBundle,
 } from '../src/lib/v2/marksheetDocument';
 import { readFileSync } from 'node:fs';
-import { sanitizeFilename } from '../src/lib/printDocument';
+import { downloadTextFile, sanitizeFilename } from '../src/lib/printDocument';
 import type {
   AcademicClass,
   AccessProfile,
@@ -1094,4 +1099,125 @@ describe('Teacher exam tools (bulk merge, analytics, tabulation CSV)', () => {
     expect(csv).toContain('Incomplete (1 missing)');
   });
 });
+
+describe('December result focus and native marksheet downloads', () => {
+  test('getAcademicSeasonPhase highlights annual_exam results in December', () => {
+    const dec = getAcademicSeasonPhase(new Date(2026, 11, 22));
+    expect(dec.key).toBe('annual_exam');
+    expect(dec.primaryAction).toBe('results');
+  });
+
+  test('Android Capacitor plugin implements native saveDocument with MediaStore Downloads fallback', () => {
+    const javaSource = readFileSync(
+      'plugins/annahda-google-auth/android/src/main/java/com/annahda/googleauth/AnNahdaGoogleAuthPlugin.java',
+      'utf8'
+    );
+    expect(javaSource).toContain('public void saveDocument(PluginCall call)');
+    expect(javaSource).toContain('MediaStore.Downloads');
+    expect(javaSource).toContain('ACTION_CREATE_DOCUMENT');
+    expect(javaSource).toContain('Downloads/An-Nahda');
+  });
+
+  test('downloadTextFile invokes Capacitor saveDocument when running inside native Android APK', async () => {
+    const g = globalThis as unknown as {
+      window?: Record<string, unknown>;
+    };
+    const prevWindow = g.window;
+    const savedPayloads: Array<{ filename: string; content: string; mimeType: string }> = [];
+    const notifications: string[] = [];
+
+    g.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          AnNahdaGoogleAuth: {
+            saveDocument: async (opts: { filename: string; content: string; mimeType: string }) => {
+              savedPayloads.push(opts);
+              return { saved: true, filename: opts.filename, folder: 'Downloads/An-Nahda' };
+            },
+          },
+        },
+      },
+    };
+
+    try {
+      const ok = downloadTextFile({
+        content: '<html><body>Marksheet</body></html>',
+        filename: 'Academic_Transcript_Roll_3_আফিয়া_2026.html',
+        mimeType: 'text/html',
+        lang: 'bn',
+        onNotify: (msg) => notifications.push(msg),
+      });
+      expect(ok).toBe(true);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(savedPayloads).toHaveLength(1);
+      expect(savedPayloads[0].filename).toBe('Academic_Transcript_Roll_3_আফিয়া_2026.html');
+      expect(savedPayloads[0].content.startsWith('\uFEFF')).toBe(true);
+      expect(notifications[0]).toContain('Downloads/An-Nahda');
+    } finally {
+      g.window = prevWindow;
+    }
+  });
+
+  test('ExamResultsView, App shell, and RoleDashboards maintain mobile modal stacking, responsive transcript header, and December priority', () => {
+    const examSrc = readFileSync('src/components/ExamResultsView.tsx', 'utf8');
+    expect(examSrc).toContain('একক ডাউনলোড');
+    expect(examSrc).toContain('Academic_Transcript${rollTag}');
+    expect(examSrc).toContain('flex-col sm:flex-row print:flex-row');
+    expect(examSrc).toContain('downloadTextFile({');
+    expect(examSrc).toContain('Full Marks');
+    expect(examSrc).toContain('Marks Obtained');
+    expect(examSrc).not.toContain('(Obtaining)');
+    expect(examSrc).toContain('showCodeCol');
+    expect(examSrc).toContain('liveTotalObtained');
+    expect(examSrc).toContain('detectCurriculumMismatch');
+
+    const cssSrc = readFileSync('src/index.css', 'utf8');
+    expect(cssSrc).toContain(':not(.marksheet-sheet *)');
+
+    const appSrc = readFileSync('src/App.tsx', 'utf8');
+    expect(appSrc).not.toContain('<div className="relative z-10 flex-1 min-w-0 flex flex-col">');
+    expect(appSrc).toContain("const isResultSeason = getAcademicSeasonPhase().primaryAction === 'results';");
+
+    const dashSrc = readFileSync('src/components/RoleDashboards.tsx', 'utf8');
+    expect(dashSrc).toContain('renderDecemberResultCommandCard');
+    expect(dashSrc).toContain("season.key === 'annual_exam'");
+  });
+
+  test('calculateStudentExamSummary applies BMEB optional subject bonus GPA rule', () => {
+    const comp1: ExamSubject = {
+      id: 'c1', classId: 'class-9', code: '101', nameBn: 'কুরআন', nameEn: 'Quran',
+      fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33, order: 1, updatedAt: null,
+    };
+    const comp2: ExamSubject = {
+      id: 'c2', classId: 'class-9', code: '103', nameBn: 'হাদিস', nameEn: 'Hadith',
+      fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33, order: 2, updatedAt: null,
+    };
+    const opt: ExamSubject = {
+      id: 'o1', classId: 'class-9', code: '113', nameBn: 'কৃষি শিক্ষা', nameEn: 'Agriculture',
+      fullMarks: 100, writtenMarks: 75, mcqMarks: 25, oralPracticalMarks: 0, passMarks: 33, order: 3, isOptional: true, updatedAt: null,
+    };
+
+    // Compulsory A (4.0) + A (4.0) + Optional A+ (5.0 => bonus 3.0) => (4+4+3)/2 capped at 5.0
+    const boosted = calculateStudentExamSummary([comp1, comp2, opt], {
+      c1: { written: 72, mcq: 0, oral: 0, total: 72, directTotal: true },
+      c2: { written: 72, mcq: 0, oral: 0, total: 72, directTotal: true },
+      o1: { written: 85, mcq: 0, oral: 0, total: 85, directTotal: true },
+    });
+    expect(boosted.passed).toBe(true);
+    expect(boosted.gpa).toBe(5.0);
+    expect(boosted.letterGrade).toBe('A+');
+
+    // Failing optional subject does NOT fail student when compulsory subjects pass
+    const optionalFail = calculateStudentExamSummary([comp1, comp2, opt], {
+      c1: { written: 75, mcq: 0, oral: 0, total: 75, directTotal: true },
+      c2: { written: 75, mcq: 0, oral: 0, total: 75, directTotal: true },
+      o1: { written: 15, mcq: 0, oral: 0, total: 15, directTotal: true },
+    });
+    expect(optionalFail.passed).toBe(true);
+    expect(optionalFail.gpa).toBe(4.0);
+  });
+});
+
 

@@ -533,8 +533,10 @@
     outline: 3px solid #136F46;
     outline-offset: 2px;
   }
-  .text-xs { font-size: 0.78125rem !important; line-height: 1.42 !important; }
-  [class*="text-[9px]"], [class*="text-[10px]"], [class*="text-[11px]"] {
+  .text-xs:not(.marksheet-sheet *) { font-size: 0.78125rem !important; line-height: 1.42 !important; }
+  [class*="text-[9px]"]:not(.marksheet-sheet *),
+  [class*="text-[10px]"]:not(.marksheet-sheet *),
+  [class*="text-[11px]"]:not(.marksheet-sheet *) {
     font-size: 0.75rem !important;
     line-height: 1.4 !important;
   }

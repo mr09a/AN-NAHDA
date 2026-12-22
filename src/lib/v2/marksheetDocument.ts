@@ -75,6 +75,7 @@ export interface DetailedMarksheetItem {
   missingCount: number;
   failedSubjectCount: number;
   isComplete: boolean;
+  liveTotalObtained: number;
   totalFullMarks: number;
   totalPassMarks: number;
   hasResultTotalMismatch: boolean;
@@ -468,6 +469,7 @@ export function buildMarksheetBatchBundle(input: {
       const missingCount = subjectRows.length - enteredCount;
       const failedSubjectCount = subjectRows.filter((r) => r.entered && !r.passed).length;
       const isComplete = subjectRows.length > 0 && missingCount === 0;
+      const liveTotalObtained = subjectRows.reduce((acc, r) => acc + (r.entered ? r.total : 0), 0);
       const hasResultTotalMismatch =
         isComplete &&
         configuredSubjects.length > 0 &&
@@ -510,13 +512,14 @@ export function buildMarksheetBatchBundle(input: {
         missingCount,
         failedSubjectCount,
         isComplete,
+        liveTotalObtained,
         totalFullMarks,
         totalPassMarks,
         hasResultTotalMismatch,
         curriculumMeta,
         averagePercent:
           totalFullMarks > 0
-            ? Math.round((res.totalObtained / totalFullMarks) * 1000) / 10
+            ? Math.round(((enteredCount > 0 ? liveTotalObtained : res.totalObtained) / totalFullMarks) * 1000) / 10
             : calcAveragePercent(res),
         classAveragePercent: classAvgPercent,
         classTopTotal,

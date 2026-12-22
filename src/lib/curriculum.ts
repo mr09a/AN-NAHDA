@@ -516,8 +516,12 @@ export function calculateStudentExamSummary(
 
   let totalObtained = 0;
   let totalFullMarks = 0;
-  let gpaSum = 0;
-  let failedAny = false;
+  let compulsoryGpaSum = 0;
+  let compulsoryCount = 0;
+  let optionalBonusGp = 0;
+  let failedCompulsory = false;
+
+  const hasCompulsory = subjects.some((s) => !s.isOptional);
 
   for (const subj of subjects) {
     const entry = marksBySubject[subj.id];
@@ -527,18 +531,30 @@ export function calculateStudentExamSummary(
     totalObtained += obtained;
     totalFullMarks += subj.fullMarks;
 
-    if (obtained < subj.passMarks) {
-      failedAny = true;
+    const pct = subj.fullMarks > 0 ? (obtained / subj.fullMarks) * 100 : 0;
+    const subjPassed = obtained >= subj.passMarks;
+    const subjGp = subjPassed ? getGradeFromPercentage(pct).gpa : 0;
+
+    if (subj.isOptional && hasCompulsory) {
+      if (subjPassed && subjGp > 2.0) {
+        optionalBonusGp += subjGp - 2.0;
+      }
     } else {
-      const pct = (obtained / subj.fullMarks) * 100;
-      gpaSum += getGradeFromPercentage(pct).gpa;
+      compulsoryCount += 1;
+      if (!subjPassed) {
+        failedCompulsory = true;
+      } else {
+        compulsoryGpaSum += subjGp;
+      }
     }
   }
 
-  const passed = !failedAny;
-  const gpa = passed
-    ? Number((gpaSum / subjects.length).toFixed(2))
-    : 0.0;
+  const passed = !failedCompulsory;
+  const rawGpa =
+    passed && compulsoryCount > 0
+      ? Math.min(5.0, (compulsoryGpaSum + optionalBonusGp) / compulsoryCount)
+      : 0.0;
+  const gpa = passed ? Number(rawGpa.toFixed(2)) : 0.0;
   const letterGrade = getGradeFromGpa(gpa, passed);
 
   return {

@@ -570,6 +570,204 @@ function triggerAnchorDownload(href: string, filename: string): void {
   document.body.removeChild(link);
 }
 
+export interface DownloadTextFileOptions {
+  content: string;
+  filename: string;
+  mimeType: string;
+  lang: LangMode;
+  onNotify?: (msg: string) => void;
+  prependUtf8Bom?: boolean;
+  successMessageBn?: string;
+  successMessageEn?: string;
+  /** Optional fallback title if running on an older APK without saveDocument */
+  printFallbackTitle?: string;
+  /** Element to mark as active print target before calling print fallback */
+  printFallbackTarget?: HTMLElement | null;
+}
+
+export function downloadTextFile(options: DownloadTextFileOptions): boolean {
+  const {
+    content,
+    filename,
+    mimeType,
+    lang,
+    onNotify,
+    prependUtf8Bom = true,
+    successMessageBn,
+    successMessageEn,
+    printFallbackTitle,
+    printFallbackTarget,
+  } = options;
+
+  try {
+    const payload = prependUtf8Bom && !content.startsWith('\uFEFF') ? `\uFEFF${content}` : content;
+
+    // 1. Native Android Capacitor bridge (saves cleanly into Downloads/An-Nahda/)
+    const nativeSave = resolveNativeSaveDocument();
+    if (nativeSave) {
+      void Promise.resolve(
+        nativeSave({
+          filename,
+          content: payload,
+          mimeType,
+        })
+      )
+        .then((res) => {
+          const savedName = res?.filename || filename;
+          const folder = res?.folder || 'Downloads/An-Nahda';
+          onNotify?.(
+            lang === 'bn'
+              ? `ফাইল সেভ হয়েছে (${folder}): ${savedName}`
+              : `Saved to ${folder}: ${savedName}`
+          );
+        })
+        .catch((err: unknown) => {
+          const errCode =
+            err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+          if (errCode === 'save/cancelled') {
+            return;
+          }
+          if (printFallbackTitle) {
+            const nativePrint = resolveNativePrint();
+            if (nativePrint) {
+              if (printFallbackTarget) {
+                hydrateDomPrintLogos(printFallbackTarget);
+                document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
+                  el.removeAttribute('data-print-active');
+                });
+                printFallbackTarget.setAttribute('data-print-active', 'true');
+                document.body.classList.add('has-active-print-target');
+              }
+              void nativePrint(printFallbackTitle);
+              onNotify?.(
+                lang === 'bn'
+                  ? "প্রিন্ট পর্দা খোলা হয়েছে — 'Save as PDF' বেছে সেভ করুন"
+                  : "Print dialog opened — choose 'Save as PDF' to save"
+              );
+              return;
+            }
+          }
+          onNotify?.(
+            lang === 'bn'
+              ? 'ফাইল সেভ করা যায়নি — অনুগ্রহ করে প্রিন্ট / PDF ব্যবহার করুন'
+              : 'Could not save file — please use Print / PDF'
+          );
+        });
+      return true;
+    }
+
+    const blob = new Blob([payload], { type: `${mimeType};charset=utf-8` });
+
+    // 2. Older Android WebView APK (before saveDocument plugin update):
+    // Android WebView DownloadManager ignores blob: URLs silently, so never fake a blob download.
+    if (isNativeAndroidApp()) {
+      try {
+        const nav = navigator as Navigator & {
+          canShare?: (data: ShareData) => boolean;
+          share?: (data: ShareData) => Promise<void>;
+        };
+        if (typeof File !== 'undefined' && typeof nav.share === 'function' && typeof nav.canShare === 'function') {
+          const file = new File([blob], filename, { type: `${mimeType};charset=utf-8` });
+          if (nav.canShare({ files: [file] })) {
+            void nav
+              .share({
+                title: printFallbackTitle || filename,
+                files: [file],
+              })
+              .then(() => {
+                onNotify?.(
+                  lang === 'bn'
+                    ? 'ডকুমেন্ট শেয়ার / সেভ অপশন খোলা হয়েছে'
+                    : 'Document share/save opened'
+                );
+              })
+              .catch((err: unknown) => {
+                if (err instanceof Error && err.name === 'AbortError') {
+                  return;
+                }
+                const nativePrint = resolveNativePrint();
+                if (nativePrint && printFallbackTitle) {
+                  if (printFallbackTarget) {
+                    hydrateDomPrintLogos(printFallbackTarget);
+                    document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
+                      el.removeAttribute('data-print-active');
+                    });
+                    printFallbackTarget.setAttribute('data-print-active', 'true');
+                    document.body.classList.add('has-active-print-target');
+                  }
+                  void nativePrint(printFallbackTitle);
+                } else {
+                  onNotify?.(
+                    lang === 'bn'
+                      ? 'ডকুমেন্ট শেয়ার করা যায়নি — প্রিন্ট / PDF বাটন ব্যবহার করুন'
+                      : 'Could not share document — please use Print / PDF'
+                  );
+                }
+              });
+            return true;
+          }
+        }
+      } catch {
+        // fall through to native print fallback
+      }
+
+      if (printFallbackTitle) {
+        const nativePrint = resolveNativePrint();
+        if (nativePrint) {
+          if (printFallbackTarget) {
+            hydrateDomPrintLogos(printFallbackTarget);
+            document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
+              el.removeAttribute('data-print-active');
+            });
+            printFallbackTarget.setAttribute('data-print-active', 'true');
+            document.body.classList.add('has-active-print-target');
+          }
+          void nativePrint(printFallbackTitle);
+          onNotify?.(
+            lang === 'bn'
+              ? "প্রিন্ট পর্দা খোলা হয়েছে — 'Save as PDF' বেছে সেভ করুন (সরাসরি HTML সেভের জন্য নতুন APK আপডেট দিন)"
+              : "Print dialog opened — choose 'Save as PDF' (update APK for direct file save)"
+          );
+          return true;
+        }
+      }
+
+      onNotify?.(
+        lang === 'bn'
+          ? 'মোবাইল অ্যাপে সরাসরি এই ফাইল ডাউনলোডের জন্য নতুন APK আপডেট দিন অথবা প্রিন্ট / PDF ব্যবহার করুন'
+          : 'Update APK for direct file download or use Print / PDF'
+      );
+      return false;
+    }
+
+    // 3. Standard Web Browser (Desktop & Mobile Chrome/Safari/Edge)
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const url = URL.createObjectURL(blob);
+      triggerAnchorDownload(url, filename);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } else {
+      const dataUrl = `data:${mimeType};charset=utf-8,${encodeURIComponent(payload)}`;
+      triggerAnchorDownload(dataUrl, filename);
+    }
+
+    onNotify?.(
+      lang === 'bn'
+        ? successMessageBn ||
+          'ডকুমেন্ট ফাইল ডাউনলোড হয়েছে — ফাইলটা খুললেই প্রিন্টের পর্দা আসবে, সেখান থেকে প্রিন্ট / Save as PDF করুন'
+        : successMessageEn ||
+          'Document downloaded — open the file and the print screen will appear for Print / Save as PDF'
+    );
+    return true;
+  } catch {
+    onNotify?.(
+      lang === 'bn'
+        ? 'ডকুমেন্ট ফাইল তৈরি করা যায়নি'
+        : 'Failed to generate document file'
+    );
+    return false;
+  }
+}
+
 export function exportPrintableHtmlFile(
   sourceEl: HTMLElement | null,
   title: string,
@@ -593,72 +791,15 @@ export function exportPrintableHtmlFile(
       autoPrint: true,
     });
     const filename = `${sanitizeFilename(title)}_${new Date().toISOString().slice(0, 10)}.html`;
-    const blob = new Blob(['\uFEFF', html], { type: 'text/html;charset=utf-8' });
-
-    // Inside Android WebView APK, raw DownloadManager cannot fetch blob: URLs;
-    // try native Web Share File sheet first (Save to Files/Drive/Chrome) or native Print (Save as PDF).
-    if (isNativeAndroidApp()) {
-      try {
-        const nav = navigator as Navigator & {
-          canShare?: (data: ShareData) => boolean;
-          share?: (data: ShareData) => Promise<void>;
-        };
-        if (typeof File !== 'undefined' && nav.share) {
-          const file = new File([blob], filename, { type: 'text/html;charset=utf-8' });
-          if (!nav.canShare || nav.canShare({ files: [file] })) {
-            void nav
-              .share({
-                title,
-                files: [file],
-              })
-              .then(() => {
-                onNotify?.(
-                  lang === 'bn'
-                    ? 'ডকুমেন্ট শেয়ার / সেভ অপশন খোলা হয়েছে'
-                    : 'Document share/save opened'
-                );
-              })
-              .catch((err: unknown) => {
-                // Respect explicit user cancellation instead of unexpectedly popping PrintManager
-                if (err instanceof Error && err.name === 'AbortError') {
-                  return;
-                }
-                // Fallback to unified native Android print bridge (includes built-in "Save as PDF")
-                const nativePrint = resolveNativePrint();
-                if (nativePrint) {
-                  void nativePrint(title);
-                } else {
-                  onNotify?.(
-                    lang === 'bn'
-                      ? 'ডকুমেন্ট শেয়ার করা যায়নি — প্রিন্ট / PDF বাটন ব্যবহার করুন'
-                      : 'Could not share document — please use Print / PDF'
-                  );
-                }
-              });
-            return true;
-          }
-        }
-      } catch {
-        // fall through to standard download attempts
-      }
-    }
-
-    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      const url = URL.createObjectURL(blob);
-      triggerAnchorDownload(url, filename);
-      // Keep the blob URL alive for 60s so slower mobile browsers/downloads never cut off mid-stream
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } else {
-      const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
-      triggerAnchorDownload(dataUrl, filename);
-    }
-
-    onNotify?.(
-      lang === 'bn'
-        ? 'ডকুমেন্ট ফাইল ডাউনলোড হয়েছে — ফাইলটা খুললেই প্রিন্টের পর্দা আসবে, সেখান থেকে প্রিন্ট / Save as PDF করুন'
-        : 'Document downloaded — open the file and the print screen will appear for Print / Save as PDF'
-    );
-    return true;
+    return downloadTextFile({
+      content: html,
+      filename,
+      mimeType: 'text/html',
+      lang,
+      onNotify,
+      printFallbackTitle: title,
+      printFallbackTarget: target,
+    });
   } catch {
     onNotify?.(
       lang === 'bn'
@@ -756,6 +897,19 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
 
 type NativePrintFn = (title: string) => Promise<unknown> | void;
 
+type NativeSaveDocumentResult = {
+  saved?: boolean;
+  filename?: string;
+  folder?: string;
+  uri?: string;
+};
+
+type NativeSaveDocumentFn = (options: {
+  filename: string;
+  content: string;
+  mimeType: string;
+}) => Promise<NativeSaveDocumentResult>;
+
 function resolveNativePrint(): NativePrintFn | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as {
@@ -775,6 +929,24 @@ function resolveNativePrint(): NativePrintFn | null {
   const bridgePrint = w.AndroidPrint?.printPage;
   if (typeof bridgePrint === 'function') {
     return (title) => w.AndroidPrint!.printPage!(title);
+  }
+  return null;
+}
+
+function resolveNativeSaveDocument(): NativeSaveDocumentFn | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    Capacitor?: {
+      Plugins?: {
+        AnNahdaGoogleAuth?: {
+          saveDocument?: NativeSaveDocumentFn;
+        };
+      };
+    };
+  };
+  const pluginSave = w.Capacitor?.Plugins?.AnNahdaGoogleAuth?.saveDocument;
+  if (typeof pluginSave === 'function') {
+    return (options) => w.Capacitor!.Plugins!.AnNahdaGoogleAuth!.saveDocument!(options);
   }
   return null;
 }

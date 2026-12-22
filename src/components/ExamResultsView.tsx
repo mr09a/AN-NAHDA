@@ -13,10 +13,16 @@ import {
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
 import { useBackLayer } from '../lib/backNavigation';
-import { exportPrintableHtmlFile, sanitizeFilename, triggerSmartPrint } from '../lib/printDocument';
+import {
+  downloadTextFile,
+  exportPrintableHtmlFile,
+  sanitizeFilename,
+  triggerSmartPrint,
+} from '../lib/printDocument';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import {
   calculateStudentExamSummary,
+  detectCurriculumMismatch,
   getGradeFromPercentage,
   subjectEntryFromParts,
   subjectEntryFromTotal,
@@ -234,6 +240,14 @@ export function ExamResultsView({
         .filter((s) => s.classId === selectedClassId)
         .sort((a, b) => a.order - b.order),
     [examSubjects, selectedClassId]
+  );
+
+  const curriculumMismatch = useMemo(
+    () =>
+      readOnlyGuardian || classSubjects.length === 0
+        ? null
+        : detectCurriculumMismatch(selectedClassId, classSubjects),
+    [readOnlyGuardian, classSubjects, selectedClassId]
   );
 
   const classStudents = useMemo(
@@ -510,7 +524,11 @@ export function ExamResultsView({
         : `${classObj?.nameEn || selectedClassId}_Class_Academic_Transcript_${examYear}`;
     }
     const single = marksheetBundle.items[0];
-    return `Academic_Transcript_${single?.student.nameBn || 'Student'}_${examYear}`;
+    const rollTag =
+      single?.student.classRoll !== undefined && single?.student.classRoll !== null
+        ? `_Roll_${single.student.classRoll}`
+        : '';
+    return `Academic_Transcript${rollTag}_${single?.student.nameBn || 'Student'}_${examYear}`;
   }, [marksheetModal, marksheetBundle, examYear, lang, madrasaNameBn, madrasaNameEn, classObj, selectedClassId]);
 
   return (
@@ -714,20 +732,16 @@ export function ExamResultsView({
                       resultsByStudentId,
                       meritRankByStudentId,
                     });
-                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = `${sanitizeFilename(`${classObj?.nameBn || selectedClassId}_${examTitle}_tabulation`)}.csv`;
-                    document.body.appendChild(a);
-                    a.click();
-                    a.remove();
-                    setTimeout(() => URL.revokeObjectURL(url), 10000);
-                    onNotify?.(
-                      lang === 'bn'
-                        ? 'ট্যাবুলেশন CSV ফাইল ডাউনলোড হয়েছে'
-                        : 'Tabulation CSV downloaded'
-                    );
+                    const filename = `${sanitizeFilename(`${classObj?.nameBn || selectedClassId}_${examTitle}_tabulation`)}.csv`;
+                    downloadTextFile({
+                      content: csv,
+                      filename,
+                      mimeType: 'text/csv',
+                      lang,
+                      onNotify,
+                      successMessageBn: 'ট্যাবুলেশন CSV ফাইল ডাউনলোড হয়েছে',
+                      successMessageEn: 'Tabulation CSV downloaded',
+                    });
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
                 >
@@ -944,6 +958,58 @@ export function ExamResultsView({
               {backfilling
                 ? lang === 'bn' ? 'আপডেট হচ্ছে...' : 'Updating...'
                 : lang === 'bn' ? 'পুরনো রেজাল্ট আপডেট করুন' : 'Update legacy results'}
+            </button>
+          </div>
+        )}
+        {!readOnlyGuardian && canManageSubjects && curriculumMismatch && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-50 border border-amber-300 rounded-lg p-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-amber-950">
+                {lang === 'bn'
+                  ? `${classObj?.nameBn || selectedClassId}-এর বর্তমান বিষয় বা কোডে আদর্শ বোর্ড পাঠ্যক্রমের অমিল পাওয়া গেছে`
+                  : `Curriculum / board codes mismatch detected for ${classObj?.nameEn || selectedClassId}`}
+              </p>
+              <p className="text-xs text-amber-900 mt-0.5">
+                {lang === 'bn' ? curriculumMismatch.summaryBn : curriculumMismatch.summaryEn}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={async () => {
+                setSeeding(true);
+                setActionError(null);
+                try {
+                  await onSeedBoardSubjects(selectedClassId);
+                  onNotify?.(
+                    lang === 'bn'
+                      ? 'আদর্শ বোর্ড বিষয় ও কোড হালনাগাদ হয়েছে'
+                      : 'Standard board subjects synced'
+                  );
+                } catch (err) {
+                  setActionError(
+                    err instanceof Error
+                      ? err.message
+                      : lang === 'bn'
+                        ? 'আদর্শ বিষয় লোড করা যায়নি'
+                        : 'Could not sync standard subjects'
+                  );
+                } finally {
+                  setSeeding(false);
+                }
+              }}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer shrink-0"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#E8C97A]" />
+              <span>
+                {seeding
+                  ? lang === 'bn'
+                    ? 'আপডেট হচ্ছে...'
+                    : 'Syncing...'
+                  : lang === 'bn'
+                    ? 'আদর্শ বিষয় ও কোড ঠিক করুন'
+                    : 'Sync Standard Curriculum'}
+              </span>
             </button>
           </div>
         )}
@@ -1636,7 +1702,7 @@ export function ExamResultsView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     disabled={marksheetBundle.items.length === 0}
@@ -1651,7 +1717,15 @@ export function ExamResultsView({
                     className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'ফাইল ডাউনলোড' : 'Download File'}</span>
+                    <span>
+                      {marksheetModal.scope === 'student'
+                        ? lang === 'bn'
+                          ? 'একক ডাউনলোড'
+                          : 'Download Sheet'
+                        : lang === 'bn'
+                          ? 'ফাইল ডাউনলোড'
+                          : 'Download File'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1974,6 +2048,7 @@ export function ExamResultsView({
                   {/* Per-Student A4 Academic Transcript Pages */}
                   {marksheetBundle.items.map((item) => {
                     const qrSrc = marksheetQrMap[item.verificationCode];
+                    const showCodeCol = item.subjects.some((s) => Boolean((s.code || '').trim()));
                     return (
                       <article
                         key={`${item.classObj.id}-${item.student.id}`}
@@ -1992,27 +2067,25 @@ export function ExamResultsView({
                         <div className="relative z-10 h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
 
                         {/* Official Letterhead, Academic Transcript Badge & Top-Right 7-Tier Grading Scale */}
-                        <div className="relative z-10 flex items-start justify-between gap-3 border-b-2 border-[#092C44] pb-2.5">
+                        <div className="relative z-10 flex flex-col sm:flex-row print:flex-row items-stretch sm:items-start print:items-start justify-between gap-3 border-b-2 border-[#092C44] pb-2.5">
                           <div className="flex items-start gap-2.5 min-w-0 flex-1">
                             <img
                               src={getAssetUrl('assets/madrasa-logo.png')}
                               alt={madrasaNameBn}
                               referrerPolicy="no-referrer"
-                              className="w-16 h-16 object-contain shrink-0"
+                              className="w-14 h-14 sm:w-16 sm:h-16 object-contain shrink-0"
                             />
-                            <div className="min-w-0 flex-1 text-center sm:text-left">
-                              <h2 className="font-display text-lg sm:text-xl font-extrabold text-[#092C44] leading-tight">
+                            <div className="min-w-0 flex-1 text-left">
+                              <h2 className="font-display text-base sm:text-xl font-extrabold text-[#092C44] leading-tight">
                                 {madrasaNameBn}
                               </h2>
-                              <p className="text-[11px] font-medium text-slate-700 leading-tight mt-0.5">
+                              <p className="text-[11px] font-semibold text-slate-700 leading-tight mt-0.5">
                                 {madrasaNameEn}
                               </p>
                               <p className="text-[11px] text-slate-600 mt-0.5">
-                                {lang === 'bn'
-                                  ? 'পাকেরহাট, খানসামা, দিনাজপুর।'
-                                  : 'Pakerhat, Khansama, Dinajpur.'}
+                                পাকেরহাট, খানসামা, দিনাজপুর · Pakerhat, Khansama, Dinajpur
                               </p>
-                              <div className="mt-1.5 inline-block px-4 py-0.5 rounded bg-[#092C44]/10 border border-[#092C44]/25">
+                              <div className="mt-1.5 inline-block px-3.5 py-0.5 rounded bg-[#092C44]/10 border border-[#092C44]/25">
                                 <span className="text-xs sm:text-sm font-bold text-[#092C44]">
                                   একাডেমিক ট্রান্সক্রিপ্ট (Academic Transcript)
                                 </span>
@@ -2021,7 +2094,7 @@ export function ExamResultsView({
                           </div>
 
                           {/* Top-Right Compact 7-Tier Grading Scale Table */}
-                          <table className="marksheet-grading-table shrink-0 border-collapse border border-slate-400 text-[9.5px] leading-tight text-center bg-white/95">
+                          <table className="marksheet-grading-table self-center sm:self-auto print:self-auto shrink-0 border-collapse border border-slate-400 text-[9.5px] leading-tight text-center bg-white/95">
                             <thead>
                               <tr className="bg-slate-100 text-[#092C44] font-bold">
                                 <th className="border border-slate-400 px-1.5 py-0.5">Range</th>
@@ -2047,7 +2120,7 @@ export function ExamResultsView({
                           </table>
                         </div>
 
-                        {/* Clean Student Info Grid */}
+                        {/* Clean Student Info Grid (consistent label widths for aligned colons) */}
                         <div className="marksheet-student-grid relative z-10 grid grid-cols-1 sm:grid-cols-[1.5fr_1fr] gap-x-6 gap-y-1 text-xs py-1">
                           <div className="space-y-1">
                             <div className="flex gap-2">
@@ -2081,7 +2154,7 @@ export function ExamResultsView({
 
                           <div className="space-y-1">
                             <div className="flex gap-2">
-                              <span className="text-slate-600 font-medium w-20 shrink-0">
+                              <span className="text-slate-600 font-medium w-28 sm:w-20 print:w-20 shrink-0">
                                 শ্রেণি
                               </span>
                               <span className="font-bold text-[#092C44]">
@@ -2090,7 +2163,7 @@ export function ExamResultsView({
                               </span>
                             </div>
                             <div className="flex gap-2">
-                              <span className="text-slate-600 font-medium w-20 shrink-0">
+                              <span className="text-slate-600 font-medium w-28 sm:w-20 print:w-20 shrink-0">
                                 রোল নং
                               </span>
                               <span className="font-mono-tabular font-bold text-[#092C44]">
@@ -2098,7 +2171,7 @@ export function ExamResultsView({
                               </span>
                             </div>
                             <div className="flex gap-2">
-                              <span className="text-slate-600 font-medium w-20 shrink-0">
+                              <span className="text-slate-600 font-medium w-28 sm:w-20 print:w-20 shrink-0">
                                 পরীক্ষা
                               </span>
                               <span className="font-semibold text-slate-800">
@@ -2106,7 +2179,7 @@ export function ExamResultsView({
                               </span>
                             </div>
                             <div className="flex gap-2">
-                              <span className="text-slate-600 font-medium w-20 shrink-0">
+                              <span className="text-slate-600 font-medium w-28 sm:w-20 print:w-20 shrink-0">
                                 শিক্ষাবর্ষ
                               </span>
                               <span className="font-mono-tabular font-semibold text-slate-800">
@@ -2129,19 +2202,22 @@ export function ExamResultsView({
                           <table className="w-full text-left border-collapse text-xs border border-slate-500 bg-white/80">
                             <thead>
                               <tr className="bg-slate-200/90 text-[#092C44] text-[11px] font-bold">
-                                <th className="py-1.5 px-2 border border-slate-500 text-center w-14">
-                                  কোড
-                                </th>
+                                {showCodeCol && (
+                                  <th className="py-1.5 px-2 border border-slate-500 text-center w-14">
+                                    কোড
+                                    <span className="block text-[9.5px] font-semibold">Code</span>
+                                  </th>
+                                )}
                                 <th className="py-1.5 px-2.5 border border-slate-500">
                                   বিষয়ের নাম (Subject Name)
                                 </th>
                                 <th className="py-1.5 px-2 border border-slate-500 text-center w-20">
                                   পূর্ণমান
-                                  <span className="block text-[9.5px] font-semibold">Full Mark</span>
+                                  <span className="block text-[9.5px] font-semibold">Full Marks</span>
                                 </th>
                                 <th className="py-1.5 px-2 border border-slate-500 text-center w-24">
                                   প্রাপ্ত নম্বর
-                                  <span className="block text-[9.5px] font-semibold">Obtaining</span>
+                                  <span className="block text-[9.5px] font-semibold">Marks Obtained</span>
                                 </th>
                                 <th className="py-1.5 px-2 border border-slate-500 text-center w-20">
                                   লেটার গ্রেড
@@ -2159,9 +2235,11 @@ export function ExamResultsView({
                                   key={subj.subjectId}
                                   className={!subj.entered ? 'bg-amber-50/60' : !subj.passed ? 'bg-red-50/50' : undefined}
                                 >
-                                  <td className="py-1 px-2 border border-slate-400 text-center font-mono-tabular text-slate-700">
-                                    {subj.code || '—'}
-                                  </td>
+                                  {showCodeCol && (
+                                    <td className="py-1 px-2 border border-slate-400 text-center font-mono-tabular text-slate-700">
+                                      {subj.code || '—'}
+                                    </td>
+                                  )}
                                   <td className="py-1 px-2.5 border border-slate-400">
                                     <span className="font-semibold text-slate-900">
                                       {subj.nameBn}
@@ -2199,16 +2277,16 @@ export function ExamResultsView({
                               <tr className="bg-slate-100/95 font-bold text-[#092C44]">
                                 <td
                                   className="py-1.5 px-2.5 border border-slate-500 text-right"
-                                  colSpan={2}
+                                  colSpan={showCodeCol ? 2 : 1}
                                 >
-                                  মোট পরীক্ষার নম্বর (Total Exam Marks) =
+                                  মোট পরীক্ষার নম্বর (Total Marks) =
                                 </td>
                                 <td className="py-1.5 px-2 border border-slate-500 text-center font-mono-tabular">
                                   {formatNumber(item.totalFullMarks, 'bn')}
                                 </td>
                                 <td className="py-1.5 px-2 border border-slate-500 text-center font-mono-tabular">
                                   {item.enteredCount > 0
-                                    ? formatNumber(item.result.totalObtained, 'bn')
+                                    ? formatNumber(item.liveTotalObtained, 'bn')
                                     : 'নম্বর নেই'}
                                 </td>
                                 <td className="py-1.5 px-2 border border-slate-500 text-center">
@@ -2218,14 +2296,14 @@ export function ExamResultsView({
                                         item.result.passed ? 'text-emerald-700' : 'text-red-700'
                                       }
                                     >
-                                      {item.result.letterGrade} · GPA=
+                                      {item.result.letterGrade}
                                     </span>
                                   ) : (
-                                    'GPA='
+                                    '—'
                                   )}
                                 </td>
                                 <td className="py-1.5 px-2 border border-slate-500 text-center font-mono-tabular">
-                                  {item.isComplete ? item.result.gpa.toFixed(2) : '—'}
+                                  {item.isComplete ? `GPA ${item.result.gpa.toFixed(2)}` : '—'}
                                 </td>
                               </tr>
                             </tfoot>
@@ -2269,7 +2347,7 @@ export function ExamResultsView({
                               </tr>
                               <tr>
                                 <td className="border border-slate-400 px-2 py-1 font-medium text-slate-800">
-                                  GPA
+                                  জিপিএ (GPA)
                                 </td>
                                 <td className="border border-slate-400 px-2 py-1 text-center font-mono-tabular font-bold text-[#092C44]">
                                   {item.isComplete ? item.result.gpa.toFixed(2) : '—'}
@@ -2314,8 +2392,8 @@ export function ExamResultsView({
                                 'দুর্বল (Poor)',
                               ].map((label) => (
                                 <tr key={label}>
-                                  <td className="border border-slate-400 w-7 py-0.5 text-center">
-                                    &nbsp;
+                                  <td className="border border-slate-400 w-7 py-0.5 text-center text-slate-400">
+                                    ☐
                                   </td>
                                   <td className="border border-slate-400 px-2 py-0.5 text-slate-800">
                                     {label}
@@ -2325,7 +2403,7 @@ export function ExamResultsView({
                             </tbody>
                           </table>
 
-                          {/* Box 3: Co-Curricular Activities (Blank printable tick boxes, typo fixed: Sports) */}
+                          {/* Box 3: Co-Curricular Activities (Blank printable tick boxes) */}
                           <table className="w-full border-collapse border border-slate-400 bg-white/90">
                             <thead>
                               <tr className="bg-slate-100">
@@ -2345,8 +2423,8 @@ export function ExamResultsView({
                                 'স্কাউট / BNCC',
                               ].map((label) => (
                                 <tr key={label}>
-                                  <td className="border border-slate-400 w-7 py-0.5 text-center">
-                                    &nbsp;
+                                  <td className="border border-slate-400 w-7 py-0.5 text-center text-slate-400">
+                                    ☐
                                   </td>
                                   <td className="border border-slate-400 px-2 py-0.5 text-slate-800">
                                     {label}
@@ -2362,12 +2440,21 @@ export function ExamResultsView({
                           <div className="grid grid-cols-3 gap-4 items-end text-center">
                             <div className="border-t border-dotted border-slate-600 pt-1 font-semibold">
                               শিক্ষার্থীর স্বাক্ষর
+                              <span className="block text-[9.5px] font-normal text-slate-500">
+                                Student Signature
+                              </span>
                             </div>
                             <div className="border-t border-dotted border-slate-600 pt-1 font-semibold">
                               শ্রেণি শিক্ষক
+                              <span className="block text-[9.5px] font-normal text-slate-500">
+                                Class Teacher
+                              </span>
                             </div>
                             <div className="border-t border-dotted border-slate-600 pt-1 font-bold text-[#092C44]">
                               অধ্যক্ষ
+                              <span className="block text-[9.5px] font-normal text-slate-500">
+                                Principal
+                              </span>
                             </div>
                           </div>
 

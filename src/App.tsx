@@ -159,6 +159,7 @@ import {
 } from './lib/firebase';
 import {
   formatNumber,
+  getAcademicSeasonPhase,
   getMissingDocs,
   getPortalRoleMeta,
   isActiveStudent,
@@ -2639,7 +2640,7 @@ export default function App() {
   return (
     <div className={`relative min-h-[100dvh] flex flex-col lg:flex-row transition-colors duration-700 ${solar.shellBgClass} ${solar.surfaceClass}`}>
       <div
-        className={`pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 solar-glow-${solar.phase}`}
+        className={`pointer-events-none fixed inset-0 transition-opacity duration-700 solar-glow-${solar.phase}`}
         aria-hidden="true"
       />
       {mobileMenuOpen && (
@@ -2818,7 +2819,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="relative z-10 flex-1 min-w-0 flex flex-col">
+      <div className="relative flex-1 min-w-0 flex flex-col">
         {/* Clean Institutional Top Bar + Global Back Button + Solar Illumination & Clock Strip */}
         <header className={`no-print sticky top-0 z-30 backdrop-blur-sm border-b pt-safe transition-colors duration-500 ${solar.headerBarClass}`}>
           {/* Mobile: collision-free 2-zone top bar. Desktop (md+): true 3-column grid so centered crest never overlaps. */}
@@ -4598,14 +4599,23 @@ export default function App() {
       >
         <div className="grid grid-cols-5 h-[64px] px-1 max-w-xl mx-auto">
           {(() => {
+            const isResultSeason = getAcademicSeasonPhase().primaryAction === 'results';
             const preferredOrder: ActiveTab[] =
               portalRole === 'guardian'
-                ? ['overview', 'fees', 'results', 'routine']
+                ? isResultSeason
+                  ? ['overview', 'results', 'fees', 'routine']
+                  : ['overview', 'fees', 'results', 'routine']
                 : portalRole === 'subject_teacher' || portalRole === 'class_teacher'
-                  ? ['overview', 'routine', 'results', 'messages']
+                  ? isResultSeason
+                    ? ['overview', 'results', 'routine', 'messages']
+                    : ['overview', 'routine', 'results', 'messages']
                   : portalRole === 'viewer'
-                    ? ['overview', 'routine', 'holidays', 'results']
-                    : ['overview', 'students', 'fees', 'routine'];
+                    ? isResultSeason
+                      ? ['overview', 'results', 'routine', 'holidays']
+                      : ['overview', 'routine', 'holidays', 'results']
+                    : isResultSeason
+                      ? ['overview', 'results', 'students', 'fees']
+                      : ['overview', 'students', 'fees', 'routine'];
             const shortLabel = (tabId: ActiveTab): string => {
               if (tabId === 'overview') return lang === 'bn' ? 'হোম' : 'Home';
               if (tabId === 'students') return lang === 'bn' ? 'শিক্ষার্থী' : 'Students';

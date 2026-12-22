@@ -14,6 +14,7 @@ import {
   ClipboardCheck,
   Clock,
   Eye,
+  FileSpreadsheet,
   FileText,
   FileWarning,
   GraduationCap,
@@ -595,6 +596,192 @@ export function RoleDashboards({
     return map;
   }, [examSubjects]);
 
+  const annualResultBoard = useMemo(() => {
+    const yearKey = academicYear || String(todayDate.getFullYear());
+    const rows = scopedClasses
+      .map((cls) => {
+        const clsStudents = studentsByClass.get(cls.id) || [];
+        const clsSubjects = subjectsByClass.get(cls.id) || [];
+        const clsResults = examResults.filter(
+          (r) => r.classId === cls.id && (!r.examYear || r.examYear === yearKey)
+        );
+        const evaluatedIds = new Set(clsResults.map((r) => r.studentId));
+        const passedIds = new Set(clsResults.filter((r) => r.passed).map((r) => r.studentId));
+        const publishedIds = new Set(clsResults.filter((r) => r.published).map((r) => r.studentId));
+        const studentCount = clsStudents.length;
+        const evaluatedCount = evaluatedIds.size;
+        const publishedCount = publishedIds.size;
+        const draftCount = Math.max(0, evaluatedCount - publishedCount);
+        const remainingCount = Math.max(0, studentCount - evaluatedCount);
+        const completionPct =
+          studentCount > 0 ? Math.min(100, Math.round((evaluatedCount / studentCount) * 100)) : 0;
+        const publishPct =
+          studentCount > 0 ? Math.min(100, Math.round((publishedCount / studentCount) * 100)) : 0;
+        return {
+          classObj: cls,
+          studentCount,
+          subjectCount: clsSubjects.length,
+          evaluatedCount,
+          passedCount: passedIds.size,
+          publishedCount,
+          draftCount,
+          remainingCount,
+          completionPct,
+          publishPct,
+        };
+      })
+      .filter((r) => r.studentCount > 0 || r.evaluatedCount > 0);
+
+    const totalStudents = rows.reduce((s, r) => s + r.studentCount, 0);
+    const totalEvaluated = rows.reduce((s, r) => s + r.evaluatedCount, 0);
+    const totalPublished = rows.reduce((s, r) => s + r.publishedCount, 0);
+    const totalDraft = rows.reduce((s, r) => s + r.draftCount, 0);
+    const totalRemaining = rows.reduce((s, r) => s + r.remainingCount, 0);
+    const overallEvalPct =
+      totalStudents > 0 ? Math.min(100, Math.round((totalEvaluated / totalStudents) * 100)) : 0;
+    const firstIncompleteClassId =
+      rows.find((r) => r.remainingCount > 0 || r.draftCount > 0)?.classObj.id ||
+      rows[0]?.classObj.id ||
+      scopedClasses[0]?.id;
+
+    return {
+      rows,
+      totalStudents,
+      totalEvaluated,
+      totalPublished,
+      totalDraft,
+      totalRemaining,
+      overallEvalPct,
+      firstIncompleteClassId,
+    };
+  }, [scopedClasses, studentsByClass, subjectsByClass, examResults, academicYear, todayDate]);
+
+  const renderDecemberResultCommandCard = (variant: 'admin' | 'class_teacher' | 'subject_teacher') => {
+    if (season.key !== 'annual_exam' || annualResultBoard.totalStudents === 0) {
+      return null;
+    }
+    const palette =
+      variant === 'admin'
+        ? {
+            shell: 'bg-gradient-to-br from-[#FFFDF7] via-white to-[#EEF5FA] border-[#D4AF37]/70',
+            badge: 'text-[#8A5E10]',
+            heading: 'text-[#092C44]',
+            cta: 'bg-[#092C44] text-white hover:bg-[#0E3D5E]',
+            bar: 'from-[#092C44] via-[#136F46] to-[#D4AF37]',
+          }
+        : variant === 'class_teacher'
+          ? {
+              shell: 'bg-gradient-to-br from-[#F4FBF9] via-white to-[#FFFDF6] border-teal-300/80',
+              badge: 'text-teal-800',
+              heading: 'text-[#0A3E40]',
+              cta: 'bg-[#0A3E40] text-white hover:bg-[#115B54]',
+              bar: 'from-[#0A3E40] to-[#136F46]',
+            }
+          : {
+              shell: 'bg-gradient-to-br from-[#F5F7FF] via-white to-[#FFFDF6] border-indigo-200',
+              badge: 'text-indigo-800',
+              heading: 'text-[#15205C]',
+              cta: 'bg-[#15205C] text-white hover:bg-[#232D7D]',
+              bar: 'from-[#15205C] to-[#136F46]',
+            };
+
+    return (
+      <section className={`border rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs ${palette.shell}`}>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${palette.badge}`}>
+              <Award className="w-4 h-4 shrink-0" />
+              <span>
+                {lang === 'bn'
+                  ? 'ডিসেম্বর অগ্রাধিকার · বার্ষিক পরীক্ষা ও ফলাফল কেন্দ্র'
+                  : 'December Priority · Annual Exam & Result Command'}
+              </span>
+            </p>
+            <h2 className={`font-display text-base sm:text-lg font-bold mt-0.5 ${palette.heading}`}>
+              {lang === 'bn'
+                ? `মূল্যায়ন ${formatNumber(annualResultBoard.totalEvaluated, 'bn')}/${formatNumber(annualResultBoard.totalStudents, 'bn')} জন (${formatNumber(annualResultBoard.overallEvalPct, 'bn')}%) · বাকি ${formatNumber(annualResultBoard.totalRemaining, 'bn')} জন`
+                : `Evaluated ${annualResultBoard.totalEvaluated}/${annualResultBoard.totalStudents} (${annualResultBoard.overallEvalPct}%) · Pending ${annualResultBoard.totalRemaining}`}
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+              {lang === 'bn'
+                ? `প্রকাশিত: ${formatNumber(annualResultBoard.totalPublished, 'bn')} জন · প্রকাশ অপেক্ষমাণ (ড্রাফট): ${formatNumber(annualResultBoard.totalDraft, 'bn')} জন — নিচের যেকোনো শ্রেণিতে চাপ দিয়ে নম্বর ও একক/শ্রেণি মার্কশীট দেখুন।`
+                : `Published: ${annualResultBoard.totalPublished} · Draft waiting publish: ${annualResultBoard.totalDraft} — tap any class below to enter marks or download marksheets.`}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenResultsTab(annualResultBoard.firstIncompleteClassId)}
+            className={`min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold rounded-xl cursor-pointer shrink-0 transition-colors ${palette.cta}`}
+          >
+            <FileSpreadsheet className="w-4 h-4 text-[#F1D583] shrink-0" />
+            <span>
+              {lang === 'bn' ? 'রেজাল্ট ও মার্কশীট প্যানেল খুলুন' : 'Open Results & Marksheets'}
+            </span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+          </button>
+        </div>
+
+        <div className="h-2 w-full rounded-full bg-slate-200/80 overflow-hidden">
+          <div
+            className={`h-full bg-gradient-to-r transition-all ${palette.bar}`}
+            style={{ width: `${annualResultBoard.overallEvalPct}%` }}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+          {annualResultBoard.rows.map((row) => {
+            const complete = row.remainingCount === 0 && row.draftCount === 0 && row.evaluatedCount > 0;
+            return (
+              <button
+                key={row.classObj.id}
+                type="button"
+                onClick={() => onOpenResultsTab(row.classObj.id)}
+                className={`text-left rounded-xl p-3 border transition-all cursor-pointer crest-card-hover ${
+                  complete
+                    ? 'bg-emerald-50/70 border-emerald-200 hover:border-[#136F46]'
+                    : row.remainingCount > 0
+                      ? 'bg-white border-amber-300/80 hover:border-[#B45309]'
+                      : 'bg-white border-slate-200 hover:border-[#092C44]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-xs font-bold text-slate-900 truncate">
+                    {lang === 'bn' ? row.classObj.nameBn : row.classObj.nameEn}
+                  </span>
+                  <span
+                    className={`font-mono-tabular text-[11px] font-bold shrink-0 ${
+                      complete ? 'text-[#136F46]' : 'text-[#8A5E10]'
+                    }`}
+                  >
+                    {formatNumber(row.completionPct, lang)}%
+                  </span>
+                </div>
+                <p className="mt-1 font-mono-tabular text-xs font-semibold text-slate-700">
+                  {formatNumber(row.evaluatedCount, lang)}/{formatNumber(row.studentCount, lang)}{' '}
+                  {lang === 'bn' ? 'জন' : 'done'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 truncate font-mono-tabular">
+                  {row.remainingCount > 0
+                    ? lang === 'bn'
+                      ? `নম্বর বাকি: ${formatNumber(row.remainingCount, 'bn')}`
+                      : `${row.remainingCount} remaining`
+                    : row.draftCount > 0
+                      ? lang === 'bn'
+                        ? `প্রকাশ বাকি: ${formatNumber(row.draftCount, 'bn')}`
+                        : `${row.draftCount} to publish`
+                      : lang === 'bn'
+                        ? 'প্রকাশিত · মার্কশীট প্রস্তুত →'
+                        : 'Published · Ready →'}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
   const previewBanner =
     isPreviewMode && onSwitchRolePreview ? (
       <div className="no-print rounded-xl bg-gradient-to-r from-[#04182B] via-[#092C44] to-[#0D3B5E] border border-[#D4AF37]/60 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
@@ -885,6 +1072,42 @@ export function RoleDashboards({
             </section>
           );
         })()}
+
+        {/* December Annual Exam Guardian Highlight */}
+        {season.key === 'annual_exam' && (
+          <section className="rounded-2xl border border-[#D4AF37]/70 bg-gradient-to-r from-[#FFFDF5] via-white to-[#ECFDF5] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#9A6B16] flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-[#B45309] shrink-0" />
+                <span>
+                  {lang === 'bn'
+                    ? 'ডিসেম্বর বার্ষিক পরীক্ষা ও একাডেমিক ট্রান্সক্রিপ্ট'
+                    : 'December Annual Exam & Transcript'}
+                </span>
+              </p>
+              <p className="text-sm sm:text-base font-bold text-[#092C44] mt-1">
+                {childResult
+                  ? lang === 'bn'
+                    ? `${activeChild.nameBn}-এর ফলাফল: ${childResult.letterGrade} (GPA ${childResult.gpa.toFixed(2)}) · ${formatNumber(childResult.totalObtained, 'bn')}/${formatNumber(childResult.totalFullMarks, 'bn')}`
+                    : `${activeChild.nameEn || activeChild.nameBn}: ${childResult.letterGrade} (GPA ${childResult.gpa.toFixed(2)})`
+                  : lang === 'bn'
+                    ? `${activeChild.nameBn}-এর বার্ষিক ফলাফল প্রকাশের অপেক্ষায় রয়েছে`
+                    : `${activeChild.nameEn || activeChild.nameBn} annual exam result is being finalized`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenResultsTab(activeChild.classId)}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer shrink-0"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[#E8C97A]" />
+              <span>
+                {lang === 'bn' ? 'একক মার্কশীট ও ফলাফল দেখুন' : 'View Marksheet & Results'}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </section>
+        )}
 
         {/* 4 Child KPI Cards */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -1585,6 +1808,8 @@ export function RoleDashboards({
             </p>
           </button>
         </section>
+
+        {renderDecemberResultCommandCard('subject_teacher')}
 
         {/* Quick 1-Tap Academic Workflows */}
         <section className="bg-white border border-indigo-200/80 rounded-2xl p-4 space-y-3">
@@ -2408,6 +2633,8 @@ export function RoleDashboards({
             </p>
           </button>
         </section>
+
+        {renderDecemberResultCommandCard('class_teacher')}
 
         {/* Class Teacher Quick Tools Grid */}
         <section className="bg-white border border-teal-200/80 rounded-2xl p-4 space-y-3">
@@ -3604,6 +3831,8 @@ export function RoleDashboards({
           </p>
         </button>
       </section>
+
+      {renderDecemberResultCommandCard('admin')}
 
       {/* Principal Admin 1-Line Quick Role Wing Strip */}
       {onSwitchRolePreview && (

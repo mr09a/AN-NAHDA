@@ -452,6 +452,7 @@ export interface ExamSubject {
   oralPracticalMarks: number;
   passMarks: number;
   order: number;
+  isOptional?: boolean;
   updatedAt: Timestamp | null;
 }
 
