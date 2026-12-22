@@ -795,11 +795,11 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
   const expectedTotals: Record<string, { count: number; total: number; coded: boolean }> = {
     play: { count: 5, total: 500, coded: false },
     nursery: { count: 5, total: 500, coded: false },
-    'class-1': { count: 6, total: 600, coded: false },
-    'class-2': { count: 6, total: 600, coded: false },
-    'class-3': { count: 8, total: 800, coded: false },
-    'class-4': { count: 8, total: 800, coded: false },
-    'class-5': { count: 8, total: 800, coded: false },
+    'class-1': { count: 6, total: 600, coded: true },
+    'class-2': { count: 6, total: 600, coded: true },
+    'class-3': { count: 8, total: 800, coded: true },
+    'class-4': { count: 8, total: 800, coded: true },
+    'class-5': { count: 8, total: 800, coded: true },
     'class-6': { count: 14, total: 1300, coded: true },
     'class-7': { count: 14, total: 1300, coded: true },
     'class-8': { count: 14, total: 1300, coded: true },
@@ -832,7 +832,16 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     }
   });
 
-  test('verifies exact official BMEB Dakhil subject codes and detects legacy mismatches', () => {
+  test('verifies exact official BMEB Ebtedayee (1-5) and Dakhil (6-10) subject codes and detects legacy mismatches', () => {
+    expect(getBoardSubjectsForClass('play').every((s) => s.code === '')).toBe(true);
+    expect(getBoardSubjectsForClass('nursery').every((s) => s.code === '')).toBe(true);
+    expect(getBoardSubjectsForClass('class-1').map((s) => s.code)).toEqual([
+      '301', '302', '303', '306', '307', '308',
+    ]);
+    expect(getBoardSubjectsForClass('class-5').map((s) => s.code)).toEqual([
+      '301', '302', '303', '306', '307', '308', '317', '318',
+    ]);
+
     const c6 = getBoardSubjectsForClass('class-6');
     expect(c6.map((s) => s.code)).toEqual([
       '101', '103', '104', '133', '108', '117', '134',
@@ -860,21 +869,28 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(detectCurriculumMismatch('class-9', legacy)?.hasWrongBoardCodes).toBe(true);
   });
 
-  test('academic transcript removes Student ID, date, বিস্তারিত, and মুহতামিম labels', () => {
+  test('academic transcript applies ornamental border, centered logo+title, top-right QR, crisp watermark, Class Highest, horizontal grading strip, and 2-column footer', () => {
     const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
     const sheetStart = examSrc.indexOf('{/* Per-Student A4 Academic Transcript Pages */}');
     const sheetEnd = examSrc.indexOf('{/* Official Printable Exam Admit Card Modal');
     expect(sheetStart).toBeGreaterThan(-1);
     const sheetJsx = examSrc.slice(sheetStart, sheetEnd);
     expect(sheetJsx).toContain('একাডেমিক ট্রান্সক্রিপ্ট (Academic Transcript)');
+    expect(sheetJsx).toContain('marksheet-inner-frame');
     expect(sheetJsx).toContain('marksheet-watermark');
-    expect(sheetJsx).toContain('marksheet-grading-table');
+    expect(sheetJsx).toContain('opacity-[0.15]');
+    expect(sheetJsx).toContain('marksheet-header-logo');
+    expect(sheetJsx).toContain('marksheet-header-qr');
+    expect(sheetJsx).toContain('marksheet-grading-strip');
     expect(sheetJsx).toContain('marksheet-student-grid');
     expect(sheetJsx).toContain('marksheet-signature-footer');
-    expect(sheetJsx).toContain('খেলাধুলা (Sports)');
+    expect(sheetJsx).toContain('শ্রেণির সর্বোচ্চ');
     expect(sheetJsx).toContain('শিক্ষার্থীর স্বাক্ষর');
     expect(sheetJsx).toContain('শ্রেণি শিক্ষক');
     expect(sheetJsx).toContain('অধ্যক্ষ');
+    expect(sheetJsx).not.toContain('সহ-শিক্ষা কার্যক্রম');
+    expect(sheetJsx).not.toContain('খেলাধুলা (Sports)');
+    expect(sheetJsx).not.toContain('marksheet-grading-table');
     expect(sheetJsx).not.toContain('Spots');
     expect(sheetJsx).not.toContain('বিস্তারিত');
     expect(sheetJsx).not.toContain('Student ID');
@@ -885,10 +901,16 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
     const pd = readFileSync(new URL('../src/lib/printDocument.ts', import.meta.url), 'utf8');
     expect(css).toContain('.marksheet-student-grid');
+    expect(css).toContain('.marksheet-inner-frame');
+    expect(css).toContain('.marksheet-grading-strip');
+    expect(css).toContain('opacity: 0.15');
     expect(pd).toContain('.marksheet-student-grid');
+    expect(pd).toContain('.marksheet-inner-frame');
+    expect(pd).toContain('.marksheet-grading-strip');
+    expect(pd).toContain('opacity: 0.15');
 
     const c5 = getBoardSubjectsForClass('class-5');
-    expect(c5.some((s) => s.nameBn.includes('ওয়াল কাওয়াইদ') && s.code === '')).toBe(true);
+    expect(c5.some((s) => s.nameBn.includes('আরবি') && s.code === '303')).toBe(true);
 
     for (const rel of [
       '../src/components/ExamResultsView.tsx',
@@ -950,8 +972,9 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     });
     expect(bundle.items[0].subjects[0].code).toBe('');
     expect(bundle.items[0].totalFullMarks).toBe(100);
-    expect(bundle.items[0].curriculumMeta.isBoardCoded).toBe(false);
+    expect(bundle.items[0].curriculumMeta.isBoardCoded).toBe(true);
     expect(bundle.items[0].hasResultTotalMismatch).toBe(false);
+    expect(getCurriculumMetaForClass('play').isBoardCoded).toBe(false);
   });
 });
 
@@ -1164,10 +1187,11 @@ describe('December result focus and native marksheet downloads', () => {
     const examSrc = readFileSync('src/components/ExamResultsView.tsx', 'utf8');
     expect(examSrc).toContain('একক ডাউনলোড');
     expect(examSrc).toContain('Academic_Transcript${rollTag}');
-    expect(examSrc).toContain('flex-col sm:flex-row print:flex-row');
+    expect(examSrc).toContain('sm:px-20 print:px-20 text-center');
     expect(examSrc).toContain('downloadTextFile({');
     expect(examSrc).toContain('Full Marks');
-    expect(examSrc).toContain('Marks Obtained');
+    expect(examSrc).toContain('Highest');
+    expect(examSrc).toContain('Obtained');
     expect(examSrc).not.toContain('(Obtaining)');
     expect(examSrc).toContain('showCodeCol');
     expect(examSrc).toContain('liveTotalObtained');

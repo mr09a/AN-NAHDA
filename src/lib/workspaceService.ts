@@ -2757,11 +2757,9 @@ export async function logWorkspaceActivity(
   const role: ActivityActorRole = input.actorRole || activityActorContext?.role || 'viewer';
   if (role === 'viewer') return;
 
-  const tokenEmail = (auth.currentUser?.email || '').trim();
-  const actorEmail = sanitizeText(
-    tokenEmail || input.actorEmail || activityActorContext?.email || '',
-    160
-  );
+  const tokenEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+  const fallbackEmail = (input.actorEmail || activityActorContext?.email || '').trim().toLowerCase();
+  const actorEmail = sanitizeText(tokenEmail || fallbackEmail, 160);
   const actorName =
     sanitizeText(
       input.actorName ||

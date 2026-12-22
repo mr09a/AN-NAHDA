@@ -27,10 +27,8 @@ function imageElementToDataUrl(img: HTMLImageElement): string | null {
     if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
       return null;
     }
-    // Print sheets show the logo/QR at ~56px; embedding the full-size
-    // original in every student's sheet made a 45-student file ~1.9MB.
-    // Cap the embedded copy at 192px (still crisp at print size).
-    const scale = Math.min(1, 192 / Math.max(img.naturalWidth, img.naturalHeight));
+    // Embed up to 512px so centered 350px watermarks stay razor-sharp in downloads & print
+    const scale = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -406,11 +404,19 @@ export function buildStandalonePrintableHtml(
         margin: 0 !important;
         display: flex !important;
         flex-direction: column;
-        padding: 12px 16px !important;
-        border-radius: 4px !important;
+        padding: 6px !important;
+        border-radius: 2px !important;
         overflow: hidden;
       }
-      .marksheet-sheet > * + * {
+      .marksheet-sheet .marksheet-inner-frame {
+        flex: 1 1 auto !important;
+        display: flex !important;
+        flex-direction: column !important;
+        padding: 10px 14px !important;
+        box-sizing: border-box;
+      }
+      .marksheet-sheet > * + *,
+      .marksheet-sheet .marksheet-inner-frame > * + * {
         margin-top: 6px !important;
       }
       .marksheet-sheet .marksheet-watermark {
@@ -418,21 +424,29 @@ export function buildStandalonePrintableHtml(
         left: 50% !important;
         top: 50% !important;
         transform: translate(-50%, -50%) !important;
-        width: 340px !important;
-        height: 340px !important;
+        width: 350px !important;
+        height: 350px !important;
         max-width: none !important;
         margin-top: 0 !important;
-        opacity: 0.07 !important;
+        opacity: 0.15 !important;
         z-index: 0 !important;
         pointer-events: none !important;
       }
-      .marksheet-sheet > *:last-child {
+      .marksheet-sheet .marksheet-inner-frame > *:last-child {
         margin-top: auto !important;
-        padding-top: 18px !important;
+        padding-top: 14px !important;
       }
-      .marksheet-sheet img:not(.marksheet-watermark):not(.marksheet-footer-qr) {
+      .marksheet-sheet img:not(.marksheet-watermark):not(.marksheet-footer-qr):not(.marksheet-header-logo):not(.marksheet-header-qr) {
         width: 52px !important;
         height: 52px !important;
+      }
+      .marksheet-sheet .marksheet-header-logo {
+        width: 28px !important;
+        height: 28px !important;
+      }
+      .marksheet-sheet .marksheet-header-qr {
+        width: 56px !important;
+        height: 56px !important;
       }
       .marksheet-sheet .marksheet-footer-qr {
         width: 38px !important;
@@ -450,25 +464,19 @@ export function buildStandalonePrintableHtml(
         line-height: 1.25 !important;
         padding: 2px 0 !important;
       }
-      .marksheet-sheet .marksheet-grading-table {
-        width: auto !important;
+      .marksheet-sheet .marksheet-grading-strip {
+        width: 100% !important;
         font-size: 8.5px !important;
-      }
-      .marksheet-sheet .marksheet-grading-table th,
-      .marksheet-sheet .marksheet-grading-table td {
-        padding: 1px 4px !important;
-        line-height: 1.15 !important;
-        white-space: nowrap;
       }
       .marksheet-sheet .marksheet-bottom-boxes {
         display: grid !important;
-        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-        gap: 8px !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px !important;
         font-size: 9.5px !important;
       }
       .marksheet-sheet .marksheet-bottom-boxes th,
       .marksheet-sheet .marksheet-bottom-boxes td {
-        padding: 2px 5px !important;
+        padding: 2px 6px !important;
         line-height: 1.2 !important;
       }
       .marksheet-sheet .rounded-lg {
@@ -488,14 +496,22 @@ export function buildStandalonePrintableHtml(
         overflow-wrap: break-word;
       }
       .marksheet-sheet[data-high-subject-count="true"] {
-        padding: 9px 14px !important;
+        padding: 5px !important;
       }
-      .marksheet-sheet[data-high-subject-count="true"] > * + * {
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-inner-frame {
+        padding: 8px 12px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] > * + *,
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-inner-frame > * + * {
         margin-top: 4px !important;
       }
-      .marksheet-sheet[data-high-subject-count="true"] img:not(.marksheet-watermark):not(.marksheet-footer-qr) {
-        width: 46px !important;
-        height: 46px !important;
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-header-logo {
+        width: 24px !important;
+        height: 24px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-header-qr {
+        width: 50px !important;
+        height: 50px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] h2 {
         font-size: 16.5px !important;
@@ -506,19 +522,17 @@ export function buildStandalonePrintableHtml(
         padding: 1px 0 !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] table {
-        font-size: 10.5px !important;
+        font-size: 10px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-subject-en {
-        font-size: 9.5px !important;
+        font-size: 9px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] th,
       .marksheet-sheet[data-high-subject-count="true"] td {
-        padding: 2px 4px !important;
-        line-height: 1.2 !important;
+        padding: 1.8px 4px !important;
+        line-height: 1.18 !important;
       }
-      .marksheet-sheet[data-high-subject-count="true"] .marksheet-grading-table th,
-      .marksheet-sheet[data-high-subject-count="true"] .marksheet-grading-table td {
-        padding: 1px 3.5px !important;
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-grading-strip {
         font-size: 8px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes th,
@@ -526,9 +540,9 @@ export function buildStandalonePrintableHtml(
         padding: 1.5px 4px !important;
         font-size: 9px !important;
       }
-      .marksheet-sheet[data-high-subject-count="true"] > *:last-child,
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-inner-frame > *:last-child,
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-signature-footer {
-        padding-top: 16px !important;
+        padding-top: 12px !important;
       }
       img:not(.marksheet-watermark) {
         display: inline-block !important;

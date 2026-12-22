@@ -922,7 +922,7 @@ export default function App() {
         setActivityLogs(sortActivityLogsNewestFirst(Array.from(merged.values())));
       };
       listen<ActivityLog>(
-        query(col('activityLogs'), where('scope', 'in', ['academic', 'system'])),
+        query(col('activityLogs'), where('scope', 'in', ['academic', 'system']), limit(250)),
         'activityLogs-scope',
         (rows) => {
           teacherActivityScopeRows.clear();
@@ -932,7 +932,7 @@ export default function App() {
       );
       if (authUser) {
         listen<ActivityLog>(
-          query(col('activityLogs'), where('actorUid', '==', authUser.uid)),
+          query(col('activityLogs'), where('actorUid', '==', authUser.uid), limit(250)),
           'activityLogs-own',
           (rows) => {
             teacherActivityOwnRows.clear();
@@ -4117,6 +4117,21 @@ export default function App() {
                 showToast(lang === 'bn' ? 'পরীক্ষার রুটিন মুছে ফেলা হয়েছে' : 'Exam schedule deleted');
               }}
               onNotify={showToast}
+              onLogActivity={(entry) => {
+                if (!authUser) return;
+                void logWorkspaceActivity(workspace.id, {
+                  moduleKey: 'results',
+                  locationBn: 'পরীক্ষা ও একাডেমিক ট্রান্সক্রিপ্ট',
+                  locationEn: 'Exams & Transcripts',
+                  actionType: entry.actionType,
+                  summaryBn: entry.summaryBn,
+                  summaryEn: entry.summaryEn,
+                  classId: entry.classId,
+                  targetId: entry.targetId,
+                  targetLabel: entry.targetLabel,
+                  scope: 'academic',
+                });
+              }}
             />
           ) : activeTab === 'messages' ? (
             <GuardianMessagesView

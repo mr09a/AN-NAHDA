@@ -2217,8 +2217,8 @@ export function RoleDashboards({
                   <Activity className="w-4 h-4 text-[#136F46]" />
                   <span>
                     {lang === 'bn'
-                      ? 'সাম্প্রতিক অ্যাক্টিভিটি (কে, কখন, কোথায়, কি)'
-                      : 'Recent Activity (Who, When, Where, What)'}
+                      ? 'স্থায়ী অ্যাক্টিভিটি লগ (কে, কখন, কোথায়, কি)'
+                      : 'Permanent Activity Log (Who, When, Where, What)'}
                   </span>
                 </h2>
                 <button
@@ -2226,7 +2226,7 @@ export function RoleDashboards({
                   onClick={onOpenDailyLog}
                   className="text-xs font-bold text-indigo-800 hover:underline cursor-pointer shrink-0"
                 >
-                  {lang === 'bn' ? 'পূর্ণ লগ →' : 'Full Log →'}
+                  {lang === 'bn' ? 'সব অ্যাক্টিভিটি ও CSV →' : 'Full Log & CSV →'}
                 </button>
               </div>
               {teacherRecentActivity.length === 0 ? (
@@ -2980,8 +2980,8 @@ export function RoleDashboards({
                   <Activity className="w-4 h-4 text-[#136F46]" />
                   <span>
                     {lang === 'bn'
-                      ? 'সর্বশেষ অ্যাক্টিভিটি লগ (কে, কখন, কোথায়, কি)'
-                      : 'Live Activity Audit (Who, When, Where, What)'}
+                      ? 'স্থায়ী অ্যাক্টিভিটি লগ (কে, কখন, কোথায়, কি)'
+                      : 'Permanent Activity Log (Who, When, Where, What)'}
                   </span>
                 </h2>
                 <button
@@ -2989,7 +2989,7 @@ export function RoleDashboards({
                   onClick={onOpenDailyLog}
                   className="text-xs font-bold text-teal-800 hover:underline cursor-pointer shrink-0"
                 >
-                  {lang === 'bn' ? 'সব অ্যাক্টিভিটি →' : 'View All →'}
+                  {lang === 'bn' ? 'সব অ্যাক্টিভিটি ও CSV →' : 'View All & CSV →'}
                 </button>
               </div>
               {teacherRecentActivity.length === 0 ? (

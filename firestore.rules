@@ -1711,7 +1711,7 @@ service cloud.firestore {
           && isAnyMember(workspaceId)
           && isValidDailyLog(incoming())
           && incoming().actorUid == authUid()
-          && (authEmail() == '' || incoming().actorEmail == authEmail())
+          && (authEmail() == '' || lowerOrEmpty(incoming().actorEmail) == lowerOrEmpty(authEmail()))
           && incoming().createdAt == request.time;
         allow update: if false;
         allow delete: if false;
@@ -1723,27 +1723,28 @@ service cloud.firestore {
           && (
             isStaff(workspaceId)
             || (isTeacher(workspaceId) && (
-              existing().get('scope', '') in ['academic', 'system']
-              || existing().get('actorUid', '') == authUid()
+              ('scope' in existing() && existing().scope in ['academic', 'system'])
+              || ('actorUid' in existing() && existing().actorUid == authUid())
             ))
             || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
-                && existing().get('actorUid', '') == authUid())
+                && 'actorUid' in existing()
+                && existing().actorUid == authUid())
           );
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             isStaff(workspaceId)
             || (isTeacher(workspaceId) && (
-              resource.data.get('scope', '') in ['academic', 'system']
-              || resource.data.get('actorUid', '') == authUid()
+              resource.data.scope in ['academic', 'system']
+              || resource.data.actorUid == authUid()
             ))
             || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
-                && resource.data.get('actorUid', '') == authUid())
+                && resource.data.actorUid == authUid())
           );
         allow create: if isValidId(workspaceId) && isValidId(logId)
           && isSignedIn()
           && isValidActivityLog(incoming())
           && incoming().actorUid == authUid()
-          && (authEmail() == '' || incoming().actorEmail == authEmail())
+          && (authEmail() == '' || lowerOrEmpty(incoming().actorEmail) == lowerOrEmpty(authEmail()))
           && incoming().createdAt == request.time
           && (incoming().scope != 'office' || isStaff(workspaceId))
           && (

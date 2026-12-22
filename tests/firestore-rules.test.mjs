@@ -206,10 +206,14 @@ check('daily logs: append-only, actorUid must be caller, staff read', () => {
   has('isValidId(data.actorUid)');
 });
 
-check('activity logs: immutable, role-claimed actorUid create, privacy-scoped reads', () => {
+check('activity logs: immutable, role-claimed actorUid create, privacy-scoped & query-safe reads', () => {
   const actLogs = block('match /activityLogs/{logId}');
   assert.ok(actLogs.includes('isValidActivityLog(incoming())'));
   assert.ok(actLogs.includes('incoming().actorUid == authUid()'));
+  assert.ok(actLogs.includes('lowerOrEmpty(incoming().actorEmail) == lowerOrEmpty(authEmail())'));
+  assert.ok(actLogs.includes('resource.data.scope in'));
+  assert.ok(actLogs.includes('resource.data.actorUid == authUid()'));
+  assert.ok(!actLogs.includes('resource.data.get('));
   assert.ok(actLogs.includes("(incoming().scope != 'office' || isStaff(workspaceId))"));
   assert.ok(/allow update, delete: if false;/.test(actLogs));
   assert.ok(!/allow (get|list|read)[^;]*if isValidId\(workspaceId\) && isValidId\(\w+\);/.test(actLogs));

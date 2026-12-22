@@ -29,7 +29,11 @@ import {
   toLocalDateKey,
 } from '../lib/calendar';
 import { formatNumber } from '../lib/i18n';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
+import {
+  downloadTextFile,
+  exportPrintableHtmlFile,
+  triggerSmartPrint,
+} from '../lib/printDocument';
 import type {
   AcademicClass,
   ActivePortalRole,
@@ -200,21 +204,17 @@ export function DailyLogView({
       );
       return;
     }
-    const csvBody = `\uFEFF${buildActivityLogsCsv(filteredActivityLogs, lang)}`;
-    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `annahda-activity-log-${actDateFilter === 'all' ? todayKey : actDateFilter}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    onNotify?.(
-      lang === 'bn'
-        ? `${formatNumber(filteredActivityLogs.length, 'bn')}টি অ্যাক্টিভিটি লগ (.csv) ডাউনলোড হয়েছে`
-        : `Exported ${filteredActivityLogs.length} activity records (.csv)`
-    );
+    const csvBody = buildActivityLogsCsv(filteredActivityLogs, lang);
+    const filename = `annahda-activity-log-${actDateFilter === 'all' ? todayKey : actDateFilter}.csv`;
+    downloadTextFile({
+      content: csvBody,
+      filename,
+      mimeType: 'text/csv;charset=utf-8;',
+      lang,
+      onNotify,
+      successMessageBn: `${formatNumber(filteredActivityLogs.length, 'bn')}টি অ্যাক্টিভিটি লগ (.csv) ডাউনলোড হয়েছে`,
+      successMessageEn: `Exported ${filteredActivityLogs.length} activity records (.csv)`,
+    });
   };
 
   // Office Register computations
@@ -387,6 +387,51 @@ export function DailyLogView({
 
       {viewMode === 'activity' || !canViewOfficeRegister ? (
         <>
+          {(portalRole === 'class_teacher' || portalRole === 'subject_teacher') && currentUserUid && (
+            <section className="no-print bg-gradient-to-r from-[#EEF4FA] via-white to-[#ECFDF5] border border-[#092C44]/20 rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#092C44]">
+                  {lang === 'bn'
+                    ? 'শিক্ষকের স্থায়ী অ্যাক্টিভিটি লগ (Immutable Cloud Audit)'
+                    : 'Teacher Permanent Activity Log'}
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  {lang === 'bn'
+                    ? 'লগইন, নম্বর এন্ট্রি, মার্কশিট ডাউনলোড ও সকল একাডেমিক কাজ স্থায়ীভাবে সংরক্ষিত থাকে।'
+                    : 'Sign-ins, marks entry, transcript downloads, and academic updates are permanently recorded.'}
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActActorUid('all')}
+                  className={`min-h-[34px] px-3 py-1 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                    actActorUid !== currentUserUid
+                      ? 'bg-[#092C44] text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {lang === 'bn'
+                    ? `সব একাডেমিক লগ (${formatNumber(activityLogs.length, 'bn')})`
+                    : `All Academic (${activityLogs.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActActorUid(currentUserUid)}
+                  className={`min-h-[34px] px-3 py-1 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                    actActorUid === currentUserUid
+                      ? 'bg-[#136F46] text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {lang === 'bn'
+                    ? `আমার অ্যাক্টিভিটি (${formatNumber(myActivityCount, 'bn')})`
+                    : `My Activity (${myActivityCount})`}
+                </button>
+              </div>
+            </section>
+          )}
+
           {/* Summary Strip */}
           <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="bg-white border border-slate-200 rounded-2xl p-4">
