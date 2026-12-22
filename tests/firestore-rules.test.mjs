@@ -88,8 +88,12 @@ check('bootstrap: only owner / verified ownerEmail claimant creates own admin me
   assert.ok(members.includes('memberId == authUid()'));
   // no self-promotion: self update limited to displayName
   assert.ok(members.includes("hasOnly(['displayName', 'updatedAt'])"));
-  // owner member cannot be demoted/deleted
-  assert.ok(members.includes("memberId != workspaceData(workspaceId).get('ownerId', '')"));
+  // owner member & earlier admins cannot be demoted/deleted by later admins
+  has('function isOwnerMemberId(workspaceId, targetMemberId)');
+  has("targetMemberId == workspaceData(workspaceId).get('ownerId', '')");
+  has('function canManageMemberTarget(workspaceId, targetMemberId, targetData)');
+  has('memberData(workspaceId).createdAt < targetData.createdAt');
+  assert.ok(members.includes('canManageMemberTarget(workspaceId, memberId, existing())'));
 });
 
 check('workspace create/update restricted to owner/admin, delete denied', () => {
@@ -123,7 +127,7 @@ check('guardian data access requires approved link', () => {
   assert.ok(results.includes("guardianCanAccess(workspaceId, existing().get('studentId', ''))"));
 });
 
-check('teacher policy: read all academic data, edit assigned only, no fees', () => {
+check('teacher policy: read all academic data, edit assigned subjects and class-verified results, no fees', () => {
   const students = block('match /students/{studentId}');
   // Full student documents contain sensitive fields: no teacher read at all.
   assert.ok(!students.includes('isTeacher') && !students.includes('teacherAssignedTo'));
@@ -137,7 +141,7 @@ check('teacher policy: read all academic data, edit assigned only, no fees', () 
   assert.ok(subjects.includes('teacherAssignedTo(workspaceId, incoming().classId)'));
   const results = block('match /examResults/{resultId}');
   assert.ok(results.includes('isTeacher(workspaceId)'));
-  assert.ok(results.includes('teacherAssignedTo(workspaceId, incoming().classId)'));
+  assert.ok(results.includes('studentInClass(workspaceId, incoming().studentId, incoming().classId)'));
   const fees = block('match /feePayments/{paymentId}');
   assert.ok(!fees.includes('isTeacher') && !fees.includes('teacherAssignedTo'));
 });
@@ -387,12 +391,13 @@ check('teacher student update limited to safe academic fields', () => {
   assert.ok(students.includes('canUpdateStudent(workspaceId)'));
 });
 
-check('subject teacher result edit must unpublish; class teacher publishes', () => {
+check('teachers edit/publish verified-class results; accountant excluded; delete admin-only', () => {
   const results = block('match /examResults/{resultId}');
-  assert.ok(results.includes("incoming().get('published', false) == false"));
-  assert.ok(results.includes('isClassTeacher(workspaceId)'));
-  // Accountant has no result read path in Rules.
-  assert.ok(!/allow (get|list):[^;]*isStaff\(workspaceId\)/.test(results));
+  assert.ok(results.includes('isTeacher(workspaceId)'));
+  assert.ok(results.includes('studentInClass(workspaceId, incoming().studentId, incoming().classId)'));
+  assert.ok(/allow delete:[^;]*isAdmin\(workspaceId\)/.test(results));
+  // Accountant has no result read or write path in Rules.
+  assert.ok(!/allow (get|list|create|update|delete):[^;]*isStaff\(workspaceId\)/.test(results));
   assert.ok(!results.includes('isModerator'));
 });
 

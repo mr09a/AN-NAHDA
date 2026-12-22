@@ -2048,7 +2048,7 @@ export function ExamResultsView({
                         </div>
 
                         {/* Clean Student Info Grid */}
-                        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-[1.5fr_1fr] gap-x-6 gap-y-1 text-xs py-1">
+                        <div className="marksheet-student-grid relative z-10 grid grid-cols-1 sm:grid-cols-[1.5fr_1fr] gap-x-6 gap-y-1 text-xs py-1">
                           <div className="space-y-1">
                             <div className="flex gap-2">
                               <span className="text-slate-600 font-medium w-28 shrink-0">
@@ -2167,7 +2167,7 @@ export function ExamResultsView({
                                       {subj.nameBn}
                                     </span>
                                     {subj.nameEn && subj.nameEn !== subj.nameBn && (
-                                      <span className="text-[10.5px] text-slate-500 ml-1.5">
+                                      <span className="marksheet-subject-en text-[10.5px] text-slate-500 ml-1.5">
                                         ({subj.nameEn})
                                       </span>
                                     )}
@@ -2358,7 +2358,7 @@ export function ExamResultsView({
                         </div>
 
                         {/* Signatures Footer (Student, Class Teacher & Principal) */}
-                        <div className="relative z-10 pt-8 space-y-2 text-xs text-slate-700">
+                        <div className="marksheet-signature-footer relative z-10 pt-8 space-y-2 text-xs text-slate-700">
                           <div className="grid grid-cols-3 gap-4 items-end text-center">
                             <div className="border-t border-dotted border-slate-600 pt-1 font-semibold">
                               শিক্ষার্থীর স্বাক্ষর

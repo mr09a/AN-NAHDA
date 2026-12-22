@@ -442,6 +442,14 @@ export function buildStandalonePrintableHtml(
         font-size: 18px !important;
         line-height: 1.2 !important;
       }
+      .marksheet-sheet .marksheet-student-grid {
+        display: grid !important;
+        grid-template-columns: 1.5fr 1fr !important;
+        gap: 2px 16px !important;
+        font-size: 11px !important;
+        line-height: 1.25 !important;
+        padding: 2px 0 !important;
+      }
       .marksheet-sheet .marksheet-grading-table {
         width: auto !important;
         font-size: 8.5px !important;
@@ -483,7 +491,7 @@ export function buildStandalonePrintableHtml(
         padding: 9px 14px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] > * + * {
-        margin-top: 5px !important;
+        margin-top: 4px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] img:not(.marksheet-watermark):not(.marksheet-footer-qr) {
         width: 46px !important;
@@ -492,8 +500,16 @@ export function buildStandalonePrintableHtml(
       .marksheet-sheet[data-high-subject-count="true"] h2 {
         font-size: 16.5px !important;
       }
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-student-grid {
+        font-size: 10.5px !important;
+        line-height: 1.2 !important;
+        padding: 1px 0 !important;
+      }
       .marksheet-sheet[data-high-subject-count="true"] table {
         font-size: 10.5px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-subject-en {
+        font-size: 9.5px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] th,
       .marksheet-sheet[data-high-subject-count="true"] td {
@@ -510,8 +526,9 @@ export function buildStandalonePrintableHtml(
         padding: 1.5px 4px !important;
         font-size: 9px !important;
       }
-      .marksheet-sheet[data-high-subject-count="true"] > *:last-child {
-        padding-top: 12px !important;
+      .marksheet-sheet[data-high-subject-count="true"] > *:last-child,
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-signature-footer {
+        padding-top: 16px !important;
       }
       img:not(.marksheet-watermark) {
         display: inline-block !important;

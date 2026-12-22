@@ -864,6 +864,8 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(sheetJsx).toContain('একাডেমিক ট্রান্সক্রিপ্ট (Academic Transcript)');
     expect(sheetJsx).toContain('marksheet-watermark');
     expect(sheetJsx).toContain('marksheet-grading-table');
+    expect(sheetJsx).toContain('marksheet-student-grid');
+    expect(sheetJsx).toContain('marksheet-signature-footer');
     expect(sheetJsx).toContain('খেলাধুলা (Sports)');
     expect(sheetJsx).toContain('শিক্ষার্থীর স্বাক্ষর');
     expect(sheetJsx).toContain('শ্রেণি শিক্ষক');
@@ -874,6 +876,11 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(sheetJsx).not.toContain('জন্ম তারিখ:');
     expect(sheetJsx).not.toContain('todayCal.gregorian.fullBn');
     expect(sheetJsx).not.toContain('মুহতামিম');
+
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    const pd = readFileSync(new URL('../src/lib/printDocument.ts', import.meta.url), 'utf8');
+    expect(css).toContain('.marksheet-student-grid');
+    expect(pd).toContain('.marksheet-student-grid');
 
     const c5 = getBoardSubjectsForClass('class-5');
     expect(c5.some((s) => s.nameBn.includes('ওয়াল কাওয়াইদ') && s.code === '')).toBe(true);
