@@ -48,6 +48,7 @@ import {
   resolveFeeKindFromPayment,
   summarizeFeeLedger,
 } from '../lib/feeLedger';
+import { studentMonthlyDueNet } from '../lib/guardianMessages';
 import type {
   AcademicClass,
   ClassLevel,
@@ -253,6 +254,7 @@ export function FeesView({
     baseAmount?: number;
     siblingBadge?: string;
     totalPaidForPeriod: number;
+    waiverForPeriod?: number;
     collectedBy?: string;
   } | null>(null);
 
@@ -310,6 +312,18 @@ export function FeesView({
           : baseAmount;
         const stuPayments = paymentsByStudentForPeriod.get(stu.id) || [];
         const summary = summarizeFeeLedger(stuPayments, expectedAmount);
+        // Monthly due is net of any unspent advance from earlier
+        // months, matching the dashboard and monthly report.
+        const dueAmount =
+          collectKind === 'monthly'
+            ? studentMonthlyDueNet(
+                stu.id,
+                feePayments,
+                activePeriod.periodKey,
+                expectedAmount,
+                academicYear
+              )
+            : summary.dueAmount;
         return {
           student: stu,
           cls,
@@ -319,8 +333,8 @@ export function FeesView({
           paidAmount: summary.paidAmount,
           waiverAmount: summary.waiverAmount,
           advanceAmount: summary.advanceAmount,
-          dueAmount: summary.dueAmount,
-          status: summary.status,
+          dueAmount,
+          status: dueAmount === 0 ? ('paid' as const) : summary.status,
           payments: stuPayments,
         };
       })
@@ -351,6 +365,9 @@ export function FeesView({
     siblingPlan,
     statusFilter,
     searchText,
+    feePayments,
+    activePeriod.periodKey,
+    academicYear,
   ]);
 
   const totals = useMemo(() => {
@@ -406,7 +423,11 @@ export function FeesView({
         p.periodKey === spec.periodKey
     );
     const summary = summarizeFeeLedger(existing, expectedAmount);
-    setPayAmountDraft(String(summary.dueAmount > 0 ? summary.dueAmount : summary.expectedAmount));
+    const dueAmount =
+      kind === 'monthly'
+        ? studentMonthlyDueNet(stu.id, feePayments, spec.periodKey, expectedAmount, academicYear)
+        : summary.dueAmount;
+    setPayAmountDraft(String(dueAmount > 0 ? dueAmount : summary.expectedAmount));
   };
 
   const openCollectModal = (row: (typeof studentFeeRows)[number]) => {
@@ -437,7 +458,8 @@ export function FeesView({
     expectedAmount: number,
     totalPaidForPeriod: number,
     baseAmount?: number,
-    siblingBadge?: string
+    siblingBadge?: string,
+    waiverForPeriod = 0
   ) => {
     const kind = resolveFeeKindFromPayment(payment);
     setPrintingReceipt({
@@ -456,6 +478,7 @@ export function FeesView({
       baseAmount,
       siblingBadge,
       totalPaidForPeriod,
+      waiverForPeriod,
       collectedBy: payment.collectedBy,
     });
   };
@@ -526,7 +549,8 @@ export function FeesView({
         expectedAmount,
         baseAmount,
         siblingBadge,
-        totalPaidForPeriod: existingSummary.settledAmount + paidAmount + waiverAmount,
+        totalPaidForPeriod: existingSummary.paidAmount + paidAmount,
+        waiverForPeriod: existingSummary.waiverAmount + waiverAmount,
       });
     } catch (err) {
       setActionError(
@@ -1034,7 +1058,8 @@ export function FeesView({
                                   row.expectedAmount,
                                   row.paidAmount,
                                   row.baseAmount,
-                                  sibBadgeLabel
+                                  sibBadgeLabel,
+                                  row.waiverAmount
                                 )
                               }
                               className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -1188,7 +1213,8 @@ export function FeesView({
                                         row.expectedAmount,
                                         row.paidAmount,
                                         row.baseAmount,
-                                        sibBadgeLabel
+                                        sibBadgeLabel,
+                                        row.waiverAmount
                                       )
                                     }
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
@@ -1607,8 +1633,19 @@ export function FeesView({
         const { baseAmount, expectedAmount, siblingInfo, siblingBadge } =
           getStudentExpectedForKind(collectingStudent, modalCollectKind);
         const modalSummary = summarizeFeeLedger(modalExistingPayments, expectedAmount);
-        const modalTotalPaid = modalSummary.settledAmount;
-        const isAlreadyPaidFull = expectedAmount > 0 && modalTotalPaid >= expectedAmount;
+        // Cash collected only; a waiver settles dues but is not cash.
+        const modalTotalPaid = modalSummary.paidAmount;
+        const modalDueAmount =
+          modalCollectKind === 'monthly'
+            ? studentMonthlyDueNet(
+                collectingStudent.id,
+                feePayments,
+                modalPeriod.periodKey,
+                expectedAmount,
+                academicYear
+              )
+            : modalSummary.dueAmount;
+        const isAlreadyPaidFull = expectedAmount > 0 && modalDueAmount === 0;
         const modalHeadLabel = getFeeHeadLabel(modalCollectKind, lang);
 
         return (
@@ -1747,10 +1784,10 @@ export function FeesView({
                       {lang === 'bn' ? 'বকেয়া:' : 'Remaining Due:'}{' '}
                       <strong
                         className={`font-mono-tabular ${
-                          modalSummary.dueAmount > 0 ? 'text-red-700' : 'text-[#136F46]'
+                          modalDueAmount > 0 ? 'text-red-700' : 'text-[#136F46]'
                         }`}
                       >
-                        ৳{formatNumber(modalSummary.dueAmount, lang)}
+                        ৳{formatNumber(modalDueAmount, lang)}
                       </strong>
                     </span>
                   </div>
@@ -1864,7 +1901,8 @@ export function FeesView({
                                   expectedAmount,
                                   modalTotalPaid,
                                   baseAmount,
-                                  siblingBadge
+                                  siblingBadge,
+                                  modalSummary.waiverAmount
                                 );
                               }}
                               className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#092C44] bg-white border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer"
@@ -2019,7 +2057,9 @@ export function FeesView({
         const cal = getDualCalendarSnapshot(parseDateKeyToLocalNoon(printingReceipt.dateKey), 0);
         const remainingDue = Math.max(
           0,
-          printingReceipt.expectedAmount - printingReceipt.totalPaidForPeriod
+          printingReceipt.expectedAmount -
+            Math.min(printingReceipt.waiverForPeriod || 0, printingReceipt.expectedAmount) -
+            printingReceipt.totalPaidForPeriod
         );
         return (
           <div
