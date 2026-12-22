@@ -271,6 +271,11 @@ export function resolveGuardianMessageRecipients(input: {
   feePayments: FeePayment[];
   examResults: ExamResult[];
   academicYear?: string;
+  /** Current month charge so never-paid students are reached too. */
+  currentMonth?: {
+    periodKey: string;
+    expectedByStudentId: Map<string, number>;
+  };
   titleBn: string;
   bodyBn: string;
   personalize: boolean;
@@ -278,7 +283,15 @@ export function resolveGuardianMessageRecipients(input: {
   const recipients: GuardianMessageRecipient[] = [];
   for (const student of input.students) {
     if (input.type === 'dues') {
-      const duesTotal = studentDuesTotal(student.id, input.feePayments, input.academicYear);
+      const currentExpected = input.currentMonth?.expectedByStudentId.get(student.id) || 0;
+      const duesTotal =
+        input.currentMonth && currentExpected > 0
+          ? studentDuesTotal(student.id, input.feePayments, {
+              periodKey: input.currentMonth.periodKey,
+              expectedAmount: currentExpected,
+              academicYear: input.academicYear,
+            })
+          : studentDuesTotal(student.id, input.feePayments, input.academicYear);
       if (duesTotal <= 0) continue;
       const template = guardianMessageTemplate('dues', student, { duesTotal });
       recipients.push({

@@ -40,7 +40,12 @@ import {
 } from '../lib/activityLog';
 import { filterPaymentsForAcademicYear, getFeeHeadLabel } from '../lib/feeLedger';
 import { summarizeAccounts } from '../lib/accounts';
-import { latestPublishedResult, studentDuesTotal } from '../lib/guardianMessages';
+import { latestPublishedResult, studentMonthlyDueNet } from '../lib/guardianMessages';
+import {
+  expectedMonthlyFeeByStudentId,
+  summarizeCurrentMonthDues,
+  summarizeOutstandingDues,
+} from '../lib/dues';
 import { isAssignedTeacherName } from '../lib/v2/teacherTools';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
@@ -232,20 +237,23 @@ export function RoleDashboards({
     () => buildRoutineConflictMap(routines).size,
     [routines]
   );
-  const totalRecordedDues = useMemo(
-    () =>
-      students
-        .filter(
-          (s) =>
-            s.enrollmentStatus !== 'archived' &&
-            s.enrollmentStatus !== 'dropped' &&
-            s.enrollmentStatus !== 'transferred'
-        )
-        .reduce((sum, s) => sum + studentDuesTotal(s.id, feePayments, academicYear), 0),
-    [students, feePayments, academicYear]
-  );
   const currentMonthNumKey = String(todayDate.getMonth() + 1).padStart(2, '0');
   const currentMonthPeriodKey = `${academicYear || String(todayDate.getFullYear())}-${currentMonthNumKey}`;
+  // Total dues uses the same rule as the fees page: recorded periods
+  // plus the current month's fee for students who have not paid yet,
+  // so this card can never read ৳0 while fees show a due.
+  const outstandingDues = useMemo(
+    () =>
+      summarizeOutstandingDues({
+        students,
+        classes: sortedClasses,
+        feePayments,
+        periodKey: currentMonthPeriodKey,
+        academicYear,
+      }),
+    [students, sortedClasses, feePayments, currentMonthPeriodKey, academicYear]
+  );
+  const totalRecordedDues = outstandingDues.totalDue;
   const currentMonthLabel =
     lang === 'bn'
       ? MONTH_NAMES_BN[todayDate.getMonth()] || ''
@@ -358,31 +366,18 @@ export function RoleDashboards({
       }
     }
 
-    let monthlyExpected = 0;
-    let monthlyCollected = 0;
-    let monthlyPaidStudents = 0;
-
-    const paidByStudentForMonth = new Map<string, number>();
-    for (const p of feePayments) {
-      if (!studentIdSet.has(p.studentId)) continue;
-      if (p.feeType === 'monthly' && p.periodKey === currentMonthPeriodKey) {
-        paidByStudentForMonth.set(
-          p.studentId,
-          (paidByStudentForMonth.get(p.studentId) || 0) + (p.paidAmount || 0)
-        );
-      }
-    }
-
-    for (const s of scopedStudents) {
-      const cls = classMap.get(s.classId);
-      const base = getClassFeeRates(cls).monthlyFee;
-      const factor = siblingPlan.byStudentId.get(s.id)?.feeFactor ?? 1;
-      const exp = Math.round(base * factor);
-      const paid = paidByStudentForMonth.get(s.id) || 0;
-      monthlyExpected += exp;
-      monthlyCollected += paid;
-      if (exp === 0 || paid >= exp) monthlyPaidStudents += 1;
-    }
+    // Current-month dues netted per student (fee - waiver - cash -
+    // earlier advance); one student's advance never hides another's due.
+    const currentMonthDues = summarizeCurrentMonthDues({
+      students: scopedStudents,
+      classes: sortedClasses,
+      feePayments,
+      periodKey: currentMonthPeriodKey,
+      academicYear,
+    });
+    const monthlyExpected = currentMonthDues.expectedTotal;
+    const monthlyCollected = currentMonthDues.collectedTotal;
+    const monthlyPaidStudents = currentMonthDues.paidCount;
 
     const todayReceipts = feePayments.filter((p) => p.dateKey === todayKey);
     const todayCollectedTotal = todayReceipts.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
@@ -404,9 +399,9 @@ export function RoleDashboards({
       missingList: missingList.slice(0, 5),
       monthlyExpected,
       monthlyCollected,
-      monthlyDue: Math.max(0, monthlyExpected - monthlyCollected),
+      monthlyDue: currentMonthDues.totalDue,
       monthlyPaidStudents,
-      monthlyDueStudents: Math.max(0, scopedStudents.length - monthlyPaidStudents),
+      monthlyDueStudents: currentMonthDues.dueCount,
       todayReceiptsCount: todayReceipts.length,
       todayCollectedTotal,
       monthReceiptsCount: monthReceipts.length,
@@ -420,8 +415,7 @@ export function RoleDashboards({
     sortedDocs,
     feePayments,
     currentMonthPeriodKey,
-    classMap,
-    siblingPlan,
+    sortedClasses,
     todayKey,
     currentMonthPrefix,
     academicYear,
@@ -686,10 +680,13 @@ export function RoleDashboards({
       feePayments.filter((p) => p.studentId === activeChild.id),
       academicYear
     );
-    const childMonthPaid = childPayments
-      .filter((p) => p.feeType === 'monthly' && p.periodKey === currentMonthPeriodKey)
-      .reduce((acc, p) => acc + (p.paidAmount || 0), 0);
-    const childMonthDue = Math.max(0, childMonthlyExpected - childMonthPaid);
+    const childMonthDue = studentMonthlyDueNet(
+      activeChild.id,
+      feePayments,
+      currentMonthPeriodKey,
+      childMonthlyExpected,
+      academicYear
+    );
     const childSessionPaid = childPayments.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
     const childMissing = getMissingDocs(activeChild, sortedDocs);
     // Latest published report only; unpublished marks never reach guardians.
@@ -786,10 +783,14 @@ export function RoleDashboards({
         {/* All Siblings Together Overview (for families with 2+ children) */}
         {effectiveGuardianStudents.length > 1 && (() => {
           const familyYearPayments = filterPaymentsForAcademicYear(feePayments, academicYear);
-          const familyTotalDue = effectiveGuardianStudents.reduce(
-            (sum, c) => sum + studentDuesTotal(c.id, familyYearPayments, academicYear),
-            0
-          );
+          const familyDues = summarizeOutstandingDues({
+            students: effectiveGuardianStudents,
+            classes: sortedClasses,
+            feePayments,
+            periodKey: currentMonthPeriodKey,
+            academicYear,
+          });
+          const familyTotalDue = familyDues.totalDue;
           const familyTotalPaid = effectiveGuardianStudents.reduce(
             (sum, c) =>
               sum +
@@ -826,7 +827,7 @@ export function RoleDashboards({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {effectiveGuardianStudents.map((child) => {
                   const cCls = classMap.get(child.classId);
-                  const cDue = studentDuesTotal(child.id, familyYearPayments, academicYear);
+                  const cDue = familyDues.byStudentId.get(child.id) || 0;
                   const cPaid = familyYearPayments
                     .filter((p) => p.studentId === child.id)
                     .reduce((acc, p) => acc + (p.paidAmount || 0), 0);
@@ -3061,19 +3062,24 @@ export function RoleDashboards({
     const monthAccounts = summarizeAccounts(accountEntries, currentMonthPrefix);
     const classRows = sortedClasses.map((cls) => {
       const inClass = students.filter((st) => st.classId === cls.id);
-      const ids = new Set(inClass.map((st) => st.id));
+      // Per-student net due, same rule as the fees page; expected fees
+      // use the whole-roster sibling plan so class rows add up.
+      const expectedByStudentId = expectedMonthlyFeeByStudentId(students, sortedClasses);
       let expected = 0;
       let collected = 0;
+      let due = 0;
       for (const st of inClass) {
-        const factor = siblingPlan.byStudentId.get(st.id)?.feeFactor ?? 1;
-        expected += Math.round(getClassFeeRates(cls).monthlyFee * factor);
+        const exp = expectedByStudentId.get(st.id) || 0;
+        expected += exp;
+        due += studentMonthlyDueNet(st.id, feePayments, currentMonthPeriodKey, exp, academicYear);
       }
+      const ids = new Set(inClass.map((st) => st.id));
       for (const pay of feePayments) {
         if (ids.has(pay.studentId) && pay.feeType === 'monthly' && pay.periodKey === currentMonthPeriodKey) {
           collected += pay.paidAmount || 0;
         }
       }
-      return { cls, count: inClass.length, expected, collected, due: Math.max(0, expected - collected) };
+      return { cls, count: inClass.length, expected, collected, due };
     }).filter((r) => r.count > 0);
     return (
       <div className="space-y-5 animate-crest-fade-up">
@@ -3594,7 +3600,7 @@ export function RoleDashboards({
           <p className="mt-1 text-xs text-[#B45309] font-semibold truncate tabular-nums">
             {lang === 'bn'
               ? `মোট বকেয়া ৳${formatNumber(totalRecordedDues, 'bn')}`
-              : `Recorded dues ৳${totalRecordedDues}`}
+              : `Total dues ৳${totalRecordedDues}`}
           </p>
         </button>
       </section>
@@ -3759,7 +3765,7 @@ export function RoleDashboards({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold">
-                  {lang === 'bn' ? 'মোট রেকর্ডকৃত বকেয়া' : 'Total Dues'}
+                  {lang === 'bn' ? 'মোট বকেয়া' : 'Total Dues'}
                 </span>
                 <Banknote className="w-4 h-4 text-[#136F46] shrink-0" />
               </div>

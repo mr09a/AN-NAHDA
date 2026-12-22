@@ -9,6 +9,7 @@ import {
   unreadGuardianMessageCount,
 } from '../lib/guardianMessages';
 import { formatNumber } from '../lib/i18n';
+import { expectedMonthlyFeeByStudentId } from '../lib/dues';
 import { buildAppShareMessage, buildGuardianAppGuideBlock } from '../lib/v2/appShareGuide';
 import { GuardianRequestBox } from './v2/GuardianRequestBox';
 import { countPendingGuardianRequests } from '../lib/v2/guardianRequests';
@@ -136,6 +137,17 @@ export function GuardianMessagesView({
     [students, assignedClassIds]
   );
 
+  // Same dues rule as the dashboard/fees page: current month's fee
+  // counts even when a student has no ledger entry yet.
+  const currentMonthDuesInput = useMemo(() => {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    return {
+      periodKey: `${academicYear || String(now.getFullYear())}-${month}`,
+      expectedByStudentId: expectedMonthlyFeeByStudentId(students, classes),
+    };
+  }, [students, classes, academicYear]);
+
   const [scope, setScope] = useState<Scope>(() => (assignedClassIds ? 'class' : 'all'));
   const [classId, setClassId] = useState<string>(sendableClasses[0]?.id || '');
   const [studentId, setStudentId] = useState<string>('');
@@ -188,13 +200,14 @@ export function GuardianMessagesView({
             feePayments,
             examResults,
             academicYear,
+            currentMonth: currentMonthDuesInput,
             titleBn,
             bodyBn,
             personalize: false,
           }).map((r) => ({ ...r, bodyBn: withGuideBody(r.bodyBn) }))
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [senderRole, type, scopedStudents, feePayments, examResults, academicYear, titleBn, bodyBn, includeAppGuide]
+    [senderRole, type, scopedStudents, feePayments, examResults, academicYear, currentMonthDuesInput, titleBn, bodyBn, includeAppGuide]
   );
 
   const [duesClassId, setDuesClassId] = useState<string>('');
@@ -215,9 +228,10 @@ export function GuardianMessagesView({
             dateKey: todayDateKey,
             classId: duesClassId || undefined,
             academicYear,
+            currentMonth: currentMonthDuesInput,
           })
         : null,
-    [isOfficeSender, sendableStudents, feePayments, messages, todayDateKey, duesClassId, academicYear]
+    [isOfficeSender, sendableStudents, feePayments, messages, todayDateKey, duesClassId, academicYear, currentMonthDuesInput]
   );
 
   const handleDuesReminder = () => {
