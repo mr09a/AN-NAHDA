@@ -869,28 +869,31 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(detectCurriculumMismatch('class-9', legacy)?.hasWrongBoardCodes).toBe(true);
   });
 
-  test('academic transcript applies ornamental border, centered logo+title, top-right QR, crisp watermark, Class Highest, horizontal grading strip, and 2-column footer', () => {
+  test('academic transcript applies ornamental border, centered logo+title, top-right QR, centered vector watermark, Class Highest, side grading table, and 2-column footer', () => {
     const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
     const sheetStart = examSrc.indexOf('{/* Per-Student A4 Academic Transcript Pages */}');
     const sheetEnd = examSrc.indexOf('{/* Official Printable Exam Admit Card Modal');
     expect(sheetStart).toBeGreaterThan(-1);
     const sheetJsx = examSrc.slice(sheetStart, sheetEnd);
+    expect(examSrc).toContain('MarksheetWatermarkSeal');
+    expect(examSrc).toContain('opacity-[0.16]');
     expect(sheetJsx).toContain('একাডেমিক ট্রান্সক্রিপ্ট (Academic Transcript)');
     expect(sheetJsx).toContain('marksheet-inner-frame');
-    expect(sheetJsx).toContain('marksheet-watermark');
-    expect(sheetJsx).toContain('opacity-[0.15]');
+    expect(sheetJsx).toContain('marksheet-watermark-layer');
     expect(sheetJsx).toContain('marksheet-header-logo');
     expect(sheetJsx).toContain('marksheet-header-qr');
-    expect(sheetJsx).toContain('marksheet-grading-strip');
+    expect(sheetJsx).toContain('marksheet-info-row');
+    expect(sheetJsx).toContain('marksheet-grading-table');
     expect(sheetJsx).toContain('marksheet-student-grid');
     expect(sheetJsx).toContain('marksheet-signature-footer');
     expect(sheetJsx).toContain('শ্রেণির সর্বোচ্চ');
     expect(sheetJsx).toContain('শিক্ষার্থীর স্বাক্ষর');
     expect(sheetJsx).toContain('শ্রেণি শিক্ষক');
     expect(sheetJsx).toContain('অধ্যক্ষ');
+    expect(sheetJsx).not.toContain('marksheet-grading-strip');
+    expect(sheetJsx).not.toContain('-translate-x-1/2');
     expect(sheetJsx).not.toContain('সহ-শিক্ষা কার্যক্রম');
     expect(sheetJsx).not.toContain('খেলাধুলা (Sports)');
-    expect(sheetJsx).not.toContain('marksheet-grading-table');
     expect(sheetJsx).not.toContain('Spots');
     expect(sheetJsx).not.toContain('বিস্তারিত');
     expect(sheetJsx).not.toContain('Student ID');
@@ -900,14 +903,24 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
 
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
     const pd = readFileSync(new URL('../src/lib/printDocument.ts', import.meta.url), 'utf8');
+    expect(css).toContain('.marksheet-info-row');
     expect(css).toContain('.marksheet-student-grid');
     expect(css).toContain('.marksheet-inner-frame');
-    expect(css).toContain('.marksheet-grading-strip');
-    expect(css).toContain('opacity: 0.15');
+    expect(css).toContain('table.marksheet-grading-table');
+    expect(css).toContain('.marksheet-watermark-layer');
+    expect(css).toContain('transform: none !important');
+    expect(css).toContain('translate: none !important');
+    expect(css).toContain('opacity: 0.16');
+    expect(css).not.toContain('.marksheet-grading-strip');
+    expect(pd).toContain('.marksheet-info-row');
     expect(pd).toContain('.marksheet-student-grid');
     expect(pd).toContain('.marksheet-inner-frame');
-    expect(pd).toContain('.marksheet-grading-strip');
-    expect(pd).toContain('opacity: 0.15');
+    expect(pd).toContain('table.marksheet-grading-table');
+    expect(pd).toContain('.marksheet-watermark-layer');
+    expect(pd).toContain('transform: none !important');
+    expect(pd).toContain('translate: none !important');
+    expect(pd).toContain('opacity: 0.16');
+    expect(pd).not.toContain('.marksheet-grading-strip');
 
     const c5 = getBoardSubjectsForClass('class-5');
     expect(c5.some((s) => s.nameBn.includes('আরবি') && s.code === '303')).toBe(true);

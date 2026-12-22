@@ -112,7 +112,9 @@ function inlinePrintableImages(sourceEl: HTMLElement, cloneEl: HTMLElement): boo
     cloneImg.removeAttribute('loading');
     cloneImg.style.display = cloneImg.style.display || 'inline-block';
     cloneImg.style.visibility = 'visible';
-    cloneImg.style.opacity = '1';
+    if (!cloneImg.classList.contains('marksheet-watermark')) {
+      cloneImg.style.opacity = '1';
+    }
   });
 
   return hasLogoImg || cloneImgs.length > 0;
@@ -419,16 +421,26 @@ export function buildStandalonePrintableHtml(
       .marksheet-sheet .marksheet-inner-frame > * + * {
         margin-top: 6px !important;
       }
-      .marksheet-sheet .marksheet-watermark {
+      .marksheet-sheet .marksheet-watermark-layer {
         position: absolute !important;
-        left: 50% !important;
-        top: 50% !important;
-        transform: translate(-50%, -50%) !important;
-        width: 350px !important;
-        height: 350px !important;
+        inset: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        pointer-events: none !important;
+        z-index: 0 !important;
+      }
+      .marksheet-sheet .marksheet-watermark {
+        position: static !important;
+        transform: none !important;
+        translate: none !important;
+        width: 340px !important;
+        height: 340px !important;
         max-width: none !important;
-        margin-top: 0 !important;
-        opacity: 0.15 !important;
+        margin: 0 !important;
+        opacity: 0.16 !important;
         z-index: 0 !important;
         pointer-events: none !important;
       }
@@ -456,17 +468,30 @@ export function buildStandalonePrintableHtml(
         font-size: 18px !important;
         line-height: 1.2 !important;
       }
+      .marksheet-sheet .marksheet-info-row {
+        display: grid !important;
+        grid-template-columns: 1fr auto !important;
+        gap: 12px !important;
+        align-items: start !important;
+        padding: 2px 0 !important;
+      }
       .marksheet-sheet .marksheet-student-grid {
         display: grid !important;
-        grid-template-columns: 1.5fr 1fr !important;
-        gap: 2px 16px !important;
-        font-size: 11px !important;
+        grid-template-columns: 1.35fr 1fr !important;
+        gap: 2px 12px !important;
+        font-size: 10.5px !important;
         line-height: 1.25 !important;
         padding: 2px 0 !important;
       }
-      .marksheet-sheet .marksheet-grading-strip {
-        width: 100% !important;
+      .marksheet-sheet table.marksheet-grading-table {
+        width: auto !important;
         font-size: 8.5px !important;
+      }
+      .marksheet-sheet table.marksheet-grading-table th,
+      .marksheet-sheet table.marksheet-grading-table td {
+        padding: 1.5px 5px !important;
+        line-height: 1.18 !important;
+        white-space: nowrap !important;
       }
       .marksheet-sheet .marksheet-bottom-boxes {
         display: grid !important;
@@ -505,6 +530,9 @@ export function buildStandalonePrintableHtml(
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-inner-frame > * + * {
         margin-top: 4px !important;
       }
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-watermark-layer {
+        margin: 0 !important;
+      }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-header-logo {
         width: 24px !important;
         height: 24px !important;
@@ -517,7 +545,7 @@ export function buildStandalonePrintableHtml(
         font-size: 16.5px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-student-grid {
-        font-size: 10.5px !important;
+        font-size: 10px !important;
         line-height: 1.2 !important;
         padding: 1px 0 !important;
       }
@@ -532,8 +560,14 @@ export function buildStandalonePrintableHtml(
         padding: 1.8px 4px !important;
         line-height: 1.18 !important;
       }
-      .marksheet-sheet[data-high-subject-count="true"] .marksheet-grading-strip {
+      .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table {
+        width: auto !important;
         font-size: 8px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table th,
+      .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table td {
+        padding: 1px 4px !important;
+        line-height: 1.12 !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes th,
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes td {

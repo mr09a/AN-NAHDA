@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -118,6 +118,136 @@ interface ExamResultsViewProps {
     targetId?: string;
     targetLabel?: string;
   }) => void;
+}
+
+function MarksheetWatermarkSeal({
+  madrasaNameBn,
+  madrasaNameEn,
+}: {
+  madrasaNameBn: string;
+  madrasaNameEn: string;
+}) {
+  const uid = useId().replace(/:/g, '');
+  const topArcId = `wm-top-${uid}`;
+  const innerBotArcId = `wm-ibot-${uid}`;
+  const ribbonArcId = `wm-rib-${uid}`;
+
+  return (
+    <svg
+      viewBox="0 0 400 400"
+      aria-hidden="true"
+      className="marksheet-watermark pointer-events-none select-none w-[260px] sm:w-[340px] h-[260px] sm:h-[340px] opacity-[0.16]"
+    >
+      <defs>
+        <path id={topArcId} d="M 54,185 A 146,146 0 0,1 346,185" fill="none" />
+        <path id={innerBotArcId} d="M 48,185 A 152,152 0 0,0 352,185" fill="none" />
+        <path id={ribbonArcId} d="M 42,296 A 188,188 0 0,0 358,296" fill="none" />
+      </defs>
+
+      {/* Outer Official Seal Border */}
+      <circle cx="200" cy="185" r="172" fill="none" stroke="#092C44" strokeWidth="6" />
+      <circle cx="200" cy="185" r="165" fill="none" stroke="#B48327" strokeWidth="1.6" />
+      <circle cx="200" cy="185" r="122" fill="none" stroke="#136F46" strokeWidth="2.8" />
+
+      {/* Top Arabic Ring Text & Side Stars */}
+      <text
+        fill="#092C44"
+        fontSize="20"
+        fontWeight="700"
+        fontFamily="serif"
+        letterSpacing="0.5"
+      >
+        <textPath href={`#${topArcId}`} startOffset="50%" textAnchor="middle">
+          مدرسة النهضة العالمية النموذجية
+        </textPath>
+      </text>
+
+      <polygon
+        points="49,173 52,181 60,181 53.5,186 56,194 49,189 42,194 44.5,186 38,181 46,181"
+        fill="#D97706"
+      />
+      <polygon
+        points="351,173 354,181 362,181 355.5,186 358,194 351,189 344,194 346.5,186 340,181 348,181"
+        fill="#D97706"
+      />
+
+      {/* Lower Ring Bangla Name */}
+      <text
+        fill="#136F46"
+        fontSize="16.5"
+        fontWeight="700"
+        fontFamily="'Hind Siliguri', sans-serif"
+      >
+        <textPath href={`#${innerBotArcId}`} startOffset="50%" textAnchor="middle">
+          {madrasaNameBn}
+        </textPath>
+      </text>
+
+      {/* Center Navy Crest Disk with Open Quran, Rehal Stand & Iqra Emblem */}
+      <circle cx="200" cy="185" r="118" fill="#092C44" />
+      <circle cx="200" cy="185" r="112" fill="none" stroke="#E5A913" strokeWidth="1.2" opacity="0.8" />
+
+      {/* Iqra Calligraphy Top */}
+      <text
+        x="200"
+        y="130"
+        fill="#FFFFFF"
+        fontSize="30"
+        fontWeight="700"
+        fontFamily="serif"
+        textAnchor="middle"
+      >
+        اقرأ
+      </text>
+
+      {/* Open Quran Leaves */}
+      <path
+        d="M 200,152 C 180,141 154,139 132,145 L 122,195 C 148,188 178,191 200,206 C 222,191 252,188 278,195 L 268,145 C 246,139 220,141 200,152 Z"
+        fill="#FFFFFF"
+        stroke="#E5A913"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <line x1="200" y1="152" x2="200" y2="206" stroke="#092C44" strokeWidth="2.2" />
+      <path d="M 142,158 C 160,153 179,155 191,161" fill="none" stroke="#092C44" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M 140,171 C 158,166 178,168 191,174" fill="none" stroke="#092C44" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M 258,158 C 240,153 221,155 209,161" fill="none" stroke="#092C44" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M 260,171 C 242,166 222,168 209,174" fill="none" stroke="#092C44" strokeWidth="1.8" strokeLinecap="round" />
+
+      {/* Rehal (Crossed Book Stand) */}
+      <path
+        d="M 152,202 L 244,248 M 248,202 L 156,248"
+        stroke="#FFFFFF"
+        strokeWidth="8"
+        strokeLinecap="round"
+      />
+      <path
+        d="M 152,202 L 244,248 M 248,202 L 156,248"
+        stroke="#E5A913"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+
+      {/* Curved Bottom Official Ribbon */}
+      <path
+        d="M 26,284 A 196,196 0 0,0 374,284 L 358,314 A 174,174 0 0,1 42,314 Z"
+        fill="#092C44"
+        stroke="#E5A913"
+        strokeWidth="1.5"
+      />
+      <text
+        fill="#E5A913"
+        fontSize="14.5"
+        fontWeight="700"
+        fontFamily="'Plus Jakarta Sans', sans-serif"
+        letterSpacing="0.8"
+      >
+        <textPath href={`#${ribbonArcId}`} startOffset="50%" textAnchor="middle">
+          {madrasaNameEn.toUpperCase()}
+        </textPath>
+      </text>
+    </svg>
+  );
 }
 
 export function ExamResultsView({
@@ -2095,20 +2225,22 @@ export function ExamResultsView({
                         className="print-sheet-page marksheet-sheet relative overflow-hidden bg-white border-[3px] border-[#092C44] p-1.5 sm:p-2 shadow-xs print:shadow-none"
                       >
                         <div className="marksheet-inner-frame relative border border-[#B48327]/75 p-4 sm:p-6 space-y-3.5">
+                          {/* Crisp Flexbox-Centered Madrasa Seal Watermark (Zero Translate Drift) */}
+                          <div
+                            aria-hidden="true"
+                            className="marksheet-watermark-layer pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden"
+                          >
+                            <MarksheetWatermarkSeal
+                              madrasaNameBn={madrasaNameBn}
+                              madrasaNameEn={madrasaNameEn}
+                            />
+                          </div>
+
                           {/* Ornamental Corner Brackets */}
                           <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 w-3.5 h-3.5 border-t-2 border-l-2 border-[#B48327]" />
                           <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 w-3.5 h-3.5 border-t-2 border-r-2 border-[#B48327]" />
                           <span aria-hidden="true" className="pointer-events-none absolute bottom-1 left-1 w-3.5 h-3.5 border-b-2 border-l-2 border-[#B48327]" />
                           <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 w-3.5 h-3.5 border-b-2 border-r-2 border-[#B48327]" />
-
-                          {/* Crisp Centered Circular Madrasa Seal Watermark */}
-                          <img
-                            src={getAssetUrl('assets/madrasa-logo.png')}
-                            alt=""
-                            aria-hidden="true"
-                            referrerPolicy="no-referrer"
-                            className="marksheet-watermark pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] sm:w-[350px] h-[300px] sm:h-[350px] object-contain opacity-[0.15] z-0"
-                          />
 
                           <div className="relative z-10 h-1 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#B48327]" />
 
@@ -2153,73 +2285,106 @@ export function ExamResultsView({
                             )}
                           </div>
 
-                          {/* Clean Student Info Grid (consistent label widths for aligned colons) */}
-                          <div className="marksheet-student-grid relative z-10 grid grid-cols-1 sm:grid-cols-[1.5fr_1fr] gap-x-6 gap-y-1 text-xs py-1">
-                            <div className="space-y-1">
-                              <div className="flex gap-2">
-                                <span className="text-slate-600 font-medium w-28 shrink-0">
-                                  শিক্ষার্থীর নাম
-                                </span>
-                                <span className="font-bold text-slate-900">
-                                  : {item.student.nameBn}
-                                  {item.student.nameEn && item.student.nameEn !== item.student.nameBn
-                                    ? ` (${item.student.nameEn})`
-                                    : ''}
-                                </span>
+                          {/* Student Info Grid (Left) + Vertical Grading Scale Table (Right Side) */}
+                          <div className="marksheet-info-row relative z-10 grid grid-cols-[1fr_auto] gap-2.5 sm:gap-4 items-start py-1">
+                            <div className="marksheet-student-grid grid grid-cols-1 sm:grid-cols-[1.35fr_1fr] print:grid-cols-[1.35fr_1fr] gap-x-4 gap-y-1 text-[11px] sm:text-xs">
+                              <div className="space-y-1">
+                                <div className="flex gap-1.5 sm:gap-2">
+                                  <span className="text-slate-600 font-medium w-22 sm:w-24 shrink-0">
+                                    শিক্ষার্থীর নাম
+                                  </span>
+                                  <span className="font-bold text-slate-900">
+                                    : {item.student.nameBn}
+                                    {item.student.nameEn && item.student.nameEn !== item.student.nameBn
+                                      ? ` (${item.student.nameEn})`
+                                      : ''}
+                                  </span>
+                                </div>
+                                <div className="flex gap-1.5 sm:gap-2">
+                                  <span className="text-slate-600 font-medium w-22 sm:w-24 shrink-0">
+                                    পিতার নাম
+                                  </span>
+                                  <span className="font-semibold text-slate-800">
+                                    : {item.student.fatherName || '—'}
+                                  </span>
+                                </div>
+                                <div className="flex gap-1.5 sm:gap-2">
+                                  <span className="text-slate-600 font-medium w-22 sm:w-24 shrink-0">
+                                    মাতার নাম
+                                  </span>
+                                  <span className="font-semibold text-slate-800">
+                                    : {item.student.motherName || '—'}
+                                  </span>
+                                </div>
                               </div>
-                              <div className="flex gap-2">
-                                <span className="text-slate-600 font-medium w-28 shrink-0">
-                                  পিতার নাম
-                                </span>
-                                <span className="font-semibold text-slate-800">
-                                  : {item.student.fatherName || '—'}
-                                </span>
-                              </div>
-                              <div className="flex gap-2">
-                                <span className="text-slate-600 font-medium w-28 shrink-0">
-                                  মাতার নাম
-                                </span>
-                                <span className="font-semibold text-slate-800">
-                                  : {item.student.motherName || '—'}
-                                </span>
+
+                              <div className="space-y-1">
+                                <div className="flex gap-1.5 sm:gap-2">
+                                  <span className="text-slate-600 font-medium w-22 sm:w-18 print:w-18 shrink-0">
+                                    শ্রেণি
+                                  </span>
+                                  <span className="font-bold text-[#092C44]">
+                                    : {item.classObj.nameBn}
+                                    {item.student.section ? ` (${item.student.section})` : ''}
+                                  </span>
+                                </div>
+                                <div className="flex gap-1.5 sm:gap-2">
+                                  <span className="text-slate-600 font-medium w-22 sm:w-18 print:w-18 shrink-0">
+                                    রোল নং
+                                  </span>
+                                  <span className="font-mono-tabular font-bold text-[#092C44]">
+                                    : {formatNumber(item.student.classRoll ?? '-', 'bn')}
+                                  </span>
+                                </div>
+                                <div className="flex gap-1.5 sm:gap-2">
+                                  <span className="text-slate-600 font-medium w-22 sm:w-18 print:w-18 shrink-0">
+                                    পরীক্ষা
+                                  </span>
+                                  <span className="font-semibold text-slate-800">
+                                    : {examTitle}
+                                  </span>
+                                </div>
+                                <div className="flex gap-1.5 sm:gap-2">
+                                  <span className="text-slate-600 font-medium w-22 sm:w-18 print:w-18 shrink-0">
+                                    শিক্ষাবর্ষ
+                                  </span>
+                                  <span className="font-mono-tabular font-semibold text-slate-800">
+                                    : {formatNumber(examYear, 'bn')}
+                                  </span>
+                                </div>
                               </div>
                             </div>
 
-                            <div className="space-y-1">
-                              <div className="flex gap-2">
-                                <span className="text-slate-600 font-medium w-28 sm:w-20 print:w-20 shrink-0">
-                                  শ্রেণি
-                                </span>
-                                <span className="font-bold text-[#092C44]">
-                                  : {item.classObj.nameBn}
-                                  {item.student.section ? ` (${item.student.section})` : ''}
-                                </span>
-                              </div>
-                              <div className="flex gap-2">
-                                <span className="text-slate-600 font-medium w-28 sm:w-20 print:w-20 shrink-0">
-                                  রোল নং
-                                </span>
-                                <span className="font-mono-tabular font-bold text-[#092C44]">
-                                  : {formatNumber(item.student.classRoll ?? '-', 'bn')}
-                                </span>
-                              </div>
-                              <div className="flex gap-2">
-                                <span className="text-slate-600 font-medium w-28 sm:w-20 print:w-20 shrink-0">
-                                  পরীক্ষা
-                                </span>
-                                <span className="font-semibold text-slate-800">
-                                  : {examTitle}
-                                </span>
-                              </div>
-                              <div className="flex gap-2">
-                                <span className="text-slate-600 font-medium w-28 sm:w-20 print:w-20 shrink-0">
-                                  শিক্ষাবর্ষ
-                                </span>
-                                <span className="font-mono-tabular font-semibold text-slate-800">
-                                  : {formatNumber(examYear, 'bn')}
-                                </span>
-                              </div>
-                            </div>
+                            <table className="marksheet-grading-table border-collapse border border-slate-500 bg-white/85 text-[8.5px] sm:text-[9.5px] leading-tight shrink-0">
+                              <thead>
+                                <tr className="bg-slate-100/90 text-[#092C44]">
+                                  <th className="border border-slate-400 px-1.5 py-0.5 text-center font-bold">
+                                    Range
+                                  </th>
+                                  <th className="border border-slate-400 px-1.5 py-0.5 text-center font-bold">
+                                    Grade
+                                  </th>
+                                  <th className="border border-slate-400 px-1.5 py-0.5 text-center font-bold">
+                                    GPA
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {MADRASAH_GRADING_SCALE.map((tier) => (
+                                  <tr key={tier.grade}>
+                                    <td className="border border-slate-400 px-1.5 py-0.5 text-center font-mono-tabular text-slate-700 whitespace-nowrap">
+                                      {tier.range}
+                                    </td>
+                                    <td className="border border-slate-400 px-1.5 py-0.5 text-center font-bold text-[#092C44] whitespace-nowrap">
+                                      {tier.grade}
+                                    </td>
+                                    <td className="border border-slate-400 px-1.5 py-0.5 text-center font-mono-tabular text-slate-700 whitespace-nowrap">
+                                      {tier.gpa}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
                           </div>
 
                           {item.hasResultTotalMismatch && (
@@ -2232,9 +2397,9 @@ export function ExamResultsView({
 
                           {/* Academic Transcript Subject Table with Board Code & Class Highest Marks */}
                           <div className="relative z-10 overflow-x-auto">
-                            <table className="w-full text-left border-collapse text-xs border border-slate-500 bg-white/75">
+                            <table className="w-full text-left border-collapse text-xs border border-slate-500 bg-transparent">
                               <thead>
-                                <tr className="bg-slate-200/90 text-[#092C44] text-[11px] font-bold">
+                                <tr className="bg-slate-200/65 text-[#092C44] text-[11px] font-bold">
                                   {showCodeCol && (
                                     <th className="py-1.5 px-2 border border-slate-500 text-center w-14">
                                       কোড
@@ -2270,7 +2435,7 @@ export function ExamResultsView({
                                 {item.subjects.map((subj) => (
                                   <tr
                                     key={subj.subjectId}
-                                    className={!subj.entered ? 'bg-amber-50/55' : !subj.passed ? 'bg-red-50/50' : undefined}
+                                    className={!subj.entered ? 'bg-amber-50/45' : !subj.passed ? 'bg-red-50/45' : undefined}
                                   >
                                     {showCodeCol && (
                                       <td className="py-1 px-2 border border-slate-400 text-center font-mono-tabular text-slate-700">
@@ -2316,7 +2481,7 @@ export function ExamResultsView({
                                 ))}
                               </tbody>
                               <tfoot>
-                                <tr className="bg-slate-100/90 font-bold text-[#092C44]">
+                                <tr className="bg-slate-100/65 font-bold text-[#092C44]">
                                   <td
                                     className="py-1.5 px-2.5 border border-slate-500 text-right"
                                     colSpan={showCodeCol ? 2 : 1}
@@ -2355,38 +2520,10 @@ export function ExamResultsView({
                             </table>
                           </div>
 
-                          {/* Compact Horizontal 7-Tier Grading Scale Strip */}
-                          <div className="marksheet-grading-strip relative z-10 border border-slate-400 bg-white/85 px-2 py-1.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                              <span className="text-[10px] font-bold text-[#092C44]">
-                                গ্রেডিং স্কেল (Grading Scale)
-                              </span>
-                              <span className="text-[9.5px] font-mono-tabular text-slate-500">
-                                GPA 0.00 – 5.00
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-4 sm:grid-cols-7 print:grid-cols-7 gap-1 text-center text-[9.5px] leading-tight">
-                              {MADRASAH_GRADING_SCALE.map((tier) => (
-                                <div
-                                  key={tier.grade}
-                                  className="border border-slate-300 bg-slate-50/90 px-1 py-0.5"
-                                >
-                                  <span className="font-bold text-[#092C44]">{tier.grade}</span>
-                                  <span className="block font-mono-tabular text-slate-700">
-                                    {tier.range}
-                                  </span>
-                                  <span className="block font-mono-tabular text-slate-500">
-                                    {tier.gpa}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-
                           {/* Bottom 2-Column Evaluation Section (Results Status + Moral & Behavior) */}
                           <div className="marksheet-bottom-boxes relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
                             {/* Box 1: Results Status */}
-                            <table className="w-full border-collapse border border-slate-400 bg-white/85">
+                            <table className="w-full border-collapse border border-slate-400 bg-white/60">
                               <tbody>
                                 <tr>
                                   <td className="border border-slate-400 px-2.5 py-1 font-medium text-slate-800">
@@ -2446,9 +2583,9 @@ export function ExamResultsView({
                             </table>
 
                             {/* Box 2: Moral & Behavior Evaluation (Blank printable tick boxes) */}
-                            <table className="w-full border-collapse border border-slate-400 bg-white/85">
+                            <table className="w-full border-collapse border border-slate-400 bg-white/60">
                               <thead>
-                                <tr className="bg-slate-100">
+                                <tr className="bg-slate-100/75">
                                   <th
                                     className="border border-slate-400 px-2.5 py-1 text-center font-bold text-[#092C44]"
                                     colSpan={2}
