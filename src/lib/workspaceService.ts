@@ -23,6 +23,8 @@ import {
 } from 'firebase/firestore';
 import { getDualCalendarSnapshot } from './calendar';
 import { downloadTextFile } from './printDocument';
+import { encryptBackupText } from './backupCrypto';
+import { enqueueFeePayment } from './v2/feeOutbox';
 import { enrollmentBackfillId, normalizeAcademicYear, nextAcademicYear, sortEnrollmentHistory } from './enrollmentHistory';
 import { getBoardSubjectsForClass } from './curriculum';
 import {
@@ -4028,6 +4030,7 @@ export async function archiveStudentAdmission(
       academicYear,
       enrollmentStatus: status,
       currentEnrollmentId: historyId,
+      archivedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     batch.set(
@@ -4104,6 +4107,7 @@ export async function restoreStudentAdmission(
     academicYear,
     enrollmentStatus: 'active',
     currentEnrollmentId: historyId,
+    archivedAt: null,
     updatedAt: serverTimestamp(),
   });
   batch.set(
@@ -4407,7 +4411,7 @@ export async function saveExamResult(
   const path = `workspaces/${workspaceId}/examResults/${resultId}`;
   const published = result.published === true;
   try {
-    await setDoc(doc(db, 'workspaces', workspaceId, 'examResults', resultId), {
+    const writePromise = setDoc(doc(db, 'workspaces', workspaceId, 'examResults', resultId), {
       examYear,
       term,
       examTitle: sanitizeText(result.examTitle || examTitleFor(term, examYear), 120),
@@ -4427,8 +4431,11 @@ export async function saveExamResult(
       updatedBy: sanitizeText(actorName, 128),
       updatedAt: serverTimestamp(),
     });
+    const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (offlineNow) void writePromise.catch(() => undefined);
+    else await writePromise;
 
-    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+    const logPromise = writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'exam',
       classId: result.classId,
       studentId: result.studentId,
@@ -4438,6 +4445,8 @@ export async function saveExamResult(
       summaryBn: `${studentName}-এর ${result.examTitle} রেজাল্ট সেভ হয়েছে`,
       summaryEn: `Saved ${result.examTitle} result for ${studentName}`,
     });
+    if (offlineNow) void logPromise.catch(() => undefined);
+    else await logPromise;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -4487,7 +4496,12 @@ export async function saveExamResultsBatch(
           updatedAt: serverTimestamp(),
         });
       }
-      await batch.commit();
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        // Deterministic result ids + persistent cache: queued, no duplicates.
+        void batch.commit().catch(() => undefined);
+      } else {
+        await batch.commit();
+      }
     }
 
     const first = entries[0]?.result;
@@ -5000,6 +5014,17 @@ export async function saveFeePayment(
   const logRef = doc(db, 'workspaces', workspaceId, 'dailyLogs', `fee_${id}`);
   const dateKey = sanitizeText(payload.dateKey, 20) || cal.dateKey;
   const paymentMethod = payload.paymentMethod || 'cash';
+
+  // Offline: receipt-number transaction cannot run. Queue on-device with
+  // the idempotency key; replay on reconnect can never double-charge.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    enqueueFeePayment({
+      workspaceId, actorName, hijriOffsetDays,
+      payload: { ...payload, idempotencyKey },
+      studentName, queuedAtMs: Date.now(),
+    });
+    return { id, receiptNo: 'অফলাইন-অপেক্ষমাণ', duplicate: false, queued: true };
+  }
 
   try {
     return await runTransaction(db, async (tx) => {
@@ -5700,7 +5725,7 @@ export function getBackupHealthStatus(studentCount: number): {
   };
 }
 
-export function exportFullWorkspaceBackup(data: {
+export async function exportFullWorkspaceBackup(data: {
   workspace: Workspace;
   classes: AcademicClass[];
   docTypes: DocumentType[];
@@ -5717,7 +5742,9 @@ export function exportFullWorkspaceBackup(data: {
   dailyLogs: DailyLog[];
   lang?: LangMode;
   onNotify?: (msg: string) => void;
-}): string {
+  /** When set, the backup file is AES-GCM encrypted with this password. */
+  password?: string;
+}): Promise<string> {
   const nowIso = new Date().toISOString();
 
   const backup: FullWorkspaceBackup = {
@@ -5740,16 +5767,24 @@ export function exportFullWorkspaceBackup(data: {
     dailyLogs: data.dailyLogs.map(serializeBackupRecord),
   };
 
-  const json = JSON.stringify(backup, null, 2);
+  const plainJson = JSON.stringify(backup, null, 2);
+  const locked = Boolean(data.password);
+  const json = locked
+    ? await encryptBackupText(plainJson, data.password as string)
+    : plainJson;
   const stamp = nowIso.slice(0, 16).replace(/[:T]/g, '-');
   downloadTextFile({
     content: json,
-    filename: `annahda-full-backup-${stamp}.json`,
+    filename: locked
+      ? `annahda-full-backup-locked-${stamp}.json`
+      : `annahda-full-backup-${stamp}.json`,
     mimeType: 'application/json',
     lang: data.lang || 'bn',
     onNotify: data.onNotify,
     prependUtf8Bom: false,
-    successMessageBn: 'সম্পূর্ণ মাদ্রাসা ডেটা ব্যাকআপ (.json) ডাউনলোড সম্পন্ন হয়েছে',
+    successMessageBn: locked
+      ? 'পাসওয়ার্ড-তালা ব্যাকআপ ডাউনলোড হয়েছে — পাসওয়ার্ড মনে রাখুন, হারালে ফাইল খুলবে না'
+      : 'সম্পূর্ণ মাদ্রাসা ডেটা ব্যাকআপ (.json) ডাউনলোড সম্পন্ন হয়েছে',
     successMessageEn: 'Full madrasa backup (.json) downloaded',
   });
 

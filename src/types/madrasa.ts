@@ -356,6 +356,8 @@ export interface StudentAdmission {
   academicYear?: string;
   enrollmentStatus?: EnrollmentStatus;
   currentEnrollmentId?: string;
+  /** When archived/deleted — restorable from Admin trash for 30 days. */
+  archivedAt?: Timestamp | string | null;
   createdBy: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
@@ -719,6 +721,8 @@ export interface FeePaymentResult {
   id: string;
   receiptNo: string;
   duplicate: boolean;
+  /** True when saved on-device offline, awaiting network replay. */
+  queued?: boolean;
 }
 
 export interface RoutineEntry {

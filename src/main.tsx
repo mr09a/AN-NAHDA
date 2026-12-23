@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { VerifyDocumentView } from './components/VerifyDocumentView.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import {
   isRunningInsideBundledApk,
@@ -57,8 +58,9 @@ if (isRunningInsideBundledApk() || isPreviewHost) {
   });
 }
 
+const isVerifyPage = window.location.hash.startsWith('#/verify');
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <App />
+    {isVerifyPage ? <VerifyDocumentView /> : <App />}
   </ErrorBoundary>
 );

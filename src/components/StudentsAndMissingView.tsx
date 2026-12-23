@@ -34,6 +34,7 @@ import {
   UI_TEXT,
 } from '../lib/i18n';
 import { getAssetUrl } from '../lib/appVersion';
+import { trashDaysLeft } from '../lib/trash';
 import { useBackLayer } from '../lib/backNavigation';
 import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import { exportStudentsCsv } from '../lib/workspaceService';
@@ -740,7 +741,7 @@ export function StudentsAndMissingView({
                     { id: 'all', bn: 'মোট তালিকা', en: 'All Students' },
                     { id: 'existing', bn: 'পূর্ববর্তী', en: 'Previous' },
                     { id: 'new', bn: 'নতুন ভর্তি', en: 'New Admissions' },
-                    { id: 'archived', bn: 'আর্কাইভ', en: 'Archived' },
+                    { id: 'archived', bn: 'মোছা/আর্কাইভ (৩০ দিন ফেরত)', en: 'Trash / Archive (30d restore)' },
                   ] as const
                 ).map((seg) => (
                   <button
@@ -1417,7 +1418,9 @@ export function StudentsAndMissingView({
                       </button>
                       {canArchive && onRestoreStudent && stu.enrollmentStatus && stu.enrollmentStatus !== 'active' && (
                         <button type="button" onClick={() => void onRestoreStudent(stu)} className="min-h-[44px] px-3 py-2 text-sm font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
-                          {lang === 'bn' ? 'আবার সক্রিয় করুন' : 'Restore'}
+                          {lang === 'bn'
+                            ? `আবার সক্রিয় করুন${trashDaysLeft(stu.archivedAt) !== null ? ` (ফেরতের বাকি ${formatNumber(trashDaysLeft(stu.archivedAt) as number, 'bn')} দিন)` : ''}`
+                            : `Restore${trashDaysLeft(stu.archivedAt) !== null ? ` (${trashDaysLeft(stu.archivedAt)}d left)` : ''}`}
                         </button>
                       )}
                       {!readOnly && !isExisting && (missingRequired.length > 0 || missingOptional.length > 0) && (
@@ -1689,7 +1692,9 @@ export function StudentsAndMissingView({
                             </button>
                             {canArchive && onRestoreStudent && stu.enrollmentStatus && stu.enrollmentStatus !== 'active' && (
                               <button type="button" onClick={() => void onRestoreStudent(stu)} className="min-h-[44px] px-3 py-2 text-sm font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
-                                {lang === 'bn' ? 'আবার সক্রিয় করুন' : 'Restore'}
+                                {lang === 'bn'
+                            ? `আবার সক্রিয় করুন${trashDaysLeft(stu.archivedAt) !== null ? ` (ফেরতের বাকি ${formatNumber(trashDaysLeft(stu.archivedAt) as number, 'bn')} দিন)` : ''}`
+                            : `Restore${trashDaysLeft(stu.archivedAt) !== null ? ` (${trashDaysLeft(stu.archivedAt)}d left)` : ''}`}
                               </button>
                             )}
                             {!isExisting &&

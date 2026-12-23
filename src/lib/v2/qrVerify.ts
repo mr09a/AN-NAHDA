@@ -35,6 +35,32 @@ export function buildVerificationCode(
   return `ANH-${prefixMap[kind]}-${cleanYear}-${token}`;
 }
 
+export const VERIFY_BASE_URL = 'https://mr09a.github.io/AN-NAHDA/';
+
+const KIND_BY_PREFIX: Record<string, VerificationDocKind> = {
+  ID: 'id_card', ADM: 'admit_card', MS: 'marksheet',
+  STC: 'study_cert', CHR: 'character_cert', TC: 'transfer_cert',
+};
+export const DOC_KIND_LABEL_BN: Record<VerificationDocKind, string> = {
+  id_card: 'আইডি কার্ড', admit_card: 'প্রবেশপত্র', marksheet: 'মার্কশীট',
+  study_cert: 'অধ্যয়ন প্রত্যয়নপত্র', character_cert: 'চারিত্রিক সনদপত্র',
+  transfer_cert: 'ছাড়পত্র (টিসি)',
+};
+
+/** Parse ANH-<kind>-<year>-<token>; null when the code is not ours. */
+export function parseVerificationCode(code: string): {
+  kind: VerificationDocKind; year: string; token: string;
+} | null {
+  const m = /^ANH-([A-Z]{2,3})-(\d{4})-([A-Z0-9]{6})$/.exec((code || '').trim().toUpperCase());
+  if (!m || !KIND_BY_PREFIX[m[1]]) return null;
+  return { kind: KIND_BY_PREFIX[m[1]], year: m[2], token: m[3] };
+}
+
+/**
+ * QR now opens the public verification page. Only the code, document
+ * kind, year and class travel in the link — no mobile, address or
+ * other personal data. Name/roll stay on the printed document itself.
+ */
 export function buildVerificationPayload(input: {
   kind: VerificationDocKind;
   madrasaName: string;
@@ -44,18 +70,14 @@ export function buildVerificationPayload(input: {
   examLabel?: string;
 }): string {
   const code = buildVerificationCode(input.kind, input.student.id, input.academicYear);
-  const lines = [
-    input.madrasaName,
-    `Code: ${code}`,
-    `Doc: ${input.kind.replace('_', ' ').toUpperCase()}`,
-    `Student: ${input.student.nameEn || input.student.nameBn}`,
-    `Class: ${input.className}`,
-    input.student.classRoll ? `Roll: ${input.student.classRoll}` : '',
-    input.student.admissionNo ? `AdmNo: ${input.student.admissionNo}` : '',
-    `Year: ${input.academicYear}`,
-    input.examLabel ? `Exam: ${input.examLabel}` : '',
-  ].filter(Boolean);
-  return lines.join('\n');
+  const params = new URLSearchParams({
+    code,
+    doc: input.kind,
+    year: input.academicYear.replace(/\D/g, '').slice(0, 4),
+    class: input.className,
+  });
+  if (input.examLabel) params.set('exam', input.examLabel);
+  return `${VERIFY_BASE_URL}#/verify?${params.toString()}`;
 }
 
 export async function generateQrDataUrl(text: string, width = 160): Promise<string> {

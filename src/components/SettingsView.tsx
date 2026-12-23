@@ -73,6 +73,7 @@ import type {
   NotificationPrefs,
   StorageHealthSnapshot,
 } from '../lib/notificationsAndStorage';
+import { decryptBackupText, isEncryptedBackupText } from '../lib/backupCrypto';
 import {
   parseFullWorkspaceBackup,
   type FullWorkspaceBackup,
@@ -171,7 +172,7 @@ interface SettingsViewProps {
     examSchedules?: number;
     guardianRequests?: number;
   };
-  onDownloadFullBackup?: () => void;
+  onDownloadFullBackup?: (password?: string) => void | Promise<void>;
   onDownloadV2Backup?: () => void;
   onRestoreFullBackup?: (backup: FullWorkspaceBackup) => Promise<number>;
   onBackfillStudentDirectory?: () => Promise<number>;
@@ -504,6 +505,8 @@ export function SettingsView({
   const [restoreAcknowledged, setRestoreAcknowledged] = useState(false);
   const [restoreResultMsg, setRestoreResultMsg] = useState<string | null>(null);
   const [backfillingDirectory, setBackfillingDirectory] = useState(false);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [restorePassword, setRestorePassword] = useState('');
 
   useEffect(() => {
     if (sortedClasses.length > 0 && !sortedClasses.some((c) => c.id === subjClassId)) {
@@ -2218,17 +2221,25 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2 shrink-0">
+                <div className="flex flex-wrap gap-2 shrink-0 items-center">
+                  <input
+                    type="password"
+                    value={backupPassword}
+                    onChange={(e) => setBackupPassword(e.target.value)}
+                    placeholder={lang === 'bn' ? 'ব্যাকআপের পাসওয়ার্ড (ঐচ্ছিক, ৬+ অক্ষর)' : 'Backup password (optional, 6+ chars)'}
+                    className="min-h-[48px] rounded-xl border border-slate-300 px-3 text-sm"
+                    autoComplete="new-password"
+                  />
                   {onDownloadFullBackup && (
                     <button
                       type="button"
-                      onClick={onDownloadFullBackup}
+                      onClick={() => void onDownloadFullBackup(backupPassword.trim() || undefined)}
                       className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] shrink-0 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
                       <span>
                         {lang === 'bn'
-                          ? 'সম্পূর্ণ ব্যাকআপ ডাউনলোড (.json)'
+                          ? (backupPassword.trim() ? 'পাসওয়ার্ড-তালা ব্যাকআপ ডাউনলোড' : 'সম্পূর্ণ ব্যাকআপ ডাউনলোড (.json)')
                           : 'Download Full Backup (.json)'}
                       </span>
                     </button>
@@ -2387,6 +2398,14 @@ export function SettingsView({
                           ? 'পূর্বের ব্যাকআপ ফাইল থেকে পুনরুদ্ধার (Restore)'
                           : 'Restore from Saved Backup File (.json)'}
                       </p>
+                      <input
+                        type="password"
+                        value={restorePassword}
+                        onChange={(e) => setRestorePassword(e.target.value)}
+                        placeholder={lang === 'bn' ? 'তালা থাকলে পাসওয়ার্ড' : 'Password if locked'}
+                        className="min-h-[48px] rounded-lg border border-slate-300 px-3 text-sm"
+                        autoComplete="current-password"
+                      />
                       <label className="min-h-[48px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0">
                         <Upload className="w-3.5 h-3.5" />
                         <span>{lang === 'bn' ? 'ফাইল নির্বাচন (.json)' : 'Select JSON File'}</span>
@@ -2402,7 +2421,10 @@ export function SettingsView({
                             setRestoreResultMsg(null);
                             setRestoreAcknowledged(false);
                             try {
-                              const text = await file.text();
+                              const rawText = await file.text();
+                              const text = isEncryptedBackupText(rawText)
+                                ? await decryptBackupText(rawText, restorePassword.trim())
+                                : rawText;
                               const parsed = parseFullWorkspaceBackup(text);
                               setPendingRestore({ fileName: file.name, backup: parsed });
                             } catch (err) {

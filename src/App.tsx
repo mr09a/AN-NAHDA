@@ -66,6 +66,7 @@ import {
   type FormattedLoadError,
 } from './lib/v2/fastLoad';
 import { withPendingWriteTracking } from './lib/v2/offlineQueue';
+import { flushFeeOutbox } from './lib/v2/feeOutbox';
 import {
   clearCollectionSyncTimestamps,
   getRequiredScopesForTab,
@@ -503,6 +504,24 @@ export default function App() {
       }
     });
   };
+  // Replay offline-queued fee payments when network returns (idempotent).
+  useEffect(() => {
+    const flush = () => {
+      void flushFeeOutbox((item) =>
+        saveFeePayment(item.workspaceId, item.actorName, item.hijriOffsetDays, item.payload, item.studentName)
+      ).then(({ sent, remaining }) => {
+        if (sent > 0) {
+          refreshCachedCollections('feePayments');
+          showToast(`অফলাইনে জমা ${sent}টি ফি পাঠানো হয়েছে${remaining ? `, ${remaining}টি বাকি` : ''}`);
+        }
+      }).catch(() => undefined);
+    };
+    flush();
+    window.addEventListener('online', flush);
+    return () => window.removeEventListener('online', flush);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleManualSync = () => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       showToast(
@@ -3050,8 +3069,9 @@ export default function App() {
     return count;
   };
 
-  const handleDownloadFullBackup = () => {
-    exportFullWorkspaceBackup({
+  const handleDownloadFullBackup = async (password?: string) => {
+    try {
+      await exportFullWorkspaceBackup({
       workspace,
       classes,
       docTypes,
@@ -3064,9 +3084,14 @@ export default function App() {
       holidays,
       notices,
       dailyLogs,
-      lang,
-      onNotify: showToast,
-    });
+        lang,
+        onNotify: showToast,
+        password: password || undefined,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'ব্যাকআপ তৈরি হয়নি');
+      return;
+    }
     setBackupHealthTick((n) => n + 1);
     setEmergencyBackupDismissed(false);
   };
@@ -3967,7 +3992,7 @@ export default function App() {
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={handleDownloadFullBackup}
+                  onClick={() => void handleDownloadFullBackup()}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-red-700 rounded-lg hover:bg-red-800 cursor-pointer"
                 >
                   <Database className="w-3.5 h-3.5" />
@@ -4628,9 +4653,11 @@ export default function App() {
                 );
                 refreshCachedCollections('feePayments');
                 showToast(
-                  saved.duplicate
-                    ? `এই জমা আগেই সংরক্ষিত ছিল; রসিদ ${saved.receiptNo}`
-                    : `${studentName}-এর ফি রসিদ সংরক্ষণ হয়েছে: ${saved.receiptNo}`
+                  saved.queued
+                    ? `${studentName}-এর ফি ফোনে জমা হয়েছে — নেট এলেই নিজে পাঠিয়ে রসিদ হবে, দ্বিগুণ হবে না`
+                    : saved.duplicate
+                      ? `এই জমা আগেই সংরক্ষিত ছিল; রসিদ ${saved.receiptNo}`
+                      : `${studentName}-এর ফি রসিদ সংরক্ষণ হয়েছে: ${saved.receiptNo}`
                 );
                 return saved;
               }}

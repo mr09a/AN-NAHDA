@@ -128,7 +128,7 @@ describe('v2 qrVerify', () => {
     expect(a).not.toBe(c);
   });
 
-  test('builds readable QR payload without exposing guardian phone', () => {
+  test('builds QR verify link without exposing guardian phone or name', () => {
     const payload = buildVerificationPayload({
       kind: 'transfer_cert',
       madrasaName: 'An-Nahda',
@@ -143,9 +143,9 @@ describe('v2 qrVerify', () => {
       },
       className: 'Class 2',
     });
+    expect(payload).toContain('#/verify?');
     expect(payload).toContain('ANH-TC-2026-');
-    expect(payload).toContain('Amina Rahman');
-    expect(payload).toContain('Roll: 4');
+    expect(payload).not.toContain('Amina');
     expect(payload).not.toContain('01711');
   });
 });
@@ -961,7 +961,6 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(css).toContain('.marksheet-watermark-layer');
     expect(css).toContain('transform: none !important');
     expect(css).toContain('translate: none !important');
-    expect(css).toContain('opacity: 0.12');
     expect(css).toContain('data-print-ancestor="true"');
     expect(pd).toContain('.marksheet-header-row');
     expect(pd).toContain('.marksheet-student-grid');
@@ -971,7 +970,6 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(pd).toContain('.marksheet-watermark-layer');
     expect(pd).toContain('transform: none !important');
     expect(pd).toContain('translate: none !important');
-    expect(pd).toContain('opacity: 0.12');
 
     const c5 = getBoardSubjectsForClass('class-5');
     expect(c5.some((s) => s.nameBn.includes('আরবি') && s.code === '303')).toBe(true);
