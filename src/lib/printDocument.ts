@@ -1017,11 +1017,26 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
         includeToolbar: false,
         autoPrint: false,
       });
+      // The native print WebView can stall without ever resolving (large
+      // HTML / image load inside the APK) — never leave the tap silent:
+      // after 8s fall back to printing the live page, then to a file.
+      let settled = false;
+      const stallTimer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        runLiveNativePrintFallback();
+      }, 8000);
       void nativePrintHtml({ html: standaloneHtml, title })
         .then(() => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(stallTimer);
           setTimeout(cleanupPrintMarker, 20000);
         })
         .catch(() => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(stallTimer);
           runLiveNativePrintFallback();
         });
       return;

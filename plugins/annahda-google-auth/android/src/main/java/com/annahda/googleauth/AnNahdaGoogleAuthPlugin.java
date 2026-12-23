@@ -284,7 +284,22 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
                 settings.setLoadWithOverviewMode(true);
 
                 AtomicBoolean started = new AtomicBoolean(false);
+                // If the offscreen WebView never finishes loading (large
+                // HTML/images), reject so the web layer can fall back to
+                // live-page print / file save instead of a silent tap.
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                    if (started.compareAndSet(false, true)) {
+                        call.reject("Print preparation timed out.", "print/timeout");
+                    }
+                }, 10000);
                 printView.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onReceivedError(WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
+                        if (request != null && request.isForMainFrame() && started.compareAndSet(false, true)) {
+                            call.reject("Could not load print document.", "print/load-failed");
+                        }
+                    }
+
                     @Override
                     public void onPageFinished(WebView view, String url) {
                         if (!started.compareAndSet(false, true)) {
