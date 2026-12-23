@@ -56,6 +56,13 @@ interface TeacherExamToolsPanelProps {
     result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
     studentName: string
   ) => Promise<void>;
+  onSaveResultsBatch?: (
+    entries: Array<{
+      result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
+      studentName: string;
+    }>,
+    contextLabel?: string
+  ) => Promise<void>;
   onNotify?: (msg: string) => void;
 }
 
@@ -118,6 +125,7 @@ export function TeacherExamToolsPanel({
   resultsByStudentId,
   canEdit,
   onSaveResult,
+  onSaveResultsBatch,
   onNotify,
 }: TeacherExamToolsPanelProps) {
   const bn = lang === 'bn';
@@ -360,10 +368,9 @@ export function TeacherExamToolsPanel({
     const savedIds: string[] = [];
     let failedStu: StudentAdmission | null = null;
     try {
-      for (let i = 0; i < pendingWrites.length; i++) {
-        const { stu, entry } = pendingWrites[i];
-        failedStu = stu;
-        const merged = mergeSubjectMarkIntoResult({
+      const prepared = pendingWrites.map(({ stu, entry }) => ({
+        stu,
+        result: mergeSubjectMarkIntoResult({
           student: stu,
           classId: classObj.id,
           examYear,
@@ -373,10 +380,25 @@ export function TeacherExamToolsPanel({
           existingResult: resultsByStudentId.get(stu.id),
           subjectId: activeSubject.id,
           entry,
-        });
-        await onSaveResult(merged, stu.nameBn);
-        savedIds.push(stu.id);
-        setSaveProgress({ done: savedIds.length, total: pendingWrites.length });
+        }),
+      }));
+
+      if (onSaveResultsBatch) {
+        failedStu = prepared[0]?.stu || null;
+        await onSaveResultsBatch(
+          prepared.map((p) => ({ result: p.result, studentName: p.stu.nameBn })),
+          `${activeSubject.nameBn} (${examTitle})`
+        );
+        prepared.forEach((p) => savedIds.push(p.stu.id));
+        setSaveProgress({ done: savedIds.length, total: prepared.length });
+      } else {
+        for (let i = 0; i < prepared.length; i++) {
+          const { stu, result } = prepared[i];
+          failedStu = stu;
+          await onSaveResult(result, stu.nameBn);
+          savedIds.push(stu.id);
+          setSaveProgress({ done: savedIds.length, total: prepared.length });
+        }
       }
       onNotify?.(
         bn

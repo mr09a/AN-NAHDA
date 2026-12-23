@@ -510,6 +510,15 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isQuotaExhaustedError(error: unknown): boolean {
+  const code = String((error as { code?: string })?.code || '').toLowerCase();
+  const rawMessage = error instanceof Error ? error.message : String(error || '');
+  return (
+    code === 'resource-exhausted' ||
+    /resource[- ]exhausted|quota exceeded/i.test(rawMessage)
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -517,6 +526,13 @@ export function handleFirestoreError(
 ): never {
   const rawMessage = error instanceof Error ? error.message : String(error);
   const code = (error as { code?: string })?.code || '';
+
+  if (isQuotaExhaustedError(error)) {
+    console.warn('Firestore quota exhausted:', { operationType, path, code: code || 'resource-exhausted' });
+    throw new Error(
+      'আজকের ফ্রি ডাটাবেস সীমা শেষ হয়েছে। সংরক্ষিত (ক্যাশ) তথ্য দিয়ে অ্যাপ কাজ করবে; বাংলাদেশ সময় প্রতিদিন দুপুর ~২:০০টায় সীমা স্বয়ংক্রিয়ভাবে রিসেট হয়।'
+    );
+  }
   console.error('Firestore Operation Failed:', { operationType, path, code });
 
   if (code === 'permission-denied' || /missing or insufficient permissions/i.test(rawMessage)) {

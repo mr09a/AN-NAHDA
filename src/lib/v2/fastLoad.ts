@@ -102,18 +102,21 @@ export function formatFirestoreLoadError(
           : rawMsg.slice(0, 140) || 'A Firestore index may still be building.',
     };
   }
-  if (code === 'resource-exhausted') {
+  if (
+    code === 'resource-exhausted' ||
+    /resource[- ]exhausted|quota exceeded/i.test(rawMsg)
+  ) {
     return {
       path,
       code: 'resource-exhausted',
       title:
         lang === 'bn'
-          ? `${area} লোড হয়নি — ডাটাবেস সীমা অতিক্রম করেছে`
-          : `Could not load ${area} — quota temporarily exceeded`,
+          ? `${area} — দৈনিক ফ্রি ডাটাবেস সীমা শেষ`
+          : `${area} — daily free database limit reached`,
       detail:
         lang === 'bn'
-          ? 'কিছুক্ষণ পর আবার চেষ্টা করুন।'
-          : 'Please wait a moment and try again.',
+          ? 'আজকের ফ্রি সীমা পূর্ণ হয়েছে (বাংলাদেশ সময় প্রতিদিন দুপুর ~২:০০টায় স্বয়ংক্রিয়ভাবে রিসেট হয়)। সংরক্ষিত (ক্যাশ) তথ্য দিয়ে কাজ চালানো যাবে।'
+          : 'Today\'s free quota is exhausted (resets daily around midnight Pacific / ~2:00 PM BST). Cached data remains available.',
     };
   }
   if (code === 'unauthenticated') {

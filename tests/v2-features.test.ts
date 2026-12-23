@@ -298,6 +298,19 @@ describe('v2 fastLoad', () => {
     expect(timeout.code).toBe('timeout');
     expect(timeout.title).toContain('বেশি সময়');
 
+    const quota = formatFirestoreLoadError({ code: 'resource-exhausted' }, 'routines', 'bn');
+    expect(quota.code).toBe('resource-exhausted');
+    expect(quota.title).toContain('দৈনিক ফ্রি ডাটাবেস সীমা শেষ');
+    expect(quota.detail).toContain('ক্যাশ');
+
+    const quotaByMsg = formatFirestoreLoadError(
+      { message: 'Quota exceeded for quota metric' },
+      'holidays',
+      'en'
+    );
+    expect(quotaByMsg.code).toBe('resource-exhausted');
+    expect(quotaByMsg.detail).toContain('Cached data');
+
     const fallback = formatFirestoreLoadError({ code: 'internal', message: 'Boom' }, 'classes', 'en');
     expect(fallback.code).toBe('internal');
     expect(fallback.detail).toBe('Boom');

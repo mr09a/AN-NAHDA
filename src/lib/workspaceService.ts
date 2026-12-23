@@ -5,9 +5,7 @@ import {
   doc,
   documentId,
   getDoc,
-  getDocFromServer,
   getDocs,
-  getDocsFromServer,
   limit,
   query,
   runTransaction,
@@ -40,6 +38,7 @@ import {
   db,
   formatAuthError,
   handleFirestoreError,
+  isQuotaExhaustedError,
   OperationType,
   registerWithEmailPassword,
   signInGuardianAnonymous,
@@ -258,6 +257,11 @@ export async function getWorkspaceById(
     cacheWorkspace(ws);
     return ws;
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      const cached = getCachedWorkspace();
+      if (cached && cached.id === workspaceId) return cached;
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, `workspaces/${workspaceId}`);
   }
 }
@@ -537,27 +541,17 @@ export interface SaveMemberPayload {
   status?: MemberStatus;
 }
 
-async function readDocServerPreferred(ref: ReturnType<typeof doc>) {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return getDoc(ref);
-  }
-  return getDocFromServer(ref).catch(() => getDoc(ref));
-}
-
 export async function getWorkspaceMemberByUid(
   workspaceId: string,
   uid: string,
-  options?: { preferCache?: boolean }
+  _options?: { preferCache?: boolean }
 ): Promise<WorkspaceMember | null> {
   const path = `workspaces/${workspaceId}/members/${uid}`;
   try {
     const ref = doc(db, 'workspaces', workspaceId, 'members', uid);
-    // When preferCache is requested (initial fast boot), read cache/default
-    // first and avoid blocking on a slow server round-trip. Explicit rechecks
-    // still read server-first so just-claimed active records win immediately.
-    const snap = options?.preferCache
-      ? await getDoc(ref)
-      : await readDocServerPreferred(ref);
+    // Use cache-aware getDoc so Firestore persistentLocalCache serves reads
+    // at zero quota cost instead of forcing uncached server hits on every boot.
+    const snap = await getDoc(ref);
     return snap.exists() ? sanitizeMemberRecord(snap.id, snap.data()) : null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -1295,8 +1289,9 @@ export async function repairOwnMemberRecord(
 
   // 1. Own record.
   let ownRaw: Record<string, unknown> | null = null;
+  let quotaHit = false;
   try {
-    const ownSnap = await readDocServerPreferred(memberRef);
+    const ownSnap = await getDoc(memberRef);
     if (ownSnap.exists()) {
       ownRaw = ownSnap.data() as Record<string, unknown>;
       const plan = ownMemberRepairPlan(ownRaw, {
@@ -1339,6 +1334,7 @@ export async function repairOwnMemberRecord(
       }
     }
   } catch (error) {
+    if (isQuotaExhaustedError(error)) quotaHit = true;
     diagnose('own-record-read', error);
   }
 
@@ -1356,6 +1352,7 @@ export async function repairOwnMemberRecord(
   // alone, so deleting duplicate workspaces cannot break it. The
   // legacy workspace is only a fallback source.
   for (const wsId of searchWorkspaces) {
+    if (quotaHit) break;
     // Every email-keyed id form hand-created records have used.
     const idForms = Array.from(new Set([
       emailToInviteId(email),
@@ -1363,25 +1360,29 @@ export async function repairOwnMemberRecord(
       email.replace(/[^a-zA-Z0-9_-]/g, '-'),
     ]));
     for (const id of idForms) {
+      if (quotaHit) break;
       try {
         const ref = doc(db, 'workspaces', wsId, 'members', id);
-        const snap = await readDocServerPreferred(ref);
+        const snap = await getDoc(ref);
         if (snap.exists()) addCandidate(wsId, id, snap.data());
       } catch (error) {
+        if (isQuotaExhaustedError(error)) quotaHit = true;
         diagnose(`source-read:${wsId}`, error);
       }
     }
   }
-  if (workspaceId !== LEGACY_WORKSPACE_ID) {
+  if (!quotaHit && workspaceId !== LEGACY_WORKSPACE_ID) {
     try {
       const ref = doc(db, 'workspaces', LEGACY_WORKSPACE_ID, 'members', user.uid);
-      const snap = await readDocServerPreferred(ref);
+      const snap = await getDoc(ref);
       if (snap.exists()) addCandidate(LEGACY_WORKSPACE_ID, user.uid, snap.data());
     } catch (error) {
+      if (isQuotaExhaustedError(error)) quotaHit = true;
       diagnose('source-read:legacy-uid', error);
     }
   }
   for (const wsId of searchWorkspaces) {
+    if (quotaHit) break;
     // Stored email may carry any case; query the realistic variants.
     // Rules list-check lowercases the stored email before comparing.
     const variants = Array.from(new Set([
@@ -1394,15 +1395,17 @@ export async function repairOwnMemberRecord(
     // and a single email == verified-email constraint is the form
     // that proof (and the emulator tests) support.
     for (const variant of variants) {
+      if (quotaHit) break;
       try {
         const q = query(
           collection(db, 'workspaces', wsId, 'members'),
           where('email', '==', variant),
           limit(10)
         );
-        const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+        const snap = await getDocs(q);
         snap.docs.forEach((d) => addCandidate(wsId, d.id, d.data()));
       } catch (error) {
+        if (isQuotaExhaustedError(error)) quotaHit = true;
         diagnose(`source-query:${wsId}`, error);
       }
     }

@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDocs,
+  getDocsFromCache,
   limit,
   onSnapshot,
   orderBy,
@@ -64,6 +65,17 @@ import {
   writeCachedAccess,
   type FormattedLoadError,
 } from './lib/v2/fastLoad';
+import {
+  clearCollectionSyncTimestamps,
+  getRequiredScopesForTab,
+  LOW_CHURN_TTL_MS,
+  markCollectionSynced,
+  MEDIUM_CHURN_TTL_MS,
+  mergeActivatedScopes,
+  shouldRefreshFromServer,
+  writeCachedDashboardSummary,
+  type DataScope,
+} from './lib/v2/cachePolicy';
 import {
   deleteExamScheduleEntry,
   deleteGuardianRequest,
@@ -221,6 +233,7 @@ import {
   saveBatchExistingStudents,
   saveDocumentType,
   saveExamResult,
+  saveExamResultsBatch,
   saveExamSubject,
   saveFeePayment,
   saveHolidayEntry,
@@ -357,17 +370,21 @@ export default function App() {
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
   const [loadErrors, setLoadErrors] = useState<FormattedLoadError[]>([]);
+  const [usingPhoneCache, setUsingPhoneCache] = useState(false);
   const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
   const [pagedDataNotice, setPagedDataNotice] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => tabFromHash(window.location.hash) || 'overview');
+  const [activatedScopes, setActivatedScopes] = useState<Set<DataScope>>(
+    () => new Set(getRequiredScopesForTab(tabFromHash(window.location.hash) || 'overview', null))
+  );
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
 
   useEffect(() => {
     const updateOnline = () => {
       const online = navigator.onLine;
       setIsOnline(online);
-      if (online) {
+      if (online && Date.now() >= quotaExhaustedUntilRef.current) {
         setListenerRetryNonce((n) => n + 1);
       }
     };
@@ -451,6 +468,18 @@ export default function App() {
   const lastBackHandledAtRef = useRef<number>(0);
   const programmaticExitRef = useRef<boolean>(false);
   const loggedSessionKeyRef = useRef<string>('');
+  const quotaExhaustedUntilRef = useRef<number>(0);
+  const forceServerSyncRef = useRef<boolean>(false);
+  const cacheRefreshersRef = useRef<Map<string, () => void>>(new Map());
+  const refreshCachedCollections = (...keys: string[]) => {
+    keys.forEach((k) => {
+      try {
+        cacheRefreshersRef.current.get(k)?.();
+      } catch {
+        // ignore
+      }
+    });
+  };
 
   if (fatalError) {
     throw fatalError;
@@ -656,22 +685,42 @@ export default function App() {
           setAccess((prev) => (isSameAccessProfile(prev, resolved) ? prev : resolved));
         }
 
-        // If we hydrated quickly from cache, silently confirm with the server
-        // so revocations or role updates take effect right away without flicker.
-        if (active && preferCache && resolved.kind !== 'none' && !authUser.isAnonymous) {
-          void resolveWorkspaceAccess(ws.id, authUser, { preferCache: false })
-            .then((fresh) => {
-              if (!active) return;
-              writeCachedAccess(ws.id, authUser.uid, fresh);
-              setAccess((prev) => (isSameAccessProfile(prev, fresh) ? prev : fresh));
-            })
-            .catch(() => {
-              // Keep cached access silently when offline or transiently unreachable.
-            });
+        // Throttle background access rechecks to once per 15 minutes per tab
+        // so repeated reloads never burn extra Firestore reads unnecessarily.
+        if (active && preferCache && resolved.kind !== 'none' && !authUser.isAnonymous && Date.now() >= quotaExhaustedUntilRef.current) {
+          const recheckKey = `annahda_access_recheck_ts:${ws.id}:${authUser.uid}`;
+          let shouldRecheck = true;
+          try {
+            const lastTs = Number(sessionStorage.getItem(recheckKey) || 0);
+            if (lastTs && Date.now() - lastTs < 15 * 60_000) {
+              shouldRecheck = false;
+            } else {
+              sessionStorage.setItem(recheckKey, String(Date.now()));
+            }
+          } catch {
+            shouldRecheck = false;
+          }
+          if (shouldRecheck) {
+            void resolveWorkspaceAccess(ws.id, authUser, { preferCache: true })
+              .then((fresh) => {
+                if (!active) return;
+                writeCachedAccess(ws.id, authUser.uid, fresh);
+                setAccess((prev) => (isSameAccessProfile(prev, fresh) ? prev : fresh));
+              })
+              .catch((recheckErr) => {
+                const formatted = formatFirestoreLoadError(recheckErr, 'members', lang);
+                if (formatted.code === 'resource-exhausted') {
+                  quotaExhaustedUntilRef.current = Date.now() + 5 * 60_000;
+                }
+              });
+          }
         }
       } catch (err) {
         if (active) {
           const formatted = formatFirestoreLoadError(err, 'members', lang);
+          if (formatted.code === 'resource-exhausted') {
+            quotaExhaustedUntilRef.current = Date.now() + 5 * 60_000;
+          }
           if (!cached) {
             setAccess(null);
           }
@@ -687,8 +736,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace?.id, authUser?.uid, authUser?.emailVerified, accessRefreshNonce]);
 
-  // 2a. Public Firestore listeners: depend only on workspace?.id so signing in
-  // or switching roles never tears down and reloads public data.
+  // 2a. Public Firestore loader (cache-first + tab-scoped).
+  // Only 'classes' loads on Dashboard/Students; routines, holidays, and
+  // examSchedules stay untouched until the user opens those tabs.
   useEffect(() => {
     if (!workspace) return;
     const activeWorkspaceId = workspace.id;
@@ -706,6 +756,14 @@ export default function App() {
     const recordError = (path: string, err: unknown) => {
       if (disposed) return;
       const formatted = formatFirestoreLoadError(err, path, lang);
+      if (formatted.code === 'resource-exhausted' || formatted.code === 'unavailable') {
+        if (formatted.code === 'resource-exhausted') {
+          quotaExhaustedUntilRef.current = Date.now() + 5 * 60_000;
+        }
+        setUsingPhoneCache(true);
+        markDataLoaded();
+        return;
+      }
       setLoadErrors((prev) => [
         ...prev.filter((e) => e.path !== path),
         formatted,
@@ -720,45 +778,84 @@ export default function App() {
     };
 
     // Safety timer: never trap users on the initial skeleton if network hangs.
-    // Set to 12s so Firestore's own 10s initial handshake finishes first.
     const safetyTimer = window.setTimeout(() => {
       if (!disposed && !hasLoadedDataRef.current) {
         markDataLoaded();
-        recordError(
-          'classes',
-          Object.assign(new Error('Initial server connection timed out'), { code: 'timeout' })
-        );
+        setUsingPhoneCache(true);
       }
-    }, 12_000);
+    }, 10_000);
 
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
-    const listenPublic = <T,>(
+    const loadPublicCachedFirst = <T,>(
       baseQuery: Query,
       path: string,
-      setter: (rows: T[]) => void
+      setter: (rows: T[]) => void,
+      maxDocs = 250,
+      ttlMs = LOW_CHURN_TTL_MS
     ) => {
-      unsubs.push(
-        onSnapshot(
-          query(baseQuery, limit(500)),
-          (snap) => {
-            if (disposed) return;
+      const q = query(baseQuery, limit(maxDocs));
+      const readCacheOnly = async () => {
+        try {
+          const cachedSnap = await getDocsFromCache(q);
+          if (disposed) return false;
+          if (!cachedSnap.empty) {
             window.clearTimeout(safetyTimer);
-            clearError(path);
-            setter(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+            setter(cachedSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
             markDataLoaded();
-          },
-          (err) => {
-            console.warn('Public listener unavailable', path, err);
-            recordError(path, err);
+            return true;
           }
-        )
-      );
+        } catch {
+          // cache miss
+        }
+        return false;
+      };
+      cacheRefreshersRef.current.set(path, () => {
+        void readCacheOnly();
+      });
+      unsubs.push(() => {
+        cacheRefreshersRef.current.delete(path);
+      });
+
+      void (async () => {
+        const hasCached = await readCacheOnly();
+        const shouldForce = forceServerSyncRef.current;
+        const canHitServer =
+          (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+          Date.now() >= quotaExhaustedUntilRef.current;
+        if (!canHitServer) {
+          if (hasCached) setUsingPhoneCache(true);
+          return;
+        }
+        if (!shouldForce && !shouldRefreshFromServer(activeWorkspaceId, path, ttlMs, hasCached)) {
+          return;
+        }
+        try {
+          const serverSnap = await getDocs(q);
+          if (disposed) return;
+          window.clearTimeout(safetyTimer);
+          clearError(path);
+          setter(serverSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+          markCollectionSynced(activeWorkspaceId, path);
+          if (!shouldForce) setUsingPhoneCache(false);
+          markDataLoaded();
+        } catch (err) {
+          console.warn('Public loader unavailable', path, err);
+          if (!hasCached) recordError(path, err);
+          else setUsingPhoneCache(true);
+        }
+      })();
     };
 
-    listenPublic<AcademicClass>(query(col('classes'), orderBy('order', 'asc')), 'classes', setClasses);
-    listenPublic<RoutineEntry>(query(col('routines')), 'routines', setRoutines);
-    listenPublic<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc')), 'holidays', setHolidays);
-    listenPublic<ExamScheduleEntry>(query(col('examSchedules'), orderBy('dateKey', 'asc')), 'examSchedules', setExamSchedules);
+    loadPublicCachedFirst<AcademicClass>(query(col('classes'), orderBy('order', 'asc')), 'classes', setClasses, 100);
+    if (activatedScopes.has('routine')) {
+      loadPublicCachedFirst<RoutineEntry>(query(col('routines')), 'routines', setRoutines, 250);
+    }
+    if (activatedScopes.has('holidays')) {
+      loadPublicCachedFirst<HolidayEntry>(query(col('holidays'), orderBy('startDate', 'asc')), 'holidays', setHolidays, 150);
+    }
+    if (activatedScopes.has('exam_schedules')) {
+      loadPublicCachedFirst<ExamScheduleEntry>(query(col('examSchedules'), orderBy('dateKey', 'asc')), 'examSchedules', setExamSchedules, 200);
+    }
 
     return () => {
       disposed = true;
@@ -766,7 +863,13 @@ export default function App() {
       unsubs.forEach((u) => u());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace?.id, listenerRetryNonce]);
+  }, [
+    workspace?.id,
+    listenerRetryNonce,
+    activatedScopes.has('routine'),
+    activatedScopes.has('holidays'),
+    activatedScopes.has('exam_schedules'),
+  ]);
 
   // 2b. Silently preload secondary lazy tabs after first load so switching tabs is instant.
   useEffect(() => {
@@ -785,13 +888,17 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [dataLoading]);
 
-  // 2c. Role-scoped Firestore listeners. Private collections load only for the
-  // resolved UID access profile and never trigger full-page loading skeletons.
+  // 2c. Role-scoped & tab-scoped Firestore loaders.
+  // Low-churn collections use cache-first getDocsFromCache + TTL so refreshing
+  // never re-reads unchanged lists from Firestore. High-volume writable
+  // collections hydrate from cache immediately and only attach listeners for
+  // activated tabs.
   useEffect(() => {
     if (!workspace) return;
     const activeWorkspaceId = workspace.id;
     let disposed = false;
     const unsubs: Array<() => void> = [];
+    const hasScope = (s: DataScope) => activatedScopes.has(s);
 
     const markDataLoaded = () => {
       hasLoadedDataRef.current = true;
@@ -807,51 +914,152 @@ export default function App() {
 
     const onErr = (path: string) => (err: unknown) => {
       if (disposed) return;
-      // Permission-scoped listeners must never crash the public app, but we
-      // always expose a clear localized reason with a Retry button.
       console.warn('Scoped listener unavailable', path, err);
       const formatted = formatFirestoreLoadError(err, path, lang);
+      if (formatted.code === 'resource-exhausted' || formatted.code === 'unavailable') {
+        if (formatted.code === 'resource-exhausted') {
+          quotaExhaustedUntilRef.current = Date.now() + 5 * 60_000;
+        }
+        setUsingPhoneCache(true);
+        markDataLoaded();
+        return;
+      }
       setLoadErrors((prev) => [
         ...prev.filter((e) => e.path !== path),
         formatted,
       ]);
       markDataLoaded();
     };
-    // Paginated listener: first page (500) is realtime; further pages are
-    // fetched with startAfter so dues/reports never silently lose records
-    // beyond 500. A notice is shown when paging was needed.
-    const PAGE_SIZE = 500;
-    const MAX_PAGES = 40;
+
+    // Cache-first loader with TTL for low/medium-churn collections.
+    const loadCachedFirst = <T,>(
+      baseQuery: Query,
+      path: string,
+      setter: (rows: T[]) => void,
+      options?: { pageSize?: number; ttlMs?: number }
+    ) => {
+      const pageSize = options?.pageSize ?? 200;
+      const ttlMs = options?.ttlMs ?? LOW_CHURN_TTL_MS;
+      const q = query(baseQuery, limit(pageSize));
+      const readCacheOnly = async () => {
+        try {
+          const cachedSnap = await getDocsFromCache(q);
+          if (disposed) return false;
+          if (!cachedSnap.empty) {
+            setter(cachedSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+            markDataLoaded();
+            return true;
+          }
+        } catch {
+          // cache miss
+        }
+        return false;
+      };
+      cacheRefreshersRef.current.set(path, () => {
+        void readCacheOnly();
+      });
+      unsubs.push(() => {
+        cacheRefreshersRef.current.delete(path);
+      });
+
+      void (async () => {
+        const hasCached = await readCacheOnly();
+        const shouldForce = forceServerSyncRef.current;
+        const canHitServer =
+          (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+          Date.now() >= quotaExhaustedUntilRef.current;
+        if (!canHitServer) {
+          if (hasCached) setUsingPhoneCache(true);
+          markDataLoaded();
+          return;
+        }
+        if (!shouldForce && !shouldRefreshFromServer(activeWorkspaceId, path, ttlMs, hasCached)) {
+          markDataLoaded();
+          return;
+        }
+        try {
+          const serverSnap = await getDocs(q);
+          if (disposed) return;
+          clearError(path);
+          setter(serverSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+          markCollectionSynced(activeWorkspaceId, path);
+          markDataLoaded();
+        } catch (err) {
+          if (!hasCached) onErr(path)(err);
+          else setUsingPhoneCache(true);
+        }
+      })();
+    };
+
+    // Bounded live listener with instant IndexedDB hydration and cached extra
+    // pages so editing 1 record never re-reads pages 2+.
+    const DEFAULT_PAGE_SIZE = 500;
+    const DEFAULT_MAX_PAGES = 10;
     const listen = <T,>(
       baseQuery: Query,
       path: string,
-      setter: (rows: T[]) => void
+      setter: (rows: T[]) => void,
+      options?: { pageSize?: number; paginate?: boolean; maxPages?: number }
     ) => {
+      const pageSize = options?.pageSize ?? DEFAULT_PAGE_SIZE;
+      const shouldPaginate = options?.paginate ?? false;
+      const maxPages = options?.maxPages ?? DEFAULT_MAX_PAGES;
       let cancelled = false;
       let generation = 0;
+      let cachedExtraDocs: QueryDocumentSnapshot[] | null = null;
+      let extraPagesFetched = false;
       unsubs.push(() => { cancelled = true; });
+
+      // Hydrate from phone IndexedDB immediately (0 server reads)
+      void getDocsFromCache(query(baseQuery, limit(pageSize)))
+        .then((cachedSnap) => {
+          if (cancelled || cachedSnap.empty) return;
+          setter(cachedSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+          markDataLoaded();
+        })
+        .catch(() => undefined);
+
+      // Avoid opening new server listeners during quota cooldown
+      if (Date.now() < quotaExhaustedUntilRef.current) {
+        setUsingPhoneCache(true);
+        markDataLoaded();
+        return;
+      }
+
       unsubs.push(
         onSnapshot(
-          query(baseQuery, limit(PAGE_SIZE)),
+          query(baseQuery, limit(pageSize)),
           (snap) => {
             const gen = ++generation;
             void (async () => {
               let docs: QueryDocumentSnapshot[] = [...snap.docs];
-              let last = snap.docs[snap.docs.length - 1];
-              let pageCount = 1;
-              while (!cancelled && last && docs.length % PAGE_SIZE === 0 && pageCount < MAX_PAGES) {
-                const next = await getDocs(query(baseQuery, startAfter(last), limit(PAGE_SIZE)));
-                if (cancelled || gen !== generation) return;
-                if (next.empty) break;
-                docs = docs.concat(next.docs);
-                last = next.docs[next.docs.length - 1];
-                pageCount += 1;
-                if (next.size < PAGE_SIZE) break;
+              if (shouldPaginate && snap.docs.length === pageSize) {
+                if (extraPagesFetched && cachedExtraDocs) {
+                  const page1Ids = new Set(snap.docs.map((d) => d.id));
+                  docs = docs.concat(cachedExtraDocs.filter((d) => !page1Ids.has(d.id)));
+                } else if (Date.now() >= quotaExhaustedUntilRef.current) {
+                  const extra: QueryDocumentSnapshot[] = [];
+                  let last = snap.docs[snap.docs.length - 1];
+                  let pageCount = 1;
+                  while (!cancelled && last && pageCount < maxPages) {
+                    const next = await getDocs(query(baseQuery, startAfter(last), limit(pageSize)));
+                    if (cancelled || gen !== generation) return;
+                    if (next.empty) break;
+                    extra.push(...next.docs);
+                    last = next.docs[next.docs.length - 1];
+                    pageCount += 1;
+                    if (next.size < pageSize) break;
+                  }
+                  cachedExtraDocs = extra;
+                  extraPagesFetched = true;
+                  docs = docs.concat(extra);
+                }
               }
               if (cancelled || gen !== generation) return;
               clearError(path);
-              if (docs.length > PAGE_SIZE) setPagedDataNotice(true);
+              if (shouldPaginate && docs.length > pageSize) setPagedDataNotice(true);
               setter(docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+              if (!snap.metadata.fromCache) setUsingPhoneCache(false);
               markDataLoaded();
             })().catch(onErr(path));
           },
@@ -859,25 +1067,28 @@ export default function App() {
         )
       );
     };
+
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
     const kind = access?.kind || 'none';
     const isStaff =
       kind === 'admin' || kind === 'moderator' || kind === 'teacher' || kind === 'class_teacher';
     const isOffice = kind === 'admin' || kind === 'moderator';
-    const assigned = access?.assignedClassIds || [];
     const approvedStudentIds = access?.studentIds || [];
 
-    const noticeAudiences =
-      kind === 'guardian'
-        ? ['all', 'guardians']
-        : isStaff
-          ? ['all', 'teachers', 'guardians']
-          : ['all'];
-    listen<NoticeEntry>(
-      query(col('notices'), where('audience', 'in', noticeAudiences)),
-      'notices',
-      setNotices
-    );
+    if (hasScope('notices')) {
+      const noticeAudiences =
+        kind === 'guardian'
+          ? ['all', 'guardians']
+          : isStaff
+            ? ['all', 'teachers', 'guardians']
+            : ['all'];
+      loadCachedFirst<NoticeEntry>(
+        query(col('notices'), where('audience', 'in', noticeAudiences)),
+        'notices',
+        setNotices,
+        { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
+      );
+    }
 
     if (!authUser || kind === 'none') {
       setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setMemberInvites([]); setAccessRequests([]); setGuardians([]); setGuardianLinks([]);
@@ -887,126 +1098,169 @@ export default function App() {
       return () => unsubs.forEach((u) => u());
     }
 
-    if (isStaff || kind === 'guardian') {
-      listen<DocumentType>(query(col('documentTypes'), orderBy('order', 'asc')), 'documentTypes', setDocTypes);
+    if ((isStaff || kind === 'guardian') && hasScope('students')) {
+      loadCachedFirst<DocumentType>(
+        query(col('documentTypes'), orderBy('order', 'asc')),
+        'documentTypes',
+        setDocTypes,
+        { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS }
+      );
     }
 
     if (isOffice) {
-      listen<StudentAdmission>(query(col('students')), 'students', setStudents);
-      listen<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory);
-      listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc')), 'examSubjects', setExamSubjects);
-      // Accountant (moderator) never loads exam results.
-      if (kind === 'admin') {
-        listen<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)));
-      } else {
-        setExamResults([]);
+      if (hasScope('students')) {
+        listen<StudentAdmission>(query(col('students')), 'students', setStudents, { paginate: true });
+        listen<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory, { paginate: true });
       }
-      listen<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc')), 'guardianMessages', setGuardianMessages);
-      listen<GuardianMessageRead>(query(col('guardianMessageReads')), 'guardianMessageReads', setGuardianMessageReads);
-      listen<GuardianRequest>(query(col('guardianRequests'), orderBy('createdAt', 'desc')), 'guardianRequests', setGuardianRequests);
-      listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments);
-      listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries);
-      listen<AccountCustomCategory>(query(col('accountCategories')), 'accountCategories', setAccountCategories);
-      listen<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc')), 'dailyLogs', setDailyLogs);
-      listen<ActivityLog>(
-        query(col('activityLogs'), orderBy('createdAt', 'desc')),
-        'activityLogs',
-        (rows) => setActivityLogs(sortActivityLogsNewestFirst(rows))
-      );
-      listen<GuardianProfile>(query(col('guardians')), 'guardians', setGuardians);
-      listen<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks);
-      if (kind === 'admin') {
-        listen<WorkspaceMember>(query(col('members')), 'members', setMembers);
-        listen<MemberInvite>(query(col('memberInvites')), 'memberInvites', setMemberInvites);
-        listen<StaffAccessRequest>(query(col('accessRequests')), 'accessRequests', setAccessRequests);
-      } else {
-        setMembers(access?.member ? [access.member] : []);
-        setMemberInvites([]);
-        setAccessRequests([]);
+      if (hasScope('results')) {
+        loadCachedFirst<ExamSubject>(
+          query(col('examSubjects'), orderBy('order', 'asc')),
+          'examSubjects',
+          setExamSubjects,
+          { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS }
+        );
+        // Accountant (moderator) never loads exam results.
+        if (kind === 'admin') {
+          listen<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)), { paginate: true });
+        } else {
+          setExamResults([]);
+        }
+      }
+      if (hasScope('messages')) {
+        loadCachedFirst<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc')), 'guardianMessages', setGuardianMessages, { pageSize: 200, ttlMs: MEDIUM_CHURN_TTL_MS });
+        loadCachedFirst<GuardianMessageRead>(query(col('guardianMessageReads')), 'guardianMessageReads', setGuardianMessageReads, { pageSize: 200, ttlMs: MEDIUM_CHURN_TTL_MS });
+        loadCachedFirst<GuardianRequest>(query(col('guardianRequests'), orderBy('createdAt', 'desc')), 'guardianRequests', setGuardianRequests, { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS });
+      }
+      if (hasScope('fees')) {
+        listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments, { paginate: true });
+      }
+      if (hasScope('accounts')) {
+        listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries, { paginate: true });
+        loadCachedFirst<AccountCustomCategory>(query(col('accountCategories')), 'accountCategories', setAccountCategories, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
+      }
+      if (hasScope('logs')) {
+        loadCachedFirst<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc')), 'dailyLogs', setDailyLogs, { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS });
+        loadCachedFirst<ActivityLog>(
+          query(col('activityLogs'), orderBy('createdAt', 'desc')),
+          'activityLogs',
+          (rows) => setActivityLogs(sortActivityLogsNewestFirst(rows)),
+          { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
+        );
+      }
+      if (hasScope('staff_admin')) {
+        loadCachedFirst<GuardianProfile>(query(col('guardians')), 'guardians', setGuardians, { pageSize: 200, ttlMs: LOW_CHURN_TTL_MS });
+        loadCachedFirst<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks, { pageSize: 300, ttlMs: LOW_CHURN_TTL_MS });
+        if (kind === 'admin') {
+          loadCachedFirst<WorkspaceMember>(query(col('members')), 'members', setMembers, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
+          loadCachedFirst<MemberInvite>(query(col('memberInvites')), 'memberInvites', setMemberInvites, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
+          loadCachedFirst<StaffAccessRequest>(query(col('accessRequests')), 'accessRequests', setAccessRequests, { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS });
+        } else {
+          setMembers(access?.member ? [access.member] : []);
+          setMemberInvites([]);
+          setAccessRequests([]);
+        }
       }
     } else if (kind === 'teacher' || kind === 'class_teacher') {
-      // Active teachers read academic data for ALL classes. Student data
-      // comes only from the teacher-safe studentDirectory (basic roster),
-      // never from full students records or feePayments. Assigned classes
-      // remain the edit scope for subjects/results in the UI and Rules.
       setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]); setMemberInvites([]); setAccessRequests([]);
       setGuardianMessageReads([]); setGuardianRequests([]);
-      const teacherActivityScopeRows = new Map<string, ActivityLog>();
-      const teacherActivityOwnRows = new Map<string, ActivityLog>();
-      const syncTeacherActivityLogs = () => {
-        const merged = new Map<string, ActivityLog>();
-        teacherActivityScopeRows.forEach((v, k) => merged.set(k, v));
-        teacherActivityOwnRows.forEach((v, k) => merged.set(k, v));
-        setActivityLogs(sortActivityLogsNewestFirst(Array.from(merged.values())));
-      };
-      listen<ActivityLog>(
-        query(col('activityLogs'), where('scope', 'in', ['academic', 'system']), limit(250)),
-        'activityLogs-scope',
-        (rows) => {
-          teacherActivityScopeRows.clear();
-          rows.forEach((r) => teacherActivityScopeRows.set(r.id, r));
-          syncTeacherActivityLogs();
-        }
-      );
-      if (authUser) {
-        listen<ActivityLog>(
-          query(col('activityLogs'), where('actorUid', '==', authUser.uid), limit(250)),
-          'activityLogs-own',
+      setMembers(access?.member ? [access.member] : []);
+
+      if (hasScope('logs')) {
+        const teacherActivityScopeRows = new Map<string, ActivityLog>();
+        const teacherActivityOwnRows = new Map<string, ActivityLog>();
+        const syncTeacherActivityLogs = () => {
+          const merged = new Map<string, ActivityLog>();
+          teacherActivityScopeRows.forEach((v, k) => merged.set(k, v));
+          teacherActivityOwnRows.forEach((v, k) => merged.set(k, v));
+          setActivityLogs(sortActivityLogsNewestFirst(Array.from(merged.values())));
+        };
+        loadCachedFirst<ActivityLog>(
+          query(col('activityLogs'), where('scope', 'in', ['academic', 'system'])),
+          'activityLogs-scope',
           (rows) => {
-            teacherActivityOwnRows.clear();
-            rows.forEach((r) => teacherActivityOwnRows.set(r.id, r));
+            teacherActivityScopeRows.clear();
+            rows.forEach((r) => teacherActivityScopeRows.set(r.id, r));
             syncTeacherActivityLogs();
-          }
+          },
+          { pageSize: 120, ttlMs: MEDIUM_CHURN_TTL_MS }
         );
-        listen<GuardianMessage>(
+        if (authUser) {
+          loadCachedFirst<ActivityLog>(
+            query(col('activityLogs'), where('actorUid', '==', authUser.uid)),
+            'activityLogs-own',
+            (rows) => {
+              teacherActivityOwnRows.clear();
+              rows.forEach((r) => teacherActivityOwnRows.set(r.id, r));
+              syncTeacherActivityLogs();
+            },
+            { pageSize: 120, ttlMs: MEDIUM_CHURN_TTL_MS }
+          );
+        }
+      }
+      if (hasScope('messages') && authUser) {
+        loadCachedFirst<GuardianMessage>(
           query(col('guardianMessages'), where('senderUid', '==', authUser.uid)),
           'guardianMessages',
-          setGuardianMessages
+          setGuardianMessages,
+          { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS }
         );
       }
-      setMembers(access?.member ? [access.member] : []);
-      listen<StudentDirectoryEntry>(
-        query(col('studentDirectory')),
-        'studentDirectory',
-        (rows) =>
-          setStudents(
-            rows.map((row) =>
-              studentDirectoryToAdmission(
-                sanitizeStudentDirectoryRecord(row.id, row)
+      if (hasScope('students')) {
+        listen<StudentDirectoryEntry>(
+          query(col('studentDirectory')),
+          'studentDirectory',
+          (rows) =>
+            setStudents(
+              rows.map((row) =>
+                studentDirectoryToAdmission(
+                  sanitizeStudentDirectoryRecord(row.id, row)
+                )
               )
-            )
-          )
-      );
-      listen<StudentEnrollmentHistory>(
-        query(col('enrollmentHistory')),
-        'enrollmentHistory',
-        setEnrollmentHistory
-      );
-      listen<ExamSubject>(
-        query(col('examSubjects'), orderBy('order', 'asc')),
-        'examSubjects',
-        setExamSubjects
-      );
-      listen<ExamResult>(
-        query(col('examResults')),
-        'examResults',
-        (rows) => setExamResults(dedupeExamResults(rows))
-      );
+            ),
+          { paginate: true }
+        );
+        listen<StudentEnrollmentHistory>(
+          query(col('enrollmentHistory')),
+          'enrollmentHistory',
+          setEnrollmentHistory,
+          { paginate: true }
+        );
+      }
+      if (hasScope('results')) {
+        loadCachedFirst<ExamSubject>(
+          query(col('examSubjects'), orderBy('order', 'asc')),
+          'examSubjects',
+          setExamSubjects,
+          { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS }
+        );
+        listen<ExamResult>(
+          query(col('examResults')),
+          'examResults',
+          (rows) => setExamResults(dedupeExamResults(rows)),
+          { paginate: true }
+        );
+      }
     } else if (kind === 'guardian') {
       setMembers([]); setMemberInvites([]); setAccessRequests([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]);
       setGuardians(access?.guardian ? [access.guardian] : []);
       setGuardianLinks(access?.guardianLinks || []);
       if (authUser) {
-        listen<ActivityLog>(
-          query(col('activityLogs'), where('actorUid', '==', authUser.uid)),
-          'activityLogs',
-          (rows) => setActivityLogs(sortActivityLogsNewestFirst(rows))
-        );
-        listen<GuardianRequest>(
-          query(col('guardianRequests'), where('guardianUid', '==', authUser.uid)),
-          'guardianRequests',
-          setGuardianRequests
-        );
+        if (hasScope('logs')) {
+          loadCachedFirst<ActivityLog>(
+            query(col('activityLogs'), where('actorUid', '==', authUser.uid)),
+            'activityLogs',
+            (rows) => setActivityLogs(sortActivityLogsNewestFirst(rows)),
+            { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
+          );
+        }
+        if (hasScope('messages')) {
+          loadCachedFirst<GuardianRequest>(
+            query(col('guardianRequests'), where('guardianUid', '==', authUser.uid)),
+            'guardianRequests',
+            setGuardianRequests,
+            { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
+          );
+        }
       } else {
         setActivityLogs([]);
         setGuardianRequests([]);
@@ -1016,80 +1270,110 @@ export default function App() {
         const feeRows = new Map<string, FeePayment>();
         const historyRows = new Map<string, StudentEnrollmentHistory>();
         const resultRows = new Map<string, ExamResult>();
-        const subjectRows = new Map<string, ExamSubject>();
         const messageRows = new Map<string, GuardianMessage>();
         for (const studentId of approvedStudentIds.slice(0, 30)) {
-          // Use single-document get listener so Firestore `allow get` applies cleanly
-          // without triggering list-query rejections for guardians.
-          unsubs.push(
-            onSnapshot(
-              doc(db, 'workspaces', activeWorkspaceId, 'students', studentId),
-              (snap) => {
-                if (snap.exists()) {
-                  const r = { id: snap.id, ...(snap.data() as Omit<StudentAdmission, 'id'>) };
-                  studentRows.set(snap.id, {
-                    ...r,
-                    guardianPhone: '',
-                    guardianPhone2: '',
-                    address: '',
-                    birthRegNo: '',
-                    fatherName: '',
-                    motherName: '',
-                    notes: '',
-                  });
-                } else {
-                  studentRows.delete(studentId);
-                }
-                setStudents(Array.from(studentRows.values()));
-                markDataLoaded();
+          if (hasScope('students') && Date.now() >= quotaExhaustedUntilRef.current) {
+            unsubs.push(
+              onSnapshot(
+                doc(db, 'workspaces', activeWorkspaceId, 'students', studentId),
+                (snap) => {
+                  if (snap.exists()) {
+                    const r = { id: snap.id, ...(snap.data() as Omit<StudentAdmission, 'id'>) };
+                    studentRows.set(snap.id, {
+                      ...r,
+                      guardianPhone: '',
+                      guardianPhone2: '',
+                      address: '',
+                      birthRegNo: '',
+                      fatherName: '',
+                      motherName: '',
+                      notes: '',
+                    });
+                  } else {
+                    studentRows.delete(studentId);
+                  }
+                  setStudents(Array.from(studentRows.values()));
+                  markDataLoaded();
+                },
+                onErr(`students/${studentId}`)
+              )
+            );
+            listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), where('studentId', '==', studentId)), 'enrollmentHistory', (rows) => {
+              rows.forEach((r) => historyRows.set(r.id, r));
+              setEnrollmentHistory(Array.from(historyRows.values()));
+            });
+          }
+          if (hasScope('fees')) {
+            listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId)), 'feePayments', (rows) => {
+              rows.forEach((r) => feeRows.set(r.id, r));
+              setFeePayments(Array.from(feeRows.values()));
+            });
+          }
+          if (hasScope('results')) {
+            // Published only: Rules deny a guardian list that could return
+            // an unpublished report, so the query itself must filter it.
+            listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), where('published', '==', true)), 'examResults', (rows) => {
+              rows.forEach((r) => resultRows.set(r.id, r));
+              setExamResults(dedupeExamResults(Array.from(resultRows.values())));
+            });
+          }
+          if (hasScope('messages')) {
+            loadCachedFirst<GuardianMessage>(
+              query(col('guardianMessages'), where('studentId', '==', studentId)),
+              `guardianMessages-${studentId}`,
+              (rows) => {
+                rows.forEach((r) => messageRows.set(r.id, r));
+                setGuardianMessages(Array.from(messageRows.values()));
               },
-              onErr(`students/${studentId}`)
-            )
-          );
-          listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId)), 'feePayments', (rows) => {
-            rows.forEach((r) => feeRows.set(r.id, r));
-            setFeePayments(Array.from(feeRows.values()));
-          });
-          listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), where('studentId', '==', studentId)), 'enrollmentHistory', (rows) => {
-            rows.forEach((r) => historyRows.set(r.id, r));
-            setEnrollmentHistory(Array.from(historyRows.values()));
-          });
-          // Published only: Rules deny a guardian list that could return
-          // an unpublished report, so the query itself must filter it.
-          listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), where('published', '==', true)), 'examResults', (rows) => {
-            rows.forEach((r) => resultRows.set(r.id, r));
-            setExamResults(dedupeExamResults(Array.from(resultRows.values())));
-          });
-          listen<GuardianMessage>(query(col('guardianMessages'), where('studentId', '==', studentId)), 'guardianMessages', (rows) => {
-            rows.forEach((r) => messageRows.set(r.id, r));
-            setGuardianMessages(Array.from(messageRows.values()));
-          });
+              { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
+            );
+          }
         }
-        // Subjects are needed to label a guardian's own results; class scope
-        // is derived only from already-approved students as they arrive.
-        if (authUser) {
-          listen<GuardianMessageRead>(
+        if (hasScope('messages') && authUser) {
+          loadCachedFirst<GuardianMessageRead>(
             query(col('guardianMessageReads'), where('guardianUid', '==', authUser.uid)),
             'guardianMessageReads',
-            setGuardianMessageReads
+            setGuardianMessageReads,
+            { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
           );
         }
-        listen<ExamSubject>(query(col('examSubjects'), orderBy('order', 'asc')), 'examSubjects', (rows) => {
-          rows.forEach((r) => subjectRows.set(r.id, r));
-          setExamSubjects(Array.from(subjectRows.values()));
-        });
+        if (hasScope('results')) {
+          loadCachedFirst<ExamSubject>(
+            query(col('examSubjects'), orderBy('order', 'asc')),
+            'examSubjects',
+            setExamSubjects,
+            { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS }
+          );
+        }
       } else {
         setStudents([]); setEnrollmentHistory([]); setFeePayments([]); setExamResults([]); setExamSubjects([]);
         setGuardianMessages([]); setGuardianMessageReads([]);
       }
     }
 
+    forceServerSyncRef.current = false;
+
     return () => {
       disposed = true;
       unsubs.forEach((u) => u());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace?.id, authUser?.uid, access?.kind, access?.studentIds.join(','), access?.assignedClassIds.join(','), listenerRetryNonce]);
+  }, [
+    workspace?.id,
+    authUser?.uid,
+    access?.kind,
+    access?.studentIds.join(','),
+    access?.assignedClassIds.join(','),
+    listenerRetryNonce,
+    activatedScopes.has('notices'),
+    activatedScopes.has('students'),
+    activatedScopes.has('fees'),
+    activatedScopes.has('accounts'),
+    activatedScopes.has('results'),
+    activatedScopes.has('messages'),
+    activatedScopes.has('logs'),
+    activatedScopes.has('staff_admin'),
+  ]);
 
   const effectiveGithubRepo = useMemo(
     () =>
@@ -1300,9 +1584,27 @@ export default function App() {
   const hijriOffsetDays = workspace?.hijriOffsetDays ?? 0;
   const solar = useMemo(() => getSolarAmbience(now, lang), [now, lang]);
 
+  // Lazily activate only the Firestore scopes needed for the current tab.
+  useEffect(() => {
+    const needed = getRequiredScopesForTab(activeTab, portalRole);
+    setActivatedScopes((prev) => mergeActivatedScopes(prev, needed) ?? prev);
+  }, [activeTab, portalRole]);
+
+  // Persist compact dashboard summary locally so counts stay available from phone cache.
+  useEffect(() => {
+    if (!workspace?.id || students.length === 0) return;
+    writeCachedDashboardSummary(workspace.id, {
+      totalStudents: students.length,
+      activeStudents: students.filter((s) => (s.enrollmentStatus || 'active') === 'active').length,
+    });
+  }, [workspace?.id, students]);
+
   // One-time silent backfill so existing families get phone-only guardianAccess docs automatically.
+  // Skip when the daily Firestore quota is exhausted so we never trigger extra writes/reads.
   useEffect(() => {
     if (!workspace?.id || portalRole !== 'admin' || students.length === 0) return;
+    if (Date.now() < quotaExhaustedUntilRef.current) return;
+    if (loadErrors.some((e) => e.code === 'resource-exhausted')) return;
     const flagKey = `annahda_guardian_phone_sync_v2_${workspace.id}`;
     try {
       if (localStorage.getItem(flagKey) === '1') return;
@@ -1323,7 +1625,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [workspace?.id, portalRole, students.length]);
+  }, [workspace?.id, portalRole, students.length, loadErrors]);
 
   // Keep global ActivityLog actor context synchronized & record 1 sign-in entry per session
   useEffect(() => {
@@ -3133,64 +3435,115 @@ export default function App() {
               {lang === 'bn' ? 'অনেক তথ্য আছে — সব রেকর্ড ধাপে ধাপে (৫০০ করে) লোড করা হয়েছে, তাই বকেয়া ও রিপোর্টে সব তথ্যই ধরা হয়েছে।' : 'Large data set: all records were loaded page by page (500 at a time), so dues and reports include everything.'}
             </div>
           )}
-          {loadErrors.length > 0 && (
+          {(usingPhoneCache || loadErrors.some((e) => e.code === 'resource-exhausted')) && (
             <div
-              role="alert"
-              className="no-print mb-4 rounded-2xl border border-red-300 bg-red-50 px-4 py-3.5 text-sm text-red-950 space-y-2"
+              role="status"
+              className="no-print mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs sm:text-sm text-amber-950 flex items-center justify-between gap-2"
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-2 min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-                  <div className="space-y-1 min-w-0">
-                    <p className="font-bold">
-                      {lang === 'bn'
-                        ? `তথ্য লোড করতে সমস্যা হয়েছে (${formatNumber(loadErrors.length, 'bn')}টি অংশ)`
-                        : `Some data failed to load (${loadErrors.length})`}
-                    </p>
-                    <ul className="space-y-1 text-xs text-red-900">
-                      {loadErrors.slice(0, 4).map((item) => (
-                        <li key={item.path} className="leading-relaxed">
-                          <b>{item.title}:</b> {item.detail}{' '}
-                          <span className="font-mono-tabular text-[11px] text-red-700/90">
-                            [{item.code}]
-                          </span>
-                        </li>
-                      ))}
-                      {loadErrors.length > 4 && (
-                        <li className="font-medium">
-                          {lang === 'bn'
-                            ? `আরও ${formatNumber(loadErrors.length - 4, 'bn')}টি ত্রুটি রয়েছে।`
-                            : `${loadErrors.length - 4} more error(s).`}
-                        </li>
-                      )}
-                    </ul>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setLoadErrors([])}
-                  className="p-1 text-red-600 hover:bg-red-100 rounded-lg cursor-pointer shrink-0"
-                  aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Dismiss'}
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              <div className="flex items-center gap-2 min-w-0">
+                <Database className="w-4 h-4 text-amber-700 shrink-0" />
+                <span className="font-semibold">
+                  {lang === 'bn'
+                    ? 'ফোনে জমা তথ্য দেখানো হচ্ছে'
+                    : 'Showing cached data saved on this device'}
+                </span>
               </div>
-              <div className="flex flex-wrap gap-2 pl-6">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
-                    setLoadErrors([]);
+                    quotaExhaustedUntilRef.current = 0;
+                    forceServerSyncRef.current = true;
+                    clearCollectionSyncTimestamps(workspace?.id);
+                    setUsingPhoneCache(false);
+                    setLoadErrors((prev) => prev.filter((e) => e.code !== 'resource-exhausted'));
                     setListenerRetryNonce((n) => n + 1);
-                    if (authUser) setAccessRefreshNonce((n) => n + 1);
                   }}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-red-700 rounded-lg hover:bg-red-800 cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-200/80 hover:bg-amber-300/80 text-amber-950 cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry loading'}</span>
+                  {lang === 'bn' ? 'সিঙ্ক' : 'Sync'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsingPhoneCache(false);
+                    setLoadErrors((prev) => prev.filter((e) => e.code !== 'resource-exhausted'));
+                  }}
+                  className="p-1 text-amber-700 hover:bg-amber-100 rounded-lg cursor-pointer"
+                  aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Dismiss'}
+                >
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
           )}
+          {loadErrors.length > 0 && (() => {
+            const otherErrors = loadErrors.filter((e) => e.code !== 'resource-exhausted');
+            if (otherErrors.length === 0) return null;
+            return (
+              <div className="no-print mb-4 space-y-3">
+                {otherErrors.length > 0 && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-red-300 bg-red-50 px-4 py-3.5 text-sm text-red-950 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                        <div className="space-y-1 min-w-0">
+                          <p className="font-bold">
+                            {lang === 'bn'
+                              ? `তথ্য লোড করতে সমস্যা হয়েছে (${formatNumber(otherErrors.length, 'bn')}টি অংশ)`
+                              : `Some data failed to load (${otherErrors.length})`}
+                          </p>
+                          <ul className="space-y-1 text-xs text-red-900">
+                            {otherErrors.slice(0, 4).map((item) => (
+                              <li key={item.path} className="leading-relaxed">
+                                <b>{item.title}:</b> {item.detail}{' '}
+                                <span className="font-mono-tabular text-[11px] text-red-700/90">
+                                  [{item.code}]
+                                </span>
+                              </li>
+                            ))}
+                            {otherErrors.length > 4 && (
+                              <li className="font-medium">
+                                {lang === 'bn'
+                                  ? `আরও ${formatNumber(otherErrors.length - 4, 'bn')}টি ত্রুটি রয়েছে।`
+                                  : `${otherErrors.length - 4} more error(s).`}
+                              </li>
+                            )}
+                          </ul>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLoadErrors((prev) => prev.filter((e) => e.code === 'resource-exhausted'))}
+                        className="p-1 text-red-600 hover:bg-red-100 rounded-lg cursor-pointer shrink-0"
+                        aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Dismiss'}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2 pl-6">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          quotaExhaustedUntilRef.current = 0;
+                          setLoadErrors([]);
+                          setListenerRetryNonce((n) => n + 1);
+                          if (authUser) setAccessRefreshNonce((n) => n + 1);
+                        }}
+                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-red-700 rounded-lg hover:bg-red-800 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry loading'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           {portalRole === 'guardian' && unreadMessageCount > 0 && activeTab !== 'messages' && (
             <button
               type="button"
@@ -3850,6 +4203,7 @@ export default function App() {
                   routineId,
                   payload
                 );
+                refreshCachedCollections('routines');
                 showToast(
                   lang === 'bn' ? 'ক্লাস রুটিন সংরক্ষণ হয়েছে' : 'Class routine saved'
                 );
@@ -3857,6 +4211,7 @@ export default function App() {
               onDeleteRoutine={async (routineId) => {
                 if (!verifyUnlockOrPrompt('রুটিন মুছে ফেলা')) return;
                 await deleteRoutineEntry(workspace.id, routineId);
+                refreshCachedCollections('routines');
                 showToast(
                   lang === 'bn' ? 'রুটিন এন্ট্রি মুছে ফেলা হয়েছে' : 'Routine slot deleted'
                 );
@@ -3868,6 +4223,7 @@ export default function App() {
                   verifiedEmail || 'স্টাফ (অফিস)',
                   classId
                 );
+                refreshCachedCollections('routines');
                 showToast(
                   lang === 'bn'
                     ? `${formatNumber(count, 'bn')}টি পিরিয়ডসহ আদর্শ রুটিন লোড হয়েছে`
@@ -3881,6 +4237,7 @@ export default function App() {
                   routines,
                   verifiedEmail || 'স্টাফ (অফিস)'
                 );
+                refreshCachedCollections('routines');
                 showToast(
                   count > 0
                     ? lang === 'bn'
@@ -3912,6 +4269,7 @@ export default function App() {
                   holidayId,
                   payload
                 );
+                refreshCachedCollections('holidays');
                 showToast(
                   lang === 'bn' ? 'সরকারি/মাদ্রাসা ছুটি সংরক্ষণ হয়েছে' : 'Holiday saved'
                 );
@@ -3919,6 +4277,7 @@ export default function App() {
               onDeleteHoliday={async (holidayId) => {
                 if (!verifyUnlockOrPrompt('ছুটি মুছে ফেলা')) return;
                 await deleteHolidayEntry(workspace.id, holidayId);
+                refreshCachedCollections('holidays');
                 showToast(
                   lang === 'bn' ? 'ছুটির তথ্য মুছে ফেলা হয়েছে' : 'Holiday deleted'
                 );
@@ -3931,6 +4290,7 @@ export default function App() {
                   holidays.map((h) => h.id),
                   [2026, 2027]
                 );
+                refreshCachedCollections('holidays');
                 showToast(
                   count > 0
                     ? lang === 'bn'
@@ -3950,6 +4310,7 @@ export default function App() {
                   noticeId,
                   payload
                 );
+                refreshCachedCollections('notices');
                 showToast(
                   lang === 'bn' ? 'অফিসিয়াল নোটিশ সংরক্ষণ হয়েছে' : 'Notice published'
                 );
@@ -3957,6 +4318,7 @@ export default function App() {
               onDeleteNotice={async (noticeId) => {
                 if (!verifyUnlockOrPrompt('নোটিশ মুছে ফেলা')) return;
                 await deleteNoticeEntry(workspace.id, noticeId);
+                refreshCachedCollections('notices');
                 showToast(
                   lang === 'bn' ? 'নোটিশ মুছে ফেলা হয়েছে' : 'Notice deleted'
                 );
@@ -4150,6 +4512,7 @@ export default function App() {
                   .filter((s) => s.classId === classId)
                   .map((s) => s.id);
                 await seedBoardSubjectsForClass(workspace.id, classId, existingIds);
+                refreshCachedCollections('examSubjects');
                 showToast(
                   lang === 'bn'
                     ? 'আদর্শ বোর্ড বিষয় ও নম্বর বণ্টন হালনাগাদ হয়েছে'
@@ -4169,6 +4532,16 @@ export default function App() {
                   lang === 'bn'
                     ? `${studentName}-এর রেজাল্ট সংরক্ষণ হয়েছে`
                     : `Result saved for ${studentName}`
+                );
+              }}
+              onSaveResultsBatch={async (entries, contextLabel) => {
+                if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
+                await saveExamResultsBatch(
+                  workspace.id,
+                  activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+                  hijriOffsetDays,
+                  entries,
+                  contextLabel
                 );
               }}
               onOpenSubjectSettings={() => {
@@ -4197,6 +4570,7 @@ export default function App() {
               onSaveExamSchedule={async (payload) => {
                 if (!verifyUnlockOrPrompt('পরীক্ষার রুটিন সংরক্ষণ')) return;
                 await saveExamScheduleEntry(workspace.id, payload);
+                refreshCachedCollections('examSchedules');
                 showToast(lang === 'bn' ? 'পরীক্ষার রুটিন সংরক্ষিত হয়েছে' : 'Exam schedule saved');
               }}
               onDeleteExamSchedule={async (entry) => {
@@ -4207,6 +4581,7 @@ export default function App() {
                   entry.subjectBn,
                   entry.classId
                 );
+                refreshCachedCollections('examSchedules');
                 showToast(lang === 'bn' ? 'পরীক্ষার রুটিন মুছে ফেলা হয়েছে' : 'Exam schedule deleted');
               }}
               onNotify={showToast}
@@ -4284,6 +4659,7 @@ export default function App() {
               onDelete={async (message) => {
                 if (!verifyAdminOrPrompt('বার্তা মোছা')) return;
                 await deleteGuardianMessage(workspace.id, message.id);
+                refreshCachedCollections('guardianMessages');
               }}
               guardianRequests={guardianRequests}
               guardianDisplayName={
@@ -4292,6 +4668,7 @@ export default function App() {
               onSubmitGuardianRequest={async (payload) => {
                 if (!authUser) throw new Error(lang === 'bn' ? 'লগইন করুন' : 'Please sign in');
                 await submitGuardianRequest(workspace.id, authUser.uid, payload);
+                refreshCachedCollections('guardianRequests');
               }}
               onRespondGuardianRequest={async (req, status, replyText) => {
                 if (!verifyUnlockOrPrompt('অভিভাবকের আবেদনে জবাব')) return;
@@ -4310,10 +4687,12 @@ export default function App() {
                     classId: req.classId,
                   }
                 );
+                refreshCachedCollections('guardianRequests');
               }}
               onDeleteGuardianRequest={async (req) => {
                 if (!verifyAdminOrPrompt('অভিভাবকের আবেদন মোছা')) return;
                 await deleteGuardianRequest(workspace.id, req.id, req.subject);
+                refreshCachedCollections('guardianRequests');
               }}
               onNotify={showToast}
             />
@@ -4333,11 +4712,13 @@ export default function App() {
               onApproveGuardianLink={async (linkId) => {
                 if (!verifyAdminOrPrompt('অভিভাবক সংযোগ অনুমোদন')) return;
                 await approveGuardianLinkById(workspace.id, linkId);
+                refreshCachedCollections('guardianLinks');
                 showToast(lang === 'bn' ? 'অভিভাবক সংযোগ অনুমোদিত হয়েছে।' : 'Guardian link approved.');
               }}
               onRevokeGuardianLink={async (linkId) => {
                 if (!verifyAdminOrPrompt('অভিভাবক সংযোগ বাতিল')) return;
                 await revokeGuardianLinkById(workspace.id, linkId);
+                refreshCachedCollections('guardianLinks');
                 showToast(lang === 'bn' ? 'অভিভাবক সংযোগ বাতিল করা হয়েছে।' : 'Guardian link revoked.');
               }}
               examSubjects={examSubjects}
@@ -4425,6 +4806,7 @@ export default function App() {
                     }
                   );
                   setWorkspace((w) => (w ? { ...w, staffEmails: nextStaff } : null));
+                  refreshCachedCollections('members');
                   showToast(lang === 'bn' ? 'স্টাফ অনুমতি সংরক্ষিত হয়েছে।' : 'Staff access saved.');
                 } else {
                   await inviteWorkspaceMember(workspace.id, {
@@ -4433,6 +4815,7 @@ export default function App() {
                     role: payload.role,
                     assignedClassIds: payload.assignedClassIds,
                   });
+                  refreshCachedCollections('memberInvites');
                   showToast(
                     lang === 'bn'
                       ? 'আমন্ত্রণ সংরক্ষিত হয়েছে। এখন "Gmail / ইমেইলে পাঠান" বা "WhatsApp-এ পাঠান" বাটনে চাপ দিয়ে বার্তা পাঠিয়ে দিন।'
@@ -4443,6 +4826,7 @@ export default function App() {
               onCreateDirectMember={async (payload) => {
                 if (!verifyAdminOrPrompt('সরাসরি স্টাফ অ্যাকাউন্ট তৈরি')) return;
                 await createStaffAccountWithMember(workspace.id, payload);
+                refreshCachedCollections('members');
                 showToast(
                   lang === 'bn'
                     ? `${payload.displayName}-এর অ্যাকাউন্ট ও অনুমতি তাৎক্ষণিক চালু হয়েছে।`
@@ -4453,12 +4837,14 @@ export default function App() {
               onRevokeMemberInvite={async (email) => {
                 if (!verifyAdminOrPrompt('আমন্ত্রণ বাতিল')) return;
                 await revokeMemberInvite(workspace.id, email);
+                refreshCachedCollections('memberInvites');
                 showToast(lang === 'bn' ? 'অপেক্ষমাণ আমন্ত্রণ বাতিল হয়েছে।' : 'Pending invite revoked.');
               }}
               accessRequests={accessRequests}
               onApproveAccessRequest={async (payload) => {
                 if (!verifyAdminOrPrompt('নতুন অ্যাকাউন্ট অনুমোদন')) return;
                 await approveStaffAccessRequest(workspace.id, payload);
+                refreshCachedCollections('members', 'accessRequests');
                 showToast(
                   lang === 'bn'
                     ? `${payload.displayName}-এর অ্যাকাউন্ট অনুমোদন ও চালু হয়েছে।`
@@ -4468,6 +4854,7 @@ export default function App() {
               onRejectAccessRequest={async (requestUid) => {
                 if (!verifyAdminOrPrompt('অনুরোধ বাতিল')) return;
                 await rejectStaffAccessRequest(workspace.id, requestUid);
+                refreshCachedCollections('accessRequests');
                 showToast(lang === 'bn' ? 'অনুরোধ বাতিল করা হয়েছে।' : 'Request rejected.');
               }}
               onSendStaffPasswordReset={async (email) => {
@@ -4503,11 +4890,13 @@ export default function App() {
                   email
                 );
                 setWorkspace((w) => (w ? { ...w, staffEmails: nextStaff } : null));
+                refreshCachedCollections('members');
                 showToast(lang === 'bn' ? 'স্টাফ অপসারণ হয়েছে' : 'Staff removed');
               }}
               onSaveDocType={async (docId, payload) => {
                 if (!verifyAdminOrPrompt('ডকুমেন্ট এডিট')) return;
                 await saveDocumentType(workspace.id, docId, payload);
+                refreshCachedCollections('documentTypes');
                 showToast(
                   lang === 'bn'
                     ? 'ডকুমেন্ট তালিকা আপডেট হয়েছে'
@@ -4517,16 +4906,19 @@ export default function App() {
               onDeleteDocType={async (docId) => {
                 if (!verifyAdminOrPrompt('ডকুমেন্ট মুছে ফেলা')) return;
                 await removeDocumentType(workspace.id, docId);
+                refreshCachedCollections('documentTypes');
                 showToast(lang === 'bn' ? 'ডকুমেন্ট মুছে ফেলা হয়েছে' : 'Document removed');
               }}
               onSaveClass={async (classId, payload) => {
                 if (!verifyAdminOrPrompt('শ্রেণি এডিট')) return;
                 await saveAcademicClass(workspace.id, classId, payload);
+                refreshCachedCollections('classes');
                 showToast(lang === 'bn' ? 'শ্রেণি সংরক্ষণ হয়েছে' : 'Class saved');
               }}
               onDeleteClass={async (classId) => {
                 if (!verifyAdminOrPrompt('শ্রেণি মুছে ফেলা')) return;
                 await removeAcademicClass(workspace.id, classId);
+                refreshCachedCollections('classes');
                 showToast(lang === 'bn' ? 'শ্রেণি মুছে ফেলা হয়েছে' : 'Class removed');
               }}
               onSeedBoardSubjects={async (classId) => {
@@ -4535,6 +4927,7 @@ export default function App() {
                   .filter((s) => s.classId === classId)
                   .map((s) => s.id);
                 await seedBoardSubjectsForClass(workspace.id, classId, existingIds);
+                refreshCachedCollections('examSubjects');
                 showToast(
                   lang === 'bn'
                     ? 'আদর্শ বোর্ড বিষয় ও নম্বর বণ্টন হালনাগাদ হয়েছে'
@@ -4544,11 +4937,13 @@ export default function App() {
               onSaveSubject={async (subjectId, payload) => {
                 if (!verifyUnlockOrPrompt('বিষয় এডিট')) return;
                 await saveExamSubject(workspace.id, subjectId, payload);
+                refreshCachedCollections('examSubjects');
                 showToast(lang === 'bn' ? 'বিষয় সংরক্ষণ হয়েছে' : 'Subject saved');
               }}
               onDeleteSubject={async (subjectId) => {
                 if (!verifyAdminOrPrompt('বিষয় মুছে ফেলা')) return;
                 await removeExamSubject(workspace.id, subjectId);
+                refreshCachedCollections('examSubjects');
                 showToast(lang === 'bn' ? 'বিষয় মুছে ফেলা হয়েছে' : 'Subject removed');
               }}
             />
