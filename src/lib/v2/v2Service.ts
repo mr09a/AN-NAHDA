@@ -1,10 +1,21 @@
 import {
-  deleteDoc,
+  deleteDoc as fsDeleteDoc,
   doc,
   serverTimestamp,
-  setDoc,
-  updateDoc,
+  setDoc as fsSetDoc,
+  updateDoc as fsUpdateDoc,
 } from 'firebase/firestore';
+import { recordUsageWrites } from '../usageLog';
+
+const setDoc: typeof fsSetDoc = (async (...a: any[]) => {
+  const r = await (fsSetDoc as any)(...a); recordUsageWrites(1); return r;
+}) as unknown as typeof fsSetDoc;
+const updateDoc: typeof fsUpdateDoc = (async (...a: any[]) => {
+  const r = await (fsUpdateDoc as any)(...a); recordUsageWrites(1); return r;
+}) as unknown as typeof fsUpdateDoc;
+const deleteDoc: typeof fsDeleteDoc = (async (...a: any[]) => {
+  const r = await (fsDeleteDoc as any)(...a); recordUsageWrites(1); return r;
+}) as unknown as typeof fsDeleteDoc;
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { toLocalDateKey } from '../calendar';
 import { generateCleanId, logWorkspaceActivity, sanitizeText } from '../workspaceService';

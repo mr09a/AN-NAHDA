@@ -760,6 +760,20 @@ service cloud.firestore {
         && data.scope in ['academic', 'office', 'system', 'self'];
     }
 
+
+    function isValidUsageLog(data) {
+      return data.keys().hasAll(['dateKey', 'uid', 'name', 'role', 'studentName', 'reads', 'writes', 'updatedAt'])
+        && data.keys().hasOnly(['dateKey', 'uid', 'name', 'role', 'studentName', 'reads', 'writes', 'updatedAt'])
+        && data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role in ['admin', 'moderator', 'class_teacher', 'teacher', 'guardian', 'viewer']
+        && data.studentName is string && data.studentName.size() <= 120
+        && data.reads is number && data.reads >= 0 && data.reads <= 1000000
+        && data.writes is number && data.writes >= 0 && data.writes <= 1000000
+        && data.updatedAt == request.time;
+    }
+
     function isValidRoutineEntry(data) {
       // teacherEmail/updatedBy are legacy-only: new writes omit them
       // (routines are public, staff emails must not leak), old documents
@@ -1757,6 +1771,28 @@ service cloud.firestore {
                 && (isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId)))
           );
         allow update, delete: if false;
+      }
+
+
+      // ---- read/write usage logbook (one summary doc per user per day) --
+      match /usageLogs/{usageId} {
+        allow get: if isValidId(workspaceId) && isAdmin(workspaceId);
+        allow list: if isValidId(workspaceId) && listLimitOk() && isAdmin(workspaceId);
+        // Each signed-in user may only create/update their OWN daily
+        // summary (uid must be the caller), counts only ever grow.
+        allow create: if isValidId(workspaceId) && isSignedIn()
+          && isValidUsageLog(incoming())
+          && incoming().uid == authUid()
+          && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId));
+        allow update: if isValidId(workspaceId) && isSignedIn()
+          && isValidUsageLog(incoming())
+          && incoming().uid == authUid()
+          && existing().uid == authUid()
+          && incoming().dateKey == existing().dateKey
+          && incoming().reads >= existing().reads
+          && incoming().writes >= existing().writes
+          && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId));
+        allow delete: if false;
       }
 
       // ---- routines (public) ---------------------------------------------------

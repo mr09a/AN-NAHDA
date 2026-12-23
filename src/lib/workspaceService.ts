@@ -1,26 +1,72 @@
 import {
   collection,
-  deleteDoc,
+  deleteDoc as fsDeleteDoc,
   deleteField,
   doc,
   documentId,
-  getDoc,
+  getDoc as fsGetDoc,
   getDocFromCache,
-  getDocs,
+  getDocs as fsGetDocs,
   getDocsFromCache,
   limit,
   query,
-  runTransaction,
+  runTransaction as fsRunTransaction,
   serverTimestamp,
-  setDoc,
-  updateDoc,
+  setDoc as fsSetDoc,
+  updateDoc as fsUpdateDoc,
   orderBy,
   startAfter,
   where,
-  writeBatch,
+  writeBatch as fsWriteBatch,
   type CollectionReference,
   type QueryConstraint,
 } from 'firebase/firestore';
+import { recordUsageReads, recordUsageWrites } from './usageLog';
+
+// Usage-logbook wrappers: count server document reads/writes on-device.
+// Cache reads (getDocFromCache/getDocsFromCache) are free and uncounted.
+const getDoc: typeof fsGetDoc = (async (...args: any[]) => {
+  const snap = await (fsGetDoc as any)(...args);
+  recordUsageReads(1);
+  return snap;
+}) as unknown as typeof fsGetDoc;
+const getDocs: typeof fsGetDocs = (async (...args: any[]) => {
+  const snap = await (fsGetDocs as any)(...args);
+  recordUsageReads(Math.max(1, snap.size));
+  return snap;
+}) as unknown as typeof fsGetDocs;
+const setDoc: typeof fsSetDoc = (async (...args: any[]) => {
+  const result = await (fsSetDoc as any)(...args);
+  recordUsageWrites(1);
+  return result;
+}) as unknown as typeof fsSetDoc;
+const updateDoc: typeof fsUpdateDoc = (async (...args: any[]) => {
+  const result = await (fsUpdateDoc as any)(...args);
+  recordUsageWrites(1);
+  return result;
+}) as unknown as typeof fsUpdateDoc;
+const deleteDoc: typeof fsDeleteDoc = (async (...args: any[]) => {
+  const result = await (fsDeleteDoc as any)(...args);
+  recordUsageWrites(1);
+  return result;
+}) as unknown as typeof fsDeleteDoc;
+const writeBatch: typeof fsWriteBatch = (...args: Parameters<typeof fsWriteBatch>) => {
+  const batch = fsWriteBatch(...args);
+  let ops = 0;
+  const originalCommit = batch.commit.bind(batch);
+  const counted = {
+    set: (...a: Parameters<typeof batch.set>) => { ops += 1; batch.set(...a); return counted; },
+    update: (...a: Parameters<typeof batch.update>) => { ops += 1; batch.update(...a); return counted; },
+    delete: (...a: Parameters<typeof batch.delete>) => { ops += 1; batch.delete(...a); return counted; },
+    commit: async () => { const r = await originalCommit(); recordUsageWrites(ops); return r; },
+  };
+  return counted as unknown as ReturnType<typeof fsWriteBatch>;
+};
+const runTransaction: typeof fsRunTransaction = (async (...args: any[]) => {
+  const result = await (fsRunTransaction as any)(...args);
+  recordUsageWrites(1);
+  return result;
+}) as unknown as typeof fsRunTransaction;
 import { getDualCalendarSnapshot } from './calendar';
 import { downloadTextFile } from './printDocument';
 import { encryptBackupText } from './backupCrypto';

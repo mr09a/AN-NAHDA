@@ -259,6 +259,7 @@ import {
   type BatchExistingStudentInput,
   type FullWorkspaceBackup,
 } from './lib/workspaceService';
+import { recordUsageReads, setUsageIdentity } from './lib/usageLog';
 import type {
   AcademicClass,
   AccessProfile,
@@ -915,6 +916,7 @@ export default function App() {
         }
         try {
           const serverSnap = await getDocs(q);
+          recordUsageReads(Math.max(1, serverSnap.size));
           if (disposed) return;
           window.clearTimeout(safetyTimer);
           clearError(path);
@@ -1078,6 +1080,7 @@ export default function App() {
         }
         try {
           const firstSnap = await getDocs(query(baseQuery, limit(pageSize)));
+          recordUsageReads(Math.max(1, firstSnap.size));
           if (disposed) return;
           let docs: QueryDocumentSnapshot[] = [...firstSnap.docs];
           if (shouldPaginate && firstSnap.docs.length === pageSize) {
@@ -1085,6 +1088,7 @@ export default function App() {
             let pageCount = 1;
             while (!disposed && last && pageCount < maxPages && Date.now() >= quotaExhaustedUntilRef.current) {
               const next = await getDocs(query(baseQuery, startAfter(last), limit(pageSize)));
+              recordUsageReads(Math.max(1, next.size));
               if (disposed || next.empty) break;
               docs = docs.concat(next.docs);
               last = next.docs[next.docs.length - 1];
@@ -1369,6 +1373,7 @@ export default function App() {
               }
               try {
                 const freshDoc = await getDoc(stuDocRef);
+                recordUsageReads(1);
                 if (disposed) return;
                 applyStudentSnap(studentId, freshDoc.exists() ? (freshDoc.data() as Omit<StudentAdmission, 'id'>) : null);
                 markCollectionSynced(activeWorkspaceId, stuCacheKey);
@@ -1737,6 +1742,7 @@ export default function App() {
   useEffect(() => {
     if (!authUser || !workspace || !access || access.kind === 'none') {
       setActivityActorContext(null);
+      setUsageIdentity(null);
       loggedSessionKeyRef.current = '';
       return;
     }
@@ -1754,6 +1760,16 @@ export default function App() {
       email: actorEmail,
       role: actorRole,
       hijriOffsetDays,
+    });
+    setUsageIdentity({
+      workspaceId: workspace.id,
+      uid: authUser.uid,
+      name: actorName,
+      role: actorRole,
+      studentName:
+        actorRole === 'guardian'
+          ? students.find((st) => (access.studentIds || []).includes(st.id))?.nameBn
+          : undefined,
     });
 
     const sessionKey = `${workspace.id}:${authUser.uid}:${actorRole}`;
@@ -1789,6 +1805,7 @@ export default function App() {
     activeMember?.displayName,
     portalRole,
     hijriOffsetDays,
+    students,
   ]);
 
   const missingDocsCount = useMemo(() => {

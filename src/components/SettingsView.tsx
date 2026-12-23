@@ -94,8 +94,9 @@ import {
   type WorkspaceMember,
 } from '../types/madrasa';
 import { PWAInstallButton } from './PWAInstallModal';
+import { UsageLogPanel } from './UsageLogPanel';
 
-export type SettingsSection = 'general' | 'roles' | 'documents' | 'classes' | 'subjects';
+export type SettingsSection = 'general' | 'roles' | 'documents' | 'classes' | 'subjects' | 'usage';
 
 /** Staff account lifecycle. Access is by the person's own Google /
  * email-password account (Firebase Auth UID); there is no shared code. */
@@ -572,6 +573,12 @@ export function SettingsView({
       id: 'classes',
       label: lang === 'bn' ? 'শ্রেণি ও পূর্ববর্তী সংখ্যা' : 'Classes & Previous',
       icon: GraduationCap,
+      visible: canAdmin,
+    },
+    {
+      id: 'usage',
+      label: lang === 'bn' ? 'রিড-রাইট লগবুক' : 'Read/Write Logbook',
+      icon: Database,
       visible: canAdmin,
     },
     {
@@ -4428,6 +4435,10 @@ export function SettingsView({
       )}
 
       {/* SECTION 5: Board Exam Subjects & Mark Distribution */}
+      {section === 'usage' && canAdmin && (
+        <UsageLogPanel workspaceId={workspace.id} lang={lang} />
+      )}
+
       {section === 'subjects' && canManageSubjects && (
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <div className="pb-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
