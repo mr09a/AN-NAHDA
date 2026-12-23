@@ -357,8 +357,8 @@ describe('v2 fastLoad', () => {
 
   test('caches, reads, and clears workspace access entries on sign-out', () => {
     const store = new Map<string, string>();
-    const prevStorage = (globalThis as { sessionStorage?: Storage }).sessionStorage;
-    (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = {
       get length() {
         return store.size;
       },
@@ -399,9 +399,9 @@ describe('v2 fastLoad', () => {
       expect(readCachedAccess('ws-1', 'u2')).toBeNull();
     } finally {
       if (prevStorage === undefined) {
-        delete (globalThis as { sessionStorage?: Storage }).sessionStorage;
+        delete (globalThis as { localStorage?: Storage }).localStorage;
       } else {
-        (globalThis as { sessionStorage?: Storage }).sessionStorage = prevStorage;
+        (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
       }
     }
   });

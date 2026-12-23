@@ -196,7 +196,7 @@ export function readCachedAccess(
   uid: string
 ): AccessProfile | null {
   try {
-    const raw = sessionStorage.getItem(accessCacheKey(workspaceId, uid));
+    const raw = localStorage.getItem(accessCacheKey(workspaceId, uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AccessProfile;
     if (!parsed || typeof parsed !== 'object' || !parsed.kind) return null;
@@ -217,10 +217,10 @@ export function writeCachedAccess(
 ): void {
   try {
     if (access.kind === 'none') {
-      sessionStorage.removeItem(accessCacheKey(workspaceId, uid));
+      localStorage.removeItem(accessCacheKey(workspaceId, uid));
       return;
     }
-    sessionStorage.setItem(accessCacheKey(workspaceId, uid), JSON.stringify(access));
+    localStorage.setItem(accessCacheKey(workspaceId, uid), JSON.stringify(access));
   } catch {
     // Ignore storage quota/privacy restrictions
   }
@@ -229,18 +229,18 @@ export function writeCachedAccess(
 export function clearCachedAccess(workspaceId: string, uid?: string): void {
   try {
     if (uid) {
-      sessionStorage.removeItem(accessCacheKey(workspaceId, uid));
+      localStorage.removeItem(accessCacheKey(workspaceId, uid));
       return;
     }
     const prefix = workspaceId
       ? `${ACCESS_CACHE_PREFIX}${workspaceId}:`
       : ACCESS_CACHE_PREFIX;
     const keysToRemove: string[] = [];
-    for (let i = 0; i < sessionStorage.length; i += 1) {
-      const key = sessionStorage.key(i);
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
       if (key && key.startsWith(prefix)) keysToRemove.push(key);
     }
-    keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
   } catch {
     // ignore
   }

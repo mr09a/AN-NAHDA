@@ -92,6 +92,14 @@ interface ExamResultsViewProps {
     result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
     studentName: string
   ) => Promise<void>;
+  /** Bulk marks save: one batched write for the whole subject. */
+  onSaveResultsBatch?: (
+    entries: Array<{
+      result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
+      studentName: string;
+    }>,
+    contextLabel?: string
+  ) => Promise<void>;
   onOpenSubjectSettings: () => void;
   onNotify?: (msg: string) => void;
   /** Publish/unpublish the selected class+term results (stamps merit). */
@@ -269,6 +277,7 @@ export function ExamResultsView({
   lang,
   onSeedBoardSubjects,
   onSaveResult,
+  onSaveResultsBatch,
   onOpenSubjectSettings,
   onNotify,
   onPublishResults,
@@ -1258,6 +1267,7 @@ export function ExamResultsView({
           resultsByStudentId={resultsByStudentId}
           canEdit={canEditSelectedClass}
           onSaveResult={onSaveResult}
+          onSaveResultsBatch={onSaveResultsBatch}
           onNotify={onNotify}
         />
       ) : (

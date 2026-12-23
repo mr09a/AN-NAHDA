@@ -2330,6 +2330,7 @@ export async function rebuildGuardianAccess(workspaceId: string): Promise<number
     collection(db, 'workspaces', workspaceId, 'guardianAccess')
   );
   const existingIds = new Set(existingDocs.map((d) => d.id));
+  const existingById = new Map(existingDocs.map((d) => [d.id, d.data()]));
   let batch = writeBatch(db);
   let ops = 0;
   const flush = async () => {
@@ -2337,7 +2338,21 @@ export async function rebuildGuardianAccess(workspaceId: string): Promise<number
     batch = writeBatch(db);
     ops = 0;
   };
+  // Write only access docs whose content actually changed. Rewriting
+  // every guardian doc on each student save burned the free daily
+  // write quota (2026-12-23); an unchanged sync now writes nothing.
+  const sameAccessContent = (
+    existing: Record<string, unknown> | undefined,
+    data: { studentIds: string[]; students: unknown[] }
+  ): boolean => {
+    if (!existing || existing.status !== 'active') return false;
+    return (
+      JSON.stringify(existing.studentIds ?? []) === JSON.stringify(data.studentIds) &&
+      JSON.stringify(existing.students ?? []) === JSON.stringify(data.students)
+    );
+  };
   for (const [accessId, data] of desired) {
+    if (sameAccessContent(existingById.get(accessId), data)) continue;
     batch.set(doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId), {
       studentIds: data.studentIds,
       students: data.students,
@@ -4124,6 +4139,72 @@ export async function saveExamResult(
       summaryBn: `${studentName}-এর ${result.examTitle} রেজাল্ট সেভ হয়েছে`,
       summaryEn: `Saved ${result.examTitle} result for ${studentName}`,
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Save many students' results in ONE batched write (bulk marks entry).
+ * Previously bulk entry saved student-by-student, each with its own
+ * daily-log write — dozens of writes per subject. Now: one batch commit
+ * per 400 results plus a single summary daily log. With the persistent
+ * phone cache, a batch committed offline is queued on the device and
+ * sent automatically when the network returns; nothing is lost.
+ */
+export async function saveExamResultsBatch(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  entries: Array<{
+    result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
+    studentName: string;
+  }>,
+  contextLabel?: string
+): Promise<number> {
+  if (entries.length === 0) return 0;
+  const path = `workspaces/${workspaceId}/examResults`;
+  try {
+    for (let i = 0; i < entries.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const { result } of entries.slice(i, i + 400)) {
+        const term = resultTerm(result);
+        const examYear = normalizeExamYear(result.examYear);
+        const resultId = examResultId(examYear, term, result.studentId);
+        const published = result.published === true;
+        batch.set(doc(db, 'workspaces', workspaceId, 'examResults', resultId), {
+          examYear,
+          term,
+          examTitle: sanitizeText(result.examTitle || examTitleFor(term, examYear), 120),
+          studentId: result.studentId,
+          classId: result.classId,
+          marksBySubject: result.marksBySubject,
+          totalObtained: result.totalObtained,
+          totalFullMarks: result.totalFullMarks,
+          averagePercent: averagePercent(result),
+          gpa: result.gpa,
+          letterGrade: result.letterGrade,
+          passed: result.passed,
+          published,
+          publishedAt: published ? serverTimestamp() : null,
+          meritPosition:
+            typeof result.meritPosition === 'number' ? result.meritPosition : null,
+          updatedBy: sanitizeText(actorName, 128),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+    const first = entries[0].result;
+    await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
+      actionType: 'exam',
+      classId: first.classId,
+      studentId: first.studentId,
+      studentName: entries[0].studentName,
+      summaryBn: `${contextLabel || first.examTitle}: ${entries.length} জন শিক্ষার্থীর নম্বর একবারে সেভ হয়েছে`,
+      summaryEn: `${contextLabel || first.examTitle}: saved marks for ${entries.length} students in one batch`,
+    });
+    return entries.length;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

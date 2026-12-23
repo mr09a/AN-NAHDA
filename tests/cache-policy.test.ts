@@ -1,0 +1,87 @@
+import { describe, expect, test } from 'bun:test';
+
+// Minimal localStorage stub for the policy module.
+const store = new Map<string, string>();
+(globalThis as Record<string, unknown>).localStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => void store.set(k, v),
+  removeItem: (k: string) => void store.delete(k),
+  key: (i: number) => Array.from(store.keys())[i] ?? null,
+  get length() {
+    return store.size;
+  },
+};
+
+const {
+  LOW_CHURN_TTL_MS,
+  clearCollectionSyncTimestamps,
+  getRequiredScopesForTab,
+  markCollectionSynced,
+  mergeActivatedScopes,
+  readCachedDashboardSummary,
+  shouldRefreshFromServer,
+  writeCachedDashboardSummary,
+} = await import('../src/lib/v2/cachePolicy');
+
+describe('cache policy: refresh without change reads nothing', () => {
+  test('first load with empty phone cache must fetch', () => {
+    expect(shouldRefreshFromServer('ws', 'routines', LOW_CHURN_TTL_MS, false)).toBe(true);
+  });
+
+  test('cached rows inside TTL skip the server', () => {
+    const now = 1_000_000_000;
+    markCollectionSynced('ws', 'routines', now);
+    expect(
+      shouldRefreshFromServer('ws', 'routines', LOW_CHURN_TTL_MS, true, now + 60_000)
+    ).toBe(false);
+  });
+
+  test('cached rows older than TTL refresh once', () => {
+    const now = 1_000_000_000;
+    markCollectionSynced('ws', 'holidays', now);
+    expect(
+      shouldRefreshFromServer('ws', 'holidays', LOW_CHURN_TTL_MS, true, now + LOW_CHURN_TTL_MS)
+    ).toBe(true);
+  });
+
+  test('explicit sync clears timestamps so next load refetches', () => {
+    const now = 1_000_000_000;
+    markCollectionSynced('ws', 'classes', now);
+    clearCollectionSyncTimestamps('ws');
+    expect(shouldRefreshFromServer('ws', 'classes', LOW_CHURN_TTL_MS, true, now)).toBe(true);
+  });
+});
+
+describe('tab scopes: only what the page needs', () => {
+  test('students tab does not read routine, holidays, invites or exam schedules', () => {
+    const scopes = getRequiredScopesForTab('students', 'admin');
+    expect(scopes).toEqual(['students']);
+  });
+
+  test('dashboard does not activate staff admin or exam schedules', () => {
+    const scopes = getRequiredScopesForTab('overview', 'admin');
+    expect(scopes).not.toContain('staff_admin');
+    expect(scopes).not.toContain('exam_schedules');
+    expect(scopes).not.toContain('accounts');
+    expect(scopes).not.toContain('logs');
+  });
+
+  test('guardian settings never activates staff admin', () => {
+    expect(getRequiredScopesForTab('settings', 'guardian')).not.toContain('staff_admin');
+  });
+
+  test('merge returns null when nothing new is needed', () => {
+    const prev = new Set(getRequiredScopesForTab('students', 'admin'));
+    expect(mergeActivatedScopes(prev, ['students'])).toBeNull();
+    expect(mergeActivatedScopes(prev, ['fees'])?.has('fees')).toBe(true);
+  });
+});
+
+describe('dashboard summary survives refresh', () => {
+  test('write then read round-trips counts', () => {
+    writeCachedDashboardSummary('ws', { totalStudents: 10, activeStudents: 9 });
+    const read = readCachedDashboardSummary('ws');
+    expect(read?.totalStudents).toBe(10);
+    expect(read?.activeStudents).toBe(9);
+  });
+});

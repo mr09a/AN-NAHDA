@@ -691,11 +691,11 @@ export default function App() {
           const recheckKey = `annahda_access_recheck_ts:${ws.id}:${authUser.uid}`;
           let shouldRecheck = true;
           try {
-            const lastTs = Number(sessionStorage.getItem(recheckKey) || 0);
+            const lastTs = Number(localStorage.getItem(recheckKey) || 0);
             if (lastTs && Date.now() - lastTs < 15 * 60_000) {
               shouldRecheck = false;
             } else {
-              sessionStorage.setItem(recheckKey, String(Date.now()));
+              localStorage.setItem(recheckKey, String(Date.now()));
             }
           } catch {
             shouldRecheck = false;
