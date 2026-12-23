@@ -40,6 +40,8 @@ import {
   DEFAULT_ALIA_ROUTINE_TEMPLATE,
   buildGuardianReminderText,
   getAcademicSeasonPhase,
+  phoneMatchesQuery,
+  studentMatchesSearch,
 } from '../src/lib/i18n';
 import {
   sanitizeBackupRoutine,
@@ -1254,6 +1256,61 @@ describe('December result focus and native marksheet downloads', () => {
     });
     expect(optionalFail.passed).toBe(true);
     expect(optionalFail.gpa).toBe(4.0);
+  });
+});
+
+describe('normalized mobile number search and class-first student list with sibling grouping', () => {
+  test('phoneMatchesQuery and studentMatchesSearch match Bengali/English digits, +880, dashes, spaces, and secondary phone without polluting short rolls', () => {
+    const stu = makeStudent({
+      id: 'stu-phone-1',
+      classRoll: 5,
+      admissionNo: '2026-0205',
+      nameBn: 'রাফি আহমেদ',
+      guardianPhone: '০১৭১১-২২৩ ৩৪৪',
+      guardianPhone2: '+880 1987-654321',
+    });
+
+    // Primary phone variants
+    expect(phoneMatchesQuery(stu.guardianPhone, '01711223344')).toBe(true);
+    expect(phoneMatchesQuery(stu.guardianPhone, '০১৭১১২২৩৩৪৪')).toBe(true);
+    expect(phoneMatchesQuery(stu.guardianPhone, '+8801711223344')).toBe(true);
+    expect(phoneMatchesQuery(stu.guardianPhone, '880 1711-223344')).toBe(true);
+    expect(phoneMatchesQuery(stu.guardianPhone, '1711223344')).toBe(true);
+    expect(phoneMatchesQuery(stu.guardianPhone, '223344')).toBe(true);
+    expect(phoneMatchesQuery(stu.guardianPhone, '017')).toBe(true);
+
+    // Secondary phone via studentMatchesSearch
+    expect(studentMatchesSearch(stu, '01987654321')).toBe(true);
+    expect(studentMatchesSearch(stu, '০১৯৮৭-৬৫৪৩২১')).toBe(true);
+    expect(studentMatchesSearch(stu, '01711223344')).toBe(true);
+
+    // Short numeric roll queries must NOT falsely match every phone containing "1"
+    expect(phoneMatchesQuery('01711223344', '1')).toBe(false);
+    expect(studentMatchesSearch(stu, '1')).toBe(false);
+    expect(studentMatchesSearch(stu, '5')).toBe(true);
+    expect(studentMatchesSearch(stu, '৫')).toBe(true);
+  });
+
+  test('StudentsAndMissingView defaults to class totals only with drill-down, groups siblings together, and uses studentMatchesSearch everywhere', () => {
+    const src = readFileSync('src/components/StudentsAndMissingView.tsx', 'utf8');
+    expect(src).toContain('isClassOverviewMode');
+    expect(src).toContain('শ্রেণিভিত্তিক শিক্ষার্থী তালিকা');
+    expect(src).toContain('সর্বমোট (');
+    expect(src).toContain('groupedSearchResults');
+    expect(src).toContain('সহোদর পরিবার');
+    expect(src).toContain('renderSiblingInlineList');
+    expect(src).toContain('সহোদর / একই পরিবারের শিক্ষার্থী');
+    expect(src).toContain('otherClassSearchCount');
+    expect(src).toContain('archivedSearchCount');
+    expect(src).toContain('studentMatchesSearch(');
+    expect(src).toContain('সকল শ্রেণি');
+    expect(src).toContain('বিস্তারিত');
+
+    const feesSrc = readFileSync('src/components/FeesView.tsx', 'utf8');
+    expect(feesSrc).toContain('studentMatchesSearch(row.student, searchText)');
+
+    const modalSrc = readFileSync('src/components/StudentModal.tsx', 'utf8');
+    expect(modalSrc).toContain('studentMatchesSearch(s, siblingSearch)');
   });
 });
 

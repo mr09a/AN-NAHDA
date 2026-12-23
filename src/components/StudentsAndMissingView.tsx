@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   Download,
@@ -18,6 +19,7 @@ import {
   Printer,
   Search,
   UserMinus,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -25,8 +27,9 @@ import {
   formatNumber,
   getApplicableDocs,
   getMissingDocs,
+  isActiveStudent,
   resolveSiblingFeePlan,
-  toLatinDigits,
+  studentMatchesSearch,
   UI_TEXT,
 } from '../lib/i18n';
 import { getAssetUrl } from '../lib/appVersion';
@@ -135,6 +138,7 @@ export function StudentsAndMissingView({
   const profileSheetRef = useRef<HTMLDivElement | null>(null);
   const tcSheetRef = useRef<HTMLDivElement | null>(null);
   const rosterPrintRef = useRef<HTMLDivElement | null>(null);
+  const classSummaryPrintRef = useRef<HTMLDivElement | null>(null);
 
   useBackLayer(Boolean(profileStudent), 'student-profile-modal', () => {
     setShowDangerActions(false);
@@ -163,14 +167,82 @@ export function StudentsAndMissingView({
   const canModifyClass = (classId: string) =>
     !readOnly && (!editableClassIds || editableClassIds.includes(classId));
 
+  const classSummaryRows = useMemo(() => {
+    const countsByClass = new Map<
+      string,
+      { active: number; existing: number; newCount: number; archived: number }
+    >();
+    for (const s of students) {
+      const bucket = countsByClass.get(s.classId) || {
+        active: 0,
+        existing: 0,
+        newCount: 0,
+        archived: 0,
+      };
+      if (!isActiveStudent(s)) {
+        bucket.archived += 1;
+      } else {
+        bucket.active += 1;
+        if (s.studentType === 'existing') bucket.existing += 1;
+        else bucket.newCount += 1;
+      }
+      countsByClass.set(s.classId, bucket);
+    }
+    return sortedClasses.map((cls) => {
+      const counts = countsByClass.get(cls.id) || {
+        active: 0,
+        existing: 0,
+        newCount: 0,
+        archived: 0,
+      };
+      return {
+        cls,
+        ...counts,
+      };
+    });
+  }, [students, sortedClasses]);
+
+  const totalSummary = useMemo(() => {
+    return classSummaryRows.reduce(
+      (acc, row) => {
+        acc.active += row.active;
+        acc.existing += row.existing;
+        acc.newCount += row.newCount;
+        acc.archived += row.archived;
+        return acc;
+      },
+      { active: 0, existing: 0, newCount: 0, archived: 0 }
+    );
+  }, [classSummaryRows]);
+
+  const isClassOverviewMode =
+    mode === 'students' &&
+    selectedClassId === 'all' &&
+    !searchQuery.trim() &&
+    rosterFilter === 'all' &&
+    statusFilter === 'all' &&
+    selectedMissingDocId === 'all';
+
+  const isGlobalSearchMode =
+    mode === 'students' &&
+    selectedClassId === 'all' &&
+    searchQuery.trim().length > 0 &&
+    rosterFilter !== 'archived';
+
+  const isInsideClassMode = mode === 'students' && selectedClassId !== 'all';
+  const selectedClassObj = isInsideClassMode ? classMap.get(selectedClassId) : undefined;
+  const selectedClassSummary = isInsideClassMode
+    ? classSummaryRows.find((r) => r.cls.id === selectedClassId)
+    : undefined;
+
   const filteredStudents = useMemo(() => {
-    const q = toLatinDigits(searchQuery).trim().toLowerCase();
+    const q = searchQuery.trim();
 
     const list = students.filter((s) => {
       if (selectedClassId !== 'all' && s.classId !== selectedClassId) return false;
 
       const sType = s.studentType === 'existing' ? 'existing' : 'new';
-      const isArchived = Boolean(s.enrollmentStatus && s.enrollmentStatus !== 'active');
+      const isArchived = !isActiveStudent(s);
       if (effectiveRosterFilter === 'archived') {
         if (!isArchived) return false;
       } else {
@@ -191,9 +263,8 @@ export function StudentsAndMissingView({
         if (!isApp || s.submittedDocIds.includes(selectedMissingDocId)) return false;
       }
 
-      if (q) {
-        const hay = `${s.classRoll ?? ''} ${s.admissionNo} ${s.nameBn} ${s.nameEn} ${s.fatherName || ''} ${s.motherName || ''} ${s.birthRegNo || ''} ${s.bloodGroup || ''} ${s.guardianName} ${s.guardianRelation || ''} ${s.guardianPhone} ${s.guardianPhone2 || ''} ${s.address || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (q && !studentMatchesSearch(s, q)) {
+        return false;
       }
 
       return true;
@@ -219,7 +290,100 @@ export function StudentsAndMissingView({
     classMap,
   ]);
 
+  const otherClassSearchCount = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q || selectedClassId === 'all') return 0;
+    return students.filter(
+      (s) =>
+        s.classId !== selectedClassId &&
+        isActiveStudent(s) &&
+        studentMatchesSearch(s, q)
+    ).length;
+  }, [students, selectedClassId, searchQuery]);
+
+  const archivedSearchCount = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q || effectiveRosterFilter === 'archived') return 0;
+    return students.filter((s) => !isActiveStudent(s) && studentMatchesSearch(s, q)).length;
+  }, [students, searchQuery, effectiveRosterFilter]);
+
+  type GroupedSearchItem =
+    | {
+        kind: 'family';
+        familyId: string;
+        siblings: StudentAdmission[];
+        matchedIds: Set<string>;
+        primaryPhone: string;
+        secondaryPhone: string;
+        guardianLabel: string;
+      }
+    | {
+        kind: 'single';
+        student: StudentAdmission;
+      };
+
+  const groupedSearchResults = useMemo<GroupedSearchItem[]>(() => {
+    if (!searchQuery.trim() || effectiveRosterFilter === 'archived') return [];
+    const seenGroups = new Set<string>();
+    const out: GroupedSearchItem[] = [];
+    const matchedIdSet = new Set(filteredStudents.map((s) => s.id));
+
+    for (const stu of filteredStudents) {
+      const sibInfo = siblingPlan.byStudentId.get(stu.id);
+      if (sibInfo?.isLinked && sibInfo.siblings.length > 1) {
+        if (seenGroups.has(sibInfo.groupId)) continue;
+        seenGroups.add(sibInfo.groupId);
+        const firstWithPhone = sibInfo.siblings.find((m) => m.guardianPhone?.trim()) || stu;
+        const firstWithFather = sibInfo.siblings.find((m) => m.fatherName?.trim()) || stu;
+        out.push({
+          kind: 'family',
+          familyId: sibInfo.groupId,
+          siblings: sibInfo.siblings,
+          matchedIds: matchedIdSet,
+          primaryPhone: firstWithPhone.guardianPhone || '',
+          secondaryPhone: firstWithPhone.guardianPhone2 || '',
+          guardianLabel: firstWithFather.fatherName?.trim()
+            ? `${lang === 'bn' ? 'পিতা:' : 'Father:'} ${firstWithFather.fatherName.trim()}`
+            : firstWithFather.guardianName || '',
+        });
+      } else {
+        out.push({ kind: 'single', student: stu });
+      }
+    }
+    return out;
+  }, [filteredStudents, searchQuery, effectiveRosterFilter, siblingPlan, lang]);
+
   const visibleStudents = filteredStudents.slice(0, visibleCount);
+
+  const renderSiblingInlineList = (stu: StudentAdmission) => {
+    const sibInfo = siblingPlan.byStudentId.get(stu.id);
+    if (!sibInfo?.isLinked) return null;
+    const otherSiblings = sibInfo.siblings.filter((s) => s.id !== stu.id);
+    if (otherSiblings.length === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-1 mt-1 text-[11px] text-[#136F46]">
+        <span className="font-semibold">
+          {lang === 'bn' ? 'সহোদর:' : 'Siblings:'}
+        </span>
+        {otherSiblings.map((sib) => {
+          const sibCls = classMap.get(sib.classId);
+          return (
+            <button
+              key={sib.id}
+              type="button"
+              onClick={() => setProfileStudent(sib)}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#092C44] hover:bg-emerald-100 cursor-pointer"
+            >
+              <span className="font-semibold">{lang === 'bn' ? sib.nameBn : sib.nameEn || sib.nameBn}</span>
+              <span className="text-slate-600">
+                ({sibCls ? (lang === 'bn' ? sibCls.nameBn : sibCls.nameEn) : sib.classId})
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
 
   const handleCopyReminder = async (student: StudentAdmission) => {
     const { missingRequired, missingOptional } = getMissingDocs(student, sortedDocs);
@@ -320,6 +484,42 @@ export function StudentsAndMissingView({
 
       {/* Filter & Actions Toolbar */}
       <div className="no-print bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        {isInsideClassMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onClassFilterChange('all');
+                  setSearchQuery('');
+                  setRosterFilter('all');
+                  setStatusFilter('all');
+                  onMissingDocFilterChange('all');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'সকল শ্রেণি' : 'All Classes'}</span>
+              </button>
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-bold text-[#092C44] truncate">
+                  {selectedClassObj
+                    ? lang === 'bn'
+                      ? selectedClassObj.nameBn
+                      : selectedClassObj.nameEn
+                    : selectedClassId}
+                </h2>
+                <p className="text-xs text-slate-600 font-mono-tabular">
+                  {lang === 'bn'
+                    ? `মোট: ${formatNumber(selectedClassSummary?.active ?? 0, 'bn')} জন · পূর্ববর্তী: ${formatNumber(selectedClassSummary?.existing ?? 0, 'bn')} · নতুন: ${formatNumber(selectedClassSummary?.newCount ?? 0, 'bn')}`
+                    : `Total: ${selectedClassSummary?.active ?? 0} · Prev: ${selectedClassSummary?.existing ?? 0} · New: ${selectedClassSummary?.newCount ?? 0}`}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[220px] max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -328,29 +528,61 @@ export function StudentsAndMissingView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label={lang === 'bn' ? 'শিক্ষার্থী খুঁজুন' : 'Search students'}
-              placeholder={t.searchPlaceholder}
-              className="w-full min-h-[48px] pl-10 pr-3 py-2 text-base bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#092C44]"
+              placeholder={
+                lang === 'bn'
+                  ? 'মোবাইল নম্বর, নাম, রোল বা পিতার নাম লিখুন...'
+                  : t.searchPlaceholder
+              }
+              className="w-full min-h-[48px] pl-10 pr-9 py-2 text-base bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#092C44]"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label={lang === 'bn' ? 'খোঁজা মুছুন' : 'Clear search'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {!readOnly && (
-            <button
-              type="button"
-              onClick={() => exportStudentsCsv(filteredStudents, sortedClasses, sortedDocs, lang)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>{t.exportCsv}</span>
-            </button>
+            {isClassOverviewMode && totalSummary.archived > 0 && (
+              <button
+                type="button"
+                onClick={() => setRosterFilter('archived')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+              >
+                <span>
+                  {lang === 'bn'
+                    ? `আর্কাইভ (${formatNumber(totalSummary.archived, 'bn')})`
+                    : `Archived (${totalSummary.archived})`}
+                </span>
+              </button>
+            )}
+            {!readOnly && !isClassOverviewMode && (
+              <button
+                type="button"
+                onClick={() => exportStudentsCsv(filteredStudents, sortedClasses, sortedDocs, lang)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t.exportCsv}</span>
+              </button>
             )}
             <button
               type="button"
               onClick={() =>
                 triggerSmartPrint({
-                  targetElement: rosterPrintRef.current,
-                  title:
-                    mode === 'missing_docs'
+                  targetElement: isClassOverviewMode
+                    ? classSummaryPrintRef.current
+                    : rosterPrintRef.current,
+                  title: isClassOverviewMode
+                    ? lang === 'bn'
+                      ? 'শ্রেণিভিত্তিক মোট শিক্ষার্থী তালিকা'
+                      : 'Class-wise Student Summary'
+                    : mode === 'missing_docs'
                       ? lang === 'bn'
                         ? 'বাকি ডকুমেন্ট তালিকা'
                         : 'Pending Documents Report'
@@ -381,106 +613,108 @@ export function StudentsAndMissingView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
-          <select
-            value={selectedClassId}
-            onChange={(e) => onClassFilterChange(e.target.value)}
-            className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
-          >
-            <option value="all">{t.allClasses}</option>
-            {sortedClasses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {lang === 'bn' ? c.nameBn : c.nameEn}
-              </option>
-            ))}
-          </select>
-
-          {mode === 'students' && (
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              {(
-                [
-                  { id: 'all', bn: 'মোট তালিকা', en: 'All Students' },
-                  { id: 'existing', bn: 'পূর্ববর্তী', en: 'Previous' },
-                  { id: 'new', bn: 'নতুন ভর্তি', en: 'New Admissions' },
-                  { id: 'archived', bn: 'আর্কাইভ', en: 'Archived' },
-                ] as const
-              ).map((seg) => (
-                <button
-                  key={seg.id}
-                  type="button"
-                  onClick={() => setRosterFilter(seg.id)}
-                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    rosterFilter === seg.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {lang === 'bn' ? seg.bn : seg.en}
-                </button>
+        {!isClassOverviewMode && (
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
+            <select
+              value={selectedClassId}
+              onChange={(e) => onClassFilterChange(e.target.value)}
+              className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+            >
+              <option value="all">{t.allClasses}</option>
+              {sortedClasses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {lang === 'bn' ? c.nameBn : c.nameEn}
+                </option>
               ))}
-            </div>
-          )}
+            </select>
 
-          <select
-            value={selectedMissingDocId}
-            onChange={(e) => onMissingDocFilterChange(e.target.value)}
-            className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
-          >
-            <option value="all">
-              {lang === 'bn' ? 'সকল ডকুমেন্ট ফিল্টার' : 'Filter by Missing Document'}
-            </option>
-            {sortedDocs.map((d) => (
-              <option key={d.id} value={d.id}>
-                {lang === 'bn' ? `বাকি: ${d.nameBn}` : `Missing: ${d.nameEn}`}
+            {mode === 'students' && (
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {(
+                  [
+                    { id: 'all', bn: 'মোট তালিকা', en: 'All Students' },
+                    { id: 'existing', bn: 'পূর্ববর্তী', en: 'Previous' },
+                    { id: 'new', bn: 'নতুন ভর্তি', en: 'New Admissions' },
+                    { id: 'archived', bn: 'আর্কাইভ', en: 'Archived' },
+                  ] as const
+                ).map((seg) => (
+                  <button
+                    key={seg.id}
+                    type="button"
+                    onClick={() => setRosterFilter(seg.id)}
+                    className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      rosterFilter === seg.id
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {lang === 'bn' ? seg.bn : seg.en}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <select
+              value={selectedMissingDocId}
+              onChange={(e) => onMissingDocFilterChange(e.target.value)}
+              className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+            >
+              <option value="all">
+                {lang === 'bn' ? 'সকল ডকুমেন্ট ফিল্টার' : 'Filter by Missing Document'}
               </option>
-            ))}
-          </select>
-
-          {mode === 'students' && (
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              {(['all', 'complete', 'incomplete'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setStatusFilter(tab)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    statusFilter === tab
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab === 'all'
-                    ? t.statusAll
-                    : tab === 'complete'
-                      ? t.statusComplete
-                      : t.statusIncomplete}
-                </button>
+              {sortedDocs.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {lang === 'bn' ? `বাকি: ${d.nameBn}` : `Missing: ${d.nameEn}`}
+                </option>
               ))}
-            </div>
-          )}
+            </select>
 
-          {mode === 'missing_docs' && (
-            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeAppGuide}
-                onChange={(e) => setIncludeAppGuide(e.target.checked)}
-                className="w-4 h-4 accent-[#136F46] cursor-pointer"
-              />
-              <span>
-                {lang === 'bn' ? 'অ্যাপ ডাউনলোড গাইড যুক্ত করুন' : 'Include app download guide'}
-              </span>
-            </label>
-          )}
+            {mode === 'students' && (
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {(['all', 'complete', 'incomplete'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setStatusFilter(tab)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      statusFilter === tab
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab === 'all'
+                      ? t.statusAll
+                      : tab === 'complete'
+                        ? t.statusComplete
+                        : t.statusIncomplete}
+                  </button>
+                ))}
+              </div>
+            )}
 
-          <span className="ml-auto text-xs font-mono-tabular text-slate-500">
-            {lang === 'bn'
-              ? `তালিকায়: ${formatNumber(filteredStudents.length, 'bn')} জন`
-              : `${filteredStudents.length} records`}
-          </span>
-        </div>
+            {mode === 'missing_docs' && (
+              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeAppGuide}
+                  onChange={(e) => setIncludeAppGuide(e.target.checked)}
+                  className="w-4 h-4 accent-[#136F46] cursor-pointer"
+                />
+                <span>
+                  {lang === 'bn' ? 'অ্যাপ ডাউনলোড গাইড যুক্ত করুন' : 'Include app download guide'}
+                </span>
+              </label>
+            )}
 
-        {readOnly && (
+            <span className="ml-auto text-xs font-mono-tabular text-slate-500">
+              {lang === 'bn'
+                ? `তালিকায়: ${formatNumber(filteredStudents.length, 'bn')} জন`
+                : `${filteredStudents.length} records`}
+            </span>
+          </div>
+        )}
+
+        {readOnly && !isClassOverviewMode && (
           <div className="no-print bg-indigo-50/70 border border-indigo-200/80 rounded-lg px-3.5 py-2 text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2">
             <span>
               {lang === 'bn'
@@ -494,11 +728,329 @@ export function StudentsAndMissingView({
         )}
       </div>
 
-      {/* Main Data List + Table */}
+      {/* LEVEL 1: Clean Class-by-Class Total Summary ONLY (Nothing else below!) */}
+      {isClassOverviewMode ? (
+        <div
+          ref={classSummaryPrintRef}
+          className={`${anyPrintOverlayOpen ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
+        >
+          <div className="px-4 sm:px-5 py-3.5 bg-[#092C44] text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#E5A913] shrink-0" />
+              <h2 className="font-display text-sm sm:text-base font-bold">
+                {lang === 'bn'
+                  ? 'শ্রেণিভিত্তিক শিক্ষার্থী তালিকা'
+                  : 'Class-wise Student Totals'}
+              </h2>
+            </div>
+            <div className="font-mono-tabular text-xs sm:text-sm font-bold text-[#FDE68A]">
+              {lang === 'bn'
+                ? `মোট শিক্ষার্থী: ${formatNumber(totalSummary.active, 'bn')} জন`
+                : `Total Students: ${totalSummary.active}`}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600">
+                  <th className="py-3 pl-4 sm:pl-5 pr-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
+                  <th className="py-3 px-3 text-center">{lang === 'bn' ? 'মোট শিক্ষার্থী' : 'Total'}</th>
+                  <th className="py-3 px-3 text-center hidden sm:table-cell">
+                    {lang === 'bn' ? 'পূর্ববর্তী' : 'Previous'}
+                  </th>
+                  <th className="py-3 px-3 text-center hidden sm:table-cell">
+                    {lang === 'bn' ? 'নতুন ভর্তি' : 'New'}
+                  </th>
+                  <th className="no-print py-3 pl-3 pr-4 sm:pr-5 text-right">
+                    {lang === 'bn' ? 'বিস্তারিত' : 'Details'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {classSummaryRows.map((row) => (
+                  <tr
+                    key={row.cls.id}
+                    onClick={() => {
+                      onClassFilterChange(row.cls.id);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    <td className="py-3 pl-4 sm:pl-5 pr-3 font-bold text-[#092C44]">
+                      {lang === 'bn' ? row.cls.nameBn : row.cls.nameEn}
+                    </td>
+                    <td className="py-3 px-3 text-center">
+                      <span className="font-mono-tabular font-extrabold text-base text-[#092C44]">
+                        {formatNumber(row.active, lang)}
+                      </span>
+                      <span className="text-xs text-slate-500 ml-1">
+                        {lang === 'bn' ? 'জন' : ''}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-center font-mono-tabular text-slate-600 hidden sm:table-cell">
+                      {formatNumber(row.existing, lang)}
+                    </td>
+                    <td className="py-3 px-3 text-center font-mono-tabular text-[#136F46] font-semibold hidden sm:table-cell">
+                      {formatNumber(row.newCount, lang)}
+                    </td>
+                    <td className="no-print py-3 pl-3 pr-4 sm:pr-5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClassFilterChange(row.cls.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-[#092C44] hover:text-white transition-colors cursor-pointer"
+                      >
+                        <span>{lang === 'bn' ? 'বিস্তারিত' : 'Details'}</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-100 border-t-2 border-[#092C44]/30 font-bold text-[#092C44] text-sm">
+                  <td className="py-3 pl-4 sm:pl-5 pr-3">
+                    {lang === 'bn'
+                      ? `সর্বমোট (${formatNumber(classSummaryRows.length, 'bn')}টি শ্রেণি)`
+                      : `Grand Total (${classSummaryRows.length} classes)`}
+                  </td>
+                  <td className="py-3 px-3 text-center font-mono-tabular text-base">
+                    {formatNumber(totalSummary.active, lang)} {lang === 'bn' ? 'জন' : ''}
+                  </td>
+                  <td className="py-3 px-3 text-center font-mono-tabular hidden sm:table-cell">
+                    {formatNumber(totalSummary.existing, lang)}
+                  </td>
+                  <td className="py-3 px-3 text-center font-mono-tabular text-[#136F46] hidden sm:table-cell">
+                    {formatNumber(totalSummary.newCount, lang)}
+                  </td>
+                  <td className="no-print py-3 pl-3 pr-4 sm:pr-5" />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      ) : isGlobalSearchMode ? (
+        /* LEVEL 1B: Global Search Results (Siblings grouped together with their classes!) */
+        <div
+          ref={rosterPrintRef}
+          className={`${anyPrintOverlayOpen ? 'no-print ' : ''}space-y-3 print-clean-container`}
+        >
+          {groupedSearchResults.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+              <Search className="w-8 h-8 text-slate-300 mx-auto" />
+              <h3 className="text-sm font-semibold text-slate-900">
+                {lang === 'bn'
+                  ? `"${searchQuery}" দিয়ে কোনো সক্রিয় শিক্ষার্থী পাওয়া যায়নি`
+                  : `No active student found for "${searchQuery}"`}
+              </h3>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {archivedSearchCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRosterFilter('archived')}
+                    className="min-h-[40px] px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer"
+                  >
+                    {lang === 'bn'
+                      ? `আর্কাইভে ${formatNumber(archivedSearchCount, 'bn')} জন পাওয়া গেছে — দেখুন`
+                      : `View ${archivedSearchCount} match(es) in Archive`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="min-h-[40px] px-4 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg cursor-pointer"
+                >
+                  {lang === 'bn' ? 'খোঁজা মুছে শ্রেণি তালিকায় ফিরুন' : 'Back to class list'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            groupedSearchResults.map((group) => {
+              if (group.kind === 'family') {
+                return (
+                  <div
+                    key={group.familyId}
+                    className="bg-white border-2 border-emerald-200 rounded-xl overflow-hidden shadow-xs"
+                  >
+                    <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1 font-bold text-[#136F46]">
+                          <Users className="w-3.5 h-3.5" />
+                          {lang === 'bn'
+                            ? `সহোদর পরিবার (${formatNumber(group.siblings.length, 'bn')} জন)`
+                            : `Siblings (${group.siblings.length})`}
+                        </span>
+                        {group.guardianLabel && (
+                          <span className="text-slate-700 font-medium">{group.guardianLabel}</span>
+                        )}
+                      </div>
+                      {!readOnly && (group.primaryPhone || group.secondaryPhone) && (
+                        <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-xs font-bold text-[#092C44]">
+                          {group.primaryPhone && (
+                            <a href={`tel:${group.primaryPhone}`} className="inline-flex items-center gap-1 hover:underline">
+                              <Phone className="w-3 h-3" />
+                              {group.primaryPhone}
+                            </a>
+                          )}
+                          {group.secondaryPhone && (
+                            <a href={`tel:${group.secondaryPhone}`} className="text-slate-600 hover:underline">
+                              · {group.secondaryPhone}
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {group.siblings.map((sib) => {
+                        const sibCls = classMap.get(sib.classId);
+                        const sibInfo = siblingPlan.byStudentId.get(sib.id);
+                        const isDirectMatch = group.matchedIds.has(sib.id);
+                        return (
+                          <div
+                            key={sib.id}
+                            className={`px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${
+                              isDirectMatch ? 'bg-amber-50/35' : ''
+                            }`}
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <span className="font-bold text-white bg-[#092C44] px-2 py-0.5 rounded">
+                                  {sibCls ? (lang === 'bn' ? sibCls.nameBn : sibCls.nameEn) : sib.classId}
+                                </span>
+                                <span className="font-mono-tabular font-semibold text-slate-600">
+                                  {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(sib.classRoll ?? '-', lang)}
+                                </span>
+                                {!readOnly && sibInfo && (
+                                  <span
+                                    className={`text-[11px] font-bold px-1.5 py-0.5 rounded border ${
+                                      sibInfo.effectiveRole === 'half'
+                                        ? 'bg-emerald-50 text-[#136F46] border-emerald-200'
+                                        : 'bg-slate-100 text-[#092C44] border-slate-200'
+                                    }`}
+                                  >
+                                    {sibInfo.effectiveRole === 'half' ? '৫০% ফি' : '১০০% ফি'}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-sm font-bold text-slate-900">
+                                {lang === 'bn' ? sib.nameBn : sib.nameEn || sib.nameBn}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setProfileStudent(sib)}
+                                className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>{lang === 'bn' ? 'বিস্তারিত' : 'Details'}</span>
+                              </button>
+                              {canModifyClass(sib.classId) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditStudent(sib)}
+                                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>{t.edit}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              }
+
+              const stu = group.student;
+              const cls = classMap.get(stu.classId);
+              return (
+                <div
+                  key={stu.id}
+                  className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-bold text-[#092C44] bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
+                        {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : stu.classId}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-slate-600">
+                        {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '-', lang)}
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-slate-900">
+                      {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                    </p>
+                    <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      {stu.fatherName && (
+                        <span>
+                          {lang === 'bn' ? 'পিতা:' : 'Father:'} {stu.fatherName}
+                        </span>
+                      )}
+                      {!readOnly && stu.guardianPhone && (
+                        <a
+                          href={`tel:${stu.guardianPhone}`}
+                          className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#092C44] hover:underline"
+                        >
+                          <Phone className="w-3 h-3" />
+                          {stu.guardianPhone}
+                        </a>
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setProfileStudent(stu)}
+                      className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'বিস্তারিত' : 'Details'}</span>
+                    </button>
+                    {canModifyClass(stu.classId) && (
+                      <button
+                        type="button"
+                        onClick={() => onEditStudent(stu)}
+                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>{t.edit}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+      /* LEVEL 2: Inside Selected Class / Active Filter / Missing Docs Table */
       <div
         ref={rosterPrintRef}
         className={`${anyPrintOverlayOpen ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
       >
+        {isInsideClassMode && searchQuery.trim() && otherClassSearchCount > 0 && (
+          <div className="no-print px-4 py-2.5 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+            <span>
+              {lang === 'bn'
+                ? `অন্য শ্রেণিতে "${searchQuery}" দিয়ে আরও ${formatNumber(otherClassSearchCount, 'bn')} জন শিক্ষার্থী পাওয়া গেছে।`
+                : `${otherClassSearchCount} more match(es) found in other classes for "${searchQuery}".`}
+            </span>
+            <button
+              type="button"
+              onClick={() => onClassFilterChange('all')}
+              className="font-bold text-[#092C44] underline cursor-pointer"
+            >
+              {lang === 'bn' ? 'সব শ্রেণিতে দেখুন' : 'Search all classes'}
+            </button>
+          </div>
+        )}
         {filteredStudents.length === 0 ? (
           <div className="p-12 text-center">
             <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto mb-3" />
@@ -508,17 +1060,40 @@ export function StudentsAndMissingView({
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
               {mode === 'missing_docs' ? t.allClearDesc : t.noStudentsDesc}
             </p>
-            {searchQuery && (<button type="button" onClick={() => setSearchQuery('')} className="mt-4 mr-2 inline-flex min-h-[48px] items-center px-4 py-2 text-base font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl cursor-pointer">{lang === 'bn' ? 'খোঁজা মুছে সব দেখুন' : 'Clear search'}</button>)}
-            {mode === 'students' && !readOnly && (!editableClassIds || editableClassIds.length > 0) && (
-              <button
-                type="button"
-                onClick={() => onAddStudent()}
-                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t.newAdmission}</span>
-              </button>
-            )}
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {archivedSearchCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setRosterFilter('archived')}
+                  className="inline-flex min-h-[40px] items-center px-4 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl cursor-pointer"
+                >
+                  {lang === 'bn'
+                    ? `আর্কাইভে ${formatNumber(archivedSearchCount, 'bn')} জন পাওয়া গেছে`
+                    : `${archivedSearchCount} in Archive`}
+                </button>
+              )}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="inline-flex min-h-[40px] items-center px-4 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl cursor-pointer"
+                >
+                  {lang === 'bn' ? 'খোঁজা মুছে সব দেখুন' : 'Clear search'}
+                </button>
+              )}
+              {mode === 'students' && !readOnly && (!editableClassIds || editableClassIds.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAddStudent(selectedClassId !== 'all' ? selectedClassId : undefined)
+                  }
+                  className="inline-flex min-h-[40px] items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.newAdmission}</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <>
@@ -579,6 +1154,7 @@ export function StudentsAndMissingView({
                         >
                           {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
                         </button>
+                        {renderSiblingInlineList(stu)}
                       </div>
                       <button
                         type="button"
@@ -689,10 +1265,10 @@ export function StudentsAndMissingView({
                       <button
                         type="button"
                         onClick={() => setProfileStudent(stu)}
-                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                       >
-                        <FileText className="w-3 h-3" />
-                        <span>{lang === 'bn' ? 'প্রোফাইল' : 'Profile'}</span>
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'বিস্তারিত' : 'Details'}</span>
                       </button>
                       {canArchive && onRestoreStudent && stu.enrollmentStatus && stu.enrollmentStatus !== 'active' && (
                         <button type="button" onClick={() => void onRestoreStudent(stu)} className="min-h-[44px] px-3 py-2 text-sm font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
@@ -803,6 +1379,7 @@ export function StudentsAndMissingView({
                               </span>
                             )}
                           </div>
+                          {renderSiblingInlineList(stu)}
                           <div className="text-xs text-slate-500 mt-0.5">
                             {stu.admissionDate}
                             {stu.hijriDateLabel ? ` · ${stu.hijriDateLabel}` : ''}
@@ -945,11 +1522,11 @@ export function StudentsAndMissingView({
                             <button
                               type="button"
                               onClick={() => setProfileStudent(stu)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                              title={lang === 'bn' ? 'প্রোফাইল প্রিন্ট' : 'Print Profile'}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                              title={lang === 'bn' ? 'বিস্তারিত প্রোফাইল' : 'Student Details'}
                             >
-                              <FileText className="w-3 h-3" />
-                              <span>{lang === 'bn' ? 'প্রোফাইল' : 'Profile'}</span>
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>{lang === 'bn' ? 'বিস্তারিত' : 'Details'}</span>
                             </button>
                             {canArchive && onRestoreStudent && stu.enrollmentStatus && stu.enrollmentStatus !== 'active' && (
                               <button type="button" onClick={() => void onRestoreStudent(stu)} className="min-h-[44px] px-3 py-2 text-sm font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
@@ -1143,6 +1720,7 @@ export function StudentsAndMissingView({
           </>
         )}
       </div>
+      )}
 
       {/* PRINTABLE STUDENT ADMISSION PROFILE MODAL */}
       {profileStudent && (() => {
@@ -1354,6 +1932,65 @@ export function StudentsAndMissingView({
                     </div>
                   )}
                 </div>
+
+                {(() => {
+                  const sibRes = siblingPlan.byStudentId.get(profileStudent.id);
+                  if (!sibRes?.isLinked || sibRes.siblings.length <= 1) return null;
+                  return (
+                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 space-y-2">
+                      <p className="text-xs font-bold text-[#136F46] flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'bn'
+                            ? `সহোদর / একই পরিবারের শিক্ষার্থী (${formatNumber(sibRes.siblings.length, 'bn')} জন)`
+                            : `Siblings in Same Family (${sibRes.siblings.length})`}
+                        </span>
+                      </p>
+                      <div className="space-y-1.5">
+                        {sibRes.siblings.map((sib) => {
+                          const sibCls = classMap.get(sib.classId);
+                          const isCurrent = sib.id === profileStudent.id;
+                          return (
+                            <div
+                              key={sib.id}
+                              className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+                                isCurrent
+                                  ? 'bg-white border-[#092C44]/40 font-bold'
+                                  : 'bg-white border-emerald-200/80'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span className="font-bold text-white bg-[#092C44] px-2 py-0.5 rounded">
+                                  {sibCls ? (lang === 'bn' ? sibCls.nameBn : sibCls.nameEn) : sib.classId}
+                                </span>
+                                <span className="font-mono-tabular text-slate-600">
+                                  {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(sib.classRoll ?? '-', lang)}
+                                </span>
+                                <span className="text-slate-900 font-semibold">
+                                  {lang === 'bn' ? sib.nameBn : sib.nameEn || sib.nameBn}
+                                </span>
+                                {isCurrent && (
+                                  <span className="text-[11px] text-[#136F46] font-bold">
+                                    ({lang === 'bn' ? 'বর্তমান' : 'Current'})
+                                  </span>
+                                )}
+                              </div>
+                              {!isCurrent && (
+                                <button
+                                  type="button"
+                                  onClick={() => setProfileStudent(sib)}
+                                  className="no-print min-h-[30px] px-2.5 py-1 text-[11px] font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded hover:bg-[#092C44] hover:text-white cursor-pointer"
+                                >
+                                  {lang === 'bn' ? 'বিস্তারিত দেখুন' : 'View Details'}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <EnrollmentTimeline
                   history={enrollmentHistory.filter((row) => row.studentId === profileStudent.id)}

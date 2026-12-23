@@ -25,6 +25,7 @@ import {
   GUARDIAN_RELATION_OPTIONS,
   isActiveStudent,
   resolveSiblingFeePlan,
+  studentMatchesSearch,
   toLatinDigits,
   UI_TEXT,
 } from '../lib/i18n';
@@ -301,10 +302,9 @@ export function StudentModal({
         if (!isActiveStudent(s)) return false;
         if (studentToEdit && s.id === studentToEdit.id) return false;
         if (linkedIds.has(s.id)) return false;
-        const hay = `${s.nameBn} ${s.nameEn} ${s.fatherName || ''} ${s.guardianName} ${s.guardianPhone} ${s.classRoll ?? ''}`.toLowerCase();
-        return hay.includes(q);
+        return studentMatchesSearch(s, siblingSearch);
       })
-      .slice(0, 5);
+      .slice(0, 8);
   }, [siblingSearch, allStudents, studentToEdit, draftSiblingResolution]);
 
   const applicableDocs = getApplicableDocs(docTypes, classId);

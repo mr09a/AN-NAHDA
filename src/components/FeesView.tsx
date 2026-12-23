@@ -35,6 +35,7 @@ import {
   numberToBengaliWords,
   numberToEnglishWords,
   resolveSiblingFeePlan,
+  studentMatchesSearch,
   toLatinDigits,
 } from '../lib/i18n';
 import { exportFeePaymentsCsv } from '../lib/workspaceService';
@@ -343,18 +344,7 @@ export function FeesView({
         if (statusFilter === 'due' && row.status === 'paid') return false;
         if (statusFilter === 'siblings' && !row.siblingInfo?.isLinked) return false;
         if (!q) return true;
-        const haystack = [
-          row.student.nameBn,
-          row.student.nameEn,
-          row.student.fatherName || '',
-          row.student.admissionNo,
-          String(row.student.classRoll ?? ''),
-          row.student.guardianPhone,
-          row.student.guardianName,
-        ]
-          .join(' ')
-          .toLowerCase();
-        return haystack.includes(q);
+        return studentMatchesSearch(row.student, searchText);
       });
   }, [
     students,

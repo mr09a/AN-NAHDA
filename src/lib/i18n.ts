@@ -1091,6 +1091,105 @@ export function normalizePhoneForMatch(raw?: string): string {
   return tail10;
 }
 
+function stripBdPhonePrefix(digits: string): string {
+  if (digits.startsWith('880') && digits.length >= 11) return digits.slice(3);
+  if (digits.startsWith('0') && digits.length === 11) return digits.slice(1);
+  return digits;
+}
+
+export function isPhoneLikeQuery(rawQuery: string): boolean {
+  const clean = toLatinDigits(rawQuery || '').trim();
+  if (!clean) return false;
+  const digits = clean.replace(/\D/g, '');
+  return (digits.length >= 4 || clean.startsWith('01') || clean.startsWith('+88')) && /^[\d+\-\s()]+$/.test(clean);
+}
+
+export function phoneMatchesQuery(rawPhone: string | undefined, rawQuery: string): boolean {
+  if (!rawPhone || !rawQuery) return false;
+  const qClean = toLatinDigits(rawQuery).trim().toLowerCase();
+  if (!qClean) return false;
+  const qDigits = qClean.replace(/\D/g, '');
+  if (!qDigits) return false;
+  // Require 4+ digits (or explicit BD mobile prefix like 01 / +88) so short roll numbers don't match every phone.
+  if (qDigits.length < 4 && !qClean.startsWith('01') && !qClean.startsWith('+88')) return false;
+
+  const pDigits = toLatinDigits(rawPhone).replace(/\D/g, '');
+  if (!pDigits) return false;
+
+  if (pDigits.includes(qDigits)) return true;
+
+  const pNorm = stripBdPhonePrefix(pDigits);
+  const qNorm = stripBdPhonePrefix(qDigits);
+  if (qNorm.length >= 3 && pNorm.includes(qNorm)) return true;
+  if (qDigits.length >= 10 && pDigits.length >= 10 && pDigits.slice(-10) === qDigits.slice(-10)) {
+    return true;
+  }
+  return false;
+}
+
+export function studentMatchesSearch(
+  student: Pick<
+    StudentAdmission,
+    | 'classRoll'
+    | 'admissionNo'
+    | 'nameBn'
+    | 'nameEn'
+    | 'fatherName'
+    | 'motherName'
+    | 'birthRegNo'
+    | 'bloodGroup'
+    | 'guardianName'
+    | 'guardianRelation'
+    | 'guardianPhone'
+    | 'guardianPhone2'
+    | 'address'
+  >,
+  rawQuery: string
+): boolean {
+  const q = toLatinDigits(rawQuery || '').trim().toLowerCase();
+  if (!q) return true;
+
+  if (
+    phoneMatchesQuery(student.guardianPhone, rawQuery) ||
+    phoneMatchesQuery(student.guardianPhone2, rawQuery)
+  ) {
+    return true;
+  }
+
+  const qDigits = q.replace(/\D/g, '');
+  if (isPhoneLikeQuery(rawQuery) && qDigits.length >= 4) {
+    const admDigits = toLatinDigits(student.admissionNo || '').replace(/\D/g, '');
+    const brDigits = toLatinDigits(student.birthRegNo || '').replace(/\D/g, '');
+    if (admDigits.includes(qDigits) || brDigits.includes(qDigits)) return true;
+  }
+
+  const isShortNumeric = qDigits.length > 0 && qDigits.length < 4 && /^\d+$/.test(q);
+  if (isShortNumeric) {
+    if (String(student.classRoll ?? '') === qDigits) return true;
+    const admLower = toLatinDigits(student.admissionNo || '').toLowerCase();
+    if (admLower.includes(q)) return true;
+    return false;
+  }
+
+  const hay = toLatinDigits(
+    [
+      student.classRoll ?? '',
+      student.admissionNo || '',
+      student.nameBn || '',
+      student.nameEn || '',
+      student.fatherName || '',
+      student.motherName || '',
+      student.birthRegNo || '',
+      student.bloodGroup || '',
+      student.guardianName || '',
+      student.guardianRelation || '',
+      student.address || '',
+    ].join(' ')
+  ).toLowerCase();
+
+  return hay.includes(q);
+}
+
 export function normalizeNameForSiblingMatch(raw?: string): string {
   if (!raw) return '';
   let clean = raw
