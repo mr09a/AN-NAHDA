@@ -18,12 +18,27 @@ const icons = {
 
 export function GlobalSearch({ compact = false, darkSurface = false, onSelect, ...data }: GlobalSearchProps) {
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listId = useId();
-  const results = useMemo(() => searchWorkspace(query, data), [query, data]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const effectiveQuery = query.trim() ? (debouncedQuery || query) : '';
+  const results = useMemo(() => searchWorkspace(effectiveQuery, data), [effectiveQuery, data]);
   const showResults = (compact ? panelOpen : open) && isSearchableQuery(query);
 
   useEffect(() => {
@@ -120,7 +135,7 @@ export function GlobalSearch({ compact = false, darkSurface = false, onSelect, .
               setOpen(false);
             }
           }}
-          className="absolute right-1 top-1/2 flex min-h-[38px] min-w-[38px] -translate-y-1/2 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+          className="absolute right-0.5 top-1/2 flex min-h-[42px] min-w-[42px] -translate-y-1/2 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -189,7 +204,7 @@ export function GlobalSearch({ compact = false, darkSurface = false, onSelect, .
           aria-expanded={panelOpen}
           aria-label={data.lang === 'bn' ? 'শিক্ষার্থী, শ্রেণি বা নোটিশ খুঁজুন' : 'Search workspace'}
           title={data.lang === 'bn' ? 'খুঁজুন' : 'Search'}
-          className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer shrink-0 active:scale-95 ${
+          className={`min-h-[42px] min-w-[42px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer shrink-0 active:scale-95 ${
             panelOpen
               ? 'bg-[#D4AF37] text-[#04182B] border-[#D4AF37]'
               : darkSurface

@@ -6,6 +6,7 @@ import {
   GUARDIAN_REQUEST_TYPE_LABELS,
   sortGuardianRequestsNewestFirst,
 } from '../../lib/v2/guardianRequests';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import type {
   AcademicClass,
   GuardianRequest,
@@ -63,10 +64,13 @@ export function GuardianRequestBox({
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Staff reply state
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<GuardianRequest | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const classLabel = (classId: string) => {
     const cls = classes.find((c) => c.id === classId);
@@ -75,8 +79,20 @@ export function GuardianRequestBox({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     const stu = students.find((s) => s.id === studentId) || students[0];
-    if (!stu || !subject.trim() || !message.trim()) return;
+    if (!stu) {
+      setFormError(bn ? 'শিক্ষার্থী নির্বাচন করুন।' : 'Please select a student.');
+      return;
+    }
+    if (subject.trim().length < 2) {
+      setFormError(bn ? 'বিষয়ের শিরোনাম লিখুন।' : 'Please enter a short subject title.');
+      return;
+    }
+    if (message.trim().length < 4) {
+      setFormError(bn ? 'বিস্তারিত বার্তা লিখুন।' : 'Please write your message details.');
+      return;
+    }
     setSubmitting(true);
     try {
       await onSubmitRequest({
@@ -90,13 +106,16 @@ export function GuardianRequestBox({
       });
       setSubject('');
       setMessage('');
+      setFormError(null);
       onNotify?.(
         bn
           ? 'আপনার মতামত / আবেদন মাদ্রাসা অফিসে পাঠানো হয়েছে।'
           : 'Your request has been sent to the madrasa office.'
       );
     } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : bn ? 'পাঠানো যায়নি' : 'Could not submit');
+      const msg = err instanceof Error ? err.message : bn ? 'পাঠানো যায়নি' : 'Could not submit';
+      setFormError(msg);
+      onNotify?.(msg);
     } finally {
       setSubmitting(false);
     }
@@ -157,8 +176,17 @@ export function GuardianRequestBox({
       {isGuardian && (
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
         >
+          {formError && (
+            <p
+              role="alert"
+              className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-800"
+            >
+              {formError}
+            </p>
+          )}
           <div className="grid sm:grid-cols-2 gap-3">
             <label className="block space-y-1 text-xs font-semibold text-slate-600">
               <span>{bn ? 'সন্তান নির্বাচন করুন' : 'Student'}</span>
@@ -255,8 +283,8 @@ export function GuardianRequestBox({
                 {isAdmin && (
                   <button
                     type="button"
-                    onClick={() => void onDeleteRequest(req)}
-                    className="p-1.5 text-red-700 hover:bg-red-50 rounded-lg cursor-pointer"
+                    onClick={() => setDeleteTarget(req)}
+                    className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center p-2 text-red-700 hover:bg-red-50 rounded-xl cursor-pointer shrink-0"
                     aria-label={bn ? 'মুছুন' : 'Delete'}
                   >
                     <Trash2 className="w-4 h-4" />
@@ -295,7 +323,7 @@ export function GuardianRequestBox({
                       type="button"
                       disabled={savingId === req.id}
                       onClick={() => void handleRespond(req, 'reviewed')}
-                      className="px-3 py-1.5 text-xs font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer"
+                      className="min-h-[40px] px-3.5 py-2 text-xs font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 cursor-pointer"
                     >
                       {bn ? 'পর্যালোচনায় রাখুন' : 'Mark In Review'}
                     </button>
@@ -303,7 +331,7 @@ export function GuardianRequestBox({
                       type="button"
                       disabled={savingId === req.id}
                       onClick={() => void handleRespond(req, 'resolved')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0f5838] cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0f5838] cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>{bn ? 'জবাব দিয়ে সমাধান করুন' : 'Reply & Resolve'}</span>
@@ -315,6 +343,32 @@ export function GuardianRequestBox({
           ))}
         </div>
       )}
+      <ConfirmActionModal
+        open={Boolean(deleteTarget)}
+        lang={lang}
+        busy={deleting}
+        title={bn ? 'আবেদন / মতামত মুছবেন?' : 'Delete request?'}
+        description={
+          deleteTarget
+            ? bn
+              ? `“${deleteTarget.subject}” (${deleteTarget.guardianName}) — এটি স্থায়ীভাবে মুছে যাবে।`
+              : `“${deleteTarget.subject}” (${deleteTarget.guardianName}) will be permanently removed.`
+            : ''
+        }
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          setDeleting(true);
+          try {
+            await onDeleteRequest(deleteTarget);
+            setDeleteTarget(null);
+          } catch {
+            onNotify?.(bn ? 'আবেদনটি মোছা যায়নি — আবার চেষ্টা করুন।' : 'Could not delete request.');
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </section>
   );
 }

@@ -8,6 +8,7 @@ import {
   formatClassLabel,
   generateSeatPlan,
 } from '../../lib/v2/examPlanner';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import type {
   AcademicClass,
   ExamScheduleEntry,
@@ -60,6 +61,9 @@ export function ExamPlannerPanel({
   const [subjectBn, setSubjectBn] = useState<string>('');
   const [room, setRoom] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExamScheduleEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Seat plan state
   const [seatClassIds, setSeatClassIds] = useState<string[]>(() =>
@@ -103,9 +107,28 @@ export function ExamPlannerPanel({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!subjectBn.trim() || !dateKey) return;
+    setFormError(null);
+    if (!dateKey) {
+      setFormError(bn ? 'পরীক্ষার তারিখ নির্বাচন করুন।' : 'Please select an exam date.');
+      return;
+    }
+    if (!subjectBn.trim()) {
+      setFormError(bn ? 'বিষয়ের নাম লিখুন।' : 'Please enter the subject name.');
+      return;
+    }
+    if (startTime && endTime && endTime <= startTime) {
+      setFormError(
+        bn
+          ? 'শেষের সময় শুরুর সময়ের চেয়ে পরে হতে হবে।'
+          : 'End time must be after start time.'
+      );
+      return;
+    }
     const targetClassId = classFilter !== 'all' ? classFilter : sortedClasses[0]?.id || '';
-    if (!targetClassId) return;
+    if (!targetClassId) {
+      setFormError(bn ? 'অন্তত একটি শ্রেণি থাকা প্রয়োজন।' : 'Select a valid class first.');
+      return;
+    }
     setSaving(true);
     try {
       await onSaveSchedule({
@@ -120,9 +143,12 @@ export function ExamPlannerPanel({
         room: room.trim(),
       });
       setSubjectBn('');
+      setFormError(null);
       onNotify?.(bn ? 'পরীক্ষার রুটিন যুক্ত হয়েছে' : 'Exam schedule added');
     } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : bn ? 'সংরক্ষণ করা যায়নি' : 'Save failed');
+      const msg = err instanceof Error ? err.message : bn ? 'সংরক্ষণ করা যায়নি' : 'Save failed';
+      setFormError(msg);
+      onNotify?.(msg);
     } finally {
       setSaving(false);
     }
@@ -235,8 +261,17 @@ export function ExamPlannerPanel({
           {canManage && (
             <form
               onSubmit={handleAdd}
+              noValidate
               className="no-print grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 p-4 rounded-xl bg-slate-50 border border-slate-200"
             >
+              {formError && (
+                <p
+                  role="alert"
+                  className="col-span-full px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-800"
+                >
+                  {formError}
+                </p>
+              )}
               <input
                 type="date"
                 value={dateKey}
@@ -328,11 +363,11 @@ export function ExamPlannerPanel({
                           <td className="no-print py-2.5 px-3 text-right">
                             <button
                               type="button"
-                              onClick={() => void onDeleteSchedule(row)}
-                              className="inline-flex items-center justify-center p-1.5 text-red-700 hover:bg-red-50 rounded-lg cursor-pointer"
+                              onClick={() => setDeleteTarget(row)}
+                              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center p-2 text-red-700 hover:bg-red-50 rounded-xl cursor-pointer"
                               aria-label={bn ? 'মুছুন' : 'Delete'}
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </td>
                         )}
@@ -478,6 +513,32 @@ export function ExamPlannerPanel({
           </div>
         </div>
       )}
+      <ConfirmActionModal
+        open={Boolean(deleteTarget)}
+        lang={lang}
+        busy={deleting}
+        title={bn ? 'পরীক্ষার রুটিন মুছবেন?' : 'Delete exam schedule?'}
+        description={
+          deleteTarget
+            ? bn
+              ? `${formatClassLabel(classes, deleteTarget.classId, lang)} · ${deleteTarget.subjectBn} (${deleteTarget.dateKey}) — এটি স্থায়ীভাবে মুছে যাবে।`
+              : `${formatClassLabel(classes, deleteTarget.classId, lang)} · ${deleteTarget.subjectEn || deleteTarget.subjectBn} (${deleteTarget.dateKey}) will be permanently removed.`
+            : ''
+        }
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          setDeleting(true);
+          try {
+            await onDeleteSchedule(deleteTarget);
+            setDeleteTarget(null);
+          } catch {
+            onNotify?.(bn ? 'রুটিন মোছা যায়নি — আবার চেষ্টা করুন।' : 'Could not delete schedule.');
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </section>
   );
 }

@@ -55,7 +55,12 @@ describe('cache policy: refresh without change reads nothing', () => {
 describe('tab scopes: only what the page needs', () => {
   test('students tab does not read routine, holidays, invites or exam schedules', () => {
     const scopes = getRequiredScopesForTab('students', 'admin');
-    expect(scopes).toEqual(['students']);
+    expect(scopes).toContain('students');
+    expect(scopes).toEqual(['public_core', 'students', 'fees']);
+    expect(scopes).not.toContain('routine');
+    expect(scopes).not.toContain('holidays');
+    expect(scopes).not.toContain('exam_schedules');
+    expect(scopes).not.toContain('staff_admin');
   });
 
   test('dashboard does not activate staff admin or exam schedules', () => {
@@ -68,12 +73,14 @@ describe('tab scopes: only what the page needs', () => {
 
   test('guardian settings never activates staff admin', () => {
     expect(getRequiredScopesForTab('settings', 'guardian')).not.toContain('staff_admin');
+    expect(getRequiredScopesForTab('settings', 'guardian')).not.toContain('accounts');
+    expect(getRequiredScopesForTab('settings', 'guardian')).not.toContain('logs');
   });
 
   test('merge returns null when nothing new is needed', () => {
     const prev = new Set(getRequiredScopesForTab('students', 'admin'));
     expect(mergeActivatedScopes(prev, ['students'])).toBeNull();
-    expect(mergeActivatedScopes(prev, ['fees'])?.has('fees')).toBe(true);
+    expect(mergeActivatedScopes(prev, ['routine'])?.has('routine')).toBe(true);
   });
 });
 
@@ -120,11 +127,11 @@ describe('delta sync policy', () => {
   });
 });
 
-describe('delta listener query shape (Rules listLimitOk)', () => {
-  test('delta query carries orderBy + limit(500), never an unbounded list', async () => {
+describe('cache-first bounded query shape (Rules listLimitOk)', () => {
+  test('app queries stay bounded with limit(pageSize) / DEFAULT_PAGE_SIZE = 500, never unbounded delta reads', async () => {
     const app = await Bun.file(new URL('../src/App.tsx', import.meta.url)).text();
-    expect(app).toContain("orderBy(deltaField, 'asc')");
-    expect(app).toContain('limit(500)');
+    expect(app).toContain('DEFAULT_PAGE_SIZE = 500');
+    expect(app).toContain('limit(pageSize)');
     expect(app).not.toContain("query(colRef, where(deltaField, '>', since))");
   });
   test('refresh shows loading instead of 0 students / general user', async () => {

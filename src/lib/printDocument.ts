@@ -969,18 +969,51 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
     document.title = previousTitle;
   };
   window.addEventListener('afterprint', restoreTitle, { once: true });
-  try {
-    window.print();
-  } catch {
-    window.removeEventListener('afterprint', restoreTitle);
-    restoreTitle();
-    cleanupPrintMarker();
-    onNotify?.(
-      lang === 'bn'
-        ? 'প্রিন্টের পর্দা খোলা যায়নি — “ফাইল ডাউনলোড” বাটন ব্যবহার করুন'
-        : 'Could not open the print screen — please use the Download File button'
-    );
-    return;
+  const runBrowserPrint = () => {
+    try {
+      window.print();
+      onNotify?.(
+        lang === 'bn'
+          ? "প্রিন্ট পর্দা খোলা হয়েছে — PDF সেভ করতে ‘Save as PDF’ নির্বাচন করুন।"
+          : "Print dialog opened — choose 'Save as PDF' to download."
+      );
+    } catch {
+      window.removeEventListener('afterprint', restoreTitle);
+      restoreTitle();
+      cleanupPrintMarker();
+      onNotify?.(
+        lang === 'bn'
+          ? 'প্রিন্টের পর্দা খোলা যায়নি — “ফাইল ডাউনলোড” বাটন ব্যবহার করুন'
+          : 'Could not open the print screen — please use the Download File button'
+      );
+    }
+  };
+  const fontsReady =
+    typeof document !== 'undefined' &&
+    'fonts' in document &&
+    document.fonts &&
+    typeof document.fonts.ready?.then === 'function'
+      ? document.fonts.ready
+      : null;
+  if (fontsReady) {
+    let printed = false;
+    const printOnce = () => {
+      if (printed) return;
+      printed = true;
+      runBrowserPrint();
+    };
+    const fallbackTimer = window.setTimeout(printOnce, 250);
+    void fontsReady
+      .then(() => {
+        window.clearTimeout(fallbackTimer);
+        printOnce();
+      })
+      .catch(() => {
+        window.clearTimeout(fallbackTimer);
+        printOnce();
+      });
+  } else {
+    runBrowserPrint();
   }
   setTimeout(() => {
     restoreTitle();

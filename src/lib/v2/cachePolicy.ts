@@ -51,8 +51,14 @@ export function getRequiredScopesForTab(
   portalRole?: string | null
 ): DataScope[] {
   const base = TAB_REQUIRED_SCOPES[tab] || ['public_core'];
-  if (portalRole === 'guardian' && tab === 'overview') {
-    return Array.from(new Set([...base, 'messages']));
+  if (portalRole === 'guardian') {
+    const filtered = base.filter(
+      (scope) => scope !== 'staff_admin' && scope !== 'accounts' && scope !== 'logs'
+    );
+    if (tab === 'overview') {
+      return Array.from(new Set([...filtered, 'messages']));
+    }
+    return filtered;
   }
   return [...base];
 }
@@ -78,7 +84,56 @@ export const LOW_CHURN_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 export const MEDIUM_CHURN_TTL_MS = 30 * 60 * 1000; // 30 minutes
 export const PUBLIC_NOTICE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_SYNC_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+export const WEEKLY_FULL_SYNC_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MANUAL_SYNC_COOLDOWN_MS = 10 * 1000; // 10 seconds debounce
+
+/** Returns true when a full collection sync is required (first time, forced, or weekly refresh). */
+export function needsFullSync(
+  lastSyncMs: number,
+  force = false,
+  nowMs = Date.now(),
+  fullSyncIntervalMs = WEEKLY_FULL_SYNC_MS
+): boolean {
+  if (force || !lastSyncMs || lastSyncMs <= 0) return true;
+  return nowMs - lastSyncMs >= fullSyncIntervalMs;
+}
+
+/** Merges changed/new records by id while preserving base array identity when nothing arrived. */
+export function mergeRowsById<T extends { id: string }>(base: T[], incoming: T[]): T[] {
+  if (!incoming || incoming.length === 0) return base;
+  const byId = new Map<string, number>();
+  const next = base.slice();
+  for (let i = 0; i < next.length; i += 1) {
+    byId.set(next[i].id, i);
+  }
+  for (const row of incoming) {
+    const idx = byId.get(row.id);
+    if (idx !== undefined) {
+      next[idx] = row;
+    } else {
+      byId.set(row.id, next.length);
+      next.push(row);
+    }
+  }
+  return next;
+}
+
+export interface DailyReadEstimateInput {
+  users: number;
+  opensPerUser: number;
+  changedDocsPerDay: number;
+  firstLoadUsersPerDay: number;
+  fullListDocs: number;
+}
+
+/** Estimates daily Firestore read units for a local-first cache + changed-only sync strategy. */
+export function estimateDailyReads(input: DailyReadEstimateInput): number {
+  const firstLoads = Math.max(0, input.firstLoadUsersPerDay) * Math.max(0, input.fullListDocs);
+  const deltaPerOpen = Math.max(0, Math.min(input.changedDocsPerDay, 5));
+  const returningOpens =
+    Math.max(0, input.users) * Math.max(0, input.opensPerUser) * deltaPerOpen;
+  return Math.round(firstLoads + returningOpens);
+}
 
 function syncTsKey(workspaceId: string, collectionKey: string): string {
   return `${SYNC_TS_PREFIX}${workspaceId}:${collectionKey}`;

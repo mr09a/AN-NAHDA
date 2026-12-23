@@ -21,6 +21,7 @@ import {
 import { getAssetUrl } from '../lib/appVersion';
 import { useBackLayer } from '../lib/backNavigation';
 import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
+import { validatePositiveAmount } from '../lib/v2/formValidation';
 import {
   getDualCalendarSnapshot,
   parseDateKeyToLocalNoon,
@@ -2296,28 +2297,22 @@ export function FeesView({
         const maxAmt = Math.max(0, Math.abs(payment.paidAmount || 0));
         const submitReversal = async (e: React.FormEvent) => {
           e.preventDefault();
-          const latin = amountText.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).replace(/[^\d]/g, '');
-          const parsedAmt = parseInt(latin, 10) || 0;
-          if (parsedAmt <= 0) {
-            setReversalDialog((prev) =>
-              prev ? { ...prev, error: lang === 'bn' ? 'সঠিক পরিমাণ লিখুন (০-এর বেশি)।' : 'Enter a valid amount above 0.' } : null
-            );
-            return;
-          }
-          if (maxAmt > 0 && kind !== 'waiver' && parsedAmt > maxAmt) {
+          const check = validatePositiveAmount(amountText, lang, kind !== 'waiver' && maxAmt > 0 ? maxAmt : undefined);
+          if (!check.valid || !check.amount) {
             setReversalDialog((prev) =>
               prev
                 ? {
                     ...prev,
                     error:
-                      lang === 'bn'
+                      lang === 'bn' && check.amount === undefined && maxAmt > 0 && kind !== 'waiver' && check.error?.includes('সর্বোচ্চ')
                         ? `${label} সর্বোচ্চ ৳${formatNumber(maxAmt, 'bn')} পর্যন্ত করা যাবে।`
-                        : `${labelEn} cannot exceed ৳${maxAmt}.`,
+                        : check.error || (lang === 'bn' ? 'সঠিক পরিমাণ লিখুন (০-এর বেশি)।' : 'Enter a valid amount above 0.'),
                   }
                 : null
             );
             return;
           }
+          const parsedAmt = check.amount;
           if (reason.trim().length < 2) {
             setReversalDialog((prev) =>
               prev ? { ...prev, error: lang === 'bn' ? `${label}-এর অফিসিয়াল কারণ লিখুন।` : 'Please enter an official reason.' } : null

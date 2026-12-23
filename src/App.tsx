@@ -66,6 +66,7 @@ import {
   writeCachedAccess,
   type FormattedLoadError,
 } from './lib/v2/fastLoad';
+import { withPendingWriteTracking } from './lib/v2/offlineQueue';
 import {
   clearCollectionSyncTimestamps,
   getRequiredScopesForTab,
@@ -327,6 +328,7 @@ export default function App() {
   const [authResolved, setAuthResolved] = useState(false);
   const [access, setAccess] = useState<AccessProfile | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
+  const bootResolving = !authResolved || accessLoading || (Boolean(authUser) && !access);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [accessRefreshNonce, setAccessRefreshNonce] = useState(0);
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -2819,23 +2821,32 @@ export default function App() {
     payload: StudentFormPayload,
     existingId: string | null
   ) => {
-    await saveStudentAdmission(
-      workspace.id,
-      verifiedEmail || 'স্টাফ (অফিস)',
-      existingId,
-      payload,
-      docTypes,
-      hijriOffsetDays,
-      {
-        academicYear: workspace.academicYear,
-        canEditSensitiveFields: portalRole === 'admin' || portalRole === 'moderator',
-      }
+    await withPendingWriteTracking(
+      payload.nameBn ? `শিক্ষার্থী: ${payload.nameBn}` : 'শিক্ষার্থীর তথ্য সংরক্ষণ',
+      payload.nameEn ? `Student: ${payload.nameEn}` : 'Save student record',
+      () =>
+        saveStudentAdmission(
+          workspace.id,
+          verifiedEmail || 'স্টাফ (অফিস)',
+          existingId,
+          payload,
+          docTypes,
+          hijriOffsetDays,
+          {
+            academicYear: workspace.academicYear,
+            canEditSensitiveFields: portalRole === 'admin' || portalRole === 'moderator',
+          }
+        )
     );
     refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
     showToast(
       lang === 'bn'
-        ? 'শিক্ষার্থীর তথ্য ও রোল ক্লাউডে সংরক্ষণ হয়েছে'
-        : 'Student record & roll saved'
+        ? isOnline
+          ? 'শিক্ষার্থীর তথ্য ও রোল ক্লাউডে সংরক্ষণ হয়েছে'
+          : 'শিক্ষার্থীর তথ্য ফোনে জমা হয়েছে — নেট এলেই অনলাইনে যাবে'
+        : isOnline
+          ? 'Student record & roll saved'
+          : 'Student record queued offline — will sync when online'
     );
   };
 
@@ -3363,7 +3374,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleManualSync}
-                className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
+                className={`min-h-[42px] min-w-[42px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
                   solar.headerDarkSurface
                     ? 'text-slate-200 border-white/20 hover:bg-white/10'
                     : 'text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -3376,7 +3387,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setNotificationsOpen(true)}
-                className={`relative min-h-[38px] min-w-[38px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
+                className={`relative min-h-[42px] min-w-[42px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
                   solar.headerDarkSurface
                     ? 'text-slate-200 border-white/20 hover:bg-white/10'
                     : 'text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -3404,7 +3415,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={toggleLang}
-                className={`min-h-[38px] px-2.5 py-1.5 text-xs font-bold border rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
+                className={`min-h-[42px] min-w-[42px] px-2.5 py-1.5 text-xs font-bold border rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer active:scale-95 ${
                   solar.headerDarkSurface
                     ? 'text-[#F3D98B] border-white/20 hover:bg-white/10'
                     : 'text-[#092C44] border-slate-200 hover:bg-slate-50'
@@ -3466,18 +3477,10 @@ export default function App() {
           </div>
         </header>
 
-        <OfflineSyncNotice lang={lang} />
+        <OfflineSyncNotice lang={lang} onRetrySync={handleManualSync} />
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
-          {!isOnline && (
-            <div className="no-print mb-4 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm sm:text-base leading-relaxed text-amber-950" role="status">
-              <b>{lang === 'bn' ? 'অফলাইন মোড চালু।' : 'Offline mode active.'}</b>{' '}
-              {lang === 'bn'
-                ? 'সংরক্ষিত সব তথ্য দেখা যাবে। লগইন থাকা অবস্থায় নতুন ভর্তি, নম্বর, হিসাব, রুটিন ও নোটিশ ডিভাইসের ডেটাবেজে সেভ থাকবে এবং ইন্টারনেট এলেই স্বয়ংক্রিয়ভাবে আপডেট হয়ে যাবে (নতুন লগইন ও রসিদ নম্বর তৈরিতে শুধু ইন্টারনেট লাগবে)।'
-                : 'Cached records are available offline. While signed in, new admissions, marks, accounts, routines, and notices save to the device queue and sync automatically once back online (only initial sign-in and receipt numbering require internet).'}
-            </div>
-          )}
           {pagedDataNotice && (
             <div className="no-print mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-base leading-relaxed text-emerald-950" role="status">
               {lang === 'bn' ? 'অনেক তথ্য আছে — সব রেকর্ড ধাপে ধাপে (৫০০ করে) লোড করা হয়েছে, তাই বকেয়া ও রিপোর্টে সব তথ্যই ধরা হয়েছে।' : 'Large data set: all records were loaded page by page (500 at a time), so dues and reports include everything.'}
@@ -3922,14 +3925,14 @@ export default function App() {
             }
           >
           <div key={activeTab} className="crest-tab-enter">
-          {dataLoading ? (
+          {dataLoading || bootResolving ? (
             <MadrasaLoader
               variant="skeleton"
               lang={lang}
               messageBn={workspace.madrasaNameBn || 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা'}
               messageEn={workspace.madrasaNameEn || 'An-Nahda Global Model Madrasa'}
-              subtextBn="ক্লাউড থেকে সর্বশেষ তথ্য লোড হচ্ছে..."
-              subtextEn="Loading latest cloud records..."
+              subtextBn={bootResolving ? 'ব্যবহারকারীর অনুমতি যাচাই হচ্ছে...' : 'ফোনে জমা তথ্য ও সর্বশেষ রেকর্ড প্রস্তুত হচ্ছে...'}
+              subtextEn={bootResolving ? 'Checking account access...' : 'Preparing cached and latest records...'}
             />
           ) : activeTab === 'overview' || activeTab === 'classes' ? (
             <>
@@ -4237,16 +4240,24 @@ export default function App() {
               lang={lang}
               onSaveRoutine={async (routineId, payload) => {
                 if (!verifyUnlockOrPrompt('রুটিন সংরক্ষণ')) return;
-                await saveRoutineEntry(
-                  workspace.id,
-                  verifiedEmail || 'স্টাফ (অফিস)',
-                  hijriOffsetDays,
-                  routineId,
-                  payload
+                await withPendingWriteTracking('ক্লাস রুটিন সংরক্ষণ', 'Save class routine', () =>
+                  saveRoutineEntry(
+                    workspace.id,
+                    verifiedEmail || 'স্টাফ (অফিস)',
+                    hijriOffsetDays,
+                    routineId,
+                    payload
+                  )
                 );
                 refreshCachedCollections('routines');
                 showToast(
-                  lang === 'bn' ? 'ক্লাস রুটিন সংরক্ষণ হয়েছে' : 'Class routine saved'
+                  lang === 'bn'
+                    ? isOnline
+                      ? 'ক্লাস রুটিন সংরক্ষণ হয়েছে'
+                      : 'রুটিন ফোনে জমা হয়েছে — নেট এলেই যাবে'
+                    : isOnline
+                      ? 'Class routine saved'
+                      : 'Routine queued offline'
                 );
               }}
               onDeleteRoutine={async (routineId) => {
@@ -4303,16 +4314,22 @@ export default function App() {
               lang={lang}
               onSaveHoliday={async (holidayId, payload) => {
                 if (!verifyUnlockOrPrompt('ছুটির তথ্য সংরক্ষণ')) return;
-                await saveHolidayEntry(
-                  workspace.id,
-                  verifiedEmail || 'স্টাফ (অফিস)',
-                  hijriOffsetDays,
-                  holidayId,
-                  payload
+                await withPendingWriteTracking('ছুটির তথ্য সংরক্ষণ', 'Save holiday', () =>
+                  saveHolidayEntry(
+                    workspace.id,
+                    verifiedEmail || 'স্টাফ (অফিস)',
+                    hijriOffsetDays,
+                    holidayId,
+                    payload
+                  )
                 );
                 refreshCachedCollections('holidays');
                 showToast(
-                  lang === 'bn' ? 'সরকারি/মাদ্রাসা ছুটি সংরক্ষণ হয়েছে' : 'Holiday saved'
+                  lang === 'bn'
+                    ? isOnline
+                      ? 'সরকারি/মাদ্রাসা ছুটি সংরক্ষণ হয়েছে'
+                      : 'ছুটির তথ্য ফোনে জমা হয়েছে — নেট এলেই যাবে'
+                    : 'Holiday saved'
                 );
               }}
               onDeleteHoliday={async (holidayId) => {
@@ -4344,16 +4361,22 @@ export default function App() {
               }}
               onSaveNotice={async (noticeId, payload) => {
                 if (!verifyUnlockOrPrompt('নোটিশ প্রকাশ')) return;
-                await saveNoticeEntry(
-                  workspace.id,
-                  verifiedEmail || 'স্টাফ (অফিস)',
-                  hijriOffsetDays,
-                  noticeId,
-                  payload
+                await withPendingWriteTracking('নোটিশ সংরক্ষণ', 'Publish notice', () =>
+                  saveNoticeEntry(
+                    workspace.id,
+                    verifiedEmail || 'স্টাফ (অফিস)',
+                    hijriOffsetDays,
+                    noticeId,
+                    payload
+                  )
                 );
                 refreshCachedCollections('notices');
                 showToast(
-                  lang === 'bn' ? 'অফিসিয়াল নোটিশ সংরক্ষণ হয়েছে' : 'Notice published'
+                  lang === 'bn'
+                    ? isOnline
+                      ? 'অফিসিয়াল নোটিশ সংরক্ষণ হয়েছে'
+                      : 'নোটিশ ফোনে জমা হয়েছে — নেট এলেই যাবে'
+                    : 'Notice published'
                 );
               }}
               onDeleteNotice={async (noticeId) => {
@@ -4423,12 +4446,17 @@ export default function App() {
               lang={lang}
               onSaveFeePayment={async (payload, studentName) => {
                 if (!verifyUnlockOrPrompt('বেতন / ফি আদায়')) throw new Error('ফি আদায়ের অনুমতি নেই।');
-                const saved = await saveFeePayment(
-                  workspace.id,
-                  canAdmin && verifiedEmail ? verifiedEmail : 'স্টাফ (অফিস)',
-                  hijriOffsetDays,
-                  payload,
-                  studentName
+                const saved = await withPendingWriteTracking(
+                  `ফি আদায়: ${studentName}`,
+                  `Fee payment: ${studentName}`,
+                  () =>
+                    saveFeePayment(
+                      workspace.id,
+                      canAdmin && verifiedEmail ? verifiedEmail : 'স্টাফ (অফিস)',
+                      hijriOffsetDays,
+                      payload,
+                      studentName
+                    )
                 );
                 refreshCachedCollections('feePayments');
                 showToast(
@@ -4481,15 +4509,17 @@ export default function App() {
               onSave={async (payload) => {
                 if (!authUser) throw new Error('লগইন করুন');
                 if (!verifyUnlockOrPrompt('মাদ্রাসার আয়-ব্যয়')) throw new Error('অনুমতি নেই।');
-                await saveAccountEntry(
-                  workspace.id,
-                  {
-                    uid: authUser.uid,
-                    name: activeMember?.displayName || verifiedEmail || 'মাদ্রাসা অফিস',
-                    email: verifiedEmail || '',
-                  },
-                  hijriOffsetDays,
-                  payload
+                await withPendingWriteTracking('আয়-ব্যয়ের হিসাব সংরক্ষণ', 'Save account entry', () =>
+                  saveAccountEntry(
+                    workspace.id,
+                    {
+                      uid: authUser.uid,
+                      name: activeMember?.displayName || verifiedEmail || 'মাদ্রাসা অফিস',
+                      email: verifiedEmail || '',
+                    },
+                    hijriOffsetDays,
+                    payload
+                  )
                 );
                 refreshCachedCollections('accountEntries');
               }}
@@ -4568,12 +4598,17 @@ export default function App() {
               }}
               onSaveResult={async (result, studentName) => {
                 if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
-                await saveExamResult(
-                  workspace.id,
-                  activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
-                  hijriOffsetDays,
-                  result,
-                  studentName
+                await withPendingWriteTracking(
+                  `রেজাল্ট: ${studentName}`,
+                  `Exam mark: ${studentName}`,
+                  () =>
+                    saveExamResult(
+                      workspace.id,
+                      activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+                      hijriOffsetDays,
+                      result,
+                      studentName
+                    )
                 );
                 refreshCachedCollections('examResults');
                 showToast(
@@ -4584,12 +4619,17 @@ export default function App() {
               }}
               onSaveResultsBatch={async (entries, contextLabel) => {
                 if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
-                await saveExamResultsBatch(
-                  workspace.id,
-                  activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
-                  hijriOffsetDays,
-                  entries,
-                  contextLabel
+                await withPendingWriteTracking(
+                  `একসাথে নম্বর (${entries.length} জন)`,
+                  `Batch marks (${entries.length} students)`,
+                  () =>
+                    saveExamResultsBatch(
+                      workspace.id,
+                      activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+                      hijriOffsetDays,
+                      entries,
+                      contextLabel
+                    )
                 );
                 refreshCachedCollections('examResults');
               }}
@@ -5221,7 +5261,7 @@ export default function App() {
                       type="button"
                       onClick={() => navigateTo(tabId)}
                       aria-current={isActive ? 'page' : undefined}
-                      className="flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform select-none"
+                      className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform select-none"
                     >
                       <span
                         className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-colors ${
@@ -5264,7 +5304,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
-                  className="flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform select-none"
+                  className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform select-none"
                 >
                   <span
                     className={`relative flex items-center justify-center w-14 h-8 rounded-full transition-colors ${
