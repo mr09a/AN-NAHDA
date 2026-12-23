@@ -11,7 +11,9 @@ import android.os.Environment;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import androidx.activity.result.ActivityResult;
 
@@ -30,6 +32,7 @@ import com.google.android.gms.tasks.Task;
 
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Native Google sign-in, printing, and document download for the An-Nahda APK.
@@ -48,6 +51,7 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
 
     private String pendingSaveContent = null;
     private String pendingSaveFilename = null;
+    private WebView activePrintWebView = null;
 
     @Override
     public void load() {
@@ -204,11 +208,16 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
     @PluginMethod
     public void printPage(PluginCall call) {
         String title = call.getString("title", "An-Nahda-Marksheet");
-        getActivity().runOnUiThread(() -> {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity is not available for printing.", "print/no-activity");
+            return;
+        }
+        activity.runOnUiThread(() -> {
             try {
-                WebView webView = getBridge().getWebView();
+                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
                 PrintManager printManager =
-                    (PrintManager) getContext().getSystemService(Context.PRINT_SERVICE);
+                    (PrintManager) activity.getSystemService(Context.PRINT_SERVICE);
                 if (webView == null || printManager == null) {
                     call.reject("Print service is not available.", "print/unavailable");
                     return;
@@ -228,6 +237,79 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
                 call.resolve();
             } catch (Exception e) {
                 call.reject("Could not open the print screen.", "print/failed", e);
+            }
+        });
+    }
+
+    /**
+     * Renders standalone self-contained A4 HTML inside a clean offscreen WebView
+     * and hands it to Android PrintManager so "Print / Save as PDF" never suffers
+     * from modal scroll containers, dark-mode backgrounds, or viewport scaling.
+     */
+    @PluginMethod
+    public void printHtml(PluginCall call) {
+        String html = call.getString("html");
+        if (html == null || html.isEmpty()) {
+            call.reject("Printable HTML content is empty.", "print/empty");
+            return;
+        }
+        String rawTitle = call.getString("title", "An-Nahda-Document");
+        String title = (rawTitle == null || rawTitle.trim().isEmpty()) ? "An-Nahda-Document" : rawTitle.trim();
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity is not available for printing.", "print/no-activity");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                PrintManager printManager =
+                    (PrintManager) activity.getSystemService(Context.PRINT_SERVICE);
+                if (printManager == null) {
+                    call.reject("Print service is not available.", "print/unavailable");
+                    return;
+                }
+                if (activePrintWebView != null) {
+                    try {
+                        activePrintWebView.destroy();
+                    } catch (Exception ignored) {
+                        // best effort cleanup of prior print WebView
+                    }
+                    activePrintWebView = null;
+                }
+                WebView printView = new WebView(activity);
+                WebSettings settings = printView.getSettings();
+                settings.setJavaScriptEnabled(false);
+                settings.setLoadsImagesAutomatically(true);
+                settings.setUseWideViewPort(true);
+                settings.setLoadWithOverviewMode(true);
+
+                AtomicBoolean started = new AtomicBoolean(false);
+                printView.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if (!started.compareAndSet(false, true)) {
+                            return;
+                        }
+                        try {
+                            PrintAttributes attributes = new PrintAttributes.Builder()
+                                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                                .setMinMargins(new PrintAttributes.Margins(315, 315, 315, 315))
+                                .build();
+                            printManager.print(
+                                title,
+                                view.createPrintDocumentAdapter(title),
+                                attributes
+                            );
+                            call.resolve();
+                        } catch (Exception e) {
+                            call.reject("Could not open the print screen.", "print/failed", e);
+                        }
+                    }
+                });
+                activePrintWebView = printView;
+                printView.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
+            } catch (Exception e) {
+                call.reject("Could not prepare print document.", "print/failed", e);
             }
         });
     }

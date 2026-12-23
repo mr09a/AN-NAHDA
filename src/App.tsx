@@ -2,14 +2,14 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentTyp
 import {
   collection,
   doc,
+  getDoc,
+  getDocFromCache,
   getDocs,
   getDocsFromCache,
   limit,
-  onSnapshot,
   orderBy,
   query,
   startAfter,
-  Timestamp,
   where,
   type Query,
   type QueryDocumentSnapshot,
@@ -70,15 +70,12 @@ import {
   clearCollectionSyncTimestamps,
   getRequiredScopesForTab,
   LOW_CHURN_TTL_MS,
+  MANUAL_SYNC_COOLDOWN_MS,
   markCollectionSynced,
   MEDIUM_CHURN_TTL_MS,
-  DELTA_OVERLAP_MS,
   mergeActivatedScopes,
-  mergeRowsById,
-  needsFullSync,
-  readDeltaSyncTimestamp,
+  PUBLIC_NOTICE_TTL_MS,
   shouldRefreshFromServer,
-  writeDeltaSyncTimestamp,
   writeCachedDashboardSummary,
   type DataScope,
 } from './lib/v2/cachePolicy';
@@ -375,14 +372,11 @@ export default function App() {
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
-  const [bootGateExpired, setBootGateExpired] = useState(false);
-  useEffect(() => {
-    const t = window.setTimeout(() => setBootGateExpired(true), 5000);
-    return () => window.clearTimeout(t);
-  }, []);
   const [loadErrors, setLoadErrors] = useState<FormattedLoadError[]>([]);
   const [usingPhoneCache, setUsingPhoneCache] = useState(false);
   const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
+  const [manualSyncNonce, setManualSyncNonce] = useState(0);
+  const [manualSyncing, setManualSyncing] = useState(false);
   const [pagedDataNotice, setPagedDataNotice] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => tabFromHash(window.location.hash) || 'overview');
@@ -480,7 +474,9 @@ export default function App() {
   const programmaticExitRef = useRef<boolean>(false);
   const loggedSessionKeyRef = useRef<string>('');
   const quotaExhaustedUntilRef = useRef<number>(0);
-  const forceServerSyncRef = useRef<boolean>(false);
+  const lastForcedPublicNonceRef = useRef<number>(0);
+  const lastForcedScopedNonceRef = useRef<number>(0);
+  const lastManualSyncAtRef = useRef<number>(0);
   const cacheRefreshersRef = useRef<Map<string, () => void>>(new Map());
   const refreshCachedCollections = (...keys: string[]) => {
     keys.forEach((k) => {
@@ -490,6 +486,39 @@ export default function App() {
         // ignore
       }
     });
+  };
+  const handleManualSync = () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast(
+        lang === 'bn'
+          ? 'ইন্টারনেট নেই — ফোনে জমা তথ্য দেখানো হচ্ছে'
+          : 'Offline — showing cached data saved on this device'
+      );
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastManualSyncAtRef.current < MANUAL_SYNC_COOLDOWN_MS) {
+      showToast(
+        lang === 'bn'
+          ? 'তথ্য সবেমাত্র হালনাগাদ হয়েছে'
+          : 'Data was just refreshed'
+      );
+      return;
+    }
+    lastManualSyncAtRef.current = nowMs;
+    quotaExhaustedUntilRef.current = 0;
+    clearCollectionSyncTimestamps(workspace?.id);
+    setUsingPhoneCache(false);
+    setLoadErrors((prev) => prev.filter((e) => e.code !== 'resource-exhausted'));
+    setManualSyncing(true);
+    setManualSyncNonce((n) => n + 1);
+    setListenerRetryNonce((n) => n + 1);
+    showToast(
+      lang === 'bn'
+        ? 'অনলাইন থেকে নতুন তথ্য আনা হচ্ছে…'
+        : 'Refreshing latest data from server…'
+    );
+    window.setTimeout(() => setManualSyncing(false), 1800);
   };
 
   if (fatalError) {
@@ -702,11 +731,11 @@ export default function App() {
           const recheckKey = `annahda_access_recheck_ts:${ws.id}:${authUser.uid}`;
           let shouldRecheck = true;
           try {
-            const lastTs = Number(localStorage.getItem(recheckKey) || 0);
+            const lastTs = Number(sessionStorage.getItem(recheckKey) || 0);
             if (lastTs && Date.now() - lastTs < 15 * 60_000) {
               shouldRecheck = false;
             } else {
-              localStorage.setItem(recheckKey, String(Date.now()));
+              sessionStorage.setItem(recheckKey, String(Date.now()));
             }
           } catch {
             shouldRecheck = false;
@@ -759,11 +788,9 @@ export default function App() {
       setDataLoading(true);
     }
 
-    // Public lists alone must not end the loading state: that flashed
-    // "0 students / general user" on refresh before role + students
-    // hydrated from the phone cache. The role-scoped loader ends it.
     const markDataLoaded = () => {
       hasLoadedDataRef.current = true;
+      setDataLoading(false);
     };
 
     const recordError = (path: string, err: unknown) => {
@@ -792,9 +819,8 @@ export default function App() {
 
     // Safety timer: never trap users on the initial skeleton if network hangs.
     const safetyTimer = window.setTimeout(() => {
-      if (!disposed) {
-        hasLoadedDataRef.current = true;
-        setDataLoading(false);
+      if (!disposed && !hasLoadedDataRef.current) {
+        markDataLoaded();
         setUsingPhoneCache(true);
       }
     }, 10_000);
@@ -830,9 +856,9 @@ export default function App() {
         cacheRefreshersRef.current.delete(path);
       });
 
+      const shouldForcePublic = manualSyncNonce > lastForcedPublicNonceRef.current;
       void (async () => {
         const hasCached = await readCacheOnly();
-        const shouldForce = forceServerSyncRef.current;
         const canHitServer =
           (typeof navigator === 'undefined' || navigator.onLine !== false) &&
           Date.now() >= quotaExhaustedUntilRef.current;
@@ -840,7 +866,7 @@ export default function App() {
           if (hasCached) setUsingPhoneCache(true);
           return;
         }
-        if (!shouldForce && !shouldRefreshFromServer(activeWorkspaceId, path, ttlMs, hasCached)) {
+        if (!shouldForcePublic && !shouldRefreshFromServer(activeWorkspaceId, path, ttlMs, hasCached)) {
           return;
         }
         try {
@@ -850,7 +876,7 @@ export default function App() {
           clearError(path);
           setter(serverSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
           markCollectionSynced(activeWorkspaceId, path);
-          if (!shouldForce) setUsingPhoneCache(false);
+          setUsingPhoneCache(false);
           markDataLoaded();
         } catch (err) {
           console.warn('Public loader unavailable', path, err);
@@ -871,6 +897,10 @@ export default function App() {
       loadPublicCachedFirst<ExamScheduleEntry>(query(col('examSchedules'), orderBy('dateKey', 'asc')), 'examSchedules', setExamSchedules, 200);
     }
 
+    if (manualSyncNonce > lastForcedPublicNonceRef.current) {
+      lastForcedPublicNonceRef.current = manualSyncNonce;
+    }
+
     return () => {
       disposed = true;
       window.clearTimeout(safetyTimer);
@@ -880,6 +910,7 @@ export default function App() {
   }, [
     workspace?.id,
     listenerRetryNonce,
+    manualSyncNonce,
     activatedScopes.has('routine'),
     activatedScopes.has('holidays'),
     activatedScopes.has('exam_schedules'),
@@ -945,21 +976,32 @@ export default function App() {
       markDataLoaded();
     };
 
-    // Cache-first loader with TTL for low/medium-churn collections.
+    const shouldForceScoped = manualSyncNonce > lastForcedScopedNonceRef.current;
+
+    // Unified cache-first loader with TTL and optional bounded pagination.
+    // Always reads local IndexedDB first (0 server reads) and only hits Firestore
+    // when cache is empty, TTL expired, or user tapped Refresh.
+    const DEFAULT_PAGE_SIZE = 500;
+    const DEFAULT_MAX_PAGES = 10;
     const loadCachedFirst = <T,>(
       baseQuery: Query,
       path: string,
       setter: (rows: T[]) => void,
-      options?: { pageSize?: number; ttlMs?: number }
+      options?: { pageSize?: number; ttlMs?: number; paginate?: boolean; maxPages?: number }
     ) => {
       const pageSize = options?.pageSize ?? 200;
       const ttlMs = options?.ttlMs ?? LOW_CHURN_TTL_MS;
-      const q = query(baseQuery, limit(pageSize));
+      const shouldPaginate = options?.paginate ?? false;
+      const maxPages = options?.maxPages ?? DEFAULT_MAX_PAGES;
+      const cacheQuery = shouldPaginate
+        ? query(baseQuery, limit(pageSize * maxPages))
+        : query(baseQuery, limit(pageSize));
       const readCacheOnly = async () => {
         try {
-          const cachedSnap = await getDocsFromCache(q);
+          const cachedSnap = await getDocsFromCache(cacheQuery);
           if (disposed) return false;
           if (!cachedSnap.empty) {
+            if (shouldPaginate && cachedSnap.docs.length > pageSize) setPagedDataNotice(true);
             setter(cachedSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
             markDataLoaded();
             return true;
@@ -978,7 +1020,6 @@ export default function App() {
 
       void (async () => {
         const hasCached = await readCacheOnly();
-        const shouldForce = forceServerSyncRef.current;
         const canHitServer =
           (typeof navigator === 'undefined' || navigator.onLine !== false) &&
           Date.now() >= quotaExhaustedUntilRef.current;
@@ -987,16 +1028,32 @@ export default function App() {
           markDataLoaded();
           return;
         }
-        if (!shouldForce && !shouldRefreshFromServer(activeWorkspaceId, path, ttlMs, hasCached)) {
+        if (!shouldForceScoped && !shouldRefreshFromServer(activeWorkspaceId, path, ttlMs, hasCached)) {
           markDataLoaded();
           return;
         }
         try {
-          const serverSnap = await getDocs(q);
+          const firstSnap = await getDocs(query(baseQuery, limit(pageSize)));
+          if (disposed) return;
+          let docs: QueryDocumentSnapshot[] = [...firstSnap.docs];
+          if (shouldPaginate && firstSnap.docs.length === pageSize) {
+            let last = firstSnap.docs[firstSnap.docs.length - 1];
+            let pageCount = 1;
+            while (!disposed && last && pageCount < maxPages && Date.now() >= quotaExhaustedUntilRef.current) {
+              const next = await getDocs(query(baseQuery, startAfter(last), limit(pageSize)));
+              if (disposed || next.empty) break;
+              docs = docs.concat(next.docs);
+              last = next.docs[next.docs.length - 1];
+              pageCount += 1;
+              if (next.size < pageSize) break;
+            }
+          }
           if (disposed) return;
           clearError(path);
-          setter(serverSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+          if (shouldPaginate && docs.length > pageSize) setPagedDataNotice(true);
+          setter(docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
           markCollectionSynced(activeWorkspaceId, path);
+          setUsingPhoneCache(false);
           markDataLoaded();
         } catch (err) {
           if (!hasCached) onErr(path)(err);
@@ -1005,210 +1062,18 @@ export default function App() {
       })();
     };
 
-    // Delta listener for large collections + bounded listener for the rest.
-    // Large collections hydrate fully from the phone cache (0 reads), then
-    // only documents changed since this phone's last sync are requested;
-    // while the app is open, other users' changes arrive through the same
-    // delta listener one document at a time. A full read happens only on
-    // first load, explicit Sync, or the weekly reconcile.
-    const DEFAULT_PAGE_SIZE = 500;
-    const DEFAULT_MAX_PAGES = 10;
-    const listen = <T extends { id: string },>(
+    const loadPaged = <T,>(
       baseQuery: Query,
       path: string,
       setter: (rows: T[]) => void,
-      options?: {
-        pageSize?: number;
-        paginate?: boolean;
-        maxPages?: number;
-        deltaField?: 'updatedAt' | 'createdAt';
-        collectionName?: string;
-      }
-    ) => {
-      const pageSize = options?.pageSize ?? DEFAULT_PAGE_SIZE;
-      const shouldPaginate = options?.paginate ?? false;
-      const maxPages = options?.maxPages ?? DEFAULT_MAX_PAGES;
-      const deltaField = options?.deltaField;
-      const forceSync = forceServerSyncRef.current;
-      const collectionName = options?.collectionName;
-      let cancelled = false;
-      let generation = 0;
-      let cachedExtraDocs: QueryDocumentSnapshot[] | null = null;
-      let extraPagesFetched = false;
-      let baseRows: T[] = [];
-      unsubs.push(() => { cancelled = true; });
-
-      const sortRows = (rows: T[]): T[] => {
-        if (path !== 'feePayments' && path !== 'accountEntries') return rows;
-        const ts = (r: T) => {
-          const v = (r as unknown as { createdAt?: { toMillis?: () => number } }).createdAt;
-          return v?.toMillis ? v.toMillis() : 0;
-        };
-        return [...rows].sort((a, b) => ts(b) - ts(a));
-      };
-      const emit = (rows: T[]) => {
-        baseRows = rows;
-        setter(sortRows(rows));
-      };
-      const toRows = (docs: QueryDocumentSnapshot[]): T[] =>
-        docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T);
-
-      // Hydrate from phone IndexedDB immediately (0 server reads). Delta
-      // collections hydrate the whole cached list, not just page one.
-      const cacheReady = getDocsFromCache(
-        deltaField ? baseQuery : query(baseQuery, limit(pageSize))
-      )
-        .then((cachedSnap) => {
-          if (cancelled || cachedSnap.empty) return false;
-          emit(toRows(cachedSnap.docs));
-          markDataLoaded();
-          return true;
-        })
-        .catch(() => false);
-
-      // Avoid opening new server listeners during quota cooldown
-      if (Date.now() < quotaExhaustedUntilRef.current) {
-        setUsingPhoneCache(true);
-        markDataLoaded();
-        return;
-      }
-
-      if (deltaField && collectionName) {
-        void (async () => {
-          const hasCached = await cacheReady;
-          if (cancelled) return;
-          const lastSync = readDeltaSyncTimestamp(activeWorkspaceId, path);
-          const force = forceSync;
-          const colRef = collection(db, `workspaces/${activeWorkspaceId}/${collectionName}`);
-          if (!hasCached || needsFullSync(lastSync, force)) {
-            // First load / explicit Sync / weekly reconcile: one full read.
-            try {
-              const docs: QueryDocumentSnapshot[] = [];
-              let last: QueryDocumentSnapshot | undefined;
-              for (let page = 0; page < maxPages; page += 1) {
-                const q = last
-                  ? query(baseQuery, startAfter(last), limit(pageSize))
-                  : query(baseQuery, limit(pageSize));
-                const snap = await getDocs(q);
-                if (cancelled) return;
-                docs.push(...snap.docs);
-                if (snap.size < pageSize) break;
-                last = snap.docs[snap.docs.length - 1];
-              }
-              clearError(path);
-              if (docs.length > pageSize) setPagedDataNotice(true);
-              emit(toRows(docs));
-              writeDeltaSyncTimestamp(activeWorkspaceId, path);
-              setUsingPhoneCache(false);
-              markDataLoaded();
-            } catch (err) {
-              if (!hasCached) onErr(path)(err);
-              else setUsingPhoneCache(true);
-              markDataLoaded();
-              return;
-            }
-          }
-          if (cancelled) return;
-          // Combined online update: only changed documents, from now on.
-          // The query MUST carry orderBy + limit(500): Firestore Rules
-          // (listLimitOk) deny any list query without a bounded limit,
-          // which surfaced as a false permission-denied banner in
-          // v1.0.119 even though the cached list was fine.
-          const attachDelta = (sinceMs: number) => {
-            if (cancelled) return;
-            const unsub = onSnapshot(
-              query(
-                colRef,
-                where(deltaField, '>', Timestamp.fromMillis(Math.max(0, sinceMs))),
-                orderBy(deltaField, 'asc'),
-                limit(500)
-              ),
-              (snap) => {
-                if (cancelled) return;
-                const changed = snap.docChanges()
-                  .filter((c) => c.type !== 'removed')
-                  .map((c) => ({ id: c.doc.id, ...(c.doc.data() as Omit<T, 'id'>) }) as T);
-                if (changed.length > 0) emit(mergeRowsById(baseRows, changed));
-                if (!snap.metadata.fromCache) {
-                  writeDeltaSyncTimestamp(activeWorkspaceId, path);
-                  setUsingPhoneCache(false);
-                }
-                clearError(path);
-                markDataLoaded();
-                // A full page means more changes are waiting: advance the
-                // cursor to the last document and re-attach for the rest.
-                if (snap.size >= 500) {
-                  const lastDoc = snap.docs[snap.docs.length - 1];
-                  const lastVal = lastDoc?.data()?.[deltaField] as
-                    | { toMillis?: () => number }
-                    | undefined;
-                  const lastMs = lastVal?.toMillis ? lastVal.toMillis() : 0;
-                  if (lastMs > sinceMs) {
-                    unsub();
-                    attachDelta(lastMs);
-                  }
-                }
-              },
-              (err) => {
-                // Cached rows already on screen: never show a false red
-                // banner for a background delta failure.
-                if (hasCached || baseRows.length > 0) {
-                  setUsingPhoneCache(true);
-                  clearError(path);
-                  markDataLoaded();
-                  return;
-                }
-                onErr(path)(err);
-              }
-            );
-            unsubs.push(unsub);
-          };
-          attachDelta(readDeltaSyncTimestamp(activeWorkspaceId, path) - DELTA_OVERLAP_MS);
-        })().catch(onErr(path));
-        return;
-      }
-
-      unsubs.push(
-        onSnapshot(
-          query(baseQuery, limit(pageSize)),
-          (snap) => {
-            const gen = ++generation;
-            void (async () => {
-              let docs: QueryDocumentSnapshot[] = [...snap.docs];
-              if (shouldPaginate && snap.docs.length === pageSize) {
-                if (extraPagesFetched && cachedExtraDocs) {
-                  const page1Ids = new Set(snap.docs.map((d) => d.id));
-                  docs = docs.concat(cachedExtraDocs.filter((d) => !page1Ids.has(d.id)));
-                } else if (Date.now() >= quotaExhaustedUntilRef.current) {
-                  const extra: QueryDocumentSnapshot[] = [];
-                  let last = snap.docs[snap.docs.length - 1];
-                  let pageCount = 1;
-                  while (!cancelled && last && pageCount < maxPages) {
-                    const next = await getDocs(query(baseQuery, startAfter(last), limit(pageSize)));
-                    if (cancelled || gen !== generation) return;
-                    if (next.empty) break;
-                    extra.push(...next.docs);
-                    last = next.docs[next.docs.length - 1];
-                    pageCount += 1;
-                    if (next.size < pageSize) break;
-                  }
-                  cachedExtraDocs = extra;
-                  extraPagesFetched = true;
-                  docs = docs.concat(extra);
-                }
-              }
-              if (cancelled || gen !== generation) return;
-              clearError(path);
-              if (shouldPaginate && docs.length > pageSize) setPagedDataNotice(true);
-              emit(toRows(docs));
-              if (!snap.metadata.fromCache) setUsingPhoneCache(false);
-              markDataLoaded();
-            })().catch(onErr(path));
-          },
-          onErr(path)
-        )
-      );
-    };
+      options?: { pageSize?: number; ttlMs?: number; maxPages?: number }
+    ) =>
+      loadCachedFirst<T>(baseQuery, path, setter, {
+        pageSize: options?.pageSize ?? DEFAULT_PAGE_SIZE,
+        ttlMs: options?.ttlMs ?? MEDIUM_CHURN_TTL_MS,
+        paginate: true,
+        maxPages: options?.maxPages ?? DEFAULT_MAX_PAGES,
+      });
 
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
     const kind = access?.kind || 'none';
@@ -1228,14 +1093,8 @@ export default function App() {
         query(col('notices'), where('audience', 'in', noticeAudiences)),
         'notices',
         setNotices,
-        { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
+        { pageSize: 100, ttlMs: PUBLIC_NOTICE_TTL_MS }
       );
-    }
-
-    if (authUser && !access) {
-      // Role still resolving (cached profile hydrates first): keep the
-      // loading skeleton instead of flashing general user / 0 students.
-      return () => unsubs.forEach((u) => u());
     }
 
     if (!authUser || kind === 'none') {
@@ -1257,8 +1116,8 @@ export default function App() {
 
     if (isOffice) {
       if (hasScope('students')) {
-        listen<StudentAdmission>(query(col('students')), 'students', setStudents, { paginate: true, deltaField: 'updatedAt', collectionName: 'students' });
-        listen<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory, { paginate: true, deltaField: 'createdAt', collectionName: 'enrollmentHistory' });
+        loadPaged<StudentAdmission>(query(col('students')), 'students', setStudents, { ttlMs: MEDIUM_CHURN_TTL_MS });
+        loadPaged<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory, { ttlMs: LOW_CHURN_TTL_MS });
       }
       if (hasScope('results')) {
         loadCachedFirst<ExamSubject>(
@@ -1269,7 +1128,7 @@ export default function App() {
         );
         // Accountant (moderator) never loads exam results.
         if (kind === 'admin') {
-          listen<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)), { paginate: true, deltaField: 'updatedAt', collectionName: 'examResults' });
+          loadPaged<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)), { ttlMs: MEDIUM_CHURN_TTL_MS });
         } else {
           setExamResults([]);
         }
@@ -1280,10 +1139,10 @@ export default function App() {
         loadCachedFirst<GuardianRequest>(query(col('guardianRequests'), orderBy('createdAt', 'desc')), 'guardianRequests', setGuardianRequests, { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS });
       }
       if (hasScope('fees')) {
-        listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments, { paginate: true, deltaField: 'updatedAt', collectionName: 'feePayments' });
+        loadPaged<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments, { ttlMs: MEDIUM_CHURN_TTL_MS });
       }
       if (hasScope('accounts')) {
-        listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries, { paginate: true, deltaField: 'createdAt', collectionName: 'accountEntries' });
+        loadPaged<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries, { ttlMs: MEDIUM_CHURN_TTL_MS });
         loadCachedFirst<AccountCustomCategory>(query(col('accountCategories')), 'accountCategories', setAccountCategories, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
       }
       if (hasScope('logs')) {
@@ -1354,7 +1213,7 @@ export default function App() {
         );
       }
       if (hasScope('students')) {
-        listen<StudentDirectoryEntry>(
+        loadPaged<StudentDirectoryEntry>(
           query(col('studentDirectory')),
           'studentDirectory',
           (rows) =>
@@ -1365,13 +1224,13 @@ export default function App() {
                 )
               )
             ),
-          { paginate: true, deltaField: 'updatedAt', collectionName: 'studentDirectory' }
+          { ttlMs: MEDIUM_CHURN_TTL_MS }
         );
-        listen<StudentEnrollmentHistory>(
+        loadPaged<StudentEnrollmentHistory>(
           query(col('enrollmentHistory')),
           'enrollmentHistory',
           setEnrollmentHistory,
-          { paginate: true, deltaField: 'createdAt', collectionName: 'enrollmentHistory' }
+          { ttlMs: LOW_CHURN_TTL_MS }
         );
       }
       if (hasScope('results')) {
@@ -1381,11 +1240,11 @@ export default function App() {
           setExamSubjects,
           { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS }
         );
-        listen<ExamResult>(
+        loadPaged<ExamResult>(
           query(col('examResults')),
           'examResults',
           (rows) => setExamResults(dedupeExamResults(rows)),
-          { paginate: true, deltaField: 'updatedAt', collectionName: 'examResults' }
+          { ttlMs: MEDIUM_CHURN_TTL_MS }
         );
       }
     } else if (kind === 'guardian') {
@@ -1420,50 +1279,93 @@ export default function App() {
         const resultRows = new Map<string, ExamResult>();
         const messageRows = new Map<string, GuardianMessage>();
         for (const studentId of approvedStudentIds.slice(0, 30)) {
-          if (hasScope('students') && Date.now() >= quotaExhaustedUntilRef.current) {
-            unsubs.push(
-              onSnapshot(
-                doc(db, 'workspaces', activeWorkspaceId, 'students', studentId),
-                (snap) => {
-                  if (snap.exists()) {
-                    const r = { id: snap.id, ...(snap.data() as Omit<StudentAdmission, 'id'>) };
-                    studentRows.set(snap.id, {
-                      ...r,
-                      guardianPhone: '',
-                      guardianPhone2: '',
-                      address: '',
-                      birthRegNo: '',
-                      fatherName: '',
-                      motherName: '',
-                      notes: '',
-                    });
-                  } else {
-                    studentRows.delete(studentId);
-                  }
-                  setStudents(Array.from(studentRows.values()));
-                  markDataLoaded();
-                },
-                onErr(`students/${studentId}`)
-              )
+          if (hasScope('students')) {
+            const stuCacheKey = `guardian-student-${studentId}`;
+            const stuDocRef = doc(db, 'workspaces', activeWorkspaceId, 'students', studentId);
+            const applyStudentSnap = (id: string, data: Omit<StudentAdmission, 'id'> | null) => {
+              if (data) {
+                const r = { id, ...data };
+                studentRows.set(id, {
+                  ...r,
+                  guardianPhone: '',
+                  guardianPhone2: '',
+                  address: '',
+                  birthRegNo: '',
+                  fatherName: '',
+                  motherName: '',
+                  notes: '',
+                });
+              } else {
+                studentRows.delete(id);
+              }
+              setStudents(Array.from(studentRows.values()));
+              markDataLoaded();
+            };
+            void (async () => {
+              let hasCachedDoc = false;
+              try {
+                const cachedDoc = await getDocFromCache(stuDocRef);
+                if (disposed) return;
+                if (cachedDoc.exists()) {
+                  hasCachedDoc = true;
+                  applyStudentSnap(cachedDoc.id, cachedDoc.data() as Omit<StudentAdmission, 'id'>);
+                }
+              } catch {
+                // cache miss
+              }
+              const canHitServer =
+                (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+                Date.now() >= quotaExhaustedUntilRef.current;
+              if (!canHitServer) {
+                if (hasCachedDoc) setUsingPhoneCache(true);
+                return;
+              }
+              if (!shouldForceScoped && !shouldRefreshFromServer(activeWorkspaceId, stuCacheKey, MEDIUM_CHURN_TTL_MS, hasCachedDoc)) {
+                return;
+              }
+              try {
+                const freshDoc = await getDoc(stuDocRef);
+                if (disposed) return;
+                applyStudentSnap(studentId, freshDoc.exists() ? (freshDoc.data() as Omit<StudentAdmission, 'id'>) : null);
+                markCollectionSynced(activeWorkspaceId, stuCacheKey);
+              } catch (err) {
+                if (!hasCachedDoc) onErr(`students/${studentId}`)(err);
+                else setUsingPhoneCache(true);
+              }
+            })();
+            loadCachedFirst<StudentEnrollmentHistory>(
+              query(col('enrollmentHistory'), where('studentId', '==', studentId)),
+              `enrollmentHistory-${studentId}`,
+              (rows) => {
+                rows.forEach((r) => historyRows.set(r.id, r));
+                setEnrollmentHistory(Array.from(historyRows.values()));
+              },
+              { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS }
             );
-            listen<StudentEnrollmentHistory>(query(col('enrollmentHistory'), where('studentId', '==', studentId)), 'enrollmentHistory', (rows) => {
-              rows.forEach((r) => historyRows.set(r.id, r));
-              setEnrollmentHistory(Array.from(historyRows.values()));
-            });
           }
           if (hasScope('fees')) {
-            listen<FeePayment>(query(col('feePayments'), where('studentId', '==', studentId)), 'feePayments', (rows) => {
-              rows.forEach((r) => feeRows.set(r.id, r));
-              setFeePayments(Array.from(feeRows.values()));
-            });
+            loadCachedFirst<FeePayment>(
+              query(col('feePayments'), where('studentId', '==', studentId)),
+              `feePayments-${studentId}`,
+              (rows) => {
+                rows.forEach((r) => feeRows.set(r.id, r));
+                setFeePayments(Array.from(feeRows.values()));
+              },
+              { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS }
+            );
           }
           if (hasScope('results')) {
             // Published only: Rules deny a guardian list that could return
             // an unpublished report, so the query itself must filter it.
-            listen<ExamResult>(query(col('examResults'), where('studentId', '==', studentId), where('published', '==', true)), 'examResults', (rows) => {
-              rows.forEach((r) => resultRows.set(r.id, r));
-              setExamResults(dedupeExamResults(Array.from(resultRows.values())));
-            });
+            loadCachedFirst<ExamResult>(
+              query(col('examResults'), where('studentId', '==', studentId), where('published', '==', true)),
+              `examResults-${studentId}`,
+              (rows) => {
+                rows.forEach((r) => resultRows.set(r.id, r));
+                setExamResults(dedupeExamResults(Array.from(resultRows.values())));
+              },
+              { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS }
+            );
           }
           if (hasScope('messages')) {
             loadCachedFirst<GuardianMessage>(
@@ -1499,7 +1401,9 @@ export default function App() {
       }
     }
 
-    forceServerSyncRef.current = false;
+    if (manualSyncNonce > lastForcedScopedNonceRef.current) {
+      lastForcedScopedNonceRef.current = manualSyncNonce;
+    }
 
     return () => {
       disposed = true;
@@ -1513,6 +1417,7 @@ export default function App() {
     access?.studentIds.join(','),
     access?.assignedClassIds.join(','),
     listenerRetryNonce,
+    manualSyncNonce,
     activatedScopes.has('notices'),
     activatedScopes.has('students'),
     activatedScopes.has('fees'),
@@ -1522,12 +1427,6 @@ export default function App() {
     activatedScopes.has('logs'),
     activatedScopes.has('staff_admin'),
   ]);
-
-  // A banner from a previous identity/role must never follow the next
-  // sign-in (guardian saw the Admin session's student-list error).
-  useEffect(() => {
-    setLoadErrors([]);
-  }, [authUser?.uid, access?.kind]);
 
   const effectiveGithubRepo = useMemo(
     () =>
@@ -1753,33 +1652,9 @@ export default function App() {
     });
   }, [workspace?.id, students]);
 
-  // One-time silent backfill so existing families get phone-only guardianAccess docs automatically.
-  // Skip when the daily Firestore quota is exhausted so we never trigger extra writes/reads.
-  useEffect(() => {
-    if (!workspace?.id || portalRole !== 'admin' || students.length === 0) return;
-    if (Date.now() < quotaExhaustedUntilRef.current) return;
-    if (loadErrors.some((e) => e.code === 'resource-exhausted')) return;
-    const flagKey = `annahda_guardian_phone_sync_v2_${workspace.id}`;
-    try {
-      if (localStorage.getItem(flagKey) === '1') return;
-    } catch {
-      return;
-    }
-    let cancelled = false;
-    void rebuildGuardianAccess(workspace.id)
-      .then(() => {
-        if (cancelled) return;
-        try {
-          localStorage.setItem(flagKey, '1');
-        } catch {
-          // ignore storage errors
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace?.id, portalRole, students.length, loadErrors]);
+  // Note: full guardianAccess rebuild is strictly manual via Settings backfill
+  // so app startup never triggers a full-collection scan of students/guardianAccess.
+  // Single-student saves, archives, restores, and promotions sync only affected phones.
 
   // Keep global ActivityLog actor context synchronized & record 1 sign-in entry per session
   useEffect(() => {
@@ -2956,6 +2831,7 @@ export default function App() {
         canEditSensitiveFields: portalRole === 'admin' || portalRole === 'moderator',
       }
     );
+    refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
     showToast(
       lang === 'bn'
         ? 'শিক্ষার্থীর তথ্য ও রোল ক্লাউডে সংরক্ষণ হয়েছে'
@@ -2988,6 +2864,7 @@ export default function App() {
           }
         : undefined
     );
+    refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
     showToast(
       lang === 'bn' ? 'শিক্ষার্থী আর্কাইভ হয়েছে; ইতিহাস সংরক্ষিত আছে' : 'Student archived; history preserved'
     );
@@ -3011,6 +2888,7 @@ export default function App() {
       enrollmentStatus,
       academicYear: workspace.academicYear,
     });
+    refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
     showToast(
       lang === 'bn'
         ? `${student.nameBn}-কে সক্রিয় তালিকা থেকে আর্কাইভ করা হয়েছে; ইতিহাস থাকবে`
@@ -3023,6 +2901,7 @@ export default function App() {
     await restoreStudentAdmission(workspace.id, student.id, {
       academicYear: workspace.academicYear,
     });
+    refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
     showToast(lang === 'bn' ? `${student.nameBn} আবার সক্রিয় হয়েছে` : `${student.nameBn} restored`);
   };
 
@@ -3042,6 +2921,7 @@ export default function App() {
       { academicYear: workspace.academicYear }
     );
     if (count > 0) {
+      refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
       showToast(
         lang === 'bn'
           ? `${fromClass.nameBn} থেকে ${formatNumber(count, 'bn')} জন শিক্ষার্থী ${toClass.nameBn}-তে উত্তীর্ণ হয়েছে`
@@ -3146,36 +3026,11 @@ export default function App() {
       docTypes,
       hijriOffsetDays
     );
+    refreshCachedCollections('students', 'studentDirectory');
     showToast(
       lang === 'bn' ? 'ডকুমেন্ট অবস্থা আপডেট হয়েছে' : 'Document checklist updated'
     );
   };
-
-  // Refresh must never flash "0 students / general user": while auth,
-  // role, or the first cached list is still resolving, show loading.
-  const bootResolving =
-    !bootGateExpired &&
-    (!authResolved ||
-      (Boolean(authUser) && !access) ||
-      (Boolean(authUser) && access !== null && access.kind !== 'none' && dataLoading && students.length === 0));
-  if (bootResolving) {
-    return (
-      <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 bg-[#092C44] text-white px-6 text-center">
-        <img
-          src={getAssetUrl('assets/madrasa-logo.png')}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="w-20 h-20 object-contain animate-pulse"
-        />
-        <p className="text-base font-bold">
-          {lang === 'bn' ? 'আন-নাহদা লোড হচ্ছে…' : 'Loading An-Nahda…'}
-        </p>
-        <p className="text-xs text-slate-300">
-          {lang === 'bn' ? 'ফোনে জমা তথ্য থেকে আসছে' : 'Loading from data saved on this phone'}
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div className={`relative min-h-[100dvh] flex flex-col lg:flex-row transition-colors duration-700 ${solar.shellBgClass} ${solar.surfaceClass}`}>
@@ -3507,6 +3362,19 @@ export default function App() {
               />
               <button
                 type="button"
+                onClick={handleManualSync}
+                className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
+                  solar.headerDarkSurface
+                    ? 'text-slate-200 border-white/20 hover:bg-white/10'
+                    : 'text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+                aria-label={lang === 'bn' ? 'নতুন তথ্য আনুন' : 'Refresh online data'}
+                title={lang === 'bn' ? 'অনলাইন থেকে নতুন তথ্য আনুন' : 'Refresh latest online data'}
+              >
+                <RefreshCw className={`w-4 h-4 ${manualSyncing ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
                 onClick={() => setNotificationsOpen(true)}
                 className={`relative min-h-[38px] min-w-[38px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
                   solar.headerDarkSurface
@@ -3631,17 +3499,10 @@ export default function App() {
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    quotaExhaustedUntilRef.current = 0;
-                    forceServerSyncRef.current = true;
-                    clearCollectionSyncTimestamps(workspace?.id);
-                    setUsingPhoneCache(false);
-                    setLoadErrors((prev) => prev.filter((e) => e.code !== 'resource-exhausted'));
-                    setListenerRetryNonce((n) => n + 1);
-                  }}
+                  onClick={handleManualSync}
                   className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-200/80 hover:bg-amber-300/80 text-amber-950 cursor-pointer"
                 >
-                  {lang === 'bn' ? 'সিঙ্ক' : 'Sync'}
+                  {lang === 'bn' ? 'নতুন তথ্য আনুন' : 'Refresh'}
                 </button>
                 <button
                   type="button"
@@ -4569,6 +4430,7 @@ export default function App() {
                   payload,
                   studentName
                 );
+                refreshCachedCollections('feePayments');
                 showToast(
                   saved.duplicate
                     ? `এই জমা আগেই সংরক্ষিত ছিল; রসিদ ${saved.receiptNo}`
@@ -4588,10 +4450,12 @@ export default function App() {
                   reason,
                   studentName
                 );
+                refreshCachedCollections('feePayments');
               }}
               onUpdateClassFees={async (classId, fees) => {
                 if (!verifyAdminOrPrompt('শ্রেণিভিত্তিক বেতন ও পরীক্ষা ফি পরিবর্তন')) return;
                 await updateClassFeeStructure(workspace.id, classId, fees);
+                refreshCachedCollections('classes');
                 showToast(
                   lang === 'bn'
                     ? 'শ্রেণির বেতন ও পরীক্ষা ফি আপডেট হয়েছে'
@@ -4612,6 +4476,7 @@ export default function App() {
                 if (!authUser) throw new Error('লগইন করুন');
                 if (!verifyUnlockOrPrompt('আয়-ব্যয়ের খাত যোগ')) throw new Error('অনুমতি নেই।');
                 await saveAccountCategory(workspace.id, { uid: authUser.uid }, kind, nameBn);
+                refreshCachedCollections('accountCategories');
               }}
               onSave={async (payload) => {
                 if (!authUser) throw new Error('লগইন করুন');
@@ -4626,6 +4491,7 @@ export default function App() {
                   hijriOffsetDays,
                   payload
                 );
+                refreshCachedCollections('accountEntries');
               }}
               onVoid={async (entry, reason) => {
                 if (!authUser) throw new Error('লগইন করুন');
@@ -4641,6 +4507,7 @@ export default function App() {
                   entry,
                   reason
                 );
+                refreshCachedCollections('accountEntries');
               }}
               onNotify={showToast}
             />
@@ -4708,6 +4575,7 @@ export default function App() {
                   result,
                   studentName
                 );
+                refreshCachedCollections('examResults');
                 showToast(
                   lang === 'bn'
                     ? `${studentName}-এর রেজাল্ট সংরক্ষণ হয়েছে`
@@ -4723,6 +4591,7 @@ export default function App() {
                   entries,
                   contextLabel
                 );
+                refreshCachedCollections('examResults');
               }}
               onOpenSubjectSettings={() => {
                 navigateTo('settings', { settingsSec: 'subjects' });
@@ -4735,6 +4604,7 @@ export default function App() {
                   hijriOffsetDays,
                   input
                 );
+                refreshCachedCollections('examResults');
               }}
               canBackfillLegacy={portalRole === 'admin'}
               onBackfillLegacy={async () => {
@@ -4744,6 +4614,7 @@ export default function App() {
                   activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
                   examResults
                 );
+                refreshCachedCollections('examResults');
               }}
               examSchedules={examSchedules}
               showPrivateContact={isOfficeManager}

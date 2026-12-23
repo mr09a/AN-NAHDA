@@ -5,7 +5,9 @@ import {
   doc,
   documentId,
   getDoc,
+  getDocFromCache,
   getDocs,
+  getDocsFromCache,
   limit,
   query,
   runTransaction,
@@ -69,13 +71,16 @@ import {
 } from './authAccess';
 import {
   buildGuardianAccessDocs,
+  extractGuardianPhones,
   filterAccessStudentsByName,
   filterAccessStudentsByRoll,
   guardianAccessId,
   guardianPhoneAccessId,
   normalizeGuardianPhone,
   normalizeRoll,
+  type GuardianAccessSourceStudent,
 } from './guardianAccess';
+import { guardianAccessContentSignature } from './v2/cachePolicy';
 
 /** Fetch every document in pages of 400 (no silent 200/500 truncation). */
 async function getAllDocsPaged(
@@ -2277,19 +2282,189 @@ export async function registerGuardianAccount(
 }
 
 /**
- * Rebuilds every guardianAccess document from current student records.
- * Idempotent: safe to run repeatedly (Settings backfill) and after any
- * student save/archive/promotion so phone or roll changes take effect
- * and removed numbers stop working. Returns access-document count.
+ * Targeted guardianAccess sync for only the students/phones affected by a
+ * single save, archive, restore, batch save, or promotion.
+ * Reads the students collection from IndexedDB cache first (0 server reads),
+ * falling back to narrow phone-equality queries only if cache is empty, and
+ * reads/writes only the 1-4 hashed guardianAccess docs that could change.
  */
-async function syncGuardianAccessQuietly(workspaceId: string): Promise<void> {
+async function syncGuardianAccessForAffectedStudents(
+  workspaceId: string,
+  previousStudents: GuardianAccessSourceStudent[],
+  updatedStudents: GuardianAccessSourceStudent[]
+): Promise<void> {
   try {
-    await rebuildGuardianAccess(workspaceId);
+    const actorUid = auth.currentUser?.uid || '';
+    const affectedPhones = new Set<string>();
+    const targetDocIds = new Set<string>();
+
+    const collectTargets = async (stu: GuardianAccessSourceStudent) => {
+      const phones = Array.from(
+        new Set([
+          ...extractGuardianPhones(stu.guardianPhone || ''),
+          ...extractGuardianPhones(stu.guardianPhone2 || ''),
+        ])
+      );
+      const roll = normalizeRoll(stu.classRoll ?? 0);
+      for (const p of phones) {
+        affectedPhones.add(p);
+        targetDocIds.add(await guardianPhoneAccessId(p));
+        if (roll > 0) {
+          targetDocIds.add(await guardianAccessId(p, roll));
+        }
+      }
+    };
+
+    for (const stu of [...previousStudents, ...updatedStudents]) {
+      await collectTargets(stu);
+    }
+    if (affectedPhones.size === 0 || targetDocIds.size === 0) return;
+
+    // 1. Load students sharing any affected phone from IndexedDB cache first (0 server reads).
+    const studentsById = new Map<string, GuardianAccessSourceStudent>();
+    const studentsCol = collection(db, 'workspaces', workspaceId, 'students');
+    let cacheHasStudents = false;
+    try {
+      const cachedSnap = await getDocsFromCache(studentsCol);
+      if (!cachedSnap.empty) {
+        cacheHasStudents = true;
+        for (const d of cachedSnap.docs) {
+          const raw = d.data() as Record<string, unknown>;
+          studentsById.set(d.id, {
+            id: d.id,
+            nameBn: String(raw.nameBn || ''),
+            nameEn: String(raw.nameEn || ''),
+            classId: String(raw.classId || ''),
+            classRoll: typeof raw.classRoll === 'number' ? raw.classRoll : undefined,
+            guardianPhone: String(raw.guardianPhone || ''),
+            guardianPhone2: String(raw.guardianPhone2 || ''),
+            enrollmentStatus: String(raw.enrollmentStatus || 'active'),
+          });
+        }
+      }
+    } catch {
+      // Cache unavailable; fall back to narrow phone-equality queries below.
+    }
+
+    if (!cacheHasStudents) {
+      const phoneArray = Array.from(affectedPhones).slice(0, 10);
+      for (const p of phoneArray) {
+        const [s1, s2] = await Promise.all([
+          getDocs(query(studentsCol, where('guardianPhone', '==', p), limit(40))),
+          getDocs(query(studentsCol, where('guardianPhone2', '==', p), limit(40))),
+        ]);
+        for (const d of [...s1.docs, ...s2.docs]) {
+          const raw = d.data() as Record<string, unknown>;
+          studentsById.set(d.id, {
+            id: d.id,
+            nameBn: String(raw.nameBn || ''),
+            nameEn: String(raw.nameEn || ''),
+            classId: String(raw.classId || ''),
+            classRoll: typeof raw.classRoll === 'number' ? raw.classRoll : undefined,
+            guardianPhone: String(raw.guardianPhone || ''),
+            guardianPhone2: String(raw.guardianPhone2 || ''),
+            enrollmentStatus: String(raw.enrollmentStatus || 'active'),
+          });
+        }
+      }
+    }
+
+    // Patch in the exact latest saved/archived/promoted state.
+    for (const stu of updatedStudents) {
+      if (stu.id) studentsById.set(stu.id, stu);
+    }
+
+    // Filter strictly to students linked to any affected phone.
+    const relevantStudents: GuardianAccessSourceStudent[] = [];
+    for (const stu of studentsById.values()) {
+      const phones = [
+        ...extractGuardianPhones(stu.guardianPhone || ''),
+        ...extractGuardianPhones(stu.guardianPhone2 || ''),
+      ];
+      if (phones.some((p) => affectedPhones.has(p))) {
+        relevantStudents.push(stu);
+      }
+    }
+
+    const desired = await buildGuardianAccessDocs(relevantStudents);
+    let batch = writeBatch(db);
+    let ops = 0;
+
+    for (const accessId of targetDocIds) {
+      const ref = doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId);
+      const existingSnap = await getDoc(ref);
+      const nextDoc = desired.get(accessId);
+
+      if (!nextDoc) {
+        if (existingSnap.exists()) {
+          batch.delete(ref);
+          ops += 1;
+        }
+        continue;
+      }
+
+      const nextSig = guardianAccessContentSignature({
+        status: 'active',
+        studentIds: nextDoc.studentIds,
+        students: nextDoc.students,
+      });
+
+      if (existingSnap.exists()) {
+        const raw = existingSnap.data() as Record<string, unknown>;
+        const existingSig = guardianAccessContentSignature({
+          status: String(raw.status || 'active'),
+          studentIds: Array.isArray(raw.studentIds) ? raw.studentIds.map(String) : [],
+          students: Array.isArray(raw.students)
+            ? (raw.students as Array<{
+                id?: string;
+                studentId?: string;
+                nameBn?: string;
+                nameEn?: string;
+                classId?: string;
+                classRoll?: number;
+              }>)
+            : [],
+        });
+        if (existingSig === nextSig) continue;
+        batch.set(
+          ref,
+          {
+            studentIds: nextDoc.studentIds,
+            students: nextDoc.students,
+            status: 'active',
+            updatedByUid: actorUid,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        batch.set(ref, {
+          studentIds: nextDoc.studentIds,
+          students: nextDoc.students,
+          status: 'active',
+          updatedByUid: actorUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      ops += 1;
+      if (ops >= 400) {
+        await batch.commit();
+        batch = writeBatch(db);
+        ops = 0;
+      }
+    }
+
+    if (ops > 0) await batch.commit();
   } catch (error) {
-    console.warn('Guardian access sync failed; run Settings backfill', error);
+    console.warn('Targeted guardian access sync failed; run Settings backfill if needed', error);
   }
 }
 
+/**
+ * Rebuilds every guardianAccess document from current student records.
+ * Idempotent manual backfill action in Settings.
+ */
 export async function rebuildGuardianAccess(workspaceId: string): Promise<number> {
   const actorUid = auth.currentUser?.uid || '';
   const students: Array<Record<string, unknown> & { id: string }> = [];
@@ -2329,50 +2504,72 @@ export async function rebuildGuardianAccess(workspaceId: string): Promise<number
   const existingDocs = await getAllDocsPaged(
     collection(db, 'workspaces', workspaceId, 'guardianAccess')
   );
-  const existingIds = new Set(existingDocs.map((d) => d.id));
-  const existingById = new Map(existingDocs.map((d) => [d.id, d.data()]));
+  const existingSigMap = new Map<string, string>();
+  for (const d of existingDocs) {
+    const raw = d.data();
+    existingSigMap.set(
+      d.id,
+      guardianAccessContentSignature({
+        status: String(raw.status || 'active'),
+        studentIds: Array.isArray(raw.studentIds) ? raw.studentIds.map(String) : [],
+        students: Array.isArray(raw.students)
+          ? (raw.students as Array<{
+              id?: string;
+              studentId?: string;
+              nameBn?: string;
+              nameEn?: string;
+              classId?: string;
+              classRoll?: number;
+            }>)
+          : [],
+      })
+    );
+  }
+
   let batch = writeBatch(db);
   let ops = 0;
+  let written = 0;
   const flush = async () => {
     if (ops > 0) await batch.commit();
     batch = writeBatch(db);
     ops = 0;
   };
-  // Write only access docs whose content actually changed. Rewriting
-  // every guardian doc on each student save burned the free daily
-  // write quota (2026-12-23); an unchanged sync now writes nothing.
-  const sameAccessContent = (
-    existing: Record<string, unknown> | undefined,
-    data: { studentIds: string[]; students: unknown[] }
-  ): boolean => {
-    if (!existing || existing.status !== 'active') return false;
-    return (
-      JSON.stringify(existing.studentIds ?? []) === JSON.stringify(data.studentIds) &&
-      JSON.stringify(existing.students ?? []) === JSON.stringify(data.students)
-    );
-  };
   for (const [accessId, data] of desired) {
-    if (sameAccessContent(existingById.get(accessId), data)) continue;
-    batch.set(doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId), {
+    const nextSig = guardianAccessContentSignature({
+      status: 'active',
+      studentIds: data.studentIds,
+      students: data.students,
+    });
+    if (existingSigMap.get(accessId) === nextSig) {
+      continue;
+    }
+    const ref = doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId);
+    const basePayload = {
       studentIds: data.studentIds,
       students: data.students,
       status: 'active',
       updatedByUid: actorUid,
-      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (existingSigMap.has(accessId)) {
+      batch.set(ref, basePayload, { merge: true });
+    } else {
+      batch.set(ref, { ...basePayload, createdAt: serverTimestamp() });
+    }
     ops += 1;
+    written += 1;
     if (ops >= 400) await flush();
   }
-  for (const id of existingIds) {
+  for (const id of existingSigMap.keys()) {
     if (!desired.has(id)) {
       batch.delete(doc(db, 'workspaces', workspaceId, 'guardianAccess', id));
       ops += 1;
+      written += 1;
       if (ops >= 400) await flush();
     }
   }
   await flush();
-  return desired.size;
+  return written;
 }
 
 /**
@@ -2994,15 +3191,46 @@ async function syncClassExistingCount(
 ): Promise<void> {
   if (!classId) return;
   try {
-    const docs = await getAllDocsPaged(
+    const q = query(
       collection(db, 'workspaces', workspaceId, 'students'),
-      [where('classId', '==', classId), where('studentType', '==', 'existing')]
+      where('classId', '==', classId),
+      where('studentType', '==', 'existing')
     );
-    await updateDoc(doc(db, 'workspaces', workspaceId, 'classes', classId), {
-      previousCount: docs.filter((d) => {
+    let activeCount: number | null = null;
+    try {
+      const cached = await getDocsFromCache(q);
+      if (!cached.empty) {
+        activeCount = cached.docs.filter((d) => {
+          const status = (d.data() as Partial<StudentAdmission>).enrollmentStatus;
+          return !status || status === 'active';
+        }).length;
+      }
+    } catch {
+      // fall back to server query below
+    }
+    if (activeCount === null) {
+      const docs = await getAllDocsPaged(
+        collection(db, 'workspaces', workspaceId, 'students'),
+        [where('classId', '==', classId), where('studentType', '==', 'existing')]
+      );
+      activeCount = docs.filter((d) => {
         const status = (d.data() as Partial<StudentAdmission>).enrollmentStatus;
         return !status || status === 'active';
-      }).length,
+      }).length;
+    }
+
+    const classRef = doc(db, 'workspaces', workspaceId, 'classes', classId);
+    try {
+      const cachedClass = await getDocFromCache(classRef);
+      if (cachedClass.exists() && cachedClass.data()?.previousCount === activeCount) {
+        return; // Avoid redundant write when count did not change.
+      }
+    } catch {
+      // proceed with update
+    }
+
+    await updateDoc(classRef, {
+      previousCount: activeCount,
       updatedAt: serverTimestamp(),
     });
   } catch {
@@ -3426,7 +3654,32 @@ export async function saveStudentAdmission(
     );
     await batch.commit();
     if (canEditSensitive) {
-      await syncGuardianAccessQuietly(workspaceId);
+      const prevStuForSync: GuardianAccessSourceStudent[] = existingData
+        ? [
+            {
+              id,
+              nameBn: existingData.nameBn,
+              nameEn: existingData.nameEn,
+              classId: existingData.classId,
+              classRoll: existingData.classRoll,
+              guardianPhone: existingData.guardianPhone,
+              guardianPhone2: existingData.guardianPhone2,
+              enrollmentStatus: existingData.enrollmentStatus,
+            },
+          ]
+        : [];
+      await syncGuardianAccessForAffectedStudents(workspaceId, prevStuForSync, [
+        {
+          id,
+          nameBn: baseData.nameBn,
+          nameEn: baseData.nameEn,
+          classId: baseData.classId,
+          classRoll: baseData.classRoll,
+          guardianPhone: baseData.guardianPhone,
+          guardianPhone2: baseData.guardianPhone2,
+          enrollmentStatus,
+        },
+      ]);
       await syncClassExistingCount(workspaceId, payload.classId);
       if (previousClassId && previousClassId !== payload.classId) {
         await syncClassExistingCount(workspaceId, previousClassId);
@@ -3513,6 +3766,9 @@ export async function saveBatchExistingStudents(
     const roll = Math.max(1, Math.min(5000, Math.round(r.classRoll)));
     dedupedRowsMap.set(roll, { ...r, classRoll: roll });
   }
+
+  const prevGuardianStudents: GuardianAccessSourceStudent[] = [];
+  const nextGuardianStudents: GuardianAccessSourceStudent[] = [];
 
   for (const r of dedupedRowsMap.values()) {
     const roll = r.classRoll;
@@ -3624,12 +3880,38 @@ export async function saveBatchExistingStudents(
       studentDirectoryRef(workspaceId, stuId),
       studentDirectoryWriteData({ id: stuId, ...recordFields, ...currentEnrollment, updatedAt: null })
     );
+    if (matchedExisting) {
+      prevGuardianStudents.push({
+        id: matchedExisting.id,
+        nameBn: matchedExisting.nameBn,
+        nameEn: matchedExisting.nameEn,
+        classId: matchedExisting.classId,
+        classRoll: matchedExisting.classRoll,
+        guardianPhone: matchedExisting.guardianPhone,
+        guardianPhone2: matchedExisting.guardianPhone2,
+        enrollmentStatus: matchedExisting.enrollmentStatus,
+      });
+    }
+    nextGuardianStudents.push({
+      id: stuId,
+      nameBn: recordFields.nameBn,
+      nameEn: recordFields.nameEn,
+      classId: cls.id,
+      classRoll: roll,
+      guardianPhone: recordFields.guardianPhone,
+      guardianPhone2: recordFields.guardianPhone2,
+      enrollmentStatus: currentEnrollment.enrollmentStatus,
+    });
     savedCount += 1;
   }
 
   try {
     await batch.commit();
-    await syncGuardianAccessQuietly(workspaceId);
+    await syncGuardianAccessForAffectedStudents(
+      workspaceId,
+      prevGuardianStudents,
+      nextGuardianStudents
+    );
     await syncClassExistingCount(workspaceId, cls.id);
 
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
@@ -3759,7 +4041,11 @@ export async function archiveStudentAdmission(
       })
     );
     await batch.commit();
-    await syncGuardianAccessQuietly(workspaceId);
+    await syncGuardianAccessForAffectedStudents(
+      workspaceId,
+      [student],
+      [{ ...student, enrollmentStatus: status }]
+    );
     if (classId || student.classId) {
       await syncClassExistingCount(workspaceId, classId || student.classId);
     }
@@ -3831,7 +4117,11 @@ export async function restoreStudentAdmission(
     })
   );
   await batch.commit();
-  await syncGuardianAccessQuietly(workspaceId);
+  await syncGuardianAccessForAffectedStudents(
+    workspaceId,
+    [student],
+    [{ ...student, enrollmentStatus: 'active' }]
+  );
   void logWorkspaceActivity(workspaceId, {
     moduleKey: 'students',
     locationBn: 'শিক্ষার্থী পুনরুদ্ধার',
@@ -3935,7 +4225,16 @@ export async function promoteStudentsToClass(
         );
       }
       await batch.commit();
-      await syncGuardianAccessQuietly(workspaceId);
+      await syncGuardianAccessForAffectedStudents(
+        workspaceId,
+        slice.map((item) => item.student),
+        slice.map((item) => ({
+          ...item.student,
+          classId: toClass.id,
+          classRoll: Math.max(1, Math.min(5000, Math.round(item.newRoll))),
+          enrollmentStatus: 'active',
+        }))
+      );
     }
 
     await syncClassExistingCount(workspaceId, fromClass.id);
@@ -4144,14 +4443,6 @@ export async function saveExamResult(
   }
 }
 
-/**
- * Save many students' results in ONE batched write (bulk marks entry).
- * Previously bulk entry saved student-by-student, each with its own
- * daily-log write — dozens of writes per subject. Now: one batch commit
- * per 400 results plus a single summary daily log. With the persistent
- * phone cache, a batch committed offline is queued on the device and
- * sent automatically when the network returns; nothing is lost.
- */
 export async function saveExamResultsBatch(
   workspaceId: string,
   actorName: string,
@@ -4162,51 +4453,63 @@ export async function saveExamResultsBatch(
   }>,
   contextLabel?: string
 ): Promise<number> {
-  if (entries.length === 0) return 0;
+  if (!entries.length) return 0;
   const path = `workspaces/${workspaceId}/examResults`;
+  const cleanActor = sanitizeText(actorName, 128);
   try {
     for (let i = 0; i < entries.length; i += 400) {
       const batch = writeBatch(db);
-      for (const { result } of entries.slice(i, i + 400)) {
-        const term = resultTerm(result);
-        const examYear = normalizeExamYear(result.examYear);
-        const resultId = examResultId(examYear, term, result.studentId);
-        const published = result.published === true;
-        batch.set(doc(db, 'workspaces', workspaceId, 'examResults', resultId), {
+      for (const item of entries.slice(i, i + 400)) {
+        const res = item.result;
+        const term = resultTerm(res);
+        const examYear = normalizeExamYear(res.examYear);
+        const resultId = examResultId(examYear, term, res.studentId);
+        const published = res.published === true;
+        const ref = doc(db, 'workspaces', workspaceId, 'examResults', resultId);
+        batch.set(ref, {
           examYear,
           term,
-          examTitle: sanitizeText(result.examTitle || examTitleFor(term, examYear), 120),
-          studentId: result.studentId,
-          classId: result.classId,
-          marksBySubject: result.marksBySubject,
-          totalObtained: result.totalObtained,
-          totalFullMarks: result.totalFullMarks,
-          averagePercent: averagePercent(result),
-          gpa: result.gpa,
-          letterGrade: result.letterGrade,
-          passed: result.passed,
+          examTitle: sanitizeText(res.examTitle || examTitleFor(term, examYear), 120),
+          studentId: res.studentId,
+          classId: res.classId,
+          marksBySubject: res.marksBySubject,
+          totalObtained: res.totalObtained,
+          totalFullMarks: res.totalFullMarks,
+          averagePercent: averagePercent(res),
+          gpa: res.gpa,
+          letterGrade: res.letterGrade,
+          passed: res.passed,
           published,
           publishedAt: published ? serverTimestamp() : null,
           meritPosition:
-            typeof result.meritPosition === 'number' ? result.meritPosition : null,
-          updatedBy: sanitizeText(actorName, 128),
+            typeof res.meritPosition === 'number' ? res.meritPosition : null,
+          updatedBy: cleanActor,
           updatedAt: serverTimestamp(),
         });
       }
       await batch.commit();
     }
-    const first = entries[0].result;
+
+    const first = entries[0]?.result;
+    const label = sanitizeText(
+      contextLabel || first?.examTitle || 'বাল্ক নম্বর এন্ট্রি',
+      120
+    );
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'exam',
-      classId: first.classId,
-      studentId: first.studentId,
-      studentName: entries[0].studentName,
-      summaryBn: `${contextLabel || first.examTitle}: ${entries.length} জন শিক্ষার্থীর নম্বর একবারে সেভ হয়েছে`,
-      summaryEn: `${contextLabel || first.examTitle}: saved marks for ${entries.length} students in one batch`,
+      classId: first?.classId || '',
+      studentId: first?.studentId || '',
+      studentName:
+        entries.length === 1
+          ? entries[0].studentName
+          : `${entries.length} জন শিক্ষার্থী`,
+      summaryBn: `${label}: মোট ${entries.length} জন শিক্ষার্থীর নম্বর একসাথে সংরক্ষণ হয়েছে`,
+      summaryEn: `Batch saved ${entries.length} student exam results (${label})`,
     });
     return entries.length;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+    return 0;
   }
 }
 

@@ -110,11 +110,11 @@ function inlinePrintableImages(sourceEl: HTMLElement, cloneEl: HTMLElement): boo
     }
 
     cloneImg.removeAttribute('loading');
-    cloneImg.style.display = cloneImg.style.display || 'inline-block';
+    cloneImg.style.display = cloneImg.classList.contains('marksheet-watermark')
+      ? 'block'
+      : cloneImg.style.display || 'inline-block';
     cloneImg.style.visibility = 'visible';
-    if (!cloneImg.classList.contains('marksheet-watermark')) {
-      cloneImg.style.opacity = '1';
-    }
+    cloneImg.style.opacity = cloneImg.classList.contains('marksheet-watermark') ? '0.12' : '1';
   });
 
   return hasLogoImg || cloneImgs.length > 0;
@@ -436,36 +436,45 @@ export function buildStandalonePrintableHtml(
         position: static !important;
         transform: none !important;
         translate: none !important;
-        width: 340px !important;
-        height: 340px !important;
+        display: block !important;
+        visibility: visible !important;
+        width: 320px !important;
+        height: 320px !important;
         max-width: none !important;
         margin: 0 !important;
-        opacity: 0.16 !important;
+        opacity: 0.12 !important;
         z-index: 0 !important;
         pointer-events: none !important;
       }
       .marksheet-sheet .marksheet-inner-frame > *:last-child {
         margin-top: auto !important;
-        padding-top: 14px !important;
+        padding-top: 12px !important;
       }
       .marksheet-sheet img:not(.marksheet-watermark):not(.marksheet-footer-qr):not(.marksheet-header-logo):not(.marksheet-header-qr) {
         width: 52px !important;
         height: 52px !important;
       }
+      .marksheet-sheet .marksheet-header-row {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        align-items: flex-start !important;
+        justify-content: space-between !important;
+        gap: 12px !important;
+      }
       .marksheet-sheet .marksheet-header-logo {
-        width: 28px !important;
-        height: 28px !important;
+        width: 56px !important;
+        height: 56px !important;
       }
       .marksheet-sheet .marksheet-header-qr {
         width: 56px !important;
         height: 56px !important;
       }
       .marksheet-sheet .marksheet-footer-qr {
-        width: 38px !important;
-        height: 38px !important;
+        width: 48px !important;
+        height: 48px !important;
       }
       .marksheet-sheet h2 {
-        font-size: 18px !important;
+        font-size: 17px !important;
         line-height: 1.2 !important;
       }
       .marksheet-sheet .marksheet-info-row {
@@ -477,11 +486,18 @@ export function buildStandalonePrintableHtml(
       }
       .marksheet-sheet .marksheet-student-grid {
         display: grid !important;
-        grid-template-columns: 1.35fr 1fr !important;
-        gap: 2px 12px !important;
+        grid-template-columns: 1fr 1fr !important;
+        gap: 4px 14px !important;
         font-size: 10.5px !important;
-        line-height: 1.25 !important;
-        padding: 2px 0 !important;
+        line-height: 1.28 !important;
+        padding: 6px 10px !important;
+      }
+      .marksheet-sheet .marksheet-summary-grid {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+        padding: 6px 10px !important;
+        font-size: 10.5px !important;
       }
       .marksheet-sheet table.marksheet-grading-table {
         width: auto !important;
@@ -490,7 +506,7 @@ export function buildStandalonePrintableHtml(
       .marksheet-sheet table.marksheet-grading-table th,
       .marksheet-sheet table.marksheet-grading-table td {
         padding: 1.5px 5px !important;
-        line-height: 1.18 !important;
+        line-height: 1.15 !important;
         white-space: nowrap !important;
       }
       .marksheet-sheet .marksheet-bottom-boxes {
@@ -510,13 +526,13 @@ export function buildStandalonePrintableHtml(
       .marksheet-sheet .marksheet-print-optional {
         display: none !important;
       }
-      .marksheet-sheet table {
+      .marksheet-sheet table:not(.marksheet-grading-table) {
         width: 100% !important;
         font-size: 11px !important;
       }
       .marksheet-sheet th,
       .marksheet-sheet td {
-        padding: 2.5px 5px !important;
+        padding: 3px 6px !important;
         line-height: 1.25 !important;
         overflow-wrap: break-word;
       }
@@ -534,40 +550,44 @@ export function buildStandalonePrintableHtml(
         margin: 0 !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-header-logo {
-        width: 24px !important;
-        height: 24px !important;
+        width: 44px !important;
+        height: 44px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-header-qr {
-        width: 50px !important;
-        height: 50px !important;
+        width: 48px !important;
+        height: 48px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-footer-qr {
+        width: 40px !important;
+        height: 40px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] h2 {
-        font-size: 16.5px !important;
+        font-size: 15.5px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-student-grid {
-        font-size: 10px !important;
+        font-size: 9.5px !important;
         line-height: 1.2 !important;
-        padding: 1px 0 !important;
+        padding: 4px 8px !important;
       }
-      .marksheet-sheet[data-high-subject-count="true"] table {
-        font-size: 10px !important;
+      .marksheet-sheet[data-high-subject-count="true"] table:not(.marksheet-grading-table) {
+        font-size: 9.8px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-subject-en {
         font-size: 9px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] th,
       .marksheet-sheet[data-high-subject-count="true"] td {
-        padding: 1.8px 4px !important;
+        padding: 2px 4px !important;
         line-height: 1.18 !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table {
         width: auto !important;
-        font-size: 8px !important;
+        font-size: 7.5px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table th,
       .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table td {
         padding: 1px 4px !important;
-        line-height: 1.12 !important;
+        line-height: 1.1 !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes th,
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes td {
@@ -576,7 +596,7 @@ export function buildStandalonePrintableHtml(
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-inner-frame > *:last-child,
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-signature-footer {
-        padding-top: 12px !important;
+        padding-top: 8px !important;
       }
       img:not(.marksheet-watermark) {
         display: inline-block !important;
@@ -678,14 +698,7 @@ export function downloadTextFile(options: DownloadTextFileOptions): boolean {
           if (printFallbackTitle) {
             const nativePrint = resolveNativePrint();
             if (nativePrint) {
-              if (printFallbackTarget) {
-                hydrateDomPrintLogos(printFallbackTarget);
-                document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
-                  el.removeAttribute('data-print-active');
-                });
-                printFallbackTarget.setAttribute('data-print-active', 'true');
-                document.body.classList.add('has-active-print-target');
-              }
+              markActivePrintTarget(printFallbackTarget);
               void nativePrint(printFallbackTitle);
               onNotify?.(
                 lang === 'bn'
@@ -735,14 +748,7 @@ export function downloadTextFile(options: DownloadTextFileOptions): boolean {
                 }
                 const nativePrint = resolveNativePrint();
                 if (nativePrint && printFallbackTitle) {
-                  if (printFallbackTarget) {
-                    hydrateDomPrintLogos(printFallbackTarget);
-                    document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
-                      el.removeAttribute('data-print-active');
-                    });
-                    printFallbackTarget.setAttribute('data-print-active', 'true');
-                    document.body.classList.add('has-active-print-target');
-                  }
+                  markActivePrintTarget(printFallbackTarget);
                   void nativePrint(printFallbackTitle);
                 } else {
                   onNotify?.(
@@ -762,14 +768,7 @@ export function downloadTextFile(options: DownloadTextFileOptions): boolean {
       if (printFallbackTitle) {
         const nativePrint = resolveNativePrint();
         if (nativePrint) {
-          if (printFallbackTarget) {
-            hydrateDomPrintLogos(printFallbackTarget);
-            document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
-              el.removeAttribute('data-print-active');
-            });
-            printFallbackTarget.setAttribute('data-print-active', 'true');
-            document.body.classList.add('has-active-print-target');
-          }
+          markActivePrintTarget(printFallbackTarget);
           void nativePrint(printFallbackTitle);
           onNotify?.(
             lang === 'bn'
@@ -858,6 +857,30 @@ export function exportPrintableHtmlFile(
   }
 }
 
+function cleanupPrintMarker(): void {
+  if (typeof document === 'undefined') return;
+  document.body.classList.remove('has-active-print-target');
+  document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
+    el.removeAttribute('data-print-active');
+  });
+  document.querySelectorAll('[data-print-ancestor="true"]').forEach((el) => {
+    el.removeAttribute('data-print-ancestor');
+  });
+}
+
+function markActivePrintTarget(activeEl?: HTMLElement | null): void {
+  if (typeof document === 'undefined' || !activeEl) return;
+  hydrateDomPrintLogos(activeEl);
+  cleanupPrintMarker();
+  activeEl.setAttribute('data-print-active', 'true');
+  let parent = activeEl.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    parent.setAttribute('data-print-ancestor', 'true');
+    parent = parent.parentElement;
+  }
+  document.body.classList.add('has-active-print-target');
+}
+
 export function triggerSmartPrint(options: SmartPrintOptions): void {
   const { targetElement, title, lang, onNotify, forceDownloadHtml } = options;
 
@@ -872,27 +895,27 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
 
   hydrateDomPrintLogos(activeEl);
 
-  const cleanupPrintMarker = () => {
-    document.body.classList.remove('has-active-print-target');
-    document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
-      el.removeAttribute('data-print-active');
-    });
-  };
-
   if (activeEl) {
-    document.querySelectorAll('[data-print-active="true"]').forEach((el) => {
-      el.removeAttribute('data-print-active');
-    });
-    activeEl.setAttribute('data-print-active', 'true');
-    document.body.classList.add('has-active-print-target');
+    markActivePrintTarget(activeEl);
     window.addEventListener('afterprint', cleanupPrintMarker, { once: true });
   }
 
   // Native Android print: Capacitor plugin (APK) or legacy WebView bridge.
   // window.print() is a no-op inside Android WebView, so the APK must go
   // through PrintManager, which opens the system print / Save-as-PDF screen.
+  const nativePrintHtml = resolveNativePrintHtml();
   const nativePrint = resolveNativePrint();
-  if (nativePrint) {
+
+  const runLiveNativePrintFallback = () => {
+    if (!nativePrint) {
+      cleanupPrintMarker();
+      onNotify?.(
+        lang === 'bn'
+          ? 'প্রিন্টের পর্দা খোলা যায়নি — আবার প্রিন্ট বাটনে চাপুন'
+          : 'Could not open the print screen — please tap Print again'
+      );
+      return;
+    }
     try {
       const result = nativePrint(title);
       if (result && typeof result.catch === 'function') {
@@ -905,19 +928,41 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
           );
         });
       }
-      setTimeout(cleanupPrintMarker, 4000);
+      setTimeout(cleanupPrintMarker, 20000);
+    } catch {
+      cleanupPrintMarker();
+    }
+  };
+
+  if (nativePrintHtml && activeEl) {
+    try {
+      const standaloneHtml = buildStandalonePrintableHtml(activeEl, title, {
+        includeToolbar: false,
+        autoPrint: false,
+      });
+      void nativePrintHtml({ html: standaloneHtml, title })
+        .then(() => {
+          setTimeout(cleanupPrintMarker, 20000);
+        })
+        .catch(() => {
+          runLiveNativePrintFallback();
+        });
       return;
     } catch {
-      // fall through to standard browser print
+      runLiveNativePrintFallback();
+      return;
     }
+  }
+
+  if (nativePrint) {
+    runLiveNativePrintFallback();
+    return;
   }
 
   // Web / mobile browser: open the browser print screen directly.
   // Do NOT second-guess with a timer: on mobile Chrome window.print()
   // returns immediately while the print preview is still opening and
-  // beforeprint may not have fired yet. The old "<40ms = print failed,
-  // download a file instead" heuristic is exactly why tapping
-  // "প্রিন্ট / PDF" on a phone downloaded an HTML file and never printed.
+  // beforeprint may not have fired yet.
   const previousTitle = document.title;
   document.title = title;
   const restoreTitle = () => {
@@ -940,10 +985,11 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
   setTimeout(() => {
     restoreTitle();
     cleanupPrintMarker();
-  }, 4000);
+  }, 12000);
 }
 
 type NativePrintFn = (title: string) => Promise<unknown> | void;
+type NativePrintHtmlFn = (options: { html: string; title: string }) => Promise<unknown>;
 
 type NativeSaveDocumentResult = {
   saved?: boolean;
@@ -957,6 +1003,23 @@ type NativeSaveDocumentFn = (options: {
   content: string;
   mimeType: string;
 }) => Promise<NativeSaveDocumentResult>;
+
+function resolveNativePrintHtml(): NativePrintHtmlFn | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    Capacitor?: {
+      Plugins?: {
+        AnNahdaGoogleAuth?: {
+          printHtml?: NativePrintHtmlFn;
+        };
+      };
+    };
+  };
+  const pluginPrintHtml = w.Capacitor?.Plugins?.AnNahdaGoogleAuth?.printHtml;
+  return typeof pluginPrintHtml === 'function'
+    ? (options) => w.Capacitor!.Plugins!.AnNahdaGoogleAuth!.printHtml!(options)
+    : null;
+}
 
 function resolveNativePrint(): NativePrintFn | null {
   if (typeof window === 'undefined') return null;

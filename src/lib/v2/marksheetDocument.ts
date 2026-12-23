@@ -86,6 +86,7 @@ export interface DetailedMarksheetItem {
   displayPassed: boolean;
   displayGpa: number;
   displayLetterGrade: LetterGrade;
+  resultStatusEn: 'Passed' | 'Failed' | 'Incomplete';
   hasResultTotalMismatch: boolean;
   curriculumMeta: CurriculumMeta;
   averagePercent: number;
@@ -517,6 +518,8 @@ export function buildMarksheetBatchBundle(input: {
           : isComplete
             ? res.letterGrade
             : getGradeFromGpa(displayGpa, displayPassed);
+      const resultStatusEn: 'Passed' | 'Failed' | 'Incomplete' =
+        enteredCount === 0 ? 'Incomplete' : displayPassed ? 'Passed' : 'Failed';
       const hasResultTotalMismatch =
         isComplete &&
         configuredSubjects.length > 0 &&
@@ -539,7 +542,7 @@ export function buildMarksheetBatchBundle(input: {
         examLabel:
           enteredCount > 0
             ? `${examTitle} · GPA ${displayGpa.toFixed(2)} (${displayLetterGrade})`
-            : `${examTitle} · অসম্পূর্ণ (নম্বর নেই) `,
+            : `${examTitle} · Incomplete`,
       });
 
       const { remarkBn, remarkEn } =
@@ -580,6 +583,7 @@ export function buildMarksheetBatchBundle(input: {
         displayPassed,
         displayGpa,
         displayLetterGrade,
+        resultStatusEn,
         hasResultTotalMismatch,
         curriculumMeta,
         averagePercent:

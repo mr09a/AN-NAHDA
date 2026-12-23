@@ -64,6 +64,22 @@ import {
   MADRASAH_GRADING_SCALE,
   buildMarksheetBatchBundle,
 } from '../src/lib/v2/marksheetDocument';
+import {
+  LOW_CHURN_TTL_MS,
+  MANUAL_SYNC_COOLDOWN_MS,
+  MEDIUM_CHURN_TTL_MS,
+  PUBLIC_NOTICE_TTL_MS,
+  clearCollectionSyncTimestamps,
+  getRequiredScopesForTab,
+  guardianAccessContentSignature,
+  markCollectionSynced,
+  shouldRefreshFromServer,
+} from '../src/lib/v2/cachePolicy';
+import {
+  buildBatchFromResolvedSections,
+  matchStudentInClass,
+  resolveMarkList,
+} from '../src/lib/v2/smartMarkListParser';
 import { readFileSync } from 'node:fs';
 import { downloadTextFile, sanitizeFilename } from '../src/lib/printDocument';
 import type {
@@ -711,6 +727,7 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(single.items[0].missingCount).toBe(2);
     expect(single.items[0].subjects.every((x) => !x.entered)).toBe(true);
     expect(single.items[0].meritPosition).toBeNull();
+    expect(single.items[0].resultStatusEn).toBe('Incomplete');
     expect(single.items[0].remarkBn).toContain('অসম্পূর্ণ');
     expect(single.totalPassed).toBe(0);
     expect(single.totalFailed).toBe(0);
@@ -745,9 +762,11 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(src).toContain('window.print()');
     expect(src).not.toContain('elapsed < 40');
     expect(src).not.toContain('beforePrintFired');
-    // APK path goes through the native PrintManager plugin.
+    // APK path goes through the native PrintManager plugin (offscreen printHtml + printPage fallback).
     expect(src).toContain('AnNahdaGoogleAuth');
     expect(src).toContain('printPage');
+    expect(src).toContain('printHtml');
+    expect(src).toContain('data-print-ancestor');
     // Downloaded file opens the print screen itself.
     expect(src).toContain('autoPrint: true');
     const java = readFileSync(
@@ -759,6 +778,8 @@ describe('v2 marksheetDocument & printDocument', () => {
     );
     expect(java).toContain('PrintManager');
     expect(java).toContain('ISO_A4');
+    expect(java).toContain('public void printHtml(PluginCall call)');
+    expect(java).toContain('activity.getSystemService(Context.PRINT_SERVICE)');
   });
 
   test('marksheet prints A4 portrait full page, no white-gap shrink', () => {
@@ -892,58 +913,64 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(detectCurriculumMismatch('class-9', legacy)?.hasWrongBoardCodes).toBe(true);
   });
 
-  test('academic transcript applies ornamental border, centered logo+title, top-right QR, centered vector watermark, Class Highest, side grading table, and 2-column footer', () => {
+  test('standard English A4 marksheet includes logo header, grade scale, MARK SHEET banner, English student & subject fields, Incomplete handling, visible logo watermark, centered QR, and 3 signature/seal slots', () => {
     const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
-    const sheetStart = examSrc.indexOf('{/* Per-Student A4 Academic Transcript Pages */}');
+    const sheetStart = examSrc.indexOf('{/* Per-Student Standard English A4 Mark Sheet Pages */}');
     const sheetEnd = examSrc.indexOf('{/* Official Printable Exam Admit Card Modal');
     expect(sheetStart).toBeGreaterThan(-1);
     const sheetJsx = examSrc.slice(sheetStart, sheetEnd);
-    expect(examSrc).toContain('MarksheetWatermarkSeal');
-    expect(examSrc).toContain('opacity-[0.16]');
-    expect(sheetJsx).toContain('একাডেমিক ট্রান্সক্রিপ্ট (Academic Transcript)');
+    expect(sheetJsx).toContain('MARK SHEET');
+    expect(sheetJsx).toContain('Pakerhat, Khansama, Dinajpur');
     expect(sheetJsx).toContain('marksheet-inner-frame');
     expect(sheetJsx).toContain('marksheet-watermark-layer');
+    expect(sheetJsx).toContain('marksheet-watermark');
+    expect(sheetJsx).toContain('madrasa-logo.png');
+    expect(sheetJsx).toContain('marksheet-header-row');
     expect(sheetJsx).toContain('marksheet-header-logo');
-    expect(sheetJsx).toContain('marksheet-header-qr');
-    expect(sheetJsx).toContain('marksheet-info-row');
     expect(sheetJsx).toContain('marksheet-grading-table');
     expect(sheetJsx).toContain('marksheet-student-grid');
+    expect(sheetJsx).toContain('marksheet-summary-grid');
     expect(sheetJsx).toContain('marksheet-signature-footer');
-    expect(sheetJsx).toContain('শ্রেণির সর্বোচ্চ');
-    expect(sheetJsx).toContain('শিক্ষার্থীর স্বাক্ষর');
-    expect(sheetJsx).toContain('শ্রেণি শিক্ষক');
-    expect(sheetJsx).toContain('অধ্যক্ষ');
-    expect(sheetJsx).not.toContain('marksheet-grading-strip');
+    expect(sheetJsx).toContain('marksheet-footer-qr');
+    expect(sheetJsx).toContain('Name of Student');
+    expect(sheetJsx).toContain('Student ID');
+    expect(sheetJsx).toContain("Father&apos;s Name");
+    expect(sheetJsx).toContain("Mother&apos;s Name");
+    expect(sheetJsx).toContain('Roll No.');
+    expect(sheetJsx).toContain('Pass Marks');
+    expect(sheetJsx).toContain('Marks Obtained');
+    expect(sheetJsx).toContain('Letter Grade');
+    expect(sheetJsx).toContain('Grade Point');
+    expect(sheetJsx).toContain('Total Marks');
+    expect(sheetJsx).toContain('item.resultStatusEn');
+    expect(sheetJsx).toContain('No marks entered yet — Result: Incomplete');
+    expect(sheetJsx).toContain('Class Teacher');
+    expect(sheetJsx).toContain('Principal');
+    expect(sheetJsx).toContain('Student');
     expect(sheetJsx).not.toContain('-translate-x-1/2');
-    expect(sheetJsx).not.toContain('সহ-শিক্ষা কার্যক্রম');
-    expect(sheetJsx).not.toContain('খেলাধুলা (Sports)');
-    expect(sheetJsx).not.toContain('Spots');
-    expect(sheetJsx).not.toContain('বিস্তারিত');
-    expect(sheetJsx).not.toContain('Student ID');
-    expect(sheetJsx).not.toContain('জন্ম তারিখ:');
-    expect(sheetJsx).not.toContain('todayCal.gregorian.fullBn');
     expect(sheetJsx).not.toContain('মুহতামিম');
 
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
     const pd = readFileSync(new URL('../src/lib/printDocument.ts', import.meta.url), 'utf8');
-    expect(css).toContain('.marksheet-info-row');
+    expect(css).toContain('.marksheet-header-row');
     expect(css).toContain('.marksheet-student-grid');
+    expect(css).toContain('.marksheet-summary-grid');
     expect(css).toContain('.marksheet-inner-frame');
     expect(css).toContain('table.marksheet-grading-table');
     expect(css).toContain('.marksheet-watermark-layer');
     expect(css).toContain('transform: none !important');
     expect(css).toContain('translate: none !important');
-    expect(css).toContain('opacity: 0.16');
-    expect(css).not.toContain('.marksheet-grading-strip');
-    expect(pd).toContain('.marksheet-info-row');
+    expect(css).toContain('opacity: 0.12');
+    expect(css).toContain('data-print-ancestor="true"');
+    expect(pd).toContain('.marksheet-header-row');
     expect(pd).toContain('.marksheet-student-grid');
+    expect(pd).toContain('.marksheet-summary-grid');
     expect(pd).toContain('.marksheet-inner-frame');
     expect(pd).toContain('table.marksheet-grading-table');
     expect(pd).toContain('.marksheet-watermark-layer');
     expect(pd).toContain('transform: none !important');
     expect(pd).toContain('translate: none !important');
-    expect(pd).toContain('opacity: 0.16');
-    expect(pd).not.toContain('.marksheet-grading-strip');
+    expect(pd).toContain('opacity: 0.12');
 
     const c5 = getBoardSubjectsForClass('class-5');
     expect(c5.some((s) => s.nameBn.includes('আরবি') && s.code === '303')).toBe(true);
@@ -1219,17 +1246,16 @@ describe('December result focus and native marksheet downloads', () => {
     }
   });
 
-  test('ExamResultsView, App shell, and RoleDashboards maintain mobile modal stacking, responsive transcript header, and December priority', () => {
+  test('ExamResultsView, App shell, and RoleDashboards maintain mobile modal stacking, Mark Sheet header, and December priority', () => {
     const examSrc = readFileSync('src/components/ExamResultsView.tsx', 'utf8');
     expect(examSrc).toContain('একক ডাউনলোড');
-    expect(examSrc).toContain('Academic_Transcript${rollTag}');
-    expect(examSrc).toContain('sm:px-20 print:px-20 text-center');
+    expect(examSrc).toContain('Mark_Sheet${rollTag}');
     expect(examSrc).toContain('downloadTextFile({');
     expect(examSrc).toContain('Full Marks');
-    expect(examSrc).toContain('Highest');
-    expect(examSrc).toContain('Obtained');
+    expect(examSrc).toContain('Pass Marks');
+    expect(examSrc).toContain('Marks Obtained');
     expect(examSrc).not.toContain('(Obtaining)');
-    expect(examSrc).toContain('showCodeCol');
+    expect(examSrc).toContain('onSaveResultsBatch={onSaveResultsBatch}');
     expect(examSrc).toContain('liveTotalObtained');
     expect(examSrc).toContain('detectCurriculumMismatch');
 
@@ -1334,5 +1360,403 @@ describe('normalized mobile number search and class-first student list with sibl
     expect(modalSrc).toContain('studentMatchesSearch(s, siblingSearch)');
   });
 });
+
+describe('local-first Firestore cachePolicy, diff guardian sync & batch marks', () => {
+  test('tab scopes isolate routine, holidays, exam_schedules, and staff_admin away from overview/students', () => {
+    const overviewScopes = getRequiredScopesForTab('overview', 'admin');
+    expect(overviewScopes).not.toContain('routine');
+    expect(overviewScopes).not.toContain('holidays');
+    expect(overviewScopes).not.toContain('exam_schedules');
+    expect(overviewScopes).not.toContain('staff_admin');
+
+    const studentsScopes = getRequiredScopesForTab('students', 'teacher');
+    expect(studentsScopes).toEqual(['public_core', 'students', 'fees']);
+
+    const routineScopes = getRequiredScopesForTab('routine', 'teacher');
+    expect(routineScopes).toContain('routine');
+
+    const guardianOverview = getRequiredScopesForTab('overview', 'guardian');
+    expect(guardianOverview).toContain('messages');
+  });
+
+  test('shouldRefreshFromServer respects TTL when cached docs are available', () => {
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      get length() {
+        return store.size;
+      },
+      key(i: number) {
+        return Array.from(store.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return store.get(k) ?? null;
+      },
+      setItem(k: string, v: string) {
+        store.set(k, v);
+      },
+      removeItem(k: string) {
+        store.delete(k);
+      },
+      clear() {
+        store.clear();
+      },
+    };
+
+    try {
+      clearCollectionSyncTimestamps('ws-test');
+      expect(shouldRefreshFromServer('ws-test', 'holidays', LOW_CHURN_TTL_MS, false, 1000)).toBe(true);
+      markCollectionSynced('ws-test', 'holidays', 1000);
+      expect(shouldRefreshFromServer('ws-test', 'holidays', LOW_CHURN_TTL_MS, true, 1000 + 60_000)).toBe(false);
+      expect(
+        shouldRefreshFromServer('ws-test', 'holidays', LOW_CHURN_TTL_MS, true, 1000 + LOW_CHURN_TTL_MS + 1)
+      ).toBe(true);
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as { localStorage?: Storage }).localStorage;
+      } else {
+        (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+      }
+    }
+  });
+
+  test('guardianAccessContentSignature produces deterministic fingerprints for unchanged records', () => {
+    const a = guardianAccessContentSignature({
+      status: 'active',
+      studentIds: ['s2', 's1'],
+      students: [
+        { id: 's2', nameBn: 'ব', nameEn: 'B', classId: 'c1', classRoll: 2 },
+        { id: 's1', nameBn: 'অ', nameEn: 'A', classId: 'c1', classRoll: 1 },
+      ],
+    });
+    const b = guardianAccessContentSignature({
+      status: 'active',
+      studentIds: ['s1', 's2'],
+      students: [
+        { id: 's1', nameBn: 'অ', nameEn: 'A', classId: 'c1', classRoll: 1 },
+        { id: 's2', nameBn: 'ব', nameEn: 'B', classId: 'c1', classRoll: 2 },
+      ],
+    });
+    const c = guardianAccessContentSignature({
+      status: 'active',
+      studentIds: ['s1', 's2'],
+      students: [
+        { id: 's1', nameBn: 'অ', nameEn: 'A', classId: 'c1', classRoll: 1 },
+        { id: 's2', nameBn: 'ব', nameEn: 'B', classId: 'c2', classRoll: 5 },
+      ],
+    });
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+  });
+
+  test('workspaceService & App wire IndexedDB cache-first reads, concise cache banner, diff guardian sync, and writeBatch bulk mark saving', () => {
+    const wsSrc = readFileSync('src/lib/workspaceService.ts', 'utf8');
+    expect(wsSrc).toContain('guardianAccessContentSignature');
+    expect(wsSrc).toContain('export async function saveExamResultsBatch');
+    expect(wsSrc).toContain('writeBatch(db)');
+
+    const appSrc = readFileSync('src/App.tsx', 'utf8');
+    expect(appSrc).toContain('getDocsFromCache');
+    expect(appSrc).toContain('ফোনে জমা তথ্য দেখানো হচ্ছে');
+    expect(appSrc).toContain('getRequiredScopesForTab');
+    expect(appSrc).toContain('saveExamResultsBatch');
+
+    const panelSrc = readFileSync('src/components/v2/TeacherExamToolsPanel.tsx', 'utf8');
+    expect(panelSrc).toContain('onSaveResultsBatch');
+  });
+
+  test('targeted guardianAccess sync avoids full-collection scans and App avoids eager onSnapshot/auto-rebuild', () => {
+    expect(PUBLIC_NOTICE_TTL_MS).toBeGreaterThan(0);
+    expect(PUBLIC_NOTICE_TTL_MS).toBeLessThan(MEDIUM_CHURN_TTL_MS);
+    expect(MEDIUM_CHURN_TTL_MS).toBeLessThan(LOW_CHURN_TTL_MS);
+    expect(MANUAL_SYNC_COOLDOWN_MS).toBeGreaterThanOrEqual(5000);
+
+    const wsSrc = readFileSync('src/lib/workspaceService.ts', 'utf8');
+    expect(wsSrc).toContain('async function syncGuardianAccessForAffectedStudents');
+    expect(wsSrc).not.toContain('syncGuardianAccessQuietly');
+    expect(wsSrc).toContain('getDocsFromCache');
+    expect(wsSrc).toContain('getDocFromCache');
+
+    const appSrc = readFileSync('src/App.tsx', 'utf8');
+    expect(appSrc).not.toContain('onSnapshot(');
+    expect(appSrc).not.toContain('void rebuildGuardianAccess(workspace.id)');
+    expect(appSrc).not.toContain('forceServerSyncRef');
+    expect(appSrc).toContain('handleManualSync');
+    expect(appSrc).toContain('নতুন তথ্য আনুন');
+    expect(appSrc).toContain('PUBLIC_NOTICE_TTL_MS');
+  });
+});
+
+describe('smartMarkListParser (লিষ্ট থেকে নম্বর)', () => {
+  const classes: AcademicClass[] = [
+    {
+      id: 'class-1',
+      nameBn: '১ম শ্রেণি',
+      nameEn: 'Class 1',
+      level: 'ebtedayee',
+      order: 3,
+      previousCount: 0,
+      monthlyFee: 500,
+      examFee: 200,
+      updatedAt: null,
+    },
+    {
+      id: 'class-2',
+      nameBn: '২য় শ্রেণি',
+      nameEn: 'Class 2',
+      level: 'ebtedayee',
+      order: 4,
+      previousCount: 0,
+      monthlyFee: 500,
+      examFee: 200,
+      updatedAt: null,
+    },
+  ];
+
+  const subjects: ExamSubject[] = [
+    {
+      id: 'c1-bangla',
+      classId: 'class-1',
+      code: '306',
+      nameBn: 'বাংলা',
+      nameEn: 'Bangla',
+      fullMarks: 100,
+      writtenMarks: 100,
+      mcqMarks: 0,
+      oralPracticalMarks: 0,
+      passMarks: 33,
+      order: 1,
+      updatedAt: null,
+    },
+    {
+      id: 'c1-math',
+      classId: 'class-1',
+      code: '308',
+      nameBn: 'প্রাথমিক গণিত',
+      nameEn: 'Mathematics',
+      fullMarks: 100,
+      writtenMarks: 100,
+      mcqMarks: 0,
+      oralPracticalMarks: 0,
+      passMarks: 33,
+      order: 2,
+      updatedAt: null,
+    },
+    {
+      id: 'c2-math',
+      classId: 'class-2',
+      code: '308',
+      nameBn: 'প্রাথমিক গণিত',
+      nameEn: 'Mathematics',
+      fullMarks: 100,
+      writtenMarks: 100,
+      mcqMarks: 0,
+      oralPracticalMarks: 0,
+      passMarks: 33,
+      order: 1,
+      updatedAt: null,
+    },
+    {
+      id: 'c2-gk',
+      classId: 'class-2',
+      code: '',
+      nameBn: 'সাধারণ জ্ঞান',
+      nameEn: 'General Knowledge',
+      fullMarks: 50,
+      writtenMarks: 50,
+      mcqMarks: 0,
+      oralPracticalMarks: 0,
+      passMarks: 17,
+      order: 2,
+      updatedAt: null,
+    },
+    {
+      id: 'c2-quran',
+      classId: 'class-2',
+      code: '301',
+      nameBn: 'কুরআন মাজিদ',
+      nameEn: 'Quran',
+      fullMarks: 100,
+      writtenMarks: 100,
+      mcqMarks: 0,
+      oralPracticalMarks: 0,
+      passMarks: 33,
+      order: 3,
+      updatedAt: null,
+    },
+  ];
+
+  const makeStu = (id: string, classId: string, roll: number, nameBn: string): StudentAdmission => ({
+    id,
+    admissionNo: id,
+    classRoll: roll,
+    studentType: 'new',
+    nameBn,
+    nameEn: '',
+    fatherName: '',
+    motherName: '',
+    birthDate: '',
+    birthRegNo: '',
+    bloodGroup: '',
+    classId,
+    section: '',
+    guardianName: '',
+    guardianRelation: '',
+    guardianPhone: '',
+    guardianPhone2: '',
+    address: '',
+    admissionDate: '2026-01-01',
+    hijriDateLabel: '',
+    entryTime24: '09:00',
+    submittedDocIds: [],
+    docStatus: 'complete',
+    notes: '',
+    createdBy: 'test',
+    createdAt: null,
+    updatedAt: null,
+  });
+
+  const students: StudentAdmission[] = [
+    makeStu('s2-1', 'class-2', 1, 'মোসাঃ আক্তারিনা খাতুন'),
+    makeStu('s2-2', 'class-2', 2, 'সামিয়া ইসলাম'),
+    makeStu('s2-3', 'class-2', 3, 'মোঃ রুম্মান হোসেন'),
+    makeStu('s1-1', 'class-1', 1, 'আবু হুজাইফা'),
+    makeStu('s1-2', 'class-1', 2, 'তানভীর আহমেদ'),
+    makeStu('s1-3', 'class-1', 3, 'মোঃ রুম্মান আলী'),
+  ];
+
+  test('parses multi-class paste including concatenated WhatsApp lines and preserves untouched subjects without auto-publishing', () => {
+    const raw = `২য় শ্রেণি
+গণিত — সাধারণ জ্ঞান
+১। আক্তারিনা — ৭৫ — ৩৮
+২। সামিয়া — ৭৩ — ৪৭
+৩। রুম্মান — ৮০ — Ab
+
+১ম শ্রেণিবাংলা — গণিত১। আবু হুজাইফা — ৮৯ — ৭৩২। তানভীর — ৯০ — ৮৭৩। রুম্মান — 75 — 82`;
+
+    const existingResults: ExamResult[] = [
+      {
+        id: '2026_annual_s2-1',
+        examYear: '2026',
+        term: 'annual',
+        examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+        studentId: 's2-1',
+        classId: 'class-2',
+        marksBySubject: {
+          'c2-quran': { written: 0, mcq: 0, oral: 0, total: 92, directTotal: true },
+          'c2-math': { written: 0, mcq: 0, oral: 0, total: 70, directTotal: true },
+        },
+        totalObtained: 162,
+        totalFullMarks: 250,
+        gpa: 4.5,
+        letterGrade: 'A',
+        passed: true,
+        published: false,
+        updatedBy: 'test',
+        updatedAt: null,
+      },
+    ];
+
+    const resolved = resolveMarkList({
+      rawText: raw,
+      classes,
+      students,
+      examSubjects: subjects,
+      existingResults,
+      examYear: '2026',
+      term: 'annual',
+      defaultClassId: 'class-2',
+      editableClassIds: null,
+    });
+
+    expect(resolved.length).toBe(2);
+    expect(resolved[0].classId).toBe('class-2');
+    expect(resolved[0].subjectIds).toEqual(['c2-math', 'c2-gk']);
+    expect(resolved[0].rows.length).toBe(3);
+    expect(resolved[0].rows[2].selectedStudentId).toBe('s2-3'); // Strictly Class 2 Rumman!
+    expect(resolved[0].rows[2].absentFlags[1]).toBe(true);
+
+    expect(resolved[1].classId).toBe('class-1');
+    expect(resolved[1].subjectIds).toEqual(['c1-bangla', 'c1-math']);
+    expect(resolved[1].rows.length).toBe(3);
+    expect(resolved[1].rows[0].editedValues).toEqual(['89', '73']);
+    expect(resolved[1].rows[1].editedValues).toEqual(['90', '87']);
+    expect(resolved[1].rows[2].selectedStudentId).toBe('s1-3'); // Strictly Class 1 Rumman!
+    expect(resolved[1].rows[0].autoSplit).toBe(true);
+
+    const batch = buildBatchFromResolvedSections({
+      sections: resolved,
+      classes,
+      students,
+      examSubjects: subjects,
+      existingResults,
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+    });
+
+    expect(batch.blockingErrors).toEqual([]);
+    expect(batch.studentCount).toBe(6);
+    expect(batch.estimatedWrites).toBe(8); // 6 students + 2 logs
+    expect(batch.overwriteCount).toBe(1); // s2-1 math changed 70 -> 75
+
+    const s21 = batch.entries.find((e) => e.result.studentId === 's2-1')!;
+    // Quran mark 92 preserved!
+    expect(s21.result.marksBySubject['c2-quran'].total).toBe(92);
+    expect(s21.result.marksBySubject['c2-math'].total).toBe(75);
+    expect(s21.result.marksBySubject['c2-gk'].total).toBe(38);
+    expect(s21.result.published).toBe(false);
+  });
+
+  test('flags ambiguous names, blocks over-max marks, and blocks duplicate students in same class', () => {
+    const dupClassStudents = [
+      makeStu('a1', 'class-2', 1, 'মোঃ রাহিম উদ্দিন'),
+      makeStu('a2', 'class-2', 2, 'মোঃ রাহিম আলী'),
+    ];
+    const ambig = matchStudentInClass('রাহিম', dupClassStudents);
+    expect(ambig.status).toBe('ambiguous');
+    expect(ambig.winnerId).toBeNull();
+    expect(ambig.candidates.length).toBe(2);
+
+    const raw = `২য় শ্রেণি
+গণিত — সাধারণ জ্ঞান
+১। আক্তারিনা — ৮০ — ৮৯
+২। আক্তারিনা খাতুন — ৭০ — ৪০`;
+    const resolved = resolveMarkList({
+      rawText: raw,
+      classes,
+      students,
+      examSubjects: subjects,
+      existingResults: [],
+      examYear: '2026',
+      term: 'annual',
+      defaultClassId: 'class-2',
+      editableClassIds: null,
+    });
+    expect(resolved[0].rows[0].overMaxFlags[1]).toBe(true); // 89 > 50!
+    expect(resolved[0].rows[0].duplicateStudent).toBe(true);
+    expect(resolved[0].rows[1].duplicateStudent).toBe(true);
+
+    const batch = buildBatchFromResolvedSections({
+      sections: resolved,
+      classes,
+      students,
+      examSubjects: subjects,
+      existingResults: [],
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা ২০২৬',
+    });
+    expect(batch.blockingErrors.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test('ExamResultsView wires SmartListMarksModal with button restricted to authorized roles', () => {
+    const viewSrc = readFileSync('src/components/ExamResultsView.tsx', 'utf8');
+    expect(viewSrc).toContain('লিষ্ট থেকে নম্বর বসান');
+    expect(viewSrc).toContain('<SmartListMarksModal');
+    expect(viewSrc).toContain('(editableClassIds === null || editableClassIds.length > 0)');
+  });
+});
+
 
 
