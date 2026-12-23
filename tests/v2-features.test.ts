@@ -1257,7 +1257,9 @@ describe('December result focus and native marksheet downloads', () => {
     expect(examSrc).not.toContain('(Obtaining)');
     expect(examSrc).toContain('onSaveResultsBatch={onSaveResultsBatch}');
     expect(examSrc).toContain('liveTotalObtained');
-    expect(examSrc).toContain('detectCurriculumMismatch');
+    expect(examSrc).not.toContain('আদর্শ বোর্ড পাঠ্যক্রমের অমিল');
+    const settingsSrc = readFileSync('src/components/SettingsView.tsx', 'utf8');
+    expect(settingsSrc).toContain('detectCurriculumMismatch');
 
     const cssSrc = readFileSync('src/index.css', 'utf8');
     expect(cssSrc).toContain(':not(.marksheet-sheet *)');

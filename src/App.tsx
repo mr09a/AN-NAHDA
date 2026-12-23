@@ -443,7 +443,14 @@ export default function App() {
   const [dismissedUpdateTag, setDismissedUpdateTag] = useState<string | null>(null);
   const [dismissedWebEpoch, setDismissedWebEpoch] = useState<number>(0);
   const [backupHealthTick, setBackupHealthTick] = useState<number>(0);
-  const [emergencyBackupDismissed, setEmergencyBackupDismissed] = useState<boolean>(false);
+  const [emergencyBackupDismissed, setEmergencyBackupDismissed] = useState<boolean>(() => {
+    try {
+      const until = Number(localStorage.getItem('annahda_backup_banner_dismissed_until') || 0);
+      return Number.isFinite(until) && until > Date.now();
+    } catch {
+      return false;
+    }
+  });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>(() => {
@@ -3481,11 +3488,6 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
-          {pagedDataNotice && (
-            <div className="no-print mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-base leading-relaxed text-emerald-950" role="status">
-              {lang === 'bn' ? 'অনেক তথ্য আছে — সব রেকর্ড ধাপে ধাপে (৫০০ করে) লোড করা হয়েছে, তাই বকেয়া ও রিপোর্টে সব তথ্যই ধরা হয়েছে।' : 'Large data set: all records were loaded page by page (500 at a time), so dues and reports include everything.'}
-            </div>
-          )}
           {(usingPhoneCache || loadErrors.some((e) => e.code === 'resource-exhausted')) && (
             <div
               role="status"
@@ -3902,7 +3904,17 @@ export default function App() {
                 )}
                 <button
                   type="button"
-                  onClick={() => setEmergencyBackupDismissed(true)}
+                  onClick={() => {
+                    try {
+                      localStorage.setItem(
+                        'annahda_backup_banner_dismissed_until',
+                        String(Date.now() + 7 * 24 * 60 * 60 * 1000)
+                      );
+                    } catch {
+                      // ignore storage restrictions
+                    }
+                    setEmergencyBackupDismissed(true);
+                  }}
                   className="p-1.5 text-red-500 hover:bg-red-100 rounded-lg cursor-pointer"
                   aria-label="Dismiss backup alert"
                 >

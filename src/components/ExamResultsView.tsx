@@ -24,7 +24,6 @@ import {
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import {
   calculateStudentExamSummary,
-  detectCurriculumMismatch,
   getGradeFromPercentage,
   subjectEntryFromParts,
   subjectEntryFromTotal,
@@ -263,14 +262,6 @@ export function ExamResultsView({
         .filter((s) => s.classId === selectedClassId)
         .sort((a, b) => a.order - b.order),
     [examSubjects, selectedClassId]
-  );
-
-  const curriculumMismatch = useMemo(
-    () =>
-      readOnlyGuardian || classSubjects.length === 0
-        ? null
-        : detectCurriculumMismatch(selectedClassId, classSubjects),
-    [readOnlyGuardian, classSubjects, selectedClassId]
   );
 
   const classStudents = useMemo(
@@ -1007,58 +998,6 @@ export function ExamResultsView({
               {backfilling
                 ? lang === 'bn' ? 'আপডেট হচ্ছে...' : 'Updating...'
                 : lang === 'bn' ? 'পুরনো রেজাল্ট আপডেট করুন' : 'Update legacy results'}
-            </button>
-          </div>
-        )}
-        {!readOnlyGuardian && canManageSubjects && curriculumMismatch && (
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-50 border border-amber-300 rounded-lg p-3">
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-amber-950">
-                {lang === 'bn'
-                  ? `${classObj?.nameBn || selectedClassId}-এর বর্তমান বিষয় বা কোডে আদর্শ বোর্ড পাঠ্যক্রমের অমিল পাওয়া গেছে`
-                  : `Curriculum / board codes mismatch detected for ${classObj?.nameEn || selectedClassId}`}
-              </p>
-              <p className="text-xs text-amber-900 mt-0.5">
-                {lang === 'bn' ? curriculumMismatch.summaryBn : curriculumMismatch.summaryEn}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={seeding}
-              onClick={async () => {
-                setSeeding(true);
-                setActionError(null);
-                try {
-                  await onSeedBoardSubjects(selectedClassId);
-                  onNotify?.(
-                    lang === 'bn'
-                      ? 'আদর্শ বোর্ড বিষয় ও কোড হালনাগাদ হয়েছে'
-                      : 'Standard board subjects synced'
-                  );
-                } catch (err) {
-                  setActionError(
-                    err instanceof Error
-                      ? err.message
-                      : lang === 'bn'
-                        ? 'আদর্শ বিষয় লোড করা যায়নি'
-                        : 'Could not sync standard subjects'
-                  );
-                } finally {
-                  setSeeding(false);
-                }
-              }}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer shrink-0"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-[#E8C97A]" />
-              <span>
-                {seeding
-                  ? lang === 'bn'
-                    ? 'আপডেট হচ্ছে...'
-                    : 'Syncing...'
-                  : lang === 'bn'
-                    ? 'আদর্শ বিষয় ও কোড ঠিক করুন'
-                    : 'Sync Standard Curriculum'}
-              </span>
             </button>
           </div>
         )}
