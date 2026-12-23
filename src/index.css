@@ -427,7 +427,11 @@
     height: 320px !important;
     max-width: none !important;
     margin: 0 !important;
-    opacity: 0.12 !important;
+    border-radius: 9999px !important;
+    overflow: hidden !important;
+    border: 2.5px solid rgba(9, 44, 68, 0.28) !important;
+    filter: contrast(1.2) saturate(1.1) !important;
+    opacity: 0.18 !important;
     z-index: 0 !important;
     pointer-events: none !important;
   }

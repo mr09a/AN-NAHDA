@@ -110,11 +110,16 @@ function inlinePrintableImages(sourceEl: HTMLElement, cloneEl: HTMLElement): boo
     }
 
     cloneImg.removeAttribute('loading');
-    cloneImg.style.display = cloneImg.classList.contains('marksheet-watermark')
+    const isWatermark = cloneImg.classList.contains('marksheet-watermark');
+    cloneImg.style.display = isWatermark
       ? 'block'
       : cloneImg.style.display || 'inline-block';
     cloneImg.style.visibility = 'visible';
-    cloneImg.style.opacity = cloneImg.classList.contains('marksheet-watermark') ? '0.12' : '1';
+    cloneImg.style.opacity = isWatermark ? '0.18' : '1';
+    if (isWatermark) {
+      cloneImg.style.borderRadius = '9999px';
+      cloneImg.style.overflow = 'hidden';
+    }
   });
 
   return hasLogoImg || cloneImgs.length > 0;
@@ -442,7 +447,11 @@ export function buildStandalonePrintableHtml(
         height: 320px !important;
         max-width: none !important;
         margin: 0 !important;
-        opacity: 0.12 !important;
+        border-radius: 9999px !important;
+        overflow: hidden !important;
+        border: 2.5px solid rgba(9, 44, 68, 0.28) !important;
+        filter: contrast(1.2) saturate(1.1) !important;
+        opacity: 0.18 !important;
         z-index: 0 !important;
         pointer-events: none !important;
       }
