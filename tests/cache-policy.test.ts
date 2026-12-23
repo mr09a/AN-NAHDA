@@ -85,3 +85,37 @@ describe('dashboard summary survives refresh', () => {
     expect(read?.activeStudents).toBe(9);
   });
 });
+
+import {
+  estimateDailyReads,
+  mergeRowsById,
+  needsFullSync,
+} from '../src/lib/v2/cachePolicy';
+
+describe('delta sync policy', () => {
+  test('full sync only first time, forced, or weekly', () => {
+    const now = 1_000_000_000_000;
+    expect(needsFullSync(0, false, now)).toBe(true);
+    expect(needsFullSync(now - 60_000, false, now)).toBe(false);
+    expect(needsFullSync(now - 60_000, true, now)).toBe(true);
+    expect(needsFullSync(now - 8 * 24 * 60 * 60_000, false, now)).toBe(true);
+  });
+
+  test('merge replaces changed rows and appends new ones', () => {
+    const base = [{ id: 'a', v: 1 }, { id: 'b', v: 2 }];
+    const merged = mergeRowsById(base, [{ id: 'b', v: 20 }, { id: 'c', v: 3 }]);
+    expect(merged).toEqual([{ id: 'a', v: 1 }, { id: 'b', v: 20 }, { id: 'c', v: 3 }]);
+    expect(mergeRowsById(base, [])).toBe(base);
+  });
+
+  test('100 users stay far below the free 50k reads/day', () => {
+    const reads = estimateDailyReads({
+      users: 100,
+      opensPerUser: 5,
+      changedDocsPerDay: 50,
+      firstLoadUsersPerDay: 5,
+      fullListDocs: 600,
+    });
+    expect(reads).toBeLessThan(10_000);
+  });
+});

@@ -9,6 +9,7 @@ import {
   orderBy,
   query,
   startAfter,
+  Timestamp,
   where,
   type Query,
   type QueryDocumentSnapshot,
@@ -71,8 +72,13 @@ import {
   LOW_CHURN_TTL_MS,
   markCollectionSynced,
   MEDIUM_CHURN_TTL_MS,
+  DELTA_OVERLAP_MS,
   mergeActivatedScopes,
+  mergeRowsById,
+  needsFullSync,
+  readDeltaSyncTimestamp,
   shouldRefreshFromServer,
+  writeDeltaSyncTimestamp,
   writeCachedDashboardSummary,
   type DataScope,
 } from './lib/v2/cachePolicy';
@@ -748,9 +754,11 @@ export default function App() {
       setDataLoading(true);
     }
 
+    // Public lists alone must not end the loading state: that flashed
+    // "0 students / general user" on refresh before role + students
+    // hydrated from the phone cache. The role-scoped loader ends it.
     const markDataLoaded = () => {
       hasLoadedDataRef.current = true;
-      setDataLoading(false);
     };
 
     const recordError = (path: string, err: unknown) => {
@@ -779,8 +787,9 @@ export default function App() {
 
     // Safety timer: never trap users on the initial skeleton if network hangs.
     const safetyTimer = window.setTimeout(() => {
-      if (!disposed && !hasLoadedDataRef.current) {
-        markDataLoaded();
+      if (!disposed) {
+        hasLoadedDataRef.current = true;
+        setDataLoading(false);
         setUsingPhoneCache(true);
       }
     }, 10_000);
@@ -991,38 +1000,134 @@ export default function App() {
       })();
     };
 
-    // Bounded live listener with instant IndexedDB hydration and cached extra
-    // pages so editing 1 record never re-reads pages 2+.
+    // Delta listener for large collections + bounded listener for the rest.
+    // Large collections hydrate fully from the phone cache (0 reads), then
+    // only documents changed since this phone's last sync are requested;
+    // while the app is open, other users' changes arrive through the same
+    // delta listener one document at a time. A full read happens only on
+    // first load, explicit Sync, or the weekly reconcile.
     const DEFAULT_PAGE_SIZE = 500;
     const DEFAULT_MAX_PAGES = 10;
-    const listen = <T,>(
+    const listen = <T extends { id: string },>(
       baseQuery: Query,
       path: string,
       setter: (rows: T[]) => void,
-      options?: { pageSize?: number; paginate?: boolean; maxPages?: number }
+      options?: {
+        pageSize?: number;
+        paginate?: boolean;
+        maxPages?: number;
+        deltaField?: 'updatedAt' | 'createdAt';
+        collectionName?: string;
+      }
     ) => {
       const pageSize = options?.pageSize ?? DEFAULT_PAGE_SIZE;
       const shouldPaginate = options?.paginate ?? false;
       const maxPages = options?.maxPages ?? DEFAULT_MAX_PAGES;
+      const deltaField = options?.deltaField;
+      const forceSync = forceServerSyncRef.current;
+      const collectionName = options?.collectionName;
       let cancelled = false;
       let generation = 0;
       let cachedExtraDocs: QueryDocumentSnapshot[] | null = null;
       let extraPagesFetched = false;
+      let baseRows: T[] = [];
       unsubs.push(() => { cancelled = true; });
 
-      // Hydrate from phone IndexedDB immediately (0 server reads)
-      void getDocsFromCache(query(baseQuery, limit(pageSize)))
+      const sortRows = (rows: T[]): T[] => {
+        if (path !== 'feePayments' && path !== 'accountEntries') return rows;
+        const ts = (r: T) => {
+          const v = (r as unknown as { createdAt?: { toMillis?: () => number } }).createdAt;
+          return v?.toMillis ? v.toMillis() : 0;
+        };
+        return [...rows].sort((a, b) => ts(b) - ts(a));
+      };
+      const emit = (rows: T[]) => {
+        baseRows = rows;
+        setter(sortRows(rows));
+      };
+      const toRows = (docs: QueryDocumentSnapshot[]): T[] =>
+        docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T);
+
+      // Hydrate from phone IndexedDB immediately (0 server reads). Delta
+      // collections hydrate the whole cached list, not just page one.
+      const cacheReady = getDocsFromCache(
+        deltaField ? baseQuery : query(baseQuery, limit(pageSize))
+      )
         .then((cachedSnap) => {
-          if (cancelled || cachedSnap.empty) return;
-          setter(cachedSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+          if (cancelled || cachedSnap.empty) return false;
+          emit(toRows(cachedSnap.docs));
           markDataLoaded();
+          return true;
         })
-        .catch(() => undefined);
+        .catch(() => false);
 
       // Avoid opening new server listeners during quota cooldown
       if (Date.now() < quotaExhaustedUntilRef.current) {
         setUsingPhoneCache(true);
         markDataLoaded();
+        return;
+      }
+
+      if (deltaField && collectionName) {
+        void (async () => {
+          const hasCached = await cacheReady;
+          if (cancelled) return;
+          const lastSync = readDeltaSyncTimestamp(activeWorkspaceId, path);
+          const force = forceSync;
+          const colRef = collection(db, `workspaces/${activeWorkspaceId}/${collectionName}`);
+          if (!hasCached || needsFullSync(lastSync, force)) {
+            // First load / explicit Sync / weekly reconcile: one full read.
+            try {
+              const docs: QueryDocumentSnapshot[] = [];
+              let last: QueryDocumentSnapshot | undefined;
+              for (let page = 0; page < maxPages; page += 1) {
+                const q = last
+                  ? query(baseQuery, startAfter(last), limit(pageSize))
+                  : query(baseQuery, limit(pageSize));
+                const snap = await getDocs(q);
+                if (cancelled) return;
+                docs.push(...snap.docs);
+                if (snap.size < pageSize) break;
+                last = snap.docs[snap.docs.length - 1];
+              }
+              clearError(path);
+              if (docs.length > pageSize) setPagedDataNotice(true);
+              emit(toRows(docs));
+              writeDeltaSyncTimestamp(activeWorkspaceId, path);
+              setUsingPhoneCache(false);
+              markDataLoaded();
+            } catch (err) {
+              if (!hasCached) onErr(path)(err);
+              else setUsingPhoneCache(true);
+              markDataLoaded();
+              return;
+            }
+          }
+          if (cancelled) return;
+          // Combined online update: only changed documents, from now on.
+          const since = Timestamp.fromMillis(
+            Math.max(0, readDeltaSyncTimestamp(activeWorkspaceId, path) - DELTA_OVERLAP_MS)
+          );
+          unsubs.push(
+            onSnapshot(
+              query(colRef, where(deltaField, '>', since)),
+              (snap) => {
+                if (cancelled) return;
+                const changed = snap.docChanges()
+                  .filter((c) => c.type !== 'removed')
+                  .map((c) => ({ id: c.doc.id, ...(c.doc.data() as Omit<T, 'id'>) }) as T);
+                if (changed.length > 0) emit(mergeRowsById(baseRows, changed));
+                if (!snap.metadata.fromCache) {
+                  writeDeltaSyncTimestamp(activeWorkspaceId, path);
+                  setUsingPhoneCache(false);
+                }
+                clearError(path);
+                markDataLoaded();
+              },
+              onErr(path)
+            )
+          );
+        })().catch(onErr(path));
         return;
       }
 
@@ -1058,7 +1163,7 @@ export default function App() {
               if (cancelled || gen !== generation) return;
               clearError(path);
               if (shouldPaginate && docs.length > pageSize) setPagedDataNotice(true);
-              setter(docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+              emit(toRows(docs));
               if (!snap.metadata.fromCache) setUsingPhoneCache(false);
               markDataLoaded();
             })().catch(onErr(path));
@@ -1090,6 +1195,12 @@ export default function App() {
       );
     }
 
+    if (authUser && !access) {
+      // Role still resolving (cached profile hydrates first): keep the
+      // loading skeleton instead of flashing general user / 0 students.
+      return () => unsubs.forEach((u) => u());
+    }
+
     if (!authUser || kind === 'none') {
       setDocTypes([]); setStudents([]); setEnrollmentHistory([]); setMembers([]); setMemberInvites([]); setAccessRequests([]); setGuardians([]); setGuardianLinks([]);
       setExamSubjects([]); setExamResults([]); setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setActivityLogs([]);
@@ -1109,8 +1220,8 @@ export default function App() {
 
     if (isOffice) {
       if (hasScope('students')) {
-        listen<StudentAdmission>(query(col('students')), 'students', setStudents, { paginate: true });
-        listen<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory, { paginate: true });
+        listen<StudentAdmission>(query(col('students')), 'students', setStudents, { paginate: true, deltaField: 'updatedAt', collectionName: 'students' });
+        listen<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory, { paginate: true, deltaField: 'createdAt', collectionName: 'enrollmentHistory' });
       }
       if (hasScope('results')) {
         loadCachedFirst<ExamSubject>(
@@ -1121,7 +1232,7 @@ export default function App() {
         );
         // Accountant (moderator) never loads exam results.
         if (kind === 'admin') {
-          listen<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)), { paginate: true });
+          listen<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)), { paginate: true, deltaField: 'updatedAt', collectionName: 'examResults' });
         } else {
           setExamResults([]);
         }
@@ -1132,10 +1243,10 @@ export default function App() {
         loadCachedFirst<GuardianRequest>(query(col('guardianRequests'), orderBy('createdAt', 'desc')), 'guardianRequests', setGuardianRequests, { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS });
       }
       if (hasScope('fees')) {
-        listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments, { paginate: true });
+        listen<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments, { paginate: true, deltaField: 'updatedAt', collectionName: 'feePayments' });
       }
       if (hasScope('accounts')) {
-        listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries, { paginate: true });
+        listen<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries, { paginate: true, deltaField: 'createdAt', collectionName: 'accountEntries' });
         loadCachedFirst<AccountCustomCategory>(query(col('accountCategories')), 'accountCategories', setAccountCategories, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
       }
       if (hasScope('logs')) {
@@ -1217,13 +1328,13 @@ export default function App() {
                 )
               )
             ),
-          { paginate: true }
+          { paginate: true, deltaField: 'updatedAt', collectionName: 'studentDirectory' }
         );
         listen<StudentEnrollmentHistory>(
           query(col('enrollmentHistory')),
           'enrollmentHistory',
           setEnrollmentHistory,
-          { paginate: true }
+          { paginate: true, deltaField: 'createdAt', collectionName: 'enrollmentHistory' }
         );
       }
       if (hasScope('results')) {
@@ -1237,7 +1348,7 @@ export default function App() {
           query(col('examResults')),
           'examResults',
           (rows) => setExamResults(dedupeExamResults(rows)),
-          { paginate: true }
+          { paginate: true, deltaField: 'updatedAt', collectionName: 'examResults' }
         );
       }
     } else if (kind === 'guardian') {

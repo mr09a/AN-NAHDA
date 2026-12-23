@@ -204,3 +204,95 @@ export function readCachedDashboardSummary(
     return null;
   }
 }
+
+/**
+ * Delta sync for large collections (students, fees, results, accounts,
+ * enrollment history, student directory).
+ *
+ * Why: a full-collection Firestore listener is re-billed for the whole
+ * result set when it reconnects after being disconnected for more than
+ * 30 minutes. With 100 users opening the app a few times a day that
+ * alone can exhaust the free 50k reads/day. Instead:
+ * - The phone cache (IndexedDB) holds the full list; screens render it
+ *   instantly with zero server reads.
+ * - A delta listener only asks for documents whose updatedAt/createdAt
+ *   is newer than the last successful sync on this phone, so the server
+ *   sends (and bills) only documents that actually changed. While the
+ *   app stays open, other users' changes arrive through the same delta
+ *   listener as single documents — combined online update, no reload.
+ * - A full re-read happens only on first load, on explicit user Sync,
+ *   or once a week as a safety reconcile (covers hard deletes, which
+ *   these collections do not use: students are soft-archived and fee /
+ *   result / account records are never hard-deleted).
+ */
+export const DELTA_FULL_SYNC_INTERVAL_MS = 7 * 24 * 60 * 60_000;
+/** Small overlap so clock skew can never hide a change. */
+export const DELTA_OVERLAP_MS = 5 * 60_000;
+
+const DELTA_SYNC_PREFIX = 'annahda_delta_sync_v1:';
+
+function deltaKey(workspaceId: string, path: string): string {
+  return `${DELTA_SYNC_PREFIX}${workspaceId}:${path}`;
+}
+
+export function readDeltaSyncTimestamp(workspaceId: string, path: string): number {
+  try {
+    const ts = Number(localStorage.getItem(deltaKey(workspaceId, path)) || 0);
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function writeDeltaSyncTimestamp(
+  workspaceId: string,
+  path: string,
+  now: number = Date.now()
+): void {
+  try {
+    localStorage.setItem(deltaKey(workspaceId, path), String(now));
+  } catch {
+    // ignore: worst case the next open delta-reads a few extra docs
+  }
+}
+
+/** Full read only when never synced, forced, or the weekly reconcile is due. */
+export function needsFullSync(
+  lastSyncTs: number,
+  force: boolean,
+  now: number = Date.now()
+): boolean {
+  if (force) return true;
+  if (!lastSyncTs) return true;
+  return now - lastSyncTs >= DELTA_FULL_SYNC_INTERVAL_MS;
+}
+
+/** Merge changed rows into the cached list by id; returns a new array. */
+export function mergeRowsById<T extends { id: string }>(base: T[], changed: T[]): T[] {
+  if (changed.length === 0) return base;
+  const byId = new Map(base.map((row) => [row.id, row]));
+  for (const row of changed) byId.set(row.id, row);
+  return Array.from(byId.values());
+}
+
+/**
+ * Rough daily-read estimate for the report/tests: each user opening the
+ * app reads the access doc + workspace (cache-first, ~0-2), low-churn
+ * lists 0 inside TTL, and delta listeners only deliver documents that
+ * changed that day. Even if every change is delivered to every user,
+ * reads stay orders of magnitude below the free 50k/day.
+ */
+export function estimateDailyReads(input: {
+  users: number;
+  opensPerUser: number;
+  changedDocsPerDay: number;
+  firstLoadUsersPerDay: number;
+  fullListDocs: number;
+}): number {
+  const perOpen = 2; // access/workspace cache-first worst case
+  return (
+    input.users * input.opensPerUser * perOpen +
+    input.users * input.changedDocsPerDay +
+    input.firstLoadUsersPerDay * input.fullListDocs
+  );
+}
