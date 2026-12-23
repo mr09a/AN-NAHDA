@@ -7,6 +7,7 @@ import {
   Edit3,
   FileSpreadsheet,
   FileText,
+  Lock,
   Plus,
   Printer,
   X,
@@ -328,6 +329,7 @@ export function ExamResultsView({
   const [marksDraft, setMarksDraft] = useState<Record<string, SubjectMarkEntry>>({});
   const [marksEntryMode, setMarksEntryMode] = useState<'total' | 'parts'>('total');
   const [marksWarning, setMarksWarning] = useState<string | null>(null);
+  const [unlockedSubjectIds, setUnlockedSubjectIds] = useState<Set<string>>(() => new Set());
   const [publishConfirmKey, setPublishConfirmKey] = useState<string | null>(null);
   const [savingMarks, setSavingMarks] = useState(false);
 
@@ -468,6 +470,7 @@ export function ExamResultsView({
       (e) => !e.directTotal && (e.written > 0 || e.mcq > 0 || e.oral > 0)
     );
     setMarksEntryMode(hasParts ? 'parts' : 'total');
+    setUnlockedSubjectIds(new Set());
     setMarksWarning(null);
     setEditingStudent(stu);
   };
@@ -1641,6 +1644,7 @@ export function ExamResultsView({
                       )}
                       <th className="py-2 px-2 text-center">{lang === 'bn' ? 'মোট প্রাপ্ত নাম্বার' : 'Total obtained'}</th>
                       <th className="py-2 pl-2 text-center">{lang === 'bn' ? 'গ্রেড' : 'Grade'}</th>
+                      <th className="py-2 pl-2 text-center">{lang === 'bn' ? 'লক' : 'Lock'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1651,6 +1655,8 @@ export function ExamResultsView({
                         oral: 0,
                         total: 0,
                       };
+                      const savedForSubj = resultsByStudentId.get(editingStudent.id)?.marksBySubject?.[subj.id];
+                      const isSubjLocked = Boolean(savedForSubj) && !unlockedSubjectIds.has(subj.id);
                       const pct = (entry.total / subj.fullMarks) * 100;
                       const g =
                         entry.total < subj.passMarks
@@ -1658,7 +1664,7 @@ export function ExamResultsView({
                           : getGradeFromPercentage(pct);
 
                       return (
-                        <tr key={subj.id}>
+                        <tr key={subj.id} className={isSubjLocked ? 'bg-emerald-50/25' : ''}>
                           <td className="py-2.5 pr-3">
                             <span className="font-mono-tabular text-xs text-slate-400 mr-1.5">
                               [{subj.code}]
@@ -1674,45 +1680,63 @@ export function ExamResultsView({
                             <>
                             <td className="py-2.5 px-2 text-center">
                               {subj.writtenMarks > 0 ? (
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={entry.written}
-                                  onChange={(e) =>
-                                    updateSubjectScore(subj, 'written', e.target.value)
-                                  }
-                                  className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
-                                />
+                                isSubjLocked ? (
+                                  <span className="inline-flex items-center justify-center min-w-[48px] px-2 py-1 font-mono-tabular font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded select-none">
+                                    {formatNumber(entry.written, lang)}
+                                  </span>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={entry.written}
+                                    onChange={(e) =>
+                                      updateSubjectScore(subj, 'written', e.target.value)
+                                    }
+                                    className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
+                                  />
+                                )
                               ) : (
                                 <span className="text-slate-300">—</span>
                               )}
                             </td>
                             <td className="py-2.5 px-2 text-center">
                               {subj.mcqMarks > 0 ? (
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={entry.mcq}
-                                  onChange={(e) =>
-                                    updateSubjectScore(subj, 'mcq', e.target.value)
-                                  }
-                                  className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
-                                />
+                                isSubjLocked ? (
+                                  <span className="inline-flex items-center justify-center min-w-[48px] px-2 py-1 font-mono-tabular font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded select-none">
+                                    {formatNumber(entry.mcq, lang)}
+                                  </span>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={entry.mcq}
+                                    onChange={(e) =>
+                                      updateSubjectScore(subj, 'mcq', e.target.value)
+                                    }
+                                    className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
+                                  />
+                                )
                               ) : (
                                 <span className="text-slate-300">—</span>
                               )}
                             </td>
                             <td className="py-2.5 px-2 text-center">
                               {subj.oralPracticalMarks > 0 ? (
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={entry.oral}
-                                  onChange={(e) =>
-                                    updateSubjectScore(subj, 'oral', e.target.value)
-                                  }
-                                  className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
-                                />
+                                isSubjLocked ? (
+                                  <span className="inline-flex items-center justify-center min-w-[48px] px-2 py-1 font-mono-tabular font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded select-none">
+                                    {formatNumber(entry.oral, lang)}
+                                  </span>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={entry.oral}
+                                    onChange={(e) =>
+                                      updateSubjectScore(subj, 'oral', e.target.value)
+                                    }
+                                    className="w-16 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded"
+                                  />
+                                )
                               ) : (
                                 <span className="text-slate-300">—</span>
                               )}
@@ -1721,14 +1745,21 @@ export function ExamResultsView({
                           )}
                           <td className="py-2.5 px-2 text-center">
                             {marksEntryMode === 'total' ? (
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                aria-label={lang === 'bn' ? 'মোট প্রাপ্ত নাম্বার' : 'Total obtained'}
-                                value={entry.total}
-                                onChange={(e) => updateSubjectTotal(subj, e.target.value)}
-                                className="w-20 min-h-[44px] px-2 py-1 text-center text-base font-bold font-mono-tabular border-2 border-[#136F46] rounded-lg"
-                              />
+                              isSubjLocked ? (
+                                <span className="inline-flex items-center justify-center gap-1 min-w-[72px] min-h-[40px] px-2.5 text-base font-bold font-mono-tabular text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg select-none">
+                                  <Lock className="w-3 h-3 text-emerald-700 shrink-0" />
+                                  {formatNumber(entry.total, lang)}
+                                </span>
+                              ) : (
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  aria-label={lang === 'bn' ? 'মোট প্রাপ্ত নাম্বার' : 'Total obtained'}
+                                  value={entry.total}
+                                  onChange={(e) => updateSubjectTotal(subj, e.target.value)}
+                                  className="w-20 min-h-[44px] px-2 py-1 text-center text-base font-bold font-mono-tabular border-2 border-[#136F46] rounded-lg"
+                                />
+                              )
                             ) : (
                               <span className="font-mono-tabular font-bold text-slate-900">
                                 {formatNumber(entry.total, lang)}
@@ -1741,6 +1772,46 @@ export function ExamResultsView({
                             }`}
                           >
                             {g.grade}
+                          </td>
+                          <td className="py-2.5 pl-2 text-center">
+                            {isSubjLocked ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setUnlockedSubjectIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(subj.id);
+                                    return next;
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-amber-50 hover:border-amber-300 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>{lang === 'bn' ? 'এডিট' : 'Edit'}</span>
+                              </button>
+                            ) : savedForSubj ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMarksDraft((prev) => ({
+                                    ...prev,
+                                    [subj.id]: { ...savedForSubj },
+                                  }));
+                                  setUnlockedSubjectIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.delete(subj.id);
+                                    return next;
+                                  });
+                                }}
+                                className="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                              >
+                                {lang === 'bn' ? 'লক' : 'Lock'}
+                              </button>
+                            ) : (
+                              <span className="text-[10px] text-slate-400">
+                                {lang === 'bn' ? 'নতুন' : 'New'}
+                              </span>
+                            )}
                           </td>
                         </tr>
                       );

@@ -5,10 +5,13 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
+  Edit3,
+  Lock,
   Printer,
   RotateCcw,
   Save,
   Table2,
+  Trash2,
 } from 'lucide-react';
 import { getAssetUrl } from '../../lib/appVersion';
 import {
@@ -131,7 +134,11 @@ export function TeacherExamToolsPanel({
   const [savingAll, setSavingAll] = useState(false);
   const [saveProgress, setSaveProgress] = useState<{ done: number; total: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => new Set());
+  const [confirmClearStudentId, setConfirmClearStudentId] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
   const blankSheetRef = useRef<HTMLDivElement | null>(null);
+  const lastDraftContextKeyRef = useRef<string>('');
 
   useEffect(() => {
     if (!sortedSubjects.some((s) => s.id === selectedSubjectId)) {
@@ -144,20 +151,57 @@ export function TeacherExamToolsPanel({
     [sortedSubjects, selectedSubjectId]
   );
 
-  // Reset drafts whenever class/subject/term/year changes
+  // Initialize drafts when switching class/subject/term/year/entryMode.
+  // Live Firestore snapshots (e.g. while saving mid-batch) MUST NOT wipe unsaved dirty rows.
   useEffect(() => {
     if (!activeSubject) {
+      lastDraftContextKeyRef.current = '';
       setDrafts({});
       return;
     }
-    const next: Record<string, DraftRow> = {};
-    for (const stu of classStudents) {
-      const existing = resultsByStudentId.get(stu.id)?.marksBySubject?.[activeSubject.id];
-      next[stu.id] = buildInitialDraft(activeSubject, existing, entryMode === 'parts');
+    const contextKey = `${classObj?.id || ''}|${activeSubject.id}|${examYear}|${term}|${entryMode}`;
+    const isContextSwitch = lastDraftContextKeyRef.current !== contextKey;
+    if (isContextSwitch) {
+      lastDraftContextKeyRef.current = contextKey;
+      const next: Record<string, DraftRow> = {};
+      for (const stu of classStudents) {
+        const existing = resultsByStudentId.get(stu.id)?.marksBySubject?.[activeSubject.id];
+        next[stu.id] = buildInitialDraft(activeSubject, existing, entryMode === 'parts');
+      }
+      setDrafts(next);
+      setUnlockedIds(new Set());
+      setConfirmClearStudentId(null);
+      setConfirmReset(false);
+      setErrorMsg(null);
+      return;
     }
-    setDrafts(next);
-    setErrorMsg(null);
-  }, [activeSubject?.id, classStudents, resultsByStudentId, examYear, term, entryMode]);
+
+    setDrafts((prev) => {
+      let changed = false;
+      const next: Record<string, DraftRow> = { ...prev };
+      for (const stu of classStudents) {
+        const existingRow = prev[stu.id];
+        if (existingRow?.dirty) continue;
+        const fresh = buildInitialDraft(
+          activeSubject,
+          resultsByStudentId.get(stu.id)?.marksBySubject?.[activeSubject.id],
+          entryMode === 'parts'
+        );
+        if (
+          !existingRow ||
+          existingRow.mode !== fresh.mode ||
+          existingRow.totalStr !== fresh.totalStr ||
+          existingRow.writtenStr !== fresh.writtenStr ||
+          existingRow.mcqStr !== fresh.mcqStr ||
+          existingRow.oralStr !== fresh.oralStr
+        ) {
+          next[stu.id] = fresh;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [classObj?.id, activeSubject, classStudents, resultsByStudentId, examYear, term, entryMode]);
 
   const analyticsRows = useMemo(
     () =>
@@ -248,7 +292,33 @@ export function TeacherExamToolsPanel({
     setErrorMsg(null);
   };
 
+  const unlockStudentRow = (studentId: string) => {
+    setConfirmClearStudentId(null);
+    setUnlockedIds((prev) => {
+      const next = new Set(prev);
+      next.add(studentId);
+      return next;
+    });
+  };
+
+  const lockAndRestoreStudentRow = (studentId: string) => {
+    setConfirmClearStudentId(null);
+    if (activeSubject) {
+      const existing = resultsByStudentId.get(studentId)?.marksBySubject?.[activeSubject.id];
+      setDrafts((prev) => ({
+        ...prev,
+        [studentId]: buildInitialDraft(activeSubject, existing, entryMode === 'parts'),
+      }));
+    }
+    setUnlockedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(studentId);
+      return next;
+    });
+  };
+
   const clearDraftRow = (studentId: string) => {
+    setConfirmClearStudentId(null);
     setDrafts((prev) => ({
       ...prev,
       [studentId]: {
@@ -313,13 +383,21 @@ export function TeacherExamToolsPanel({
           ? `${activeSubject.nameBn}: ${formatNumber(pendingWrites.length, 'bn')} জন শিক্ষার্থীর নম্বর সংরক্ষণ হয়েছে`
           : `${activeSubject.nameEn || activeSubject.nameBn}: saved ${pendingWrites.length} student mark(s)`
       );
+      const savedSet = new Set(savedIds);
       setDrafts((prev) => {
-        const next: Record<string, DraftRow> = {};
-        for (const [id, row] of Object.entries(prev)) {
-          next[id] = { ...row, dirty: false };
+        const next: Record<string, DraftRow> = { ...prev };
+        for (const id of savedSet) {
+          if (next[id]) next[id] = { ...next[id], dirty: false };
         }
         return next;
       });
+      setUnlockedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of savedSet) next.delete(id);
+        return next;
+      });
+      setConfirmClearStudentId(null);
+      setConfirmReset(false);
     } catch (err) {
       if (savedIds.length > 0) {
         const savedSet = new Set(savedIds);
@@ -328,6 +406,11 @@ export function TeacherExamToolsPanel({
           for (const id of savedSet) {
             if (next[id]) next[id] = { ...next[id], dirty: false };
           }
+          return next;
+        });
+        setUnlockedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of savedSet) next.delete(id);
           return next;
         });
       }
@@ -357,6 +440,9 @@ export function TeacherExamToolsPanel({
       next[stu.id] = buildInitialDraft(activeSubject, existing, entryMode === 'parts');
     }
     setDrafts(next);
+    setUnlockedIds(new Set());
+    setConfirmClearStudentId(null);
+    setConfirmReset(false);
     setErrorMsg(null);
   };
 
@@ -476,32 +562,59 @@ export function TeacherExamToolsPanel({
 
             <div className="flex flex-wrap items-center gap-2">
               {dirtyRows.length > 0 && (
-                <button
-                  type="button"
-                  disabled={savingAll}
-                  onClick={resetUnsavedDrafts}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{bn ? 'রিসেট' : 'Reset'}</span>
-                </button>
+                confirmReset ? (
+                  <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                    <span className="text-[11px] font-bold text-red-800">
+                      {bn ? 'রিসেট করবেন?' : 'Discard changes?'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={savingAll}
+                      onClick={resetUnsavedDrafts}
+                      className="min-h-[30px] px-2.5 text-[11px] font-bold text-white bg-red-600 rounded-md hover:bg-red-700 cursor-pointer"
+                    >
+                      {bn ? 'হ্যাঁ' : 'Yes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className="min-h-[30px] px-2 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
+                    >
+                      {bn ? 'না' : 'No'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={savingAll}
+                    onClick={() => setConfirmReset(true)}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{bn ? 'রিসেট' : 'Reset'}</span>
+                  </button>
+                )
               )}
               {canEdit && (
                 <button
                   type="button"
                   disabled={savingAll || dirtyRows.length === 0 || !activeSubject}
                   onClick={handleSaveBulk}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0f5838] disabled:opacity-50 cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0f5838] disabled:opacity-50 cursor-pointer shadow-xs"
                 >
-                  <Save className="w-3.5 h-3.5" />
+                  <Save className="w-4 h-4" />
                   <span>
                     {savingAll && saveProgress
                       ? bn
-                        ? `সংরক্ষণ হচ্ছে (${formatNumber(saveProgress.done, 'bn')}/${formatNumber(saveProgress.total, 'bn')})...`
+                        ? `সেভ হচ্ছে (${formatNumber(saveProgress.done, 'bn')}/${formatNumber(saveProgress.total, 'bn')})...`
                         : `Saving (${saveProgress.done}/${saveProgress.total})...`
-                      : bn
-                        ? `পরিবর্তিত সব সংরক্ষণ (${formatNumber(dirtyRows.length, 'bn')})`
-                        : `Save All (${dirtyRows.length})`}
+                      : dirtyRows.length > 0
+                        ? bn
+                          ? `সব নম্বর সেভ করুন (${formatNumber(dirtyRows.length, 'bn')})`
+                          : `Save All Marks (${dirtyRows.length})`
+                        : bn
+                          ? 'সব নম্বর সেভ করুন'
+                          : 'Save All Marks'}
                   </span>
                 </button>
               )}
@@ -528,10 +641,11 @@ export function TeacherExamToolsPanel({
                   </>
                 )}
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-slate-600 inline-flex items-center gap-1">
+                <Lock className="w-3 h-3 text-[#136F46] shrink-0" />
                 {bn
-                  ? 'Enter চাপলে পরের শিক্ষার্থীর ঘরে যাবে · ফাঁকা রাখলে অন্য বিষয়ের নম্বর অপরিবর্তিত থাকবে'
-                  : 'Press Enter for next student · Blank leaves this subject unentered'}
+                  ? 'সেভ হওয়া নম্বর সুরক্ষিত ও লক থাকে — বদলাতে "এডিট" বাটনে চাপুন।'
+                  : 'Saved marks stay locked — tap "Edit" to modify a saved mark.'}
               </span>
             </div>
           )}
@@ -575,7 +689,7 @@ export function TeacherExamToolsPanel({
                       </>
                     )}
                     <th className="py-2.5 px-3 w-28 text-center">{bn ? 'গ্রেড / অবস্থা' : 'Grade / Status'}</th>
-                    {canEdit && <th className="py-2.5 px-2 w-16 text-center">{bn ? 'মুছুন' : 'Clear'}</th>}
+                    {canEdit && <th className="py-2.5 px-2 w-36 text-center">{bn ? 'লক / এডিট' : 'Lock / Edit'}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -602,6 +716,12 @@ export function TeacherExamToolsPanel({
                     const gradeInfo =
                       pct !== null && passed ? getGradeFromPercentage(pct) : { grade: 'F', gpa: 0 };
 
+                    const hasSavedMark = Boolean(
+                      activeSubject && resultsByStudentId.get(stu.id)?.marksBySubject?.[activeSubject.id]
+                    );
+                    const isRowLocked = hasSavedMark && !unlockedIds.has(stu.id) && !draft.dirty;
+                    const isConfirmingClear = confirmClearStudentId === stu.id;
+
                     return (
                       <tr
                         key={stu.id}
@@ -610,7 +730,9 @@ export function TeacherExamToolsPanel({
                             ? 'bg-red-50/70'
                             : draft.dirty
                               ? 'bg-amber-50/50'
-                              : 'hover:bg-slate-50/70'
+                              : isRowLocked
+                                ? 'bg-emerald-50/25'
+                                : 'hover:bg-slate-50/70'
                         }`}
                       >
                         <td className="py-2 px-3 text-center font-mono-tabular font-bold text-[#092C44]">
@@ -618,69 +740,99 @@ export function TeacherExamToolsPanel({
                         </td>
                         <td className="py-2 px-3">
                           <span className="font-semibold text-slate-900">{stu.nameBn}</span>
-                          {draft.dirty && (
+                          {draft.dirty ? (
                             <span className="ml-1.5 text-[10px] font-bold text-amber-700">
                               {bn ? '• অসংরক্ষিত' : '• unsaved'}
                             </span>
-                          )}
+                          ) : isRowLocked ? (
+                            <span className="ml-1.5 inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700">
+                              <Lock className="w-2.5 h-2.5" />
+                              {bn ? 'সংরক্ষিত' : 'saved'}
+                            </span>
+                          ) : null}
                           <span className="block text-[11px] text-slate-500 font-mono-tabular">
                             {stu.admissionNo || '—'}
                           </span>
                         </td>
                         {entryMode === 'total' ? (
                           <td className="py-2 px-3 text-center">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              disabled={!canEdit || savingAll}
-                              data-bulk-row={idx}
-                              data-bulk-first="true"
-                              value={draft.totalStr}
-                              onChange={(e) => updateDraftField(stu.id, 'totalStr', e.target.value)}
-                              onKeyDown={(e) => focusNextInput(e, idx)}
-                              placeholder="—"
-                              className="w-24 min-h-[36px] text-center font-mono-tabular font-bold bg-white border border-slate-300 rounded-lg focus:border-[#092C44] focus:outline-none disabled:bg-slate-100"
-                            />
+                            {isRowLocked ? (
+                              <span className="inline-flex items-center justify-center gap-1.5 min-w-[82px] min-h-[36px] px-3 font-mono-tabular font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg select-none">
+                                <Lock className="w-3 h-3 text-emerald-700 shrink-0" />
+                                {draft.totalStr !== '' ? formatNumber(draft.totalStr, lang) : '—'}
+                              </span>
+                            ) : (
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                disabled={!canEdit || savingAll}
+                                data-bulk-row={idx}
+                                data-bulk-first="true"
+                                value={draft.totalStr}
+                                onChange={(e) => updateDraftField(stu.id, 'totalStr', e.target.value)}
+                                onKeyDown={(e) => focusNextInput(e, idx)}
+                                placeholder="—"
+                                className="w-24 min-h-[36px] text-center font-mono-tabular font-bold bg-white border border-slate-300 rounded-lg focus:border-[#092C44] focus:outline-none disabled:bg-slate-100"
+                              />
+                            )}
                           </td>
                         ) : (
                           <>
                             <td className="py-2 px-2 text-center">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                disabled={!canEdit || savingAll || (activeSubject?.writtenMarks ?? 0) === 0}
-                                data-bulk-row={idx}
-                                data-bulk-first="true"
-                                value={draft.writtenStr}
-                                onChange={(e) => updateDraftField(stu.id, 'writtenStr', e.target.value)}
-                                onKeyDown={(e) => focusNextInput(e, idx)}
-                                placeholder="0"
-                                className="w-20 min-h-[36px] text-center font-mono-tabular bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
-                              />
+                              {isRowLocked ? (
+                                <span className="inline-flex items-center justify-center min-w-[56px] min-h-[36px] px-2 font-mono-tabular font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg select-none">
+                                  {draft.writtenStr !== '' ? formatNumber(draft.writtenStr, lang) : '—'}
+                                </span>
+                              ) : (
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  disabled={!canEdit || savingAll || (activeSubject?.writtenMarks ?? 0) === 0}
+                                  data-bulk-row={idx}
+                                  data-bulk-first="true"
+                                  value={draft.writtenStr}
+                                  onChange={(e) => updateDraftField(stu.id, 'writtenStr', e.target.value)}
+                                  onKeyDown={(e) => focusNextInput(e, idx)}
+                                  placeholder="0"
+                                  className="w-20 min-h-[36px] text-center font-mono-tabular bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
+                                />
+                              )}
                             </td>
                             <td className="py-2 px-2 text-center">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                disabled={!canEdit || savingAll || (activeSubject?.mcqMarks ?? 0) === 0}
-                                value={draft.mcqStr}
-                                onChange={(e) => updateDraftField(stu.id, 'mcqStr', e.target.value)}
-                                onKeyDown={(e) => focusNextInput(e, idx)}
-                                placeholder="0"
-                                className="w-20 min-h-[36px] text-center font-mono-tabular bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
-                              />
+                              {isRowLocked ? (
+                                <span className="inline-flex items-center justify-center min-w-[56px] min-h-[36px] px-2 font-mono-tabular font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg select-none">
+                                  {draft.mcqStr !== '' ? formatNumber(draft.mcqStr, lang) : '—'}
+                                </span>
+                              ) : (
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  disabled={!canEdit || savingAll || (activeSubject?.mcqMarks ?? 0) === 0}
+                                  value={draft.mcqStr}
+                                  onChange={(e) => updateDraftField(stu.id, 'mcqStr', e.target.value)}
+                                  onKeyDown={(e) => focusNextInput(e, idx)}
+                                  placeholder="0"
+                                  className="w-20 min-h-[36px] text-center font-mono-tabular bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
+                                />
+                              )}
                             </td>
                             <td className="py-2 px-2 text-center">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                disabled={!canEdit || savingAll || (activeSubject?.oralPracticalMarks ?? 0) === 0}
-                                value={draft.oralStr}
-                                onChange={(e) => updateDraftField(stu.id, 'oralStr', e.target.value)}
-                                onKeyDown={(e) => focusNextInput(e, idx)}
-                                placeholder="0"
-                                className="w-20 min-h-[36px] text-center font-mono-tabular bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
-                              />
+                              {isRowLocked ? (
+                                <span className="inline-flex items-center justify-center min-w-[56px] min-h-[36px] px-2 font-mono-tabular font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg select-none">
+                                  {draft.oralStr !== '' ? formatNumber(draft.oralStr, lang) : '—'}
+                                </span>
+                              ) : (
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  disabled={!canEdit || savingAll || (activeSubject?.oralPracticalMarks ?? 0) === 0}
+                                  value={draft.oralStr}
+                                  onChange={(e) => updateDraftField(stu.id, 'oralStr', e.target.value)}
+                                  onKeyDown={(e) => focusNextInput(e, idx)}
+                                  placeholder="0"
+                                  className="w-20 min-h-[36px] text-center font-mono-tabular bg-white border border-slate-300 rounded-lg disabled:bg-slate-100"
+                                />
+                              )}
                             </td>
                             <td className="py-2 px-2 text-center font-mono-tabular font-bold text-[#092C44]">
                               {check.previewTotal !== null
@@ -704,15 +856,70 @@ export function TeacherExamToolsPanel({
                         </td>
                         {canEdit && (
                           <td className="py-2 px-2 text-center">
-                            <button
-                              type="button"
-                              disabled={savingAll}
-                              onClick={() => clearDraftRow(stu.id)}
-                              className="text-[11px] font-semibold text-slate-500 hover:text-red-600 cursor-pointer"
-                              title={bn ? 'নম্বর খালি করুন' : 'Clear mark'}
-                            >
-                              {bn ? 'খালি' : 'Clear'}
-                            </button>
+                            {isRowLocked ? (
+                              <button
+                                type="button"
+                                disabled={savingAll}
+                                onClick={() => unlockStudentRow(stu.id)}
+                                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 text-[11px] font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-amber-50 hover:border-amber-300 cursor-pointer"
+                                title={bn ? 'নম্বর পরিবর্তন করতে আনলক করুন' : 'Unlock to edit mark'}
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>{bn ? 'এডিট' : 'Edit'}</span>
+                              </button>
+                            ) : isConfirmingClear ? (
+                              <div className="inline-flex flex-col items-center gap-1 bg-red-50 border border-red-200 rounded-lg p-1.5">
+                                <span className="text-[10px] font-bold text-red-800 whitespace-nowrap">
+                                  {bn ? 'নিশ্চিত খালি করবেন?' : 'Clear mark?'}
+                                </span>
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={savingAll}
+                                    onClick={() => clearDraftRow(stu.id)}
+                                    className="px-2 py-0.5 text-[10px] font-bold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                                  >
+                                    {bn ? 'হ্যাঁ' : 'Yes'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmClearStudentId(null)}
+                                    className="px-2 py-0.5 text-[10px] font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    {bn ? 'না' : 'No'}
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center justify-center gap-1">
+                                {(hasSavedMark || draft.dirty) && (
+                                  <button
+                                    type="button"
+                                    disabled={savingAll}
+                                    onClick={() => lockAndRestoreStudentRow(stu.id)}
+                                    className="min-h-[30px] px-2 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                                    title={bn ? 'বাতিল করে লক করুন' : 'Cancel & lock'}
+                                  >
+                                    {bn ? 'বাতিল' : 'Cancel'}
+                                  </button>
+                                )}
+                                {(draft.totalStr !== '' ||
+                                  draft.writtenStr !== '' ||
+                                  draft.mcqStr !== '' ||
+                                  draft.oralStr !== '') && (
+                                  <button
+                                    type="button"
+                                    disabled={savingAll}
+                                    onClick={() => setConfirmClearStudentId(stu.id)}
+                                    className="inline-flex items-center gap-0.5 min-h-[30px] px-2 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+                                    title={bn ? 'নম্বর মুছতে নিশ্চিতকরণ লাগবে' : 'Requires confirmation to clear'}
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>{bn ? 'মুছুন' : 'Clear'}</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </td>
                         )}
                       </tr>
@@ -722,6 +929,149 @@ export function TeacherExamToolsPanel({
               </table>
             </div>
           )}
+
+          {/* Bottom save footer directly under the student table */}
+          {classStudents.length > 0 && canEdit && (
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-700">
+                {dirtyRows.length > 0 ? (
+                  <span className="font-bold text-amber-800">
+                    {bn
+                      ? `${formatNumber(dirtyRows.length, 'bn')} জন শিক্ষার্থীর নম্বর পরিবর্তিত হয়েছে (এখনো সেভ হয়নি)`
+                      : `${dirtyRows.length} student mark(s) changed (unsaved)`}
+                  </span>
+                ) : (
+                  <span className="text-slate-500">
+                    {bn
+                      ? `মোট ${formatNumber(classStudents.length, 'bn')} জন শিক্ষার্থী · নম্বর পরিবর্তন করে সেভ বাটনে চাপ দিন`
+                      : `${classStudents.length} students · Edit marks above, then tap Save All`}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {dirtyRows.length > 0 && (
+                  confirmReset ? (
+                    <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-xl px-2.5 py-1.5">
+                      <span className="text-xs font-bold text-red-800">
+                        {bn ? 'রিসেট করবেন?' : 'Discard changes?'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={savingAll}
+                        onClick={resetUnsavedDrafts}
+                        className="min-h-[30px] px-2.5 text-xs font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 cursor-pointer"
+                      >
+                        {bn ? 'হ্যাঁ' : 'Yes'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(false)}
+                        className="min-h-[30px] px-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                      >
+                        {bn ? 'না' : 'No'}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={savingAll}
+                      onClick={() => setConfirmReset(true)}
+                      className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-100 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{bn ? 'রিসেট' : 'Reset'}</span>
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  disabled={savingAll || dirtyRows.length === 0 || !activeSubject}
+                  onClick={handleSaveBulk}
+                  className="min-h-[42px] inline-flex items-center gap-1.5 px-5 py-2 text-xs sm:text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0f5838] disabled:opacity-50 cursor-pointer shadow-xs"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>
+                    {savingAll && saveProgress
+                      ? bn
+                        ? `সেভ হচ্ছে (${formatNumber(saveProgress.done, 'bn')}/${formatNumber(saveProgress.total, 'bn')})...`
+                        : `Saving (${saveProgress.done}/${saveProgress.total})...`
+                      : dirtyRows.length > 0
+                        ? bn
+                          ? `সব নম্বর সেভ করুন (${formatNumber(dirtyRows.length, 'bn')})`
+                          : `Save All Marks (${dirtyRows.length})`
+                        : bn
+                          ? 'সব নম্বর সেভ করুন'
+                          : 'Save All Marks'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Always-visible sticky floating save bar above mobile bottom nav while entering marks */}
+      {mode === 'bulk_entry' && canEdit && (dirtyRows.length > 0 || savingAll) && (
+        <div className="no-print sticky bottom-[76px] lg:bottom-4 z-20 bg-[#092C44] text-white rounded-2xl px-4 py-3 shadow-xl border border-emerald-400/40 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="text-xs sm:text-sm font-semibold">
+            {savingAll && saveProgress
+              ? bn
+                ? `নম্বর সংরক্ষণ হচ্ছে: ${formatNumber(saveProgress.done, 'bn')}/${formatNumber(saveProgress.total, 'bn')}`
+                : `Saving marks: ${saveProgress.done}/${saveProgress.total}`
+              : bn
+                ? `${formatNumber(dirtyRows.length, 'bn')} জনের নম্বর অসংরক্ষিত আছে`
+                : `${dirtyRows.length} unsaved mark change(s)`}
+          </div>
+          <div className="flex items-center gap-2">
+            {!savingAll && (
+              confirmReset ? (
+                <div className="inline-flex items-center gap-1 bg-red-950/60 border border-red-400/50 rounded-xl px-2 py-1">
+                  <span className="text-[11px] font-bold text-red-100">
+                    {bn ? 'রিসেট?' : 'Reset?'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={resetUnsavedDrafts}
+                    className="px-2 py-1 text-[11px] font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 cursor-pointer"
+                  >
+                    {bn ? 'হ্যাঁ' : 'Yes'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="px-2 py-1 text-[11px] font-semibold text-slate-200 bg-white/10 rounded-lg hover:bg-white/20 cursor-pointer"
+                  >
+                    {bn ? 'না' : 'No'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-200 bg-white/10 border border-white/20 rounded-xl hover:bg-white/20 cursor-pointer"
+                >
+                  {bn ? 'রিসেট' : 'Reset'}
+                </button>
+              )
+            )}
+            <button
+              type="button"
+              disabled={savingAll || !activeSubject}
+              onClick={handleSaveBulk}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0f5838] disabled:opacity-60 cursor-pointer shadow-md"
+            >
+              <Save className="w-4 h-4" />
+              <span>
+                {savingAll
+                  ? bn
+                    ? 'সেভ হচ্ছে...'
+                    : 'Saving...'
+                  : bn
+                    ? `সব সেভ করুন (${formatNumber(dirtyRows.length, 'bn')})`
+                    : `Save All (${dirtyRows.length})`}
+              </span>
+            </button>
+          </div>
         </div>
       )}
 
