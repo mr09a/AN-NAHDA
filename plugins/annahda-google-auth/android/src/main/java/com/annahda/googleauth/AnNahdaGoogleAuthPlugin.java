@@ -49,6 +49,97 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
     private String pendingSaveContent = null;
     private String pendingSaveFilename = null;
 
+    @Override
+    public void load() {
+        super.load();
+        Activity activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                if (getBridge() == null) {
+                    return;
+                }
+                WebView webView = getBridge().getWebView();
+                if (webView == null) {
+                    return;
+                }
+                webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+                    if (url == null) {
+                        return;
+                    }
+                    String trimmed = url.trim();
+                    if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
+                        return;
+                    }
+                    launchExternalUri(trimmed);
+                });
+            } catch (Exception ignored) {
+                // Best effort listener registration; JS layer also calls openExternalUrl directly.
+            }
+        });
+    }
+
+    private boolean launchExternalUri(String rawUrl) {
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String scheme = uri.getScheme();
+            if (scheme == null || (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))) {
+                return false;
+            }
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Activity activity = getActivity();
+            if (activity != null) {
+                activity.startActivity(intent);
+            } else {
+                getContext().startActivity(intent);
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Opens an http/https URL (such as the official GitHub APK release download)
+     * in the device's external browser so Android DownloadManager handles the file.
+     */
+    @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        String trimmed = rawUrl == null ? "" : rawUrl.trim();
+        if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
+            call.reject("Only http/https URLs can be opened externally.", "external/invalid-url");
+            return;
+        }
+        Activity activity = getActivity();
+        if (activity == null) {
+            boolean ok = launchExternalUri(trimmed);
+            if (ok) {
+                JSObject ret = new JSObject();
+                ret.put("opened", true);
+                ret.put("url", trimmed);
+                call.resolve(ret);
+            } else {
+                call.reject("Could not open external browser.", "external/no-handler");
+            }
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (launchExternalUri(trimmed)) {
+                JSObject ret = new JSObject();
+                ret.put("opened", true);
+                ret.put("url", trimmed);
+                call.resolve(ret);
+            } else {
+                call.reject("Could not open external browser.", "external/no-handler");
+            }
+        });
+    }
+
     private GoogleSignInClient buildClient() {
         String webClientId = getContext().getString(R.string.annahda_web_client_id);
         GoogleSignInOptions options = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)

@@ -624,7 +624,7 @@ export function RoutineView({
             </button>
             <button
               type="button"
-              onClick={() => exportRoutineCsv(routines, classes, lang)}
+              onClick={() => exportRoutineCsv(routines, classes, lang, onNotify)}
               className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />

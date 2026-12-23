@@ -82,7 +82,9 @@ export function getGithubPagesDomain(repoSlug: string): string {
 
 export function getGithubLatestApkUrl(repoSlug: string): string {
   const clean = normalizeGithubRepo(repoSlug);
-  if (!clean) return '';
+  if (!clean || clean.toLowerCase() === DEFAULT_GITHUB_REPO.toLowerCase()) {
+    return OFFICIAL_APK_DOWNLOAD_URL;
+  }
   return `https://github.com/${clean}/releases/latest/download/An-Nahda-Madrasa.apk`;
 }
 
@@ -94,6 +96,104 @@ export function getGithubLatestApkUrl(repoSlug: string): string {
  */
 export const OFFICIAL_APK_DOWNLOAD_URL =
   'https://github.com/mr09a/AN-NAHDA/releases/latest/download/An-Nahda-Madrasa.apk';
+
+export type ExternalOpenResult = {
+  via: 'native' | 'browser';
+  opened: boolean;
+  url: string;
+};
+
+function resolveNativeOpenExternalUrl(): ((options: { url: string }) => Promise<unknown>) | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    Capacitor?: {
+      Plugins?: {
+        AnNahdaGoogleAuth?: {
+          openExternalUrl?: (options: { url: string }) => Promise<unknown>;
+        };
+      };
+    };
+  };
+  const fn = w.Capacitor?.Plugins?.AnNahdaGoogleAuth?.openExternalUrl;
+  return typeof fn === 'function'
+    ? (options) => w.Capacitor!.Plugins!.AnNahdaGoogleAuth!.openExternalUrl!(options)
+    : null;
+}
+
+/**
+ * Opens an https/http link in the device's external browser when running inside
+ * the Android APK (via native Intent.ACTION_VIEW), or in a new tab on the web.
+ */
+export async function openExternalLink(rawUrl: string): Promise<ExternalOpenResult> {
+  const url = rawUrl.trim();
+  if (!/^https?:\/\//i.test(url)) {
+    return { via: 'browser', opened: false, url };
+  }
+  if (isNativeAndroidApp()) {
+    const nativeOpen = resolveNativeOpenExternalUrl();
+    if (nativeOpen) {
+      try {
+        await nativeOpen({ url });
+        return { via: 'native', opened: true, url };
+      } catch {
+        // Fall through to WebView window.open fallback
+      }
+    }
+    try {
+      const opened = window.open(url, '_system', 'noopener,noreferrer');
+      if (opened) {
+        return { via: 'browser', opened: true, url };
+      }
+    } catch {
+      // Ignore and try _blank
+    }
+  }
+  try {
+    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+    if (opened) {
+      return { via: 'browser', opened: true, url };
+    }
+  } catch {
+    // Ignore and try anchor click
+  }
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return { via: 'browser', opened: true, url };
+  } catch {
+    return { via: 'browser', opened: false, url };
+  }
+}
+
+/**
+ * Single handler for every "Android APK সরাসরি ডাউনলোড" button in the app.
+ * Always targets OFFICIAL_APK_DOWNLOAD_URL (releases/latest/download/An-Nahda-Madrasa.apk)
+ * and immediately notifies the user that the download is starting.
+ */
+export async function triggerOfficialApkDownload(
+  lang: 'bn' | 'en',
+  onNotify?: (msg: string) => void
+): Promise<ExternalOpenResult> {
+  const startingMsg =
+    lang === 'bn' ? 'ডাউনলোড শুরু হচ্ছে…' : 'Starting download…';
+  onNotify?.(startingMsg);
+
+  const result = await openExternalLink(OFFICIAL_APK_DOWNLOAD_URL);
+  if (isNativeAndroidApp() && result.via !== 'native') {
+    onNotify?.(
+      lang === 'bn'
+        ? 'ডাউনলোড শুরু হচ্ছে… শুরু না হলে লিংক কপি করে Chrome ব্রাউজারে খুলুন।'
+        : 'Starting download… if it does not start, copy the link and open it in Chrome.'
+    );
+  }
+  return result;
+}
 
 export function parseVersionBuildNumber(tagOrVersion: string): number {
   const cleaned = tagOrVersion.trim().replace(/^v/i, '');

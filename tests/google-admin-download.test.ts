@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import {
   DEFAULT_GITHUB_REPO,
   getGithubLatestApkUrl,
   OFFICIAL_APK_DOWNLOAD_URL,
+  triggerOfficialApkDownload,
 } from '../src/lib/appVersion';
+import { getOfficialApkDownloadUrl } from '../src/lib/v2/appShareGuide';
 import {
   formatNativeGoogleError,
   normalizeNativeGoogleError,
@@ -17,6 +20,38 @@ describe('official APK download link', () => {
     expect(getGithubLatestApkUrl(DEFAULT_GITHUB_REPO)).toBe(
       OFFICIAL_APK_DOWNLOAD_URL
     );
+    expect(getOfficialApkDownloadUrl(DEFAULT_GITHUB_REPO)).toBe(
+      OFFICIAL_APK_DOWNLOAD_URL
+    );
+    expect(OFFICIAL_APK_DOWNLOAD_URL).not.toContain('android-v');
+  });
+
+  test('capacitor config keeps permanent package ID and routes GitHub APK downloads outside WebView', () => {
+    const config = JSON.parse(readFileSync('capacitor.config.json', 'utf8')) as {
+      appId?: string;
+      server?: { allowNavigation?: string[] };
+    };
+    expect(config.appId).toBe('com.annahda.madrasa.portal');
+    const allowNav = config.server?.allowNavigation ?? [];
+    expect(allowNav).not.toContain('github.com');
+    expect(allowNav).not.toContain('objects.githubusercontent.com');
+    expect(allowNav).toContain('*.github.io');
+  });
+
+  test('native Android plugin exposes openExternalUrl and DownloadListener', () => {
+    const java = readFileSync(
+      'plugins/annahda-google-auth/android/src/main/java/com/annahda/googleauth/AnNahdaGoogleAuthPlugin.java',
+      'utf8'
+    );
+    expect(java).toContain('public void openExternalUrl(');
+    expect(java).toContain('setDownloadListener(');
+    expect(java).toContain('Intent.ACTION_VIEW');
+  });
+
+  test('triggerOfficialApkDownload notifies immediately in Bengali', async () => {
+    const messages: string[] = [];
+    await triggerOfficialApkDownload('bn', (msg) => messages.push(msg));
+    expect(messages[0]).toBe('ডাউনলোড শুরু হচ্ছে…');
   });
 });
 

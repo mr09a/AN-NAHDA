@@ -565,7 +565,7 @@ export function StudentsAndMissingView({
             {!readOnly && !isClassOverviewMode && (
               <button
                 type="button"
-                onClick={() => exportStudentsCsv(filteredStudents, sortedClasses, sortedDocs, lang)}
+                onClick={() => exportStudentsCsv(filteredStudents, sortedClasses, sortedDocs, lang, onNotify)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />

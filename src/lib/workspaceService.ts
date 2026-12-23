@@ -22,6 +22,7 @@ import {
   type QueryConstraint,
 } from 'firebase/firestore';
 import { getDualCalendarSnapshot } from './calendar';
+import { downloadTextFile } from './printDocument';
 import { enrollmentBackfillId, normalizeAcademicYear, nextAcademicYear, sortEnrollmentHistory } from './enrollmentHistory';
 import { getBoardSubjectsForClass } from './curriculum';
 import {
@@ -536,6 +537,13 @@ export interface SaveMemberPayload {
   status?: MemberStatus;
 }
 
+async function readDocServerPreferred(ref: ReturnType<typeof doc>) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return getDoc(ref);
+  }
+  return getDocFromServer(ref).catch(() => getDoc(ref));
+}
+
 export async function getWorkspaceMemberByUid(
   workspaceId: string,
   uid: string,
@@ -549,7 +557,7 @@ export async function getWorkspaceMemberByUid(
     // still read server-first so just-claimed active records win immediately.
     const snap = options?.preferCache
       ? await getDoc(ref)
-      : await getDocFromServer(ref).catch(() => getDoc(ref));
+      : await readDocServerPreferred(ref);
     return snap.exists() ? sanitizeMemberRecord(snap.id, snap.data()) : null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -1288,7 +1296,7 @@ export async function repairOwnMemberRecord(
   // 1. Own record.
   let ownRaw: Record<string, unknown> | null = null;
   try {
-    const ownSnap = await getDocFromServer(memberRef).catch(() => getDoc(memberRef));
+    const ownSnap = await readDocServerPreferred(memberRef);
     if (ownSnap.exists()) {
       ownRaw = ownSnap.data() as Record<string, unknown>;
       const plan = ownMemberRepairPlan(ownRaw, {
@@ -1357,7 +1365,7 @@ export async function repairOwnMemberRecord(
     for (const id of idForms) {
       try {
         const ref = doc(db, 'workspaces', wsId, 'members', id);
-        const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+        const snap = await readDocServerPreferred(ref);
         if (snap.exists()) addCandidate(wsId, id, snap.data());
       } catch (error) {
         diagnose(`source-read:${wsId}`, error);
@@ -1367,7 +1375,7 @@ export async function repairOwnMemberRecord(
   if (workspaceId !== LEGACY_WORKSPACE_ID) {
     try {
       const ref = doc(db, 'workspaces', LEGACY_WORKSPACE_ID, 'members', user.uid);
-      const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
+      const snap = await readDocServerPreferred(ref);
       if (snap.exists()) addCandidate(LEGACY_WORKSPACE_ID, user.uid, snap.data());
     } catch (error) {
       diagnose('source-read:legacy-uid', error);
@@ -4504,7 +4512,8 @@ export function exportStudentsCsv(
   students: StudentAdmission[],
   classes: AcademicClass[],
   docTypes: DocumentType[],
-  lang: LangMode
+  lang: LangMode,
+  onNotify?: (msg: string) => void
 ): void {
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const headers =
@@ -4545,21 +4554,20 @@ export function exportStudentsCsv(
     ];
   });
 
-  const csvContent =
-    '\uFEFF' +
-    [headers, ...rows]
-      .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
-      .join('\n');
+  const csvContent = [headers, ...rows]
+    .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
+    .join('\n');
 
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `annahda-students-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadTextFile({
+    content: csvContent,
+    filename: `annahda-students-${new Date().toISOString().slice(0, 10)}.csv`,
+    mimeType: 'text/csv',
+    lang,
+    onNotify,
+    prependUtf8Bom: true,
+    successMessageBn: 'শিক্ষার্থী তালিকা CSV ডাউনলোড হয়েছে',
+    successMessageEn: 'Student list CSV downloaded',
+  });
 }
 
 export async function saveFeePayment(
@@ -4723,7 +4731,8 @@ export function exportFeePaymentsCsv(
   payments: FeePayment[],
   students: StudentAdmission[],
   classes: AcademicClass[],
-  lang: LangMode
+  lang: LangMode,
+  onNotify?: (msg: string) => void
 ): void {
   const studentMap = new Map(students.map((s) => [s.id, s]));
   const classMap = new Map(classes.map((c) => [c.id, c]));
@@ -4775,21 +4784,20 @@ export function exportFeePaymentsCsv(
     ];
   });
 
-  const csvContent =
-    '\uFEFF' +
-    [headers, ...rows]
-      .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
-      .join('\n');
+  const csvContent = [headers, ...rows]
+    .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
+    .join('\n');
 
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `annahda-fees-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadTextFile({
+    content: csvContent,
+    filename: `annahda-fees-${new Date().toISOString().slice(0, 10)}.csv`,
+    mimeType: 'text/csv',
+    lang,
+    onNotify,
+    prependUtf8Bom: true,
+    successMessageBn: 'ফি আদায় তালিকা CSV ডাউনলোড হয়েছে',
+    successMessageEn: 'Fee ledger CSV downloaded',
+  });
 }
 
 // ---------- Class Routine & Teacher Schedule ----------
@@ -4955,7 +4963,8 @@ export async function standardizeAllRoutineTimes(
 export function exportRoutineCsv(
   routines: RoutineEntry[],
   classes: AcademicClass[],
-  lang: LangMode
+  lang: LangMode,
+  onNotify?: (msg: string) => void
 ): void {
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const dayMap = new Map(WEEKDAY_OPTIONS.map((w) => [w.key, w]));
@@ -4985,21 +4994,20 @@ export function exportRoutineCsv(
     ];
   });
 
-  const csvContent =
-    '\uFEFF' +
-    [headers, ...rows]
-      .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
-      .join('\n');
+  const csvContent = [headers, ...rows]
+    .map((row) => row.map((cell) => sanitizeCsvCell(cell)).join(','))
+    .join('\n');
 
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `annahda-routine-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadTextFile({
+    content: csvContent,
+    filename: `annahda-routine-${new Date().toISOString().slice(0, 10)}.csv`,
+    mimeType: 'text/csv',
+    lang,
+    onNotify,
+    prependUtf8Bom: true,
+    successMessageBn: 'ক্লাস রুটিন CSV ডাউনলোড হয়েছে',
+    successMessageEn: 'Class routine CSV downloaded',
+  });
 }
 
 // ---------- Official Holidays & Notice Board ----------
@@ -5320,6 +5328,8 @@ export function exportFullWorkspaceBackup(data: {
   holidays: HolidayEntry[];
   notices: NoticeEntry[];
   dailyLogs: DailyLog[];
+  lang?: LangMode;
+  onNotify?: (msg: string) => void;
 }): string {
   const nowIso = new Date().toISOString();
 
@@ -5344,16 +5354,17 @@ export function exportFullWorkspaceBackup(data: {
   };
 
   const json = JSON.stringify(backup, null, 2);
-  const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
   const stamp = nowIso.slice(0, 16).replace(/[:T]/g, '-');
-  link.download = `annahda-full-backup-${stamp}.json`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadTextFile({
+    content: json,
+    filename: `annahda-full-backup-${stamp}.json`,
+    mimeType: 'application/json',
+    lang: data.lang || 'bn',
+    onNotify: data.onNotify,
+    prependUtf8Bom: false,
+    successMessageBn: 'সম্পূর্ণ মাদ্রাসা ডেটা ব্যাকআপ (.json) ডাউনলোড সম্পন্ন হয়েছে',
+    successMessageEn: 'Full madrasa backup (.json) downloaded',
+  });
 
   try {
     localStorage.setItem(BACKUP_STORAGE_KEY, nowIso);

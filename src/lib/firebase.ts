@@ -467,11 +467,17 @@ export function formatGoogleAuthError(err: unknown, lang: 'bn' | 'en'): string {
 }
 
 function createDb(): Firestore {
+  if (typeof window === 'undefined') {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
   try {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: {
+          timeoutSeconds: 15,
+        },
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { BarChart3, Download, Printer } from 'lucide-react';
 import { getAssetUrl } from '../../lib/appVersion';
 import { formatNumber } from '../../lib/i18n';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
+import { downloadTextFile, exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
 import { buildAnnualAuditCsv, buildAnnualAuditSummary } from '../../lib/v2/annualAudit';
 import type { AccountEntry, FeePayment, LangMode } from '../../types/madrasa';
 
@@ -59,21 +59,17 @@ export function AnnualAuditPanel({
   const money = (v: number) => `৳${formatNumber(Math.round(v), lang)}`;
 
   const handleDownloadCsv = () => {
-    const csv = `\uFEFF${buildAnnualAuditCsv(summary, lang)}`;
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `annahda-annual-audit-${selectedYear}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    onNotify?.(
-      bn
-        ? `${selectedYear} সালের বার্ষিক হিসাব CSV ডাউনলোড হয়েছে`
-        : `Exported annual audit CSV for ${selectedYear}`
-    );
+    const csv = buildAnnualAuditCsv(summary, lang);
+    downloadTextFile({
+      content: csv,
+      filename: `annahda-annual-audit-${selectedYear}.csv`,
+      mimeType: 'text/csv',
+      lang,
+      onNotify,
+      prependUtf8Bom: true,
+      successMessageBn: `${selectedYear} সালের বার্ষিক হিসাব CSV ডাউনলোড হয়েছে`,
+      successMessageEn: `Exported annual audit CSV for ${selectedYear}`,
+    });
   };
 
   return (

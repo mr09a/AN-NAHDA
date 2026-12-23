@@ -11,8 +11,6 @@
       "*.googleapis.com",
       "*.gstatic.com",
       "*.github.io",
-      "github.com",
-      "objects.githubusercontent.com",
       "articulate-script-4g33w.firebaseapp.com",
       "*.firebaseapp.com"
     ],

@@ -283,17 +283,23 @@ export function buildMarksheetBatchBundle(input: {
     if (readOnlyGuardian && resultByStudentId.size === 0) continue;
 
     const scopedResults = Array.from(resultByStudentId.values());
-    const liveMeritMap = !readOnlyGuardian ? meritRanks(scopedResults) : new Map<string, number>();
-
     const configuredSubjects = examSubjects
       .filter((s) => s.classId === cls.id)
       .sort((a, b) => a.order - b.order);
 
-    const canShowClassStats = !readOnlyGuardian && scopedResults.length >= 2;
+    const isResultComplete = (res: ExamResult): boolean =>
+      configuredSubjects.length === 0
+        ? Object.keys(res.marksBySubject || {}).length > 0
+        : configuredSubjects.every((subj) => Boolean(res.marksBySubject?.[subj.id]));
+
+    const completeResults = scopedResults.filter(isResultComplete);
+    const liveMeritMap = !readOnlyGuardian ? meritRanks(completeResults) : new Map<string, number>();
+
+    const canShowClassStats = !readOnlyGuardian && completeResults.length >= 2;
 
     const highestBySubject = new Map<string, number>();
     if (canShowClassStats) {
-      for (const res of scopedResults) {
+      for (const res of completeResults) {
         for (const [subjId, entry] of Object.entries(res.marksBySubject || {})) {
           const val = Math.max(0, Number(entry?.total) || 0);
           const cur = highestBySubject.get(subjId) ?? -1;
@@ -304,29 +310,29 @@ export function buildMarksheetBatchBundle(input: {
 
     const classAvgPercent = canShowClassStats
       ? Math.round(
-          (scopedResults.reduce((acc, r) => acc + calcAveragePercent(r), 0) /
-            scopedResults.length) *
+          (completeResults.reduce((acc, r) => acc + calcAveragePercent(r), 0) /
+            completeResults.length) *
             10
         ) / 10
       : null;
 
     const classTopTotal = canShowClassStats
-      ? Math.max(...scopedResults.map((r) => r.totalObtained || 0))
+      ? Math.max(...completeResults.map((r) => r.totalObtained || 0))
       : null;
 
-    // Class-level summary metrics
-    const passedCount = scopedResults.filter((r) => r.passed).length;
-    const failedCount = scopedResults.length - passedCount;
-    const aPlusCount = scopedResults.filter((r) => r.letterGrade === 'A+').length;
+    // Class-level summary metrics (complete results only)
+    const passedCount = completeResults.filter((r) => r.passed).length;
+    const failedCount = completeResults.length - passedCount;
+    const aPlusCount = completeResults.filter((r) => r.letterGrade === 'A+').length;
     const passRatePercent =
-      scopedResults.length > 0
-        ? Math.round((passedCount / scopedResults.length) * 1000) / 10
+      completeResults.length > 0
+        ? Math.round((passedCount / completeResults.length) * 1000) / 10
         : 0;
     const avgPctSummary =
-      scopedResults.length > 0
+      completeResults.length > 0
         ? Math.round(
-            (scopedResults.reduce((acc, r) => acc + calcAveragePercent(r), 0) /
-              scopedResults.length) *
+            (completeResults.reduce((acc, r) => acc + calcAveragePercent(r), 0) /
+              completeResults.length) *
               10
           ) / 10
         : 0;
@@ -334,7 +340,7 @@ export function buildMarksheetBatchBundle(input: {
     let topperStudent: StudentAdmission | null = null;
     let topperResult: ExamResult | null = null;
     if (!readOnlyGuardian) {
-      for (const res of scopedResults) {
+      for (const res of completeResults) {
         if (!res.passed) continue;
         if (liveMeritMap.get(res.studentId) === 1) {
           topperStudent = studentById.get(res.studentId) || null;
@@ -346,7 +352,7 @@ export function buildMarksheetBatchBundle(input: {
 
     classSummaries.push({
       classObj: cls,
-      evaluatedCount: scopedResults.length,
+      evaluatedCount: completeResults.length,
       passedCount,
       failedCount,
       aPlusCount,

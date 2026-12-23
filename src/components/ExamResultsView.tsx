@@ -413,12 +413,27 @@ export function ExamResultsView({
     return map;
   }, [examResults, selectedClassId, examYear, selectedTerm]);
 
-  // Merit ranks (passed only, GPA then total, shared ranks on ties).
+  const isResultCompleteForClass = (res?: ExamResult): boolean => {
+    if (!res) return false;
+    if (classSubjects.length === 0) {
+      return Object.keys(res.marksBySubject || {}).length > 0;
+    }
+    return classSubjects.every((subj) => Boolean(res.marksBySubject?.[subj.id]));
+  };
+
+  // Merit ranks (complete & passed only, GPA then total, shared ranks on ties).
   // Guardians receive only their child's document, so for them the merit
   // stamped at publish time is the only trustworthy rank.
   const meritRankByStudentId = useMemo(
-    () => meritRanks(Array.from(resultsByStudentId.values())),
-    [resultsByStudentId]
+    () =>
+      meritRanks(
+        Array.from(resultsByStudentId.values()).filter((r) =>
+          classSubjects.length === 0
+            ? Object.keys(r.marksBySubject || {}).length > 0
+            : classSubjects.every((subj) => Boolean(r.marksBySubject?.[subj.id]))
+        )
+      ),
+    [resultsByStudentId, classSubjects]
   );
   const meritFor = (studentId: string, res?: ExamResult): number | undefined => {
     // Staff see the live rank from current marks; the stamped position is
@@ -1328,7 +1343,11 @@ export function ExamResultsView({
                 <tbody className="divide-y divide-slate-100">
                   {classStudents.map((stu) => {
                     const res = resultsByStudentId.get(stu.id);
-                    const merit = meritFor(stu.id, res);
+                    const isCompleteRes = isResultCompleteForClass(res);
+                    const enteredSubjCount = res
+                      ? classSubjects.filter((s) => Boolean(res.marksBySubject?.[s.id])).length
+                      : 0;
+                    const merit = isCompleteRes ? meritFor(stu.id, res) : null;
                     return (
                       <tr key={stu.id} className="hover:bg-slate-50/70">
                         <td className="py-3 pl-5 pr-3 font-mono-tabular font-bold text-[#092C44]">
@@ -1349,18 +1368,18 @@ export function ExamResultsView({
                           </div>
                         </td>
                         <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-slate-800">
-                          {res
+                          {res && isCompleteRes
                             ? `${formatNumber(res.totalObtained, lang)} / ${formatNumber(res.totalFullMarks, lang)}`
                             : '—'}
                         </td>
                         <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-slate-800">
-                          {res ? `${formatNumber(averagePercent(res), lang)}%` : '—'}
+                          {res && isCompleteRes ? `${formatNumber(averagePercent(res), lang)}%` : '—'}
                         </td>
                         <td className="py-3 px-3 text-right font-mono-tabular font-bold text-slate-900">
-                          {res ? res.gpa.toFixed(2) : '—'}
+                          {res && isCompleteRes ? res.gpa.toFixed(2) : '—'}
                         </td>
                         <td className="py-3 px-3 text-center font-mono-tabular font-bold">
-                          {res ? (
+                          {res && isCompleteRes ? (
                             <span
                               className={
                                 res.passed ? 'text-emerald-700' : 'text-red-700'
@@ -1371,6 +1390,15 @@ export function ExamResultsView({
                                 {res.passed
                                   ? lang === 'bn' ? 'উত্তীর্ণ' : 'Passed'
                                   : lang === 'bn' ? 'অনুত্তীর্ণ' : 'Failed'}
+                              </span>
+                            </span>
+                          ) : res && enteredSubjCount > 0 ? (
+                            <span className="text-amber-700 text-xs font-semibold">
+                              {lang === 'bn' ? 'অসম্পূর্ণ' : 'Incomplete'}
+                              <span className="block text-[10px] font-mono-tabular text-amber-800">
+                                {lang === 'bn'
+                                  ? `${formatNumber(enteredSubjCount, 'bn')}/${formatNumber(classSubjects.length, 'bn')} বিষয়`
+                                  : `${enteredSubjCount}/${classSubjects.length} subj`}
                               </span>
                             </span>
                           ) : (
@@ -2466,6 +2494,14 @@ export function ExamResultsView({
                             </div>
                           )}
 
+                          {!item.isComplete && (
+                            <div className="relative z-10 bg-amber-50/90 border border-amber-300 rounded-lg px-3 py-2 text-[11px] font-semibold text-amber-950 text-center">
+                              {lang === 'bn'
+                                ? `ফলাফল অসম্পূর্ণ — সব বিষয়ের নম্বর এন্ট্রি না হওয়া পর্যন্ত নম্বর ও গ্রেড দেখানো হবে না। (এন্ট্রি সম্পন্ন: ${formatNumber(item.enteredCount, 'bn')} / ${formatNumber(item.subjects.length, 'bn')} বিষয়)`
+                                : `Result incomplete — marks and grades remain hidden until all subjects are entered. (${item.enteredCount} / ${item.subjects.length} subjects entered)`}
+                            </div>
+                          )}
+
                           {/* Academic Transcript Subject Table with Board Code & Class Highest Marks */}
                           <div className="relative z-10 overflow-x-auto">
                             <table className="w-full text-left border-collapse text-xs border border-slate-500 bg-transparent">
@@ -2506,7 +2542,15 @@ export function ExamResultsView({
                                 {item.subjects.map((subj) => (
                                   <tr
                                     key={subj.subjectId}
-                                    className={!subj.entered ? 'bg-amber-50/45' : !subj.passed ? 'bg-red-50/45' : undefined}
+                                    className={
+                                      !item.isComplete
+                                        ? !subj.entered
+                                          ? 'bg-amber-50/45'
+                                          : undefined
+                                        : !subj.passed
+                                          ? 'bg-red-50/45'
+                                          : undefined
+                                    }
                                   >
                                     {showCodeCol && (
                                       <td className="py-1 px-2 border border-slate-400 text-center font-mono-tabular text-slate-700">
@@ -2527,26 +2571,26 @@ export function ExamResultsView({
                                       {formatNumber(subj.fullMarks, 'bn')}
                                     </td>
                                     <td className="py-1 px-2 border border-slate-400 text-center font-mono-tabular text-slate-700">
-                                      {subj.highestInClass !== null
+                                      {item.isComplete && subj.highestInClass !== null
                                         ? formatNumber(subj.highestInClass, 'bn')
                                         : '—'}
                                     </td>
                                     <td className="py-1 px-2 border border-slate-400 text-center font-mono-tabular font-bold text-[#092C44]">
-                                      {subj.entered ? formatNumber(subj.total, 'bn') : 'নম্বর নেই'}
+                                      {item.isComplete ? formatNumber(subj.total, 'bn') : '—'}
                                     </td>
                                     <td
                                       className={`py-1 px-2 border border-slate-400 text-center font-mono-tabular font-bold ${
-                                        !subj.entered
-                                          ? 'text-amber-700'
+                                        !item.isComplete
+                                          ? 'text-slate-400'
                                           : subj.passed
                                             ? 'text-emerald-700'
                                             : 'text-red-700'
                                       }`}
                                     >
-                                      {subj.entered ? subj.grade : '—'}
+                                      {item.isComplete ? subj.grade : '—'}
                                     </td>
                                     <td className="py-1 px-2 border border-slate-400 text-center font-mono-tabular">
-                                      {subj.entered ? subj.gpa.toFixed(2) : '—'}
+                                      {item.isComplete ? subj.gpa.toFixed(2) : '—'}
                                     </td>
                                   </tr>
                                 ))}
@@ -2566,9 +2610,9 @@ export function ExamResultsView({
                                     —
                                   </td>
                                   <td className="py-1.5 px-2 border border-slate-500 text-center font-mono-tabular">
-                                    {item.enteredCount > 0
+                                    {item.isComplete
                                       ? formatNumber(item.liveTotalObtained, 'bn')
-                                      : 'নম্বর নেই'}
+                                      : '—'}
                                   </td>
                                   <td className="py-1.5 px-2 border border-slate-500 text-center">
                                     {item.isComplete ? (
@@ -2640,12 +2684,12 @@ export function ExamResultsView({
                                   </td>
                                   <td
                                     className={`border border-slate-400 px-2.5 py-1 text-center font-mono-tabular font-bold ${
-                                      item.failedSubjectCount > 0
+                                      item.isComplete && item.failedSubjectCount > 0
                                         ? 'text-red-700'
                                         : 'text-slate-700'
                                     }`}
                                   >
-                                    {item.enteredCount > 0
+                                    {item.isComplete
                                       ? formatNumber(item.failedSubjectCount, 'bn')
                                       : '—'}
                                   </td>

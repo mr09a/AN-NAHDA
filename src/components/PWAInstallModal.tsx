@@ -8,7 +8,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { getAssetUrl } from '../lib/appVersion';
+import { getAssetUrl, openExternalLink, triggerOfficialApkDownload } from '../lib/appVersion';
 import {
   OFFICIAL_APK_DOWNLOAD_URL,
   buildAppShareMessage,
@@ -23,12 +23,19 @@ interface PWAInstallButtonProps {
   lang: LangMode;
   compact?: boolean;
   darkSurface?: boolean;
+  onNotify?: (msg: string) => void;
 }
 
-export function PWAInstallButton({ lang, compact = false, darkSurface = false }: PWAInstallButtonProps) {
+export function PWAInstallButton({
+  lang,
+  compact = false,
+  darkSurface = false,
+  onNotify,
+}: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [openGuide, setOpenGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   useBackLayer(openGuide, 'pwa-install-guide-modal', () => setOpenGuide(false));
 
@@ -98,6 +105,24 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
       }
     }
     await handleCopyText(shareMessage);
+  };
+
+  const handleDirectApkDownload = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const startingText = lang === 'bn' ? 'ডাউনলোড শুরু হচ্ছে…' : 'Starting download…';
+    setDownloadNotice(startingText);
+    await triggerOfficialApkDownload(lang, (msg) => {
+      setDownloadNotice(msg);
+      onNotify?.(msg);
+    });
+    window.setTimeout(() => {
+      setDownloadNotice((prev) => (prev === startingText ? null : prev));
+    }, 6000);
+  };
+
+  const handleExternalOpen = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    e.preventDefault();
+    void openExternalLink(url);
   };
 
   return (
@@ -179,19 +204,31 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
               )}
 
               {/* Primary 1-Click Direct APK Download */}
-              <a
-                href={apkUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] whitespace-nowrap"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>
-                  {lang === 'bn'
-                    ? 'Android APK সরাসরি ডাউনলোড'
-                    : 'Direct Download Android APK'}
-                </span>
-              </a>
+              <div className="space-y-2">
+                <a
+                  href={apkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => void handleDirectApkDownload(e)}
+                  className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'Android APK সরাসরি ডাউনলোড'
+                      : 'Direct Download Android APK'}
+                  </span>
+                </a>
+                {downloadNotice && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-900"
+                  >
+                    {downloadNotice}
+                  </div>
+                )}
+              </div>
 
               {/* Shareable Guide & Links Box */}
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
@@ -227,7 +264,8 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
                     href={shareWhatsAppUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#136F46] bg-white border border-emerald-200 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0"
+                    onClick={(e) => handleExternalOpen(e, shareWhatsAppUrl)}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#136F46] bg-white border border-emerald-200 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Share2 className="w-3.5 h-3.5" />
                     <span>{lang === 'bn' ? 'WhatsApp-এ শেয়ার' : 'WhatsApp'}</span>
@@ -243,7 +281,8 @@ export function PWAInstallButton({ lang, compact = false, darkSurface = false }:
                     href={releasePageUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    onClick={(e) => handleExternalOpen(e, releasePageUrl)}
+                    className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>{lang === 'bn' ? 'রিলিজ নোট' : 'Release Notes'}</span>

@@ -48,7 +48,9 @@ import {
   getRememberedGithubRepo,
   inferGithubRepoFromLocation,
   normalizeGithubRepo,
+  openExternalLink,
   runUpdateSafetySelfCheck,
+  triggerOfficialApkDownload,
   type GithubCommitUpdateInfo,
   type GithubReleaseInfo,
   type LiveWebUpdateInfo,
@@ -57,7 +59,6 @@ import {
 import {
   buildAppShareMessage,
   buildStaffShareMessage,
-  getOfficialApkDownloadUrl,
   getOfficialReleasePageUrl,
   getOfficialWebAppUrl,
 } from '../lib/v2/appShareGuide';
@@ -147,6 +148,7 @@ interface SettingsViewProps {
   onMarkCommitSeen?: (sha: string) => void;
   onOpenAndroidGuide?: () => void;
   onOpenAdminLogin?: () => void;
+  onNotify?: (msg: string) => void;
   backupHealth?: {
     lastBackupAt: string | null;
     daysSinceBackup: number | null;
@@ -289,6 +291,7 @@ export function SettingsView({
   onMarkCommitSeen,
   onOpenAndroidGuide,
   onOpenAdminLogin,
+  onNotify,
   backupHealth,
   backupCounts,
   onDownloadFullBackup,
@@ -383,6 +386,7 @@ export function SettingsView({
   const [savingProfile, setSavingProfile] = useState(false);
   const [selfCheckReport, setSelfCheckReport] = useState<UpdateSafetySelfCheckReport | null>(null);
   const [runningSelfCheck, setRunningSelfCheck] = useState(false);
+  const [apkDownloadNotice, setApkDownloadNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setMadrasaNameBn(workspace.madrasaNameBn);
@@ -1288,7 +1292,7 @@ export function SettingsView({
               {lang === 'bn' ? 'অ্যাডমিন অ্যাকাউন্টে লগইন' : 'Admin Account Sign In'}
             </button>
           )}
-          <PWAInstallButton lang={lang} />
+          <PWAInstallButton lang={lang} onNotify={onNotify} />
         </div>
       </div>
     );
@@ -1536,7 +1540,7 @@ export function SettingsView({
 
             {(() => {
               const activeRepo = officialGithubRepo;
-              const latestApkUrl = getOfficialApkDownloadUrl(activeRepo);
+              const latestApkUrl = OFFICIAL_APK_DOWNLOAD_URL;
               const releasePageUrl = getOfficialReleasePageUrl(activeRepo);
               const pagesUrl = getOfficialWebAppUrl(activeRepo);
               const pagesDomain = getGithubPagesDomain(activeRepo);
@@ -1604,30 +1608,60 @@ export function SettingsView({
                       </button>
                     )}
 
-                    <a
-                      href={releaseInfo?.apkDownloadUrl || latestApkUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] whitespace-nowrap"
-                    >
-                      <Download className="w-4 h-4 shrink-0" />
-                      <span>
-                        {releaseInfo?.hasNewerBuild
-                          ? lang === 'bn'
-                            ? `নতুন .APK (v${releaseInfo.version}) সরাসরি ডাউনলোড`
-                            : `Direct Download .APK (v${releaseInfo.version})`
-                          : lang === 'bn'
-                            ? 'সর্বশেষ Android .APK সরাসরি ডাউনলোড'
-                            : 'Direct Download Latest Android .APK'}
-                      </span>
-                    </a>
+                    <div className="space-y-2">
+                      <a
+                        href={OFFICIAL_APK_DOWNLOAD_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          const startingText =
+                            lang === 'bn' ? 'ডাউনলোড শুরু হচ্ছে…' : 'Starting download…';
+                          setApkDownloadNotice(startingText);
+                          void triggerOfficialApkDownload(lang, (msg) => {
+                            setApkDownloadNotice(msg);
+                            onNotify?.(msg);
+                          });
+                          window.setTimeout(() => {
+                            setApkDownloadNotice((prev) =>
+                              prev === startingText ? null : prev
+                            );
+                          }, 6000);
+                        }}
+                        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] whitespace-nowrap cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 shrink-0" />
+                        <span>
+                          {releaseInfo?.hasNewerBuild
+                            ? lang === 'bn'
+                              ? `নতুন .APK (v${releaseInfo.version}) সরাসরি ডাউনলোড`
+                              : `Direct Download .APK (v${releaseInfo.version})`
+                            : lang === 'bn'
+                              ? 'সর্বশেষ Android .APK সরাসরি ডাউনলোড'
+                              : 'Direct Download Latest Android .APK'}
+                        </span>
+                      </a>
+                      {apkDownloadNotice && (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-900"
+                        >
+                          {apkDownloadNotice}
+                        </div>
+                      )}
+                    </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       <a
                         href={releaseInfo?.releasePageUrl || releasePageUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openExternalLink(releaseInfo?.releasePageUrl || releasePageUrl);
+                        }}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                         <span>{lang === 'bn' ? 'রিলিজ নোট দেখুন' : 'Release Notes'}</span>
@@ -1636,7 +1670,11 @@ export function SettingsView({
                         href={shareWaUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#136F46] bg-white border border-emerald-300 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openExternalLink(shareWaUrl);
+                        }}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#136F46] bg-white border border-emerald-300 rounded-lg hover:bg-emerald-50 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Share2 className="w-3.5 h-3.5 shrink-0" />
                         <span>{lang === 'bn' ? 'WhatsApp-এ অ্যাপ শেয়ার' : 'Share on WhatsApp'}</span>
@@ -1774,7 +1812,7 @@ export function SettingsView({
             })()}
 
             <div className="pt-1 flex flex-wrap items-center gap-2">
-              <PWAInstallButton lang={lang} />
+              <PWAInstallButton lang={lang} onNotify={onNotify} />
               {onOpenAndroidGuide && (
                 <button
                   type="button"

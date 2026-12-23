@@ -54,6 +54,7 @@ import { sortActivityLogsNewestFirst } from './lib/activityLog';
 import { dedupeExamResults } from './lib/reportCard';
 import { unreadGuardianMessageCount } from './lib/guardianMessages';
 import { buildV2BackupCompanionJson } from './lib/v2/backupV2';
+import { downloadTextFile } from './lib/printDocument';
 import {
   clearCachedAccess,
   formatFirestoreLoadError,
@@ -110,6 +111,7 @@ import {
   checkGithubLatestRelease,
   checkGithubPagesLiveVersion,
   DEFAULT_GITHUB_REPO,
+  OFFICIAL_APK_DOWNLOAD_URL,
   getAssetUrl,
   getRememberedGithubRepo,
   inferGithubRepoFromLocation,
@@ -118,6 +120,7 @@ import {
   markGithubCommitSeen,
   normalizeGithubRepo,
   saveRememberedGithubRepo,
+  triggerOfficialApkDownload,
   type GithubCommitUpdateInfo,
   type GithubReleaseInfo,
   type LiveWebUpdateInfo,
@@ -361,7 +364,13 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
 
   useEffect(() => {
-    const updateOnline = () => setIsOnline(navigator.onLine);
+    const updateOnline = () => {
+      const online = navigator.onLine;
+      setIsOnline(online);
+      if (online) {
+        setListenerRetryNonce((n) => n + 1);
+      }
+    };
     const updateTab = () => {
       const tab = tabFromHash(window.location.hash);
       if (tab) setActiveTab(tab);
@@ -473,7 +482,7 @@ export default function App() {
   // 1. Refresh live workspace metadata silently in the background once signed in.
   // Never block the initial screen or login flow on a Firestore read over slow mobile data.
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
     if (workspaceInitStarted.current && workspace?.ownerId) return;
     workspaceInitStarted.current = true;
 
@@ -711,6 +720,7 @@ export default function App() {
     };
 
     // Safety timer: never trap users on the initial skeleton if network hangs.
+    // Set to 12s so Firestore's own 10s initial handshake finishes first.
     const safetyTimer = window.setTimeout(() => {
       if (!disposed && !hasLoadedDataRef.current) {
         markDataLoaded();
@@ -719,7 +729,7 @@ export default function App() {
           Object.assign(new Error('Initial server connection timed out'), { code: 'timeout' })
         );
       }
-    }, 5000);
+    }, 12_000);
 
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
     const listenPublic = <T,>(
@@ -2599,14 +2609,11 @@ export default function App() {
       holidays,
       notices,
       dailyLogs,
+      lang,
+      onNotify: showToast,
     });
     setBackupHealthTick((n) => n + 1);
     setEmergencyBackupDismissed(false);
-    showToast(
-      lang === 'bn'
-        ? 'সম্পূর্ণ মাদ্রাসা ডেটা ব্যাকআপ (.json) ডাউনলোড সম্পন্ন হয়েছে'
-        : 'Full madrasa backup (.json) downloaded'
-    );
   };
 
   const handleDownloadV2Backup = () => {
@@ -2617,20 +2624,16 @@ export default function App() {
       activityLogs,
     });
     const stamp = new Date().toISOString().slice(0, 10);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `annahda-v2-backup-logs-${stamp}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(
-      lang === 'bn'
-        ? 'লগ ও ২.০০ ব্যাকআপ ফাইল (.json) ডাউনলোড সম্পন্ন হয়েছে'
-        : 'Logs & v2.00 companion backup (.json) downloaded'
-    );
+    downloadTextFile({
+      content: json,
+      filename: `annahda-v2-backup-logs-${stamp}.json`,
+      mimeType: 'application/json',
+      lang,
+      onNotify: showToast,
+      prependUtf8Bom: false,
+      successMessageBn: 'লগ ও ২.০০ ব্যাকআপ ফাইল (.json) ডাউনলোড সম্পন্ন হয়েছে',
+      successMessageEn: 'Logs & v2.00 companion backup (.json) downloaded',
+    });
   };
 
   const handleBackfillStudentDirectory = async (): Promise<number> => {
@@ -2832,7 +2835,7 @@ export default function App() {
           </div>
 
           <div className="lg:hidden">
-            <PWAInstallButton lang={lang} darkSurface={solar.headerDarkSurface} />
+            <PWAInstallButton lang={lang} darkSurface={solar.headerDarkSurface} onNotify={showToast} />
           </div>
 
           {portalRole !== 'viewer' ? (
@@ -3002,7 +3005,7 @@ export default function App() {
                 </button>
               )}
               <div className="hidden md:inline-flex">
-                <PWAInstallButton lang={lang} compact darkSurface={solar.headerDarkSurface} />
+                <PWAInstallButton lang={lang} compact darkSurface={solar.headerDarkSurface} onNotify={showToast} />
               </div>
               <GlobalSearch
                 compact
@@ -3434,10 +3437,14 @@ export default function App() {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={releaseInfo.apkDownloadUrl}
+                  href={OFFICIAL_APK_DOWNLOAD_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E]"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void triggerOfficialApkDownload(lang, showToast);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'আপডেট ডাউনলোড করুন' : 'Download update'}</span>
@@ -4354,6 +4361,7 @@ export default function App() {
               onMarkCommitSeen={handleMarkCommitSeen}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
               onOpenAdminLogin={() => openUnlockModal('staff')}
+              onNotify={showToast}
               backupHealth={backupHealth}
               backupCounts={{
                 classes: classes.length,
@@ -4928,6 +4936,7 @@ export default function App() {
         isOpen={androidGuideOpen}
         onClose={() => setAndroidGuideOpen(false)}
         lang={lang}
+        onNotify={showToast}
       />
       </Suspense>
 

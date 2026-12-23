@@ -662,6 +662,13 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(item.meritPosition).toBeNull();
     expect(item.remarkBn).toContain('অসম্পূর্ণ');
     expect(item.remarkBn).toContain('বাংলা');
+    expect(bundle.classSummaries[0].evaluatedCount).toBe(1);
+    expect(bundle.totalPassed + bundle.totalFailed).toBe(0);
+    const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
+    expect(examSrc).toContain("{item.isComplete ? formatNumber(subj.total, 'bn') : '—'}");
+    expect(examSrc).toContain("{item.isComplete ? subj.grade : '—'}");
+    expect(examSrc).toContain("{item.isComplete ? subj.gpa.toFixed(2) : '—'}");
+    expect(examSrc).toContain('ফলাফল অসম্পূর্ণ — সব বিষয়ের নম্বর এন্ট্রি না হওয়া পর্যন্ত নম্বর ও গ্রেড দেখানো হবে না।');
   });
 
 

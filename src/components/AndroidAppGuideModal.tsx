@@ -13,7 +13,12 @@ import {
   X,
 } from 'lucide-react';
 import { generateAndroidApkProjectZip } from '../lib/androidApkProjectZip';
-import { OFFICIAL_APK_DOWNLOAD_URL } from '../lib/appVersion';
+import {
+  OFFICIAL_APK_DOWNLOAD_URL,
+  isNativeAndroidApp,
+  openExternalLink,
+  triggerOfficialApkDownload,
+} from '../lib/appVersion';
 import { buildAppShareMessage, getOfficialReleasePageUrl } from '../lib/v2/appShareGuide';
 import { useBackLayer } from '../lib/backNavigation';
 import { isSafeHttpsUrl } from '../lib/security';
@@ -24,6 +29,7 @@ interface AndroidAppGuideModalProps {
   isOpen: boolean;
   onClose: () => void;
   lang: LangMode;
+  onNotify?: (msg: string) => void;
 }
 
 const OFFICIAL_GITHUB_PAGES_URL = 'https://mr09a.github.io/AN-NAHDA/';
@@ -264,6 +270,7 @@ export function AndroidAppGuideModal({
   isOpen,
   onClose,
   lang,
+  onNotify,
 }: AndroidAppGuideModalProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
@@ -279,6 +286,7 @@ export function AndroidAppGuideModal({
   const [checkingLive, setCheckingLive] = useState(false);
   const [liveStatus, setLiveStatus] = useState<'idle' | 'ready' | 'not_ready'>('idle');
   const [pwabuilderWarning, setPwabuilderWarning] = useState<string | null>(null);
+  const [apkDownloadNotice, setApkDownloadNotice] = useState<string | null>(null);
 
   useBackLayer(isOpen, 'android-apk-guide-modal', onClose);
 
@@ -342,6 +350,14 @@ export function AndroidAppGuideModal({
       return;
     }
     setPwabuilderWarning(null);
+    if (isNativeAndroidApp()) {
+      setPwabuilderWarning(
+        lang === 'bn'
+          ? 'প্রজেক্ট .zip ফাইলটি Android অ্যাপের ভেতরের বদলে Chrome/কম্পিউটার ব্রাউজারে https://mr09a.github.io/AN-NAHDA/ খুলে ডাউনলোড করুন।'
+          : 'Please open https://mr09a.github.io/AN-NAHDA/ in Chrome or a desktop browser to download the .zip builder project.'
+      );
+      return;
+    }
     setDownloadingZip(true);
     try {
       const zipBlob = await generateAndroidApkProjectZip(target);
@@ -353,6 +369,7 @@ export function AndroidAppGuideModal({
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
+      onNotify?.(lang === 'bn' ? 'ডাউনলোড শুরু হচ্ছে…' : 'Starting download…');
     } catch (err) {
       setPwabuilderWarning(
         err instanceof Error
@@ -364,6 +381,24 @@ export function AndroidAppGuideModal({
     } finally {
       setDownloadingZip(false);
     }
+  };
+
+  const handleDirectApkDownload = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const startingText = lang === 'bn' ? 'ডাউনলোড শুরু হচ্ছে…' : 'Starting download…';
+    setApkDownloadNotice(startingText);
+    await triggerOfficialApkDownload(lang, (msg) => {
+      setApkDownloadNotice(msg);
+      onNotify?.(msg);
+    });
+    window.setTimeout(() => {
+      setApkDownloadNotice((prev) => (prev === startingText ? null : prev));
+    }, 6000);
+  };
+
+  const handleExternalOpen = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    e.preventDefault();
+    void openExternalLink(url);
   };
 
   const trimmedPublicUrl = publicDeployUrl.trim();
@@ -435,7 +470,8 @@ export function AndroidAppGuideModal({
               href={OFFICIAL_APK_DOWNLOAD_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full min-h-[54px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base sm:text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A]"
+              onClick={(e) => void handleDirectApkDownload(e)}
+              className="w-full min-h-[54px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base sm:text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A] cursor-pointer"
             >
               <Download className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
               <span>
@@ -444,12 +480,27 @@ export function AndroidAppGuideModal({
                   : 'Direct Download Android App'}
               </span>
             </a>
+            {apkDownloadNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-900"
+              >
+                {apkDownloadNotice}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <a
                 href={`https://wa.me/?text=${encodeURIComponent(buildAppShareMessage({ lang }))}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap shrink-0"
+                onClick={(e) =>
+                  handleExternalOpen(
+                    e,
+                    `https://wa.me/?text=${encodeURIComponent(buildAppShareMessage({ lang }))}`
+                  )
+                }
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ExternalLink className="w-4 h-4 shrink-0" />
                 <span>{lang === 'bn' ? 'WhatsApp-এ গাইডসহ শেয়ার' : 'Share Guide on WhatsApp'}</span>
@@ -474,7 +525,8 @@ export function AndroidAppGuideModal({
                 href={getOfficialReleasePageUrl()}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+                onClick={(e) => handleExternalOpen(e, getOfficialReleasePageUrl())}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ExternalLink className="w-4 h-4 shrink-0" />
                 <span>{lang === 'bn' ? 'সর্বশেষ রিলিজ নোট' : 'Release Notes'}</span>
