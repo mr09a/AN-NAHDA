@@ -93,11 +93,31 @@ describe('global search', () => {
     expect(results.some((r) => r.kind === 'notice')).toBe(true);
   });
 
-  test('does not match or reveal sensitive guardian fields', () => {
+  test('does not match or reveal sensitive guardian fields by default', () => {
     const data = { ...base, allowedTabs: ['students', 'routine', 'holidays', 'classes'] as const };
     expect(searchWorkspace('01700000000', { ...data, allowedTabs: [...data.allowedTabs] })).toHaveLength(0);
     expect(searchWorkspace('SECRET123', { ...data, allowedTabs: [...data.allowedTabs] })).toHaveLength(0);
     expect(searchWorkspace('secret@example.com', { ...data, allowedTabs: [...data.allowedTabs] })).toHaveLength(0);
+  });
+
+  test('office-scoped global search finds students by guardian mobile number', () => {
+    const phoneStudents = [
+      { ...mkStudent('s1', 3, 'আরিফুল ইসলাম', 'A-101'), guardianPhone: '01712345678' },
+      { ...mkStudent('s2', 8, 'নাজমুল হাসান', 'A-102'), guardianPhone: '01899887766', guardianPhone2: '+8801712345678' },
+    ];
+    const officeData = {
+      ...base,
+      students: phoneStudents,
+      allowedTabs: ['students', 'overview'] as ['students', 'overview'],
+      allowGuardianPhoneSearch: true,
+    };
+    expect(searchWorkspace('01712345678', officeData).map((r) => r.id)).toEqual(['student:s1', 'student:s2']);
+    expect(searchWorkspace('০১৭১২৩৪৫৬৭৮', officeData).map((r) => r.id)).toEqual(['student:s1', 'student:s2']);
+    expect(searchWorkspace('+8801899887766', officeData).map((r) => r.id)).toEqual(['student:s2']);
+    expect(searchWorkspace('12345678', officeData).map((r) => r.id)).toEqual(['student:s1', 'student:s2']);
+    // Still does not expose birthRegNo or teacher email
+    expect(searchWorkspace('SECRET123', officeData)).toHaveLength(0);
+    expect(searchWorkspace('secret@example.com', officeData)).toHaveLength(0);
   });
 
   test('respects allowed tabs for viewer and guardian', () => {

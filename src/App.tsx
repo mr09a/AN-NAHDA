@@ -1282,6 +1282,31 @@ export default function App() {
   const hijriOffsetDays = workspace?.hijriOffsetDays ?? 0;
   const solar = useMemo(() => getSolarAmbience(now, lang), [now, lang]);
 
+  // One-time silent backfill so existing families get phone-only guardianAccess docs automatically.
+  useEffect(() => {
+    if (!workspace?.id || portalRole !== 'admin' || students.length === 0) return;
+    const flagKey = `annahda_guardian_phone_sync_v1_${workspace.id}`;
+    try {
+      if (localStorage.getItem(flagKey) === '1') return;
+    } catch {
+      return;
+    }
+    let cancelled = false;
+    void rebuildGuardianAccess(workspace.id)
+      .then(() => {
+        if (cancelled) return;
+        try {
+          localStorage.setItem(flagKey, '1');
+        } catch {
+          // ignore storage errors
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace?.id, portalRole, students.length]);
+
   // Keep global ActivityLog actor context synchronized & record 1 sign-in entry per session
   useEffect(() => {
     if (!authUser || !workspace || !access || access.kind === 'none') {
@@ -1911,6 +1936,7 @@ export default function App() {
     e.preventDefault();
     setLoginBusy(true);
     setPinError(null);
+    setAccessError(null);
     try {
       await signInGuardianWithPhoneRoll(
         workspace.id,
@@ -1918,17 +1944,17 @@ export default function App() {
         guardianRollInput.trim(),
         guardianStudentNameInput.trim()
       );
-      if (authUser?.isAnonymous) {
-        setAccessRefreshNonce((n) => n + 1);
-      }
+      // Always trigger a fresh access check after guardianSessions/{uid} is written,
+      // avoiding the race where onAuthStateChanged fires before the session doc exists.
+      setAccessRefreshNonce((n) => n + 1);
       finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
     } catch (err) {
       setPinError(
         err instanceof Error
           ? err.message
           : lang === 'bn'
-            ? 'মোবাইল নম্বর বা রোল মিলছে না। আবার চেষ্টা করুন।'
-            : 'Mobile number or roll did not match. Please try again.'
+            ? 'এই মোবাইল নম্বরটি অফিসে নিবন্ধিত পাওয়া যায়নি। আবার চেষ্টা করুন।'
+            : 'This mobile number was not found. Please try again.'
       );
     } finally {
       setLoginBusy(false);
@@ -2958,6 +2984,7 @@ export default function App() {
                 notices={notices}
                 holidays={holidays}
                 allowedTabs={allowedTabsForRole}
+                allowGuardianPhoneSearch={isOfficeManager}
                 lang={lang}
                 onSelect={(result) => {
                   if (result.dayOfWeek) setRoutineDay(result.dayOfWeek);
@@ -4388,10 +4415,15 @@ export default function App() {
               onRebuildGuardianAccess={async () => {
                 if (!verifyAdminOrPrompt('অভিভাবক প্রবেশাধিকার সিঙ্ক')) return 0;
                 const count = await rebuildGuardianAccess(workspace.id);
+                try {
+                  localStorage.setItem(`annahda_guardian_phone_sync_v1_${workspace.id}`, '1');
+                } catch {
+                  // ignore storage errors
+                }
                 showToast(
                   lang === 'bn'
-                    ? `${formatNumber(count, 'bn')} জন শিক্ষার্থীর অভিভাবক মোবাইল-রোল প্রবেশাধিকার সিঙ্ক হয়েছে।`
-                    : `Synced guardian mobile+roll access for ${count} students.`
+                    ? `${formatNumber(count, 'bn')}টি অভিভাবক মোবাইল প্রবেশাধিকার সিঙ্ক হয়েছে।`
+                    : `Synced ${count} guardian mobile access entries.`
                 );
                 return count;
               }}
@@ -4496,8 +4528,8 @@ export default function App() {
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-sm text-emerald-950 leading-relaxed">
                 {unlockModalTab === 'guardian'
                   ? lang === 'bn'
-                    ? 'অফিসে দেওয়া অভিভাবকের মোবাইল নম্বর ও শিক্ষার্থীর রোল নম্বর দিয়ে প্রবেশ করুন। শুধু নিজের সন্তানের ফি, বার্তা ও ফলাফল দেখতে পারবেন।'
-                    : 'Sign in with the guardian mobile number given to the office and the student roll number. You will see only your child’s fees, messages and results.'
+                    ? 'অফিসে দেওয়া অভিভাবকের মোবাইল নম্বর দিয়েই প্রবেশ করুন। আপনার সন্তানের (এবং সহোদরদের) ফি, বার্তা ও ফলাফল একসঙ্গে দেখতে পারবেন।'
+                    : 'Sign in using only the guardian mobile number given to the office. You will see your child’s (and siblings’) fees, messages and results together.'
                   : lang === 'bn'
                     ? 'Google অথবা ইমেইল ও পাসওয়ার্ড — যেটা সুবিধা সেটা দিয়ে প্রবেশ করুন। দুটোই সমানভাবে চলবে।'
                     : 'Sign in with Google or email/password — whichever you prefer. Both work equally.'}
@@ -4509,22 +4541,29 @@ export default function App() {
                   <label htmlFor="guardianPhoneInput" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'অভিভাবকের মোবাইল নম্বর' : 'Guardian mobile number'}</label>
                   <input type="tel" required autoComplete="tel" inputMode="tel" id="guardianPhoneInput" value={guardianPhoneInput} onChange={(e) => setGuardianPhoneInput(e.target.value)} placeholder="01XXXXXXXXX" className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
                 </div>
-                <div>
-                  <label htmlFor="guardianRollInput" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'শিক্ষার্থীর রোল নম্বর' : 'Student roll number'}</label>
-                  <input type="text" required inputMode="numeric" id="guardianRollInput" value={guardianRollInput} onChange={(e) => setGuardianRollInput(e.target.value)} placeholder={lang === 'bn' ? 'যেমন: ৫' : 'e.g. 5'} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
-                </div>
-                <div>
-                  <label htmlFor="guardianStudentNameInput" className="block text-sm font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'শিক্ষার্থীর নাম (ঐচ্ছিক)' : 'Student name (optional)'}</label>
-                  <input type="text" id="guardianStudentNameInput" value={guardianStudentNameInput} onChange={(e) => setGuardianStudentNameInput(e.target.value)} className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
-                </div>
+                <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+                  <summary className="cursor-pointer text-xs font-semibold text-slate-600 select-none">
+                    {lang === 'bn' ? 'রোল বা নাম দিয়ে নির্দিষ্ট করুন (ঐচ্ছিক)' : 'Filter by roll or name (optional)'}
+                  </summary>
+                  <div className="space-y-2.5 pt-2.5">
+                    <div>
+                      <label htmlFor="guardianRollInput" className="block text-xs font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'শিক্ষার্থীর রোল নম্বর (ঐচ্ছিক)' : 'Student roll number (optional)'}</label>
+                      <input type="text" inputMode="numeric" id="guardianRollInput" value={guardianRollInput} onChange={(e) => setGuardianRollInput(e.target.value)} placeholder={lang === 'bn' ? 'যেমন: ৫' : 'e.g. 5'} className="w-full min-h-[44px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                    </div>
+                    <div>
+                      <label htmlFor="guardianStudentNameInput" className="block text-xs font-semibold text-slate-700 mb-1">{lang === 'bn' ? 'শিক্ষার্থীর নাম (ঐচ্ছিক)' : 'Student name (optional)'}</label>
+                      <input type="text" id="guardianStudentNameInput" value={guardianStudentNameInput} onChange={(e) => setGuardianStudentNameInput(e.target.value)} className="w-full min-h-[44px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none" />
+                    </div>
+                  </div>
+                </details>
                 {pinError && <p className="text-sm text-red-700 font-medium" role="alert">{pinError}</p>}
                 <button type="submit" disabled={loginBusy} className="w-full min-h-[50px] py-2 text-base font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer">
                   {loginBusy ? (lang === 'bn' ? 'অপেক্ষা করুন…' : 'Please wait…') : (lang === 'bn' ? 'প্রবেশ করুন' : 'Sign in')}
                 </button>
                 <p className="text-xs text-slate-500 leading-relaxed">
                   {lang === 'bn'
-                    ? 'টিপস: বাংলা বা ইংরেজি যেকোনো সংখ্যা দিয়ে মোবাইল ও রোল লেখা যাবে। মিলতে সমস্যা হলে মাদ্রাসা অফিসে আপনার মোবাইল নম্বর ও শিক্ষার্থীর রোল যাচাই করে সেটিংস থেকে সিঙ্ক করতে বলুন।'
-                    : 'Tip: Bengali or English digits both work. If login fails, ask the madrasa office to verify your mobile + roll and sync guardian access in Settings.'}
+                    ? 'টিপস: শুধু মোবাইল নম্বর দিলেই হবে — বাংলা বা ইংরেজি যেকোনো সংখ্যায় লেখা যাবে। লগইন না হলে মাদ্রাসা অফিসে আপনার মোবাইল নম্বর যাচাই করে সেটিংস থেকে সিঙ্ক করতে বলুন।'
+                    : 'Tip: Only your mobile number is needed — Bengali or English digits both work. If login fails, ask the madrasa office to verify your mobile number and sync guardian access in Settings.'}
                 </p>
               </form>
               ) : (

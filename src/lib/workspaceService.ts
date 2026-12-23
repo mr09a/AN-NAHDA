@@ -70,7 +70,9 @@ import {
 import {
   buildGuardianAccessDocs,
   filterAccessStudentsByName,
+  filterAccessStudentsByRoll,
   guardianAccessId,
+  guardianPhoneAccessId,
   normalizeGuardianPhone,
   normalizeRoll,
 } from './guardianAccess';
@@ -2342,23 +2344,31 @@ export async function rebuildGuardianAccess(workspaceId: string): Promise<number
 }
 
 /**
- * Guardian sign-in with mobile + roll only (student name optional).
- * Anonymous Firebase Auth session is bound to the matching
+ * Guardian sign-in with mobile number only (roll & student name optional).
+ * Anonymous Firebase Auth session is bound to the matching hashed
  * guardianAccess document; Rules scope every read to its studentIds.
- * Throws a generic Bengali error that reveals nothing about records.
+ * Supports both new phone-only docs (all siblings across classes) and
+ * legacy (mobile, roll) docs when a roll is supplied.
  */
 export async function signInGuardianWithPhoneRoll(
   workspaceId: string,
   phone: string,
-  rollInput: string,
+  rollInput = '',
   optionalStudentName = ''
 ): Promise<{ uid: string; studentIds: string[] }> {
   const normalizedPhone = normalizeGuardianPhone(phone);
-  const roll = normalizeRoll(rollInput);
-  const genericError = new Error(
-    'মোবাইল নম্বর বা রোল মিলছে না। অফিসে দেওয়া নম্বর ও শিক্ষার্থীর রোল ঠিক করে আবার চেষ্টা করুন।'
+  const rawRoll = (rollInput || '').trim();
+  const roll = rawRoll ? normalizeRoll(rawRoll) : 0;
+  const invalidPhoneError = new Error(
+    'সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।'
   );
-  if (!normalizedPhone || !roll) throw genericError;
+  const notFoundError = new Error(
+    rawRoll
+      ? 'মোবাইল নম্বর বা রোল মিলছে না। অফিসে দেওয়া নম্বর ও শিক্ষার্থীর রোল ঠিক করে আবার চেষ্টা করুন।'
+      : 'এই মোবাইল নম্বরটি অফিসে নিবন্ধিত পাওয়া যায়নি। অফিসে দেওয়া মোবাইল নম্বর ঠিক করে আবার চেষ্টা করুন অথবা মাদ্রাসা অফিসে সিঙ্ক করতে বলুন।'
+  );
+  if (!normalizedPhone) throw invalidPhoneError;
+  if (rawRoll && !roll) throw notFoundError;
 
   let user: AuthUser;
   try {
@@ -2367,26 +2377,42 @@ export async function signInGuardianWithPhoneRoll(
     const code = (err as { code?: string })?.code || '';
     if (code === 'auth/operation-not-allowed') {
       throw new Error(
-        'অভিভাবক মোবাইল ও রোল লগইন চালু করতে অ্যাডমিনকে Firebase Console → Authentication → Sign-in method থেকে "Anonymous" চালু করতে বলুন।'
+        'অভিভাবক মোবাইল লগইন চালু করতে অ্যাডমিনকে Firebase Console → Authentication → Sign-in method থেকে "Anonymous" চালু করতে বলুন।'
       );
     }
     throw new Error(formatAuthError(err, 'bn'));
   }
 
   try {
-    const accessId = await guardianAccessId(normalizedPhone, roll);
-    const snap = await getDoc(
+    // 1. Primary path: phone-only access doc (returns all active siblings)
+    let accessId = await guardianPhoneAccessId(normalizedPhone);
+    let snap = await getDoc(
       doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId)
     );
-    if (!snap.exists()) throw genericError;
+
+    // 2. Fallback: legacy mobile+roll doc when roll is provided and phone-only
+    // doc hasn't been synced yet.
+    let usedLegacyPair = false;
+    if (!snap.exists() && roll > 0) {
+      accessId = await guardianAccessId(normalizedPhone, roll);
+      snap = await getDoc(
+        doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId)
+      );
+      usedLegacyPair = true;
+    }
+
+    if (!snap.exists()) throw notFoundError;
     const data = snap.data() as {
       studentIds?: string[];
       students?: Array<{ studentId: string; nameBn: string; nameEn: string; classId: string; classRoll: number }>;
       status?: string;
     };
-    if (data.status !== 'active' || !Array.isArray(data.students)) throw genericError;
-    const matched = filterAccessStudentsByName(data.students, optionalStudentName);
-    if (matched.length === 0) throw genericError;
+    if (data.status !== 'active' || !Array.isArray(data.students)) throw notFoundError;
+    const rollMatched = usedLegacyPair
+      ? data.students
+      : filterAccessStudentsByRoll(data.students, rawRoll);
+    const matched = filterAccessStudentsByName(rollMatched, optionalStudentName);
+    if (matched.length === 0) throw notFoundError;
     const studentIds = matched.map((s) => s.studentId);
     await setDoc(doc(db, 'workspaces', workspaceId, 'guardianSessions', user.uid), {
       uid: user.uid,
@@ -2398,7 +2424,10 @@ export async function signInGuardianWithPhoneRoll(
     return { uid: user.uid, studentIds };
   } catch (error) {
     await signOutUser().catch(() => undefined);
-    if (error instanceof Error && error.message === genericError.message) {
+    if (
+      error instanceof Error &&
+      (error.message === notFoundError.message || error.message === invalidPhoneError.message)
+    ) {
       throw error;
     }
     const code = (error as { code?: string })?.code || '';
@@ -2412,7 +2441,7 @@ export async function signInGuardianWithPhoneRoll(
         'সার্ভার অনুমতির কারণে অভিভাবক সেশন তৈরি হয়নি। কিছুক্ষণ পর আবার চেষ্টা করুন অথবা মাদ্রাসা অফিসে জানান।'
       );
     }
-    throw genericError;
+    throw notFoundError;
   }
 }
 

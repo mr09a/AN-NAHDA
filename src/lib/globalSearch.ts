@@ -1,3 +1,4 @@
+import { isPhoneLikeQuery, phoneMatchesQuery } from './i18n';
 import type {
   AcademicClass,
   ActiveTab,
@@ -29,6 +30,8 @@ export interface GlobalSearchData {
   holidays?: HolidayEntry[];
   allowedTabs: ActiveTab[];
   lang: LangMode;
+  /** Enabled only for Admin/Accountant who already hold private student records. */
+  allowGuardianPhoneSearch?: boolean;
 }
 
 const bnDigits = '০১২৩৪৫৬৭৮৯';
@@ -127,8 +130,33 @@ export function searchWorkspace(
     holiday: [],
   };
 
+  const phoneQuery = Boolean(data.allowGuardianPhoneSearch && isPhoneLikeQuery(rawQuery));
+
   if (allowed.has('students') || allowed.has('overview')) {
     for (const student of data.students) {
+      const cls = classMap.get(student.classId);
+
+      // Office-only guardian mobile number lookup (finds all siblings sharing the number).
+      if (phoneQuery) {
+        const p1Match = phoneMatchesQuery(student.guardianPhone, rawQuery);
+        const p2Match = phoneMatchesQuery(student.guardianPhone2, rawQuery);
+        if (p1Match || p2Match) {
+          const matchedPhone = p1Match ? student.guardianPhone : student.guardianPhone2;
+          buckets.student.push({
+            id: `student:${student.id}`,
+            kind: 'student',
+            title: data.lang === 'bn' ? student.nameBn : student.nameEn || student.nameBn,
+            subtitle:
+              data.lang === 'bn'
+                ? `${cls?.nameBn || 'শ্রেণি'} · রোল ${student.classRoll ?? '—'} · ${matchedPhone}`
+                : `${cls?.nameEn || 'Class'} · Roll ${student.classRoll ?? '—'} · ${matchedPhone}`,
+            tab: allowed.has('students') ? 'students' : 'overview',
+            classId: student.classId,
+          });
+          continue;
+        }
+      }
+
       // সংখ্যা-টোকেন: হুবহু রোল মিললে, অথবা ভর্তি নম্বর/শ্রেণির নামে থাকলে মিলবে।
       const numericTokens = textTokens.filter((t) => /^\d+$/.test(t));
       const wordTokens = textTokens.filter((t) => !/^\d+$/.test(t));
@@ -140,7 +168,6 @@ export function searchWorkspace(
           String(bareNumber).length >= 2 &&
           normalizeSearchText(student.admissionNo).includes(String(bareNumber)));
       if (!rollOk) continue;
-      const cls = classMap.get(student.classId);
       const numericOk = numericTokens.every(
         (t) =>
           student.classRoll === Number(t) ||

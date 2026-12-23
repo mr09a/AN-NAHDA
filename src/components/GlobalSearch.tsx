@@ -95,7 +95,15 @@ export function GlobalSearch({ compact = false, darkSurface = false, onSelect, .
             inputRef.current?.blur();
           }
         }}
-        placeholder={data.lang === 'bn' ? 'নাম, রোল, শ্রেণি, শিক্ষক বা নোটিশ খুঁজুন…' : 'Search name, roll, class, teacher or notice…'}
+        placeholder={
+          data.allowGuardianPhoneSearch
+            ? data.lang === 'bn'
+              ? 'অভিভাবকের মোবাইল নম্বর, নাম, রোল বা শ্রেণি খুঁজুন…'
+              : 'Search mobile number, name, roll, class or notice…'
+            : data.lang === 'bn'
+              ? 'নাম, রোল, শ্রেণি, শিক্ষক বা নোটিশ খুঁজুন…'
+              : 'Search name, roll, class, teacher or notice…'
+        }
         className="min-h-[44px] w-full appearance-none rounded-xl [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden border border-slate-300 bg-slate-50 py-2 pl-10 pr-10 text-sm sm:text-base text-slate-900 placeholder:text-slate-500 focus:border-[#136F46] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#136F46]/30"
       />
       {(query || compact) && (
@@ -208,9 +216,13 @@ export function GlobalSearch({ compact = false, darkSurface = false, onSelect, .
               {renderResultsList(true)}
               {!isSearchableQuery(query) && (
                 <p className="mt-2 px-1 text-xs text-slate-500">
-                  {data.lang === 'bn'
-                    ? 'নাম বা শব্দের কমপক্ষে ২ অক্ষর লিখুন, অথবা শুধু রোলের অঙ্ক লিখুন (যেমন: ৫ বা রোল ৫) — শিক্ষার্থী, শ্রেণি, রুটিন বা নোটিশ সাথে সাথে দেখা যাবে।'
-                    : 'Type at least 2 characters, or just a roll digit (e.g. 5 or roll 5), to search students, classes, routines, or notices.'}
+                  {data.allowGuardianPhoneSearch
+                    ? data.lang === 'bn'
+                      ? 'অভিভাবকের মোবাইল নম্বর (যেমন: 017...), নাম, বা রোল (যেমন: ৫ বা রোল ৫) লিখুন — সাথে সাথে শিক্ষার্থী ও সহোদরের নাম দেখা যাবে।'
+                      : 'Type a guardian mobile number (e.g. 017...), name, or roll (e.g. 5 or roll 5) to find students immediately.'
+                    : data.lang === 'bn'
+                      ? 'নাম বা শব্দের কমপক্ষে ২ অক্ষর লিখুন, অথবা শুধু রোলের অঙ্ক লিখুন (যেমন: ৫ বা রোল ৫) — শিক্ষার্থী, শ্রেণি, রুটিন বা নোটিশ সাথে সাথে দেখা যাবে।'
+                      : 'Type at least 2 characters, or just a roll digit (e.g. 5 or roll 5), to search students, classes, routines, or notices.'}
                 </p>
               )}
             </div>

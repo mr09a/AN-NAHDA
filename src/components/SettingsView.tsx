@@ -3721,13 +3721,13 @@ export function SettingsView({
               <div>
                 <h3 className="text-base sm:text-lg font-bold text-slate-900">
                   {lang === 'bn'
-                    ? 'অভিভাবক প্রবেশাধিকার ও মোবাইল-রোল সূচি'
-                    : 'Guardian Access & Mobile+Roll Directory'}
+                    ? 'অভিভাবক প্রবেশাধিকার ও মোবাইল সূচি'
+                    : 'Guardian Access & Mobile Directory'}
                 </h3>
                 <p className="text-sm text-slate-700 mt-1.5 leading-relaxed">
                   {lang === 'bn'
-                    ? 'অভিভাবকরা শিক্ষার্থীর রোল ও অফিসে দেওয়া মোবাইল নম্বর দিয়েই সরাসরি লগইন করতে পারবেন। কোনো শিক্ষার্থীর পুরনো বা নতুন তথ্য লগইনে না মিললে নিচের বাটন থেকে সূচি রিফ্রেশ করে দিন।'
-                    : 'Guardians sign in with their office-registered mobile number + student roll. If any student cannot sign in, refresh the directory below.'}
+                    ? 'অভিভাবকরা শুধু অফিসে দেওয়া মোবাইল নম্বর দিয়েই সরাসরি লগইন করে তাদের সব সন্তানের তথ্য দেখতে পারবেন। কোনো নম্বর লগইনে না মিললে নিচের বাটন থেকে সূচি রিফ্রেশ করে দিন।'
+                    : 'Guardians sign in with only their office-registered mobile number to view all linked children. If any number cannot sign in, refresh the directory below.'}
                 </p>
               </div>
               {onRebuildGuardianAccess && (
@@ -3742,8 +3742,8 @@ export function SettingsView({
                       const count = await onRebuildGuardianAccess();
                       setGuardianRebuildMsg(
                         lang === 'bn'
-                          ? `✓ সফলভাবে ${formatNumber(count, 'bn')}টি অভিভাবক মোবাইল-রোল প্রবেশাধিকার আপডেট হয়েছে।`
-                          : `✓ Refreshed ${count} guardian mobile+roll access entries.`
+                          ? `✓ সফলভাবে ${formatNumber(count, 'bn')}টি অভিভাবক মোবাইল প্রবেশাধিকার আপডেট হয়েছে।`
+                          : `✓ Refreshed ${count} guardian mobile access entries.`
                       );
                     } catch (err) {
                       setActionError(
@@ -3762,8 +3762,8 @@ export function SettingsView({
                         ? 'আপডেট হচ্ছে...'
                         : 'Syncing...'
                       : lang === 'bn'
-                        ? 'অভিভাবক মোবাইল-রোল সিঙ্ক করুন'
-                        : 'Sync Mobile+Roll Access'}
+                        ? 'অভিভাবক মোবাইল সিঙ্ক করুন'
+                        : 'Sync Mobile Access'}
                   </span>
                 </button>
               )}

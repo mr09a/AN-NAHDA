@@ -28,6 +28,7 @@ import {
   getApplicableDocs,
   getMissingDocs,
   isActiveStudent,
+  isPhoneLikeQuery,
   resolveSiblingFeePlan,
   studentMatchesSearch,
   UI_TEXT,
@@ -260,7 +261,7 @@ export function StudentsAndMissingView({
         if (sType === 'existing') return false;
         const applicable = getApplicableDocs(sortedDocs, s.classId);
         const isApp = applicable.some((d) => d.id === selectedMissingDocId);
-        if (!isApp || s.submittedDocIds.includes(selectedMissingDocId)) return false;
+        if (!isApp || (s.submittedDocIds || []).includes(selectedMissingDocId)) return false;
       }
 
       if (q && !studentMatchesSearch(s, q)) {
@@ -847,6 +848,13 @@ export function StudentsAndMissingView({
                   ? `"${searchQuery}" দিয়ে কোনো সক্রিয় শিক্ষার্থী পাওয়া যায়নি`
                   : `No active student found for "${searchQuery}"`}
               </h3>
+              {readOnly && isPhoneLikeQuery(searchQuery) && (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 max-w-md mx-auto">
+                  {lang === 'bn'
+                    ? 'অভিভাবকের মোবাইল নম্বর দিয়ে খোঁজার সুবিধা নিরাপত্তার কারণে শুধু অফিস / অ্যাডমিন অ্যাকাউন্টে চালু আছে। নাম বা রোল দিয়ে খুঁজুন।'
+                    : 'Searching by private guardian mobile number is available only in Office / Admin accounts. Please search by name or roll.'}
+                </p>
+              )}
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {archivedSearchCount > 0 && (
                   <button
@@ -1058,7 +1066,13 @@ export function StudentsAndMissingView({
               {mode === 'missing_docs' ? t.allClearTitle : t.noStudentsTitle}
             </h3>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              {mode === 'missing_docs' ? t.allClearDesc : t.noStudentsDesc}
+              {readOnly && isPhoneLikeQuery(searchQuery)
+                ? lang === 'bn'
+                  ? 'অভিভাবকের মোবাইল নম্বর দিয়ে খোঁজার সুবিধা নিরাপত্তার কারণে শুধু অফিস / অ্যাডমিন অ্যাকাউন্টে চালু আছে। নাম বা রোল দিয়ে খুঁজুন।'
+                  : 'Searching by private guardian mobile number is available only in Office / Admin accounts. Please search by name or roll.'
+                : mode === 'missing_docs'
+                  ? t.allClearDesc
+                  : t.noStudentsDesc}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               {archivedSearchCount > 0 && (
@@ -1104,7 +1118,7 @@ export function StudentsAndMissingView({
                 const isExisting = stu.studentType === 'existing';
                 const applicable = getApplicableDocs(sortedDocs, stu.classId);
                 const submittedCount = applicable.filter((d) =>
-                  stu.submittedDocIds.includes(d.id)
+                  (stu.submittedDocIds || []).includes(d.id)
                 ).length;
                 const { missingRequired, missingOptional } = getMissingDocs(stu, sortedDocs);
                 const isExpanded = expandedStudentId === stu.id;
@@ -1227,7 +1241,7 @@ export function StudentsAndMissingView({
                         {!isExisting && (
                           <div className="grid grid-cols-1 gap-1.5 pt-1">
                             {applicable.map((docItem) => {
-                              const checked = stu.submittedDocIds.includes(docItem.id);
+                              const checked = (stu.submittedDocIds || []).includes(docItem.id);
                               const isToggling = togglingKey === `${stu.id}_${docItem.id}`;
                               return (
                                 <button
@@ -1327,7 +1341,7 @@ export function StudentsAndMissingView({
                   const isExisting = stu.studentType === 'existing';
                   const applicable = getApplicableDocs(sortedDocs, stu.classId);
                   const submittedCount = applicable.filter((d) =>
-                    stu.submittedDocIds.includes(d.id)
+                    (stu.submittedDocIds || []).includes(d.id)
                   ).length;
                   const { missingRequired, missingOptional } = getMissingDocs(stu, sortedDocs);
                   const isExpanded = expandedStudentId === stu.id;
@@ -1666,7 +1680,7 @@ export function StudentsAndMissingView({
                                 </p>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                                   {applicable.map((docItem) => {
-                                    const checked = stu.submittedDocIds.includes(docItem.id);
+                                    const checked = (stu.submittedDocIds || []).includes(docItem.id);
                                     const isToggling = togglingKey === `${stu.id}_${docItem.id}`;
                                     return (
                                       <button
@@ -2005,7 +2019,7 @@ export function StudentsAndMissingView({
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {applicable.map((d) => {
-                        const ok = profileStudent.submittedDocIds.includes(d.id);
+                        const ok = (profileStudent.submittedDocIds || []).includes(d.id);
                         return (
                           <div
                             key={d.id}

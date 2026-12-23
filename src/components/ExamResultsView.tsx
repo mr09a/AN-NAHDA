@@ -243,7 +243,7 @@ function MarksheetWatermarkSeal({
         letterSpacing="0.8"
       >
         <textPath href={`#${ribbonArcId}`} startOffset="50%" textAnchor="middle">
-          {madrasaNameEn.toUpperCase()}
+          {(madrasaNameEn || '').toUpperCase()}
         </textPath>
       </text>
     </svg>
