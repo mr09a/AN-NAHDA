@@ -1,5 +1,6 @@
 import {
   getCurriculumMetaForClass,
+  getGradeFromGpa,
   getGradeFromPercentage,
   type CurriculumMeta,
 } from '../curriculum';
@@ -68,9 +69,10 @@ export interface DetailedMarksheetItem {
   classObj: AcademicClass;
   result: ExamResult;
   subjects: MarksheetSubjectRow[];
+  /** Strictly the subjects that have marks entered (1 entered -> 1 row, all entered -> all rows). */
+  enteredSubjects: MarksheetSubjectRow[];
   hasPartBreakdown: boolean;
-  /** Subjects with an entered mark / without one. Incomplete sheets must
-   * print as অসম্পূর্ণ, never as passed/failed with invented zeros. */
+  /** Subjects with an entered mark / without one. */
   enteredCount: number;
   missingCount: number;
   failedSubjectCount: number;
@@ -78,6 +80,12 @@ export interface DetailedMarksheetItem {
   liveTotalObtained: number;
   totalFullMarks: number;
   totalPassMarks: number;
+  /** Totals & grade/GPA computed strictly from enteredSubjects when at least one subject is entered. */
+  displayTotalFullMarks: number;
+  displayTotalPassMarks: number;
+  displayPassed: boolean;
+  displayGpa: number;
+  displayLetterGrade: LetterGrade;
   hasResultTotalMismatch: boolean;
   curriculumMeta: CurriculumMeta;
   averagePercent: number;
@@ -298,9 +306,10 @@ export function buildMarksheetBatchBundle(input: {
     const canShowClassStats = !readOnlyGuardian && completeResults.length >= 2;
 
     const highestBySubject = new Map<string, number>();
-    if (canShowClassStats) {
-      for (const res of completeResults) {
+    if (!readOnlyGuardian && scopedResults.length >= 2) {
+      for (const res of scopedResults) {
         for (const [subjId, entry] of Object.entries(res.marksBySubject || {})) {
+          if (!entry) continue;
           const val = Math.max(0, Number(entry?.total) || 0);
           const cur = highestBySubject.get(subjId) ?? -1;
           if (val > cur) highestBySubject.set(subjId, val);
@@ -463,7 +472,10 @@ export function buildMarksheetBatchBundle(input: {
           entered,
           total,
           percent: pct,
-          highestInClass: canShowClassStats ? (highestBySubject.get(subj.id) ?? null) : null,
+          highestInClass:
+            !readOnlyGuardian && scopedResults.length >= 2
+              ? (highestBySubject.get(subj.id) ?? null)
+              : null,
           grade: gradeInfo.grade,
           gpa: gradeInfo.gpa,
           passed,
@@ -471,11 +483,40 @@ export function buildMarksheetBatchBundle(input: {
       });
 
       const curriculumMeta = getCurriculumMetaForClass(cls.id);
-      const enteredCount = subjectRows.filter((r) => r.entered).length;
+      const enteredSubjects = subjectRows.filter((r) => r.entered);
+      const enteredCount = enteredSubjects.length;
       const missingCount = subjectRows.length - enteredCount;
-      const failedSubjectCount = subjectRows.filter((r) => r.entered && !r.passed).length;
+      const failedSubjectCount = enteredSubjects.filter((r) => !r.passed).length;
       const isComplete = subjectRows.length > 0 && missingCount === 0;
-      const liveTotalObtained = subjectRows.reduce((acc, r) => acc + (r.entered ? r.total : 0), 0);
+      const liveTotalObtained = enteredSubjects.reduce((acc, r) => acc + r.total, 0);
+      const displayTotalFullMarks =
+        enteredCount > 0
+          ? enteredSubjects.reduce((acc, r) => acc + r.fullMarks, 0)
+          : totalFullMarks;
+      const displayTotalPassMarks =
+        enteredCount > 0
+          ? enteredSubjects.reduce((acc, r) => acc + r.passMarks, 0)
+          : totalPassMarks;
+      const displayPassed = enteredCount > 0 && failedSubjectCount === 0;
+      const displayGpa =
+        enteredCount === 0
+          ? 0
+          : isComplete
+            ? res.gpa
+            : displayPassed
+              ? Number(
+                  (
+                    enteredSubjects.reduce((acc, r) => acc + r.gpa, 0) /
+                    enteredCount
+                  ).toFixed(2)
+                )
+              : 0;
+      const displayLetterGrade: LetterGrade =
+        enteredCount === 0
+          ? 'F'
+          : isComplete
+            ? res.letterGrade
+            : getGradeFromGpa(displayGpa, displayPassed);
       const hasResultTotalMismatch =
         isComplete &&
         configuredSubjects.length > 0 &&
@@ -495,24 +536,37 @@ export function buildMarksheetBatchBundle(input: {
         academicYear: year,
         student: stu,
         className: cls.nameEn || cls.nameBn,
-        examLabel: isComplete
-          ? `${examTitle} · GPA ${res.gpa.toFixed(2)} (${res.letterGrade})`
-          : `${examTitle} · অসম্পূর্ণ (নম্বর নেই) `,
+        examLabel:
+          enteredCount > 0
+            ? `${examTitle} · GPA ${displayGpa.toFixed(2)} (${displayLetterGrade})`
+            : `${examTitle} · অসম্পূর্ণ (নম্বর নেই) `,
       });
 
       const { remarkBn, remarkEn } =
-        subjectRows.length === 0
-          ? {
-              remarkBn: 'ফলাফল অসম্পূর্ণ — এই শ্রেণির বিষয় ও নম্বর এখনো বসানো হয়নি।',
-              remarkEn: 'Result incomplete — subjects and marks are not entered yet.',
-            }
-          : buildAcademicRemarks(res, subjectRows, meritPosition);
+        enteredCount === 0
+          ? subjectRows.length === 0
+            ? {
+                remarkBn: 'ফলাফল অসম্পূর্ণ — এই শ্রেণির বিষয় ও নম্বর এখনো বসানো হয়নি।',
+                remarkEn: 'Result incomplete — subjects and marks are not entered yet.',
+              }
+            : buildAcademicRemarks(res, subjectRows, meritPosition)
+          : buildAcademicRemarks(
+              {
+                ...res,
+                gpa: displayGpa,
+                letterGrade: displayLetterGrade,
+                passed: displayPassed,
+              },
+              enteredSubjects,
+              meritPosition
+            );
 
       items.push({
         student: stu,
         classObj: cls,
         result: res,
         subjects: subjectRows,
+        enteredSubjects,
         hasPartBreakdown,
         enteredCount,
         missingCount,
@@ -521,11 +575,16 @@ export function buildMarksheetBatchBundle(input: {
         liveTotalObtained,
         totalFullMarks,
         totalPassMarks,
+        displayTotalFullMarks,
+        displayTotalPassMarks,
+        displayPassed,
+        displayGpa,
+        displayLetterGrade,
         hasResultTotalMismatch,
         curriculumMeta,
         averagePercent:
-          totalFullMarks > 0
-            ? Math.round(((enteredCount > 0 ? liveTotalObtained : res.totalObtained) / totalFullMarks) * 1000) / 10
+          displayTotalFullMarks > 0
+            ? Math.round((liveTotalObtained / displayTotalFullMarks) * 1000) / 10
             : calcAveragePercent(res),
         classAveragePercent: classAvgPercent,
         classTopTotal,

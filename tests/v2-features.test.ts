@@ -632,8 +632,8 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(guardianBundle.items[0].meritPosition).toBe(1);
   });
 
-  test('missing subject mark prints as incomplete, never as zero/fail', () => {
-    const incomplete: ExamResult = {
+  test('marksheet shows only entered subjects (1 entered -> 1 row, all entered -> all rows)', () => {
+    const partial: ExamResult = {
       ...results[0],
       marksBySubject: { sub1: { written: 60, mcq: 18, oral: 9, total: 87 } },
       totalObtained: 87,
@@ -648,7 +648,7 @@ describe('v2 marksheetDocument & printDocument', () => {
       classes,
       students,
       examSubjects: subjects,
-      examResults: [incomplete, results[1]],
+      examResults: [partial, results[1]],
       selectedClassId: 'c1',
       selectedStudentId: 's1',
     });
@@ -656,19 +656,20 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(item.isComplete).toBe(false);
     expect(item.enteredCount).toBe(1);
     expect(item.missingCount).toBe(1);
+    expect(item.enteredSubjects).toHaveLength(1);
+    expect(item.enteredSubjects[0].subjectId).toBe('sub1');
+    expect(item.displayTotalFullMarks).toBe(100);
+    expect(item.liveTotalObtained).toBe(87);
+    expect(item.displayPassed).toBe(true);
+    expect(item.displayGpa).toBe(5);
+    expect(item.displayLetterGrade).toBe('A+');
     expect(item.subjects[0].entered).toBe(true);
     expect(item.subjects[1].entered).toBe(false);
-    expect(item.subjects[1].passed).toBe(false);
-    expect(item.meritPosition).toBeNull();
-    expect(item.remarkBn).toContain('অসম্পূর্ণ');
-    expect(item.remarkBn).toContain('বাংলা');
-    expect(bundle.classSummaries[0].evaluatedCount).toBe(1);
-    expect(bundle.totalPassed + bundle.totalFailed).toBe(0);
     const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
-    expect(examSrc).toContain("{item.isComplete ? formatNumber(subj.total, 'bn') : '—'}");
-    expect(examSrc).toContain("{item.isComplete ? subj.grade : '—'}");
-    expect(examSrc).toContain("{item.isComplete ? subj.gpa.toFixed(2) : '—'}");
-    expect(examSrc).toContain('ফলাফল অসম্পূর্ণ — সব বিষয়ের নম্বর এন্ট্রি না হওয়া পর্যন্ত নম্বর ও গ্রেড দেখানো হবে না।');
+    expect(examSrc).toContain('item.enteredSubjects.map((subj) => (');
+    expect(examSrc).toContain('item.displayTotalFullMarks');
+    expect(examSrc).toContain('item.displayGpa.toFixed(2)');
+    expect(examSrc).toContain('item.displayLetterGrade');
   });
 
 
