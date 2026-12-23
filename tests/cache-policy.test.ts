@@ -119,3 +119,16 @@ describe('delta sync policy', () => {
     expect(reads).toBeLessThan(10_000);
   });
 });
+
+describe('delta listener query shape (Rules listLimitOk)', () => {
+  test('delta query carries orderBy + limit(500), never an unbounded list', async () => {
+    const app = await Bun.file(new URL('../src/App.tsx', import.meta.url)).text();
+    expect(app).toContain("orderBy(deltaField, 'asc')");
+    expect(app).toContain('limit(500)');
+    expect(app).not.toContain("query(colRef, where(deltaField, '>', since))");
+  });
+  test('refresh shows loading instead of 0 students / general user', async () => {
+    const app = await Bun.file(new URL('../src/App.tsx', import.meta.url)).text();
+    expect(app).toContain('bootResolving');
+  });
+});

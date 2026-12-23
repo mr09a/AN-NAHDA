@@ -375,6 +375,11 @@ export default function App() {
   const [dailyLogs, setDailyLogs] = useState<DailyLog[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+  const [bootGateExpired, setBootGateExpired] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setBootGateExpired(true), 5000);
+    return () => window.clearTimeout(t);
+  }, []);
   const [loadErrors, setLoadErrors] = useState<FormattedLoadError[]>([]);
   const [usingPhoneCache, setUsingPhoneCache] = useState(false);
   const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
@@ -1105,12 +1110,19 @@ export default function App() {
           }
           if (cancelled) return;
           // Combined online update: only changed documents, from now on.
-          const since = Timestamp.fromMillis(
-            Math.max(0, readDeltaSyncTimestamp(activeWorkspaceId, path) - DELTA_OVERLAP_MS)
-          );
-          unsubs.push(
-            onSnapshot(
-              query(colRef, where(deltaField, '>', since)),
+          // The query MUST carry orderBy + limit(500): Firestore Rules
+          // (listLimitOk) deny any list query without a bounded limit,
+          // which surfaced as a false permission-denied banner in
+          // v1.0.119 even though the cached list was fine.
+          const attachDelta = (sinceMs: number) => {
+            if (cancelled) return;
+            const unsub = onSnapshot(
+              query(
+                colRef,
+                where(deltaField, '>', Timestamp.fromMillis(Math.max(0, sinceMs))),
+                orderBy(deltaField, 'asc'),
+                limit(500)
+              ),
               (snap) => {
                 if (cancelled) return;
                 const changed = snap.docChanges()
@@ -1123,10 +1135,35 @@ export default function App() {
                 }
                 clearError(path);
                 markDataLoaded();
+                // A full page means more changes are waiting: advance the
+                // cursor to the last document and re-attach for the rest.
+                if (snap.size >= 500) {
+                  const lastDoc = snap.docs[snap.docs.length - 1];
+                  const lastVal = lastDoc?.data()?.[deltaField] as
+                    | { toMillis?: () => number }
+                    | undefined;
+                  const lastMs = lastVal?.toMillis ? lastVal.toMillis() : 0;
+                  if (lastMs > sinceMs) {
+                    unsub();
+                    attachDelta(lastMs);
+                  }
+                }
               },
-              onErr(path)
-            )
-          );
+              (err) => {
+                // Cached rows already on screen: never show a false red
+                // banner for a background delta failure.
+                if (hasCached || baseRows.length > 0) {
+                  setUsingPhoneCache(true);
+                  clearError(path);
+                  markDataLoaded();
+                  return;
+                }
+                onErr(path)(err);
+              }
+            );
+            unsubs.push(unsub);
+          };
+          attachDelta(readDeltaSyncTimestamp(activeWorkspaceId, path) - DELTA_OVERLAP_MS);
         })().catch(onErr(path));
         return;
       }
@@ -1485,6 +1522,12 @@ export default function App() {
     activatedScopes.has('logs'),
     activatedScopes.has('staff_admin'),
   ]);
+
+  // A banner from a previous identity/role must never follow the next
+  // sign-in (guardian saw the Admin session's student-list error).
+  useEffect(() => {
+    setLoadErrors([]);
+  }, [authUser?.uid, access?.kind]);
 
   const effectiveGithubRepo = useMemo(
     () =>
@@ -3107,6 +3150,32 @@ export default function App() {
       lang === 'bn' ? 'ডকুমেন্ট অবস্থা আপডেট হয়েছে' : 'Document checklist updated'
     );
   };
+
+  // Refresh must never flash "0 students / general user": while auth,
+  // role, or the first cached list is still resolving, show loading.
+  const bootResolving =
+    !bootGateExpired &&
+    (!authResolved ||
+      (Boolean(authUser) && !access) ||
+      (Boolean(authUser) && access !== null && access.kind !== 'none' && dataLoading && students.length === 0));
+  if (bootResolving) {
+    return (
+      <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 bg-[#092C44] text-white px-6 text-center">
+        <img
+          src={getAssetUrl('assets/madrasa-logo.png')}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-20 h-20 object-contain animate-pulse"
+        />
+        <p className="text-base font-bold">
+          {lang === 'bn' ? 'আন-নাহদা লোড হচ্ছে…' : 'Loading An-Nahda…'}
+        </p>
+        <p className="text-xs text-slate-300">
+          {lang === 'bn' ? 'ফোনে জমা তথ্য থেকে আসছে' : 'Loading from data saved on this phone'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className={`relative min-h-[100dvh] flex flex-col lg:flex-row transition-colors duration-700 ${solar.shellBgClass} ${solar.surfaceClass}`}>
