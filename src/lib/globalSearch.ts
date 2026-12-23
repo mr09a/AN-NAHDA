@@ -19,6 +19,7 @@ export interface GlobalSearchResult {
   subtitle: string;
   tab: ActiveTab;
   classId?: string;
+  studentId?: string;
   dayOfWeek?: WeekdayKey;
 }
 
@@ -152,6 +153,7 @@ export function searchWorkspace(
                 : `${cls?.nameEn || 'Class'} · Roll ${student.classRoll ?? '—'} · ${matchedPhone}`,
             tab: allowed.has('students') ? 'students' : 'overview',
             classId: student.classId,
+            studentId: student.id,
           });
           continue;
         }
@@ -194,6 +196,7 @@ export function searchWorkspace(
               : `${cls?.nameEn || 'Class'} · Roll ${student.classRoll ?? '—'} · Admission ${student.admissionNo}`,
           tab: allowed.has('students') ? 'students' : 'overview',
           classId: student.classId,
+          studentId: student.id,
         });
       }
     }

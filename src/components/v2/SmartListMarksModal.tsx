@@ -1023,7 +1023,7 @@ export function SmartListMarksModal({
                     prepared.blockingErrors.length > 0
                   }
                   onClick={handleSaveAll}
-                  className={`inline-flex items-center gap-1.5 px-5 py-2.5 text-xs sm:text-sm font-bold text-white rounded-xl cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`inline-flex items-center gap-1.5 px-5 py-2.5 text-xs sm:text-sm font-bold text-white rounded-xl cursor-pointer disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed ${
                     confirmOverwrite
                       ? 'bg-amber-600 hover:bg-amber-700'
                       : 'bg-[#092C44] hover:bg-[#0E3D5E]'

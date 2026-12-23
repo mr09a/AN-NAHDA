@@ -148,6 +148,7 @@ interface SettingsViewProps {
   onMarkCommitSeen?: (sha: string) => void;
   onOpenAndroidGuide?: () => void;
   onOpenAdminLogin?: () => void;
+  onManualSync?: () => void;
   onNotify?: (msg: string) => void;
   backupHealth?: {
     lastBackupAt: string | null;
@@ -291,6 +292,7 @@ export function SettingsView({
   onMarkCommitSeen,
   onOpenAndroidGuide,
   onOpenAdminLogin,
+  onManualSync,
   onNotify,
   backupHealth,
   backupCounts,
@@ -415,7 +417,7 @@ export function SettingsView({
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
   const [memberPassword, setMemberPassword] = useState('');
-  const [showMemberPassword, setShowMemberPassword] = useState(true);
+  const [showMemberPassword, setShowMemberPassword] = useState(false);
   const [memberRole, setMemberRole] = useState<StaffRole>('teacher');
   const [memberUid, setMemberUid] = useState('');
   const [memberStatus, setMemberStatus] = useState<MemberStatus>('active');
@@ -445,7 +447,7 @@ export function SettingsView({
   const [quickAdminName, setQuickAdminName] = useState('');
   const [quickAdminEmail, setQuickAdminEmail] = useState('');
   const [quickAdminPassword, setQuickAdminPassword] = useState('');
-  const [showQuickAdminPassword, setShowQuickAdminPassword] = useState(true);
+  const [showQuickAdminPassword, setShowQuickAdminPassword] = useState(false);
   const [savingQuickAdmin, setSavingQuickAdmin] = useState(false);
   const [revokingInviteEmail, setRevokingInviteEmail] = useState<string | null>(null);
   const [resettingMemberEmail, setResettingMemberEmail] = useState<string | null>(null);
@@ -1368,11 +1370,23 @@ export function SettingsView({
       {section === 'general' && canAdmin && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6">
-            <h2 className="font-display text-base font-bold text-slate-900 pb-3 border-b border-slate-200">
-              {lang === 'bn'
-                ? 'মাদ্রাসার তথ্য, শিক্ষাবর্ষ ও হিজরি ক্যালেন্ডার সমন্বয়'
-                : 'Madrasa Profile, Session & Hijri Calendar Offset'}
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+              <h2 className="font-display text-base font-bold text-slate-900">
+                {lang === 'bn'
+                  ? 'মাদ্রাসার তথ্য, শিক্ষাবর্ষ ও হিজরি ক্যালেন্ডার সমন্বয়'
+                  : 'Madrasa Profile, Session & Hijri Calendar Offset'}
+              </h2>
+              {onManualSync && (
+                <button
+                  type="button"
+                  onClick={onManualSync}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'অনলাইন থেকে সিঙ্ক করুন' : 'Sync Online Data'}</span>
+                </button>
+              )}
+            </div>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -2739,13 +2753,15 @@ export function SettingsView({
             );
           })()}
 
+          <details className="bg-[#092C44] rounded-xl border-b-4 border-[#E5A913] overflow-hidden">
+            <summary className="px-4 py-3.5 sm:px-5 text-sm sm:text-base font-bold text-white cursor-pointer select-none list-none flex items-center justify-between gap-2">
+              <span>{lang === 'bn' ? '👑 দ্রুত শুধু Admin যুক্ত করার শর্টকাট (ঐচ্ছিক)' : '👑 Quick Add Admin Shortcut (Optional)'}</span>
+              <span className="text-xs font-normal text-amber-300">{lang === 'bn' ? 'খুলুন' : 'Toggle'}</span>
+            </summary>
           <form
             onSubmit={handleQuickAdminSubmit}
-            className="bg-[#092C44] rounded-xl p-4 sm:p-5 space-y-3 border-b-4 border-[#E5A913]"
+            className="px-4 pb-4 sm:px-5 sm:pb-5 space-y-3"
           >
-            <h3 className="text-base sm:text-lg font-bold text-white">
-              {lang === 'bn' ? '👑 সরাসরি নতুন Admin যুক্ত করুন' : '👑 Add a New Admin Directly'}
-            </h3>
             {onCreateDirectMember && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-white/10 rounded-xl">
                 <button
@@ -2878,6 +2894,7 @@ export function SettingsView({
               </span>
             </button>
           </form>
+          </details>
 
           <button
             type="button"
@@ -3008,7 +3025,11 @@ export function SettingsView({
           <form
             id="member-invite-form"
             onSubmit={handleSaveMemberSubmit}
-            className="bg-slate-50 border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+            className={`rounded-xl p-4 sm:p-5 space-y-4 ${
+              editingMemberEmail
+                ? 'bg-amber-50/60 border-2 border-[#D4AF37] shadow-md'
+                : 'bg-slate-50 border border-slate-200'
+            }`}
           >
             <div className="space-y-3">
               <h3 className="text-base font-bold text-slate-900">
@@ -3613,11 +3634,12 @@ export function SettingsView({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteKey(delKey)}
-                            className="min-h-[48px] min-w-[48px] inline-flex items-center justify-center text-slate-500 hover:text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
+                            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold text-red-700 bg-red-50/70 border border-red-200 hover:bg-red-100 rounded-lg cursor-pointer"
                             title={lang === 'bn' ? 'অপসারণ' : 'Remove'}
                             aria-label={lang === 'bn' ? 'অপসারণ' : 'Remove'}
                           >
-                            <Trash2 className="w-5 h-5" />
+                            <Trash2 className="w-4 h-4 shrink-0" />
+                            <span>{lang === 'bn' ? 'অপসারণ' : 'Remove'}</span>
                           </button>
                         )
                       )}

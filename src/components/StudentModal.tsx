@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBackLayer } from '../lib/backNavigation';
+import { ConfirmActionModal } from './v2/ConfirmActionModal';
 import {
   BLOOD_GROUP_OPTIONS,
   computeDocStatus,
@@ -107,6 +108,8 @@ export function StudentModal({
   const [missingAttempted, setMissingAttempted] = useState(false);
   const [quickSavedNotice, setQuickSavedNotice] = useState<string | null>(null);
   const [guardianSyncSource, setGuardianSyncSource] = useState<'father' | 'mother' | 'none'>('father');
+  const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
+  const initialSnapshotRef = useRef<string>('');
   const [recentAddresses, setRecentAddresses] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('annahda_recent_addresses_v1');
@@ -232,9 +235,80 @@ export function StudentModal({
       setGuardianSyncSource('father');
     }
     setError(null);
+    setShowUnsavedConfirm(false);
+    initialSnapshotRef.current = studentToEdit
+      ? JSON.stringify([
+          studentToEdit.studentType || 'new',
+          studentToEdit.classId,
+          String(studentToEdit.classRoll ?? 1),
+          studentToEdit.nameBn,
+          studentToEdit.nameEn,
+          studentToEdit.fatherName || '',
+          studentToEdit.motherName || '',
+          studentToEdit.guardianName,
+          studentToEdit.guardianPhone,
+          studentToEdit.guardianPhone2 || '',
+          studentToEdit.address || '',
+          studentToEdit.notes,
+        ])
+      : JSON.stringify([
+          'existing',
+          defaultClassId || allowedClasses[0]?.id || 'play',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+        ]);
   }, [isOpen, studentToEdit, defaultClassId]);
 
-  useBackLayer(isOpen, 'student-editor-modal', onClose);
+  const isDirty = (() => {
+    if (!isOpen) return false;
+    if (!studentToEdit) {
+      return Boolean(
+        nameBn.trim() ||
+          nameEn.trim() ||
+          fatherName.trim() ||
+          motherName.trim() ||
+          guardianName.trim() ||
+          guardianPhone.trim() ||
+          address.trim() ||
+          notes.trim() ||
+          bulkNamesText.trim()
+      );
+    }
+    const current = JSON.stringify([
+      studentType,
+      classId,
+      classRoll,
+      nameBn,
+      nameEn,
+      fatherName,
+      motherName,
+      guardianName,
+      guardianPhone,
+      guardianPhone2,
+      address,
+      notes,
+    ]);
+    return Boolean(initialSnapshotRef.current && current !== initialSnapshotRef.current);
+  })();
+
+  const requestClose = () => {
+    if (saving) return;
+    if (isDirty) {
+      setShowUnsavedConfirm(true);
+      return;
+    }
+    onClose();
+  };
+
+  useBackLayer(isOpen, 'student-editor-modal', requestClose);
 
   const draftSiblingResolution = useMemo(() => {
     const draftId = studentToEdit?.id || '__draft_student__';
@@ -666,7 +740,7 @@ export function StudentModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="p-2 text-slate-300 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
             aria-label={t.cancel}
           >
@@ -1376,8 +1450,8 @@ export function StudentModal({
                   <div>
                     <h4 className="text-xs font-bold text-slate-900">
                       {lang === 'bn'
-                        ? 'সহোদর শিক্ষার্থী ছাড় নীতিমালা (১ জন ১০০% · সহোদর ৫০%)'
-                        : 'Sibling Concession & Fee Rule (1 Full · Others 50% Half)'}
+                        ? 'সহোদর শিক্ষার্থী ছাড় নীতিমালা (১ম সন্তান পূর্ণ ফি · সহোদর ৫০% ছাড়)'
+                        : 'Sibling Concession & Fee Rule (1st Child Full · Siblings 50% Off)'}
                     </h4>
                     <p className="text-xs text-slate-500">
                       {lang === 'bn'
@@ -1399,11 +1473,11 @@ export function StudentModal({
                     <span>
                       {draftSiblingResolution.effectiveRole === 'full'
                         ? lang === 'bn'
-                          ? '১০০% নির্ধারিত ফি'
-                          : '100% Full Fee'
+                          ? '১ম সন্তান · পূর্ণ ফি'
+                          : '1st Child · Full Fee'
                         : lang === 'bn'
                           ? '৫০% সহোদর ছাড়'
-                          : '50% Half Fee'}
+                          : 'Sibling · 50% Off'}
                     </span>
                   </span>
                 )}
@@ -1451,16 +1525,22 @@ export function StudentModal({
                               : 'bg-slate-50 border-slate-200 text-slate-700'
                           }`}
                         >
-                          <span>{sib.nameBn}</span>
+                          <span>{lang === 'bn' ? sib.nameBn : sib.nameEn || sib.nameBn}</span>
                           <span className="text-slate-400">
-                            ({sibCls ? sibCls.nameBn : sib.classId})
+                            ({sibCls ? (lang === 'bn' ? sibCls.nameBn : sibCls.nameEn) : sib.classId})
                           </span>
                           <span
                             className={`font-bold ${
                               isFull ? 'text-[#092C44]' : 'text-[#136F46]'
                             }`}
                           >
-                            {isFull ? '১০০%' : '৫০%'}
+                            {isFull
+                              ? lang === 'bn'
+                                ? 'পূর্ণ ফি'
+                                : 'Full'
+                              : lang === 'bn'
+                                ? '৫০% ছাড়'
+                                : '50% Off'}
                           </span>
                         </span>
                       );
@@ -1548,13 +1628,13 @@ export function StudentModal({
                       >
                         <div className="min-w-0">
                           <p className="font-semibold text-slate-900 truncate">
-                            {cand.nameBn}{' '}
+                            {lang === 'bn' ? cand.nameBn : cand.nameEn || cand.nameBn}{' '}
                             <span className="text-xs font-normal text-slate-500">
-                              ({candCls?.nameBn || cand.classId} · রোল {formatNumber(cand.classRoll ?? '-', lang)})
+                              ({(lang === 'bn' ? candCls?.nameBn : candCls?.nameEn) || cand.classId} · {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(cand.classRoll ?? '-', lang)})
                             </span>
                           </p>
                           <p className="text-xs text-slate-500 truncate">
-                            পিতা: {cand.fatherName || '-'} · {cand.guardianPhone}
+                            {lang === 'bn' ? 'পিতা:' : 'Father:'} {cand.fatherName || '-'} · {cand.guardianPhone}
                           </p>
                         </div>
                         <button
@@ -1701,7 +1781,7 @@ export function StudentModal({
           <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="min-h-[44px] px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
             >
               {t.cancel}
@@ -1828,6 +1908,24 @@ export function StudentModal({
           )}
         </form>
       </div>
+      <ConfirmActionModal
+        open={showUnsavedConfirm}
+        lang={lang}
+        danger={false}
+        title={lang === 'bn' ? 'সংরক্ষণ না করেই বের হবেন?' : 'Discard unsaved changes?'}
+        description={
+          lang === 'bn'
+            ? 'আপনার লেখা তথ্যগুলো এখনো সংরক্ষণ করা হয়নি। বন্ধ করলে পরিবর্তনগুলো হারিয়ে যাবে।'
+            : 'Your edits have not been saved yet. Closing now will discard them.'
+        }
+        confirmLabel={lang === 'bn' ? 'বাদ দিয়ে বন্ধ করুন' : 'Discard & Close'}
+        cancelLabel={lang === 'bn' ? 'ফিরে যান' : 'Keep Editing'}
+        onConfirm={() => {
+          setShowUnsavedConfirm(false);
+          onClose();
+        }}
+        onCancel={() => setShowUnsavedConfirm(false)}
+      />
     </div>
   );
 }

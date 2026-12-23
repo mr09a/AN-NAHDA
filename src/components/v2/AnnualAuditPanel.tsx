@@ -159,7 +159,7 @@ export function AnnualAuditPanel({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {[
             { label: bn ? 'বার্ষিক ফি আদায়' : 'Annual Fee Collection', val: money(summary.totalFeeCollected), tone: 'text-[#136F46]' },
-            { label: bn ? 'মোট আয়' : 'Total Income', val: money(summary.totalIncome), tone: 'text-[#092C44]' },
+            { label: bn ? 'মোট আয় (ফি + অন্যান্য)' : 'Total Income (Fees + Other)', val: money(summary.totalIncome), tone: 'text-[#092C44]' },
             { label: bn ? 'মোট ব্যয়' : 'Total Expense', val: money(summary.totalExpense), tone: 'text-red-700' },
             { label: bn ? 'বার্ষিক নিট স্থিতি' : 'Net Balance', val: money(summary.netBalance), tone: summary.netBalance >= 0 ? 'text-[#136F46]' : 'text-red-700' },
           ].map((kpi) => (

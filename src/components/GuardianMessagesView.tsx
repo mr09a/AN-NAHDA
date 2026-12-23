@@ -316,7 +316,22 @@ export function GuardianMessagesView({
   );
 
   const handleSend = () => {
-    if (recipients.length === 0 || sending) return;
+    if (sending) return;
+    if (type !== 'dues' && type !== 'result') {
+      if (!titleBn.trim()) {
+        setError(bn ? 'অনুগ্রহ করে বার্তার একটি শিরোনাম লিখুন।' : 'Please enter a message title.');
+        return;
+      }
+      if (!bodyBn.trim()) {
+        setError(bn ? 'অনুগ্রহ করে বার্তার মূল বক্তব্য লিখুন।' : 'Please enter a message body.');
+        return;
+      }
+    }
+    if (recipients.length === 0) {
+      setError(bn ? 'এই নির্বাচন অনুযায়ী কোনো প্রাপক পাওয়া যায়নি।' : 'No recipients match your selection.');
+      return;
+    }
+    setError(null);
     setConfirmDialog({
       message: bn
         ? `${formatNumber(recipients.length, 'bn')} জন শিক্ষার্থীর অভিভাবককে বার্তা পাঠানো হবে। পাঠাবেন?`
@@ -486,8 +501,8 @@ export function GuardianMessagesView({
           </h3>
           <p className="text-sm text-red-900">
             {bn
-              ? `বকেয়া আছে ${formatNumber(duesPlan.recipients.length + duesPlan.alreadyRemindedToday.length, 'bn')} জন শিক্ষার্থীর, মোট ৳${formatNumber(Math.round(duesPlan.totalDues), 'bn')}। প্রত্যেক অভিভাবক শুধু নিজের সন্তানের বকেয়া দেখবেন। আজকে যাদের পাঠানো হয়েছে, তাদের আবার পাঠানো হবে না।`
-              : `${duesPlan.recipients.length + duesPlan.alreadyRemindedToday.length} student(s) have dues totalling ৳${formatNumber(Math.round(duesPlan.totalDues), 'en')}. Each guardian sees only their own child's amount. Students already reminded today are skipped.`}
+              ? `সক্রিয় বকেয়া: ${formatNumber(duesPlan.recipients.length + duesPlan.alreadyRemindedToday.length, 'bn')} জন শিক্ষার্থী, মোট ৳${formatNumber(Math.round(duesPlan.totalDues), 'bn')} (পাঠানো বাকি: ${formatNumber(duesPlan.recipients.length, 'bn')} জন · আজ পাঠানো হয়েছে: ${formatNumber(duesPlan.alreadyRemindedToday.length, 'bn')} জন)। প্রত্যেক অভিভাবক শুধু নিজের সন্তানের বকেয়া দেখবেন।`
+              : `Active dues: ${duesPlan.recipients.length + duesPlan.alreadyRemindedToday.length} student(s), total ৳${formatNumber(Math.round(duesPlan.totalDues), 'en')} (pending reminder: ${duesPlan.recipients.length} · sent today: ${duesPlan.alreadyRemindedToday.length}). Each guardian sees only their own child's amount.`}
           </p>
           <div className="flex flex-wrap gap-3 items-end">
             <label className="text-sm font-semibold text-slate-700 space-y-1 block">
@@ -705,9 +720,9 @@ export function GuardianMessagesView({
 
           <button
             type="button"
-            disabled={sending || recipients.length === 0}
+            disabled={sending || recipients.length === 0 || (type !== 'dues' && type !== 'result' && (!titleBn.trim() || !bodyBn.trim()))}
             onClick={() => void handleSend()}
-            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-50 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed cursor-pointer"
           >
             <Send className="w-4 h-4" />
             <span>

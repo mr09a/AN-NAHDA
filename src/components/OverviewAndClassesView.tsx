@@ -46,6 +46,7 @@ import { RoleDashboards } from './RoleDashboards';
 import {
   MadrasaFeaturesSection,
   PosterFeeStructureSection,
+  PublicAdmissionInfoSection,
 } from './MadrasaInfoSections';
 
 interface OverviewAndClassesViewProps {
@@ -578,6 +579,7 @@ export function OverviewAndClassesView({
         <>
           <MadrasaFeaturesSection lang={lang} />
           <PosterFeeStructureSection classes={classes} lang={lang} />
+          <PublicAdmissionInfoSection lang={lang} />
         </>
       )}
 

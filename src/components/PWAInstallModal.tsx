@@ -151,12 +151,12 @@ export function PWAInstallButton({
 
       {openGuide && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 pt-safe overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden shadow-xl">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-xl my-1 sm:my-4">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 bg-white">
               <div className="flex items-center gap-2.5">
                 <img
                   src={getAssetUrl('assets/madrasa-logo.png')}
@@ -187,7 +187,7 @@ export function PWAInstallButton({
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs text-slate-700">
+            <div className="p-4 sm:p-5 space-y-4 text-xs text-slate-700 overflow-y-auto flex-1">
               {isInstallable && (
                 <button
                   type="button"
@@ -353,11 +353,11 @@ export function PWAInstallButton({
               </div>
             </div>
 
-            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0 pb-safe">
               <button
                 type="button"
                 onClick={() => setOpenGuide(false)}
-                className="px-4 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                className="min-h-[42px] px-5 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
               >
                 {lang === 'bn' ? 'বুঝেছি' : 'Got it'}
               </button>

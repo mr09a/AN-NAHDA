@@ -452,6 +452,14 @@ export default function App() {
     }
   });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [undoToast, setUndoToast] = useState<{
+    id: number;
+    label: string;
+    onUndo: () => Promise<void> | void;
+  } | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const returnToNotificationsRef = useRef(false);
+  const [focusedStudentId, setFocusedStudentId] = useState<string | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>(() => {
     try {
@@ -540,9 +548,18 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, undo?: { label: string; onUndo: () => Promise<void> | void }) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3000);
+    if (undo) {
+      const id = Date.now();
+      setUndoToast({ id, label: undo.label, onUndo: undo.onUndo });
+      setTimeout(() => {
+        setUndoToast((cur) => (cur?.id === id ? null : cur));
+      }, 9000);
+      setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 9000);
+    } else {
+      setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3000);
+    }
   };
 
   const toggleLang = () => {
@@ -1633,14 +1650,47 @@ export default function App() {
     [students]
   );
 
-  const isOfficeManager = portalRole === 'admin' || portalRole === 'moderator';
+  const displayRole: ActivePortalRole = canAdmin && previewRole ? previewRole : portalRole;
+  const isPreviewingOtherRole = canAdmin && previewRole !== null && previewRole !== portalRole;
+  const effectiveCanAdmin = displayRole === 'admin' && canAdmin;
+  const effectiveIsOfficeManager =
+    (displayRole === 'admin' || displayRole === 'moderator') && isOfficeManagerRaw(portalRole);
+  const effectiveCanManageStudents =
+    (displayRole === 'admin' ||
+      displayRole === 'moderator' ||
+      displayRole === 'subject_teacher' ||
+      displayRole === 'class_teacher') &&
+    canManageStudentsRaw(portalRole);
+  const effectiveCanAdminOrMod =
+    (displayRole === 'admin' || displayRole === 'moderator') && (canAdmin || canManageSubjects);
+  const effectiveGuardianStudents = useMemo(() => {
+    if (guardianStudents.length > 0) return guardianStudents;
+    if (displayRole === 'guardian' && isPreviewingOtherRole) {
+      return activeStudents.slice(0, 1);
+    }
+    return [];
+  }, [guardianStudents, displayRole, isPreviewingOtherRole, activeStudents]);
+  const effectiveGuardianStudentIdSet = useMemo(
+    () => new Set(effectiveGuardianStudents.map((s) => s.id)),
+    [effectiveGuardianStudents]
+  );
+
+  function isOfficeManagerRaw(role: ActivePortalRole): boolean {
+    return role === 'admin' || role === 'moderator';
+  }
+  function canManageStudentsRaw(role: ActivePortalRole): boolean {
+    return (
+      role === 'admin' ||
+      role === 'moderator' ||
+      role === 'subject_teacher' ||
+      role === 'class_teacher'
+    );
+  }
+
+  const isOfficeManager = effectiveIsOfficeManager;
   // Student entry: admin, accountant, subject teacher, and class teacher
   // can all add new students in any class; guardian/general none.
-  const canManageStudents =
-    portalRole === 'admin' ||
-    portalRole === 'moderator' ||
-    portalRole === 'subject_teacher' ||
-    portalRole === 'class_teacher';
+  const canManageStudents = effectiveCanManageStudents;
   const studentEntryClassIds: string[] | null = canManageStudents ? null : [];
 
   const hijriOffsetDays = workspace?.hijriOffsetDays ?? 0;
@@ -1735,8 +1785,34 @@ export default function App() {
 
   const backupHealth = useMemo(() => {
     void backupHealthTick;
-    return getBackupHealthStatus(activeStudents.length);
-  }, [activeStudents.length, backupHealthTick]);
+    const base = getBackupHealthStatus(activeStudents.length);
+    let latestLogTs = 0;
+    for (const log of activityLogs) {
+      const hay = `${log.moduleKey || ''} ${log.summaryBn || ''} ${log.summaryEn || ''}`.toLowerCase();
+      if (hay.includes('backup') || hay.includes('ব্যাকআপ')) {
+        const rawTs = log.createdAt;
+        const ts =
+          rawTs && typeof rawTs.toMillis === 'function'
+            ? rawTs.toMillis()
+            : typeof rawTs === 'string'
+              ? Date.parse(rawTs)
+              : Date.parse(log.dateKey || '');
+        if (Number.isFinite(ts) && ts > latestLogTs) latestLogTs = ts;
+      }
+    }
+    const baseTs = base.lastBackupAt ? Date.parse(base.lastBackupAt) : 0;
+    const baseValidTs = Number.isFinite(baseTs) ? baseTs : 0;
+    if (latestLogTs > baseValidTs) {
+      const days = Math.max(0, Math.floor((Date.now() - latestLogTs) / 86_400_000));
+      return {
+        ...base,
+        lastBackupAt: new Date(latestLogTs).toISOString(),
+        daysSinceBackup: days,
+        isEmergencyDue: activeStudents.length > 0 && days >= 7,
+      };
+    }
+    return base;
+  }, [activeStudents.length, backupHealthTick, activityLogs]);
 
   // Register app-level drawers & modals on global Back stack
   useBackLayer(notificationsOpen, 'header-notifications-drawer', () =>
@@ -1937,14 +2013,14 @@ export default function App() {
         severity: coreCount > 0 ? 'warning' : 'info',
         title:
           lang === 'bn'
-            ? `${formatNumber(incompleteStudentProfiles.length, 'bn')} জন শিক্ষার্থীর নথিপত্র অসম্পূর্ণ`
+            ? `${formatNumber(incompleteStudentProfiles.length, 'bn')} জন শিক্ষার্থীর প্রোফাইল তথ্য অসম্পূর্ণ`
             : `${incompleteStudentProfiles.length} students have incomplete profile fields`,
         desc:
           lang === 'bn'
             ? coreCount > 0
-              ? `${formatNumber(coreCount, 'bn')} জন শিক্ষার্থীর পিতা-মাতা, মোবাইল বা ঠিকানা সংযোজন প্রয়োজন — তালিকা থেকে সহজেই সম্পন্ন করুন।`
-              : 'জন্ম তারিখ বা জন্ম নিবন্ধন নম্বর সংযোজন বাকি রয়েছে — তালিকা থেকে হালনাগাদ করুন।'
-            : 'Tap any student below to complete their profile details.',
+              ? `${formatNumber(coreCount, 'bn')} জন শিক্ষার্থীর বাবা-মা, মোবাইল বা ঠিকানা ফাঁকা (এটি ভর্তির কাগজপত্র বাকির হিসাব থেকে আলাদা)।`
+              : 'জন্ম তারিখ বা জন্ম নিবন্ধন নম্বর ফাঁকা (ভর্তির কাগজপত্রের হিসাব থেকে আলাদা)।'
+            : 'Missing profile fields (separate from required admission documents).',
       });
     }
 
@@ -2160,7 +2236,7 @@ export default function App() {
   // allowedTabsForRole & auto-tab guard moved above splash early-return to preserve hook order
 
   const allowedTabsForRole = useMemo<ActiveTab[]>(() => {
-    switch (portalRole) {
+    switch (displayRole) {
       case 'admin':
         return [
           'overview',
@@ -2212,7 +2288,7 @@ export default function App() {
       default:
         return ['overview', 'routine', 'holidays'];
     }
-  }, [portalRole]);
+  }, [displayRole]);
 
   useEffect(() => {
     // Wait until Firebase Auth and access finish resolving before redirecting
@@ -2393,16 +2469,14 @@ export default function App() {
         locationBn: 'পোর্টাল সেশন',
         locationEn: 'Portal Session',
         actionType: 'logout',
-        summaryBn: `${activeMember?.displayName || authUser.email || 'ব্যবহারকারী'} পোর্টাল থেকে লগআউট করেছেন`,
-        summaryEn: `${activeMember?.displayName || authUser.email || 'User'} signed out from portal`,
+        summaryBn: `${activeMember?.displayName || access.guardian?.displayName || (access.kind === 'guardian' ? 'অভিভাবক' : authUser.email || 'ব্যবহারকারী')} পোর্টাল থেকে লগআউট করেছেন`,
+        summaryEn: `${activeMember?.displayName || access.guardian?.displayName || (access.kind === 'guardian' ? 'Guardian' : authUser.email || 'User')} signed out from portal`,
         scope: access.kind === 'guardian' ? 'self' : 'academic',
         actorUid: authUser.uid,
         actorName:
           activeMember?.displayName ||
           access.guardian?.displayName ||
-          authUser.displayName ||
-          authUser.email ||
-          'ব্যবহারকারী',
+          (access.kind === 'guardian' ? 'অভিভাবক' : authUser.displayName || authUser.email || 'ব্যবহারকারী'),
         actorEmail: authUser.email?.trim() || '',
         actorRole: access.kind,
         hijriOffsetDays,
@@ -2554,13 +2628,13 @@ export default function App() {
     { id: 'overview', label: t.navOverview, icon: LayoutDashboard },
     { id: 'routine', label: t.navRoutine, icon: Calendar, count: routines.length > 0 ? routines.length : undefined },
     { id: 'holidays', label: t.navHolidays, icon: CalendarDays, count: holidays.length > 0 ? holidays.length : undefined },
-    { id: 'fees', label: portalRole === 'guardian' ? (lang === 'bn' ? 'বেতন ও রসিদ' : 'Fees & Receipts') : t.navFees, icon: Banknote },
+    { id: 'fees', label: displayRole === 'guardian' ? (lang === 'bn' ? 'বেতন ও রসিদ' : 'Fees & Receipts') : t.navFees, icon: Banknote },
     { id: 'accounts', label: lang === 'bn' ? 'আয়-ব্যয়' : 'Income & Expense', icon: Scale },
     { id: 'reports', label: lang === 'bn' ? 'রসিদ ও রিপোর্ট' : 'Receipts & Report', icon: FileText },
     {
       id: 'daily_log',
       label:
-        portalRole === 'class_teacher' || portalRole === 'subject_teacher'
+        displayRole === 'class_teacher' || displayRole === 'subject_teacher'
           ? lang === 'bn'
             ? 'অ্যাক্টিভিটি লগ'
             : 'Activity Log'
@@ -2577,7 +2651,7 @@ export default function App() {
       count: activeStudents.length,
     },
     { id: 'missing_docs', label: t.navMissing, icon: FileWarning, count: missingDocsCount },
-    { id: 'results', label: portalRole === 'guardian' ? (lang === 'bn' ? 'ফলাফল ও রিপোর্ট কার্ড' : 'Results & Report Card') : t.navResults, icon: Award },
+    { id: 'results', label: displayRole === 'guardian' ? (lang === 'bn' ? 'ফলাফল ও রিপোর্ট কার্ড' : 'Results & Report Card') : t.navResults, icon: Award },
     {
       id: 'messages',
       label: lang === 'bn' ? 'অভিভাবক বার্তা' : 'Guardian Messages',
@@ -2590,15 +2664,13 @@ export default function App() {
       icon: Settings,
       count: (() => {
         const pendingReqCount = accessRequests.filter((r) => r.status === 'pending').length;
-        return canAdmin && pendingReqCount > 0 ? pendingReqCount : undefined;
+        return effectiveCanAdmin && pendingReqCount > 0 ? pendingReqCount : undefined;
       })(),
     },
   ];
 
   const navItems = allNavItems.filter((item) => allowedTabsForRole.includes(item.id));
   const roleMeta = getPortalRoleMeta(portalRole, lang);
-  const displayRole: ActivePortalRole = canAdmin && previewRole ? previewRole : portalRole;
-  const isPreviewingOtherRole = canAdmin && previewRole !== null && previewRole !== portalRole;
   const displayRoleMeta = getPortalRoleMeta(displayRole, lang);
 
   const activeNavTitle = navItems.find((n) => n.id === activeTab)?.label || t.navOverview;
@@ -2651,14 +2723,14 @@ export default function App() {
     try {
       const perm = await requestNotificationAccess();
       setNotificationPermission(perm);
-      const nextPrefs = { ...notificationPrefs, enabled: true };
-      saveNotificationPrefs(nextPrefs);
-      setNotificationPrefs(nextPrefs);
 
       const snap = await requestPersistentStorage(lang);
       setStorageHealth(snap);
 
       if (perm === 'granted') {
+        const nextPrefs = { ...notificationPrefs, enabled: true };
+        saveNotificationPrefs(nextPrefs);
+        setNotificationPrefs(nextPrefs);
         await sendDeviceNotification(
           lang === 'bn'
             ? 'আন-নাহদা মাদ্রাসা — অ্যালার্ট সক্রিয়'
@@ -2673,18 +2745,29 @@ export default function App() {
             ? 'নোটিফিকেশন ও অফলাইন স্টোরেজ সুরক্ষা সক্রিয় হয়েছে'
             : 'Notifications & storage protection enabled'
         );
-      } else if (perm === 'denied') {
-        showToast(
-          lang === 'bn'
-            ? 'ব্রাউজার সেটিংস থেকে Notification Allow করলে ডিভাইস অ্যালার্ট পাবেন'
-            : 'Allow notifications in browser settings to receive system alerts'
-        );
       } else {
-        showToast(
-          lang === 'bn'
-            ? 'ইন-অ্যাপ নোটিফিকেশন ও অফলাইন স্টোরেজ আপডেট হয়েছে'
-            : 'In-app alerts & storage health refreshed'
-        );
+        const nextPrefs = { ...notificationPrefs, enabled: false };
+        saveNotificationPrefs(nextPrefs);
+        setNotificationPrefs(nextPrefs);
+        if (perm === 'denied') {
+          showToast(
+            lang === 'bn'
+              ? 'চালু হয়নি: ব্রাউজার বা ফোনের সেটিংসে Notification বন্ধ (Blocked) করা আছে। সাইট সেটিংসে Allow করে আবার চেষ্টা করুন।'
+              : 'Not enabled: Notifications are blocked in browser/device settings. Please allow them and retry.'
+          );
+        } else if (perm === 'unsupported') {
+          showToast(
+            lang === 'bn'
+              ? 'চালু হয়নি: এই ব্রাউজার বা ডিভাইসে ডিভাইস নোটিফিকেশন সমর্থিত নয় (অ্যাপ ইনস্টল করে বা Chrome ব্যবহার করে চেষ্টা করুন)।'
+              : 'Not enabled: Device notifications are not supported in this browser.'
+          );
+        } else {
+          showToast(
+            lang === 'bn'
+              ? 'চালু হয়নি: অনুমতির পপআপে Allow চাপুন।'
+              : 'Not enabled: Please tap Allow on the permission prompt.'
+          );
+        }
       }
     } finally {
       setEnablingNotifyStorage(false);
@@ -2765,6 +2848,7 @@ export default function App() {
       setActiveTab(prev.tab);
       setFilterClassId(prev.filterClassId);
       setFilterMissingDocId(prev.filterMissingDocId);
+      try { window.history.replaceState(window.history.state, '', `#/${prev.tab}`); } catch { /* ignore */ }
       window.scrollTo({ top: 0, behavior: 'smooth' });
       if (fromSystemBack) ensureBackHistoryGuard('tabStepBack');
       return;
@@ -2775,6 +2859,7 @@ export default function App() {
       setActiveTab('overview');
       setFilterClassId('all');
       setFilterMissingDocId('all');
+      try { window.history.replaceState(window.history.state, '', '#/overview'); } catch { /* ignore */ }
       window.scrollTo({ top: 0, behavior: 'smooth' });
       if (fromSystemBack) ensureBackHistoryGuard('returnToOverview');
       return;
@@ -2910,7 +2995,21 @@ export default function App() {
     showToast(
       lang === 'bn'
         ? `${student.nameBn}-কে সক্রিয় তালিকা থেকে আর্কাইভ করা হয়েছে; ইতিহাস থাকবে`
-        : `${student.nameBn} removed from active roster`
+        : `${student.nameBn} removed from active roster`,
+      {
+        label: lang === 'bn' ? 'ফিরিয়ে আনুন' : 'Undo',
+        onUndo: async () => {
+          await restoreStudentAdmission(workspace.id, student.id, {
+            academicYear: workspace.academicYear,
+          });
+          refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
+          showToast(
+            lang === 'bn'
+              ? `${student.nameBn}-কে আবার সক্রিয় তালিকায় ফিরিয়ে আনা হয়েছে`
+              : `${student.nameBn} restored`
+          );
+        },
+      }
     );
   };
 
@@ -3365,32 +3464,22 @@ export default function App() {
               <GlobalSearch
                 compact
                 darkSurface={solar.headerDarkSurface}
-                students={students}
+                students={displayRole === 'guardian' ? effectiveGuardianStudents : students}
                 classes={classes}
                 routines={routines}
                 notices={notices}
                 holidays={holidays}
                 allowedTabs={allowedTabsForRole}
-                allowGuardianPhoneSearch={isOfficeManager}
+                allowGuardianPhoneSearch={effectiveIsOfficeManager}
                 lang={lang}
                 onSelect={(result) => {
                   if (result.dayOfWeek) setRoutineDay(result.dayOfWeek);
+                  if (result.kind === 'student' && result.studentId) {
+                    setFocusedStudentId(result.studentId);
+                  }
                   navigateTo(result.tab, { classId: result.classId });
                 }}
               />
-              <button
-                type="button"
-                onClick={handleManualSync}
-                className={`min-h-[42px] min-w-[42px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
-                  solar.headerDarkSurface
-                    ? 'text-slate-200 border-white/20 hover:bg-white/10'
-                    : 'text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-                aria-label={lang === 'bn' ? 'নতুন তথ্য আনুন' : 'Refresh online data'}
-                title={lang === 'bn' ? 'অনলাইন থেকে নতুন তথ্য আনুন' : 'Refresh latest online data'}
-              >
-                <RefreshCw className={`w-4 h-4 ${manualSyncing ? 'animate-spin' : ''}`} />
-              </button>
               <button
                 type="button"
                 onClick={() => setNotificationsOpen(true)}
@@ -3439,7 +3528,7 @@ export default function App() {
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>{t.newAdmission}</span>
                 </button>
-              ) : portalRole === 'guardian' ? (
+              ) : displayRole === 'guardian' ? (
                 <button
                   type="button"
                   onClick={() => navigateTo('fees')}
@@ -4040,7 +4129,7 @@ export default function App() {
                         {lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}
                       </h2>
                       <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        {(portalRole === 'subject_teacher' || portalRole === 'class_teacher'
+                        {(displayRole === 'subject_teacher' || displayRole === 'class_teacher'
                           ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
                               .map((id) => navItems.find((item) => item.id === id))
                               .filter((item): item is NonNullable<typeof item> => Boolean(item))
@@ -4236,17 +4325,17 @@ export default function App() {
               classes={classes}
               routines={routines}
               members={members}
-              canEdit={canAdminOrMod}
-              editableClassIds={editableClassIds}
+              canEdit={effectiveCanAdminOrMod}
+              editableClassIds={effectiveCanAdminOrMod ? editableClassIds : []}
               defaultClassId={
                 filterClassId !== 'all'
                   ? filterClassId
-                  : portalRole === 'guardian'
-                    ? guardianStudents[0]?.classId
+                  : displayRole === 'guardian'
+                    ? effectiveGuardianStudents[0]?.classId
                     : undefined
               }
               defaultDay={routineDay as never}
-              defaultViewMode={portalRole === 'subject_teacher' || portalRole === 'class_teacher' ? 'by_teacher' : 'by_class'}
+              defaultViewMode={displayRole === 'subject_teacher' || displayRole === 'class_teacher' ? 'by_teacher' : 'by_class'}
               currentUserName={activeMember?.displayName || ''}
               currentUserEmail={verifiedEmail || ''}
               lang={lang}
@@ -4274,10 +4363,37 @@ export default function App() {
               }}
               onDeleteRoutine={async (routineId) => {
                 if (!verifyUnlockOrPrompt('রুটিন মুছে ফেলা')) return;
+                const snapshot = routines.find((r) => r.id === routineId);
                 await deleteRoutineEntry(workspace.id, routineId);
                 refreshCachedCollections('routines');
                 showToast(
-                  lang === 'bn' ? 'রুটিন এন্ট্রি মুছে ফেলা হয়েছে' : 'Routine slot deleted'
+                  lang === 'bn' ? 'রুটিন এন্ট্রি মুছে ফেলা হয়েছে' : 'Routine slot deleted',
+                  snapshot
+                    ? {
+                        label: lang === 'bn' ? 'ফিরিয়ে আনুন' : 'Undo',
+                        onUndo: async () => {
+                          await saveRoutineEntry(
+                            workspace.id,
+                            verifiedEmail || 'স্টাফ (অফিস)',
+                            hijriOffsetDays,
+                            snapshot.id,
+                            {
+                              classId: snapshot.classId,
+                              dayOfWeek: snapshot.dayOfWeek,
+                              periodOrder: snapshot.periodOrder,
+                              startTime: snapshot.startTime,
+                              endTime: snapshot.endTime,
+                              subjectBn: snapshot.subjectBn,
+                              subjectEn: snapshot.subjectEn || snapshot.subjectBn,
+                              teacherName: snapshot.teacherName,
+                              teacherEmail: snapshot.teacherEmail || '',
+                              room: snapshot.room || '',
+                            }
+                          );
+                          refreshCachedCollections('routines');
+                        },
+                      }
+                    : undefined
                 );
               }}
               onSeedDefaultRoutine={async (classId) => {
@@ -4321,8 +4437,8 @@ export default function App() {
               academicYear={workspace.academicYear}
               holidays={holidays}
               notices={notices}
-              canEdit={canAdminOrMod}
-              portalRole={portalRole}
+              canEdit={effectiveCanAdminOrMod}
+              portalRole={displayRole}
               lang={lang}
               onSaveHoliday={async (holidayId, payload) => {
                 if (!verifyUnlockOrPrompt('ছুটির তথ্য সংরক্ষণ')) return;
@@ -4346,10 +4462,33 @@ export default function App() {
               }}
               onDeleteHoliday={async (holidayId) => {
                 if (!verifyUnlockOrPrompt('ছুটি মুছে ফেলা')) return;
+                const snapshot = holidays.find((h) => h.id === holidayId);
                 await deleteHolidayEntry(workspace.id, holidayId);
                 refreshCachedCollections('holidays');
                 showToast(
-                  lang === 'bn' ? 'ছুটির তথ্য মুছে ফেলা হয়েছে' : 'Holiday deleted'
+                  lang === 'bn' ? 'ছুটির তথ্য মুছে ফেলা হয়েছে' : 'Holiday deleted',
+                  snapshot
+                    ? {
+                        label: lang === 'bn' ? 'ফিরিয়ে আনুন' : 'Undo',
+                        onUndo: async () => {
+                          await saveHolidayEntry(
+                            workspace.id,
+                            verifiedEmail || 'স্টাফ (অফিস)',
+                            hijriOffsetDays,
+                            snapshot.id,
+                            {
+                              titleBn: snapshot.titleBn,
+                              titleEn: snapshot.titleEn || snapshot.titleBn,
+                              startDate: snapshot.startDate,
+                              endDate: snapshot.endDate || snapshot.startDate,
+                              category: snapshot.category,
+                              notes: snapshot.notes || '',
+                            }
+                          );
+                          refreshCachedCollections('holidays');
+                        },
+                      }
+                    : undefined
                 );
               }}
               onSeedDefaultHolidays={async () => {
@@ -4393,10 +4532,33 @@ export default function App() {
               }}
               onDeleteNotice={async (noticeId) => {
                 if (!verifyUnlockOrPrompt('নোটিশ মুছে ফেলা')) return;
+                const snapshot = notices.find((n) => n.id === noticeId);
                 await deleteNoticeEntry(workspace.id, noticeId);
                 refreshCachedCollections('notices');
                 showToast(
-                  lang === 'bn' ? 'নোটিশ মুছে ফেলা হয়েছে' : 'Notice deleted'
+                  lang === 'bn' ? 'নোটিশ মুছে ফেলা হয়েছে' : 'Notice deleted',
+                  snapshot
+                    ? {
+                        label: lang === 'bn' ? 'ফিরিয়ে আনুন' : 'Undo',
+                        onUndo: async () => {
+                          await saveNoticeEntry(
+                            workspace.id,
+                            verifiedEmail || 'স্টাফ (অফিস)',
+                            hijriOffsetDays,
+                            snapshot.id,
+                            {
+                              titleBn: snapshot.titleBn,
+                              titleEn: snapshot.titleEn || snapshot.titleBn,
+                              bodyBn: snapshot.bodyBn,
+                              dateKey: snapshot.dateKey,
+                              audience: snapshot.audience,
+                              isPinned: snapshot.isPinned,
+                            }
+                          );
+                          refreshCachedCollections('notices');
+                        },
+                      }
+                    : undefined
                 );
               }}
               onPromptUnlock={() => openUnlockModal('staff')}
@@ -4438,6 +4600,8 @@ export default function App() {
               onEditStudent={handleOpenEditStudentModal}
               onToggleDoc={handleToggleDoc}
               onRemoveStudent={handleRemoveStudent}
+              focusedStudentId={focusedStudentId}
+              onClearFocusedStudent={() => setFocusedStudentId(null)}
               onNotify={showToast}
             />
           ) : activeTab === 'fees' ? (
@@ -4445,16 +4609,16 @@ export default function App() {
               madrasaName={madrasaTitle}
               academicYear={workspace.academicYear}
               classes={classes}
-              students={portalRole === 'guardian' ? guardianStudents : students}
+              students={displayRole === 'guardian' ? effectiveGuardianStudents : students}
               feePayments={
-                portalRole === 'guardian'
-                  ? feePayments.filter((p) => guardianStudentIdSet.has(p.studentId))
+                displayRole === 'guardian'
+                  ? feePayments.filter((p) => effectiveGuardianStudentIdSet.has(p.studentId))
                   : feePayments
               }
-              canCollectFees={isOfficeManager}
-              canAdmin={canAdmin}
-              editableClassIds={editableClassIds}
-              readOnlyGuardian={portalRole === 'guardian'}
+              canCollectFees={effectiveIsOfficeManager}
+              canAdmin={effectiveCanAdmin}
+              editableClassIds={effectiveCanAdminOrMod ? editableClassIds : []}
+              readOnlyGuardian={displayRole === 'guardian'}
               lang={lang}
               onSaveFeePayment={async (payload, studentName) => {
                 if (!verifyUnlockOrPrompt('বেতন / ফি আদায়')) throw new Error('ফি আদায়ের অনুমতি নেই।');
@@ -4510,6 +4674,7 @@ export default function App() {
             <AccountsView
               lang={lang}
               entries={accountEntries}
+              feePayments={feePayments}
               customCategories={accountCategories}
               isAdmin={canAdmin}
               onAddCategory={async (kind, nameBn) => {
@@ -4573,27 +4738,29 @@ export default function App() {
               academicYear={workspace.academicYear}
               hijriOffsetDays={hijriOffsetDays}
               classes={classes}
-              students={portalRole === 'guardian' ? guardianStudents : students}
+              students={displayRole === 'guardian' ? effectiveGuardianStudents : students}
               examSubjects={examSubjects}
               examResults={
-                portalRole === 'guardian'
-                  ? examResults.filter((r) => guardianStudentIdSet.has(r.studentId))
+                displayRole === 'guardian'
+                  ? examResults.filter((r) => effectiveGuardianStudentIdSet.has(r.studentId))
                   : examResults
               }
               editableClassIds={
-                portalRole === 'class_teacher' || portalRole === 'subject_teacher'
-                  ? null
-                  : editableClassIds
+                displayRole === 'guardian' || displayRole === 'viewer'
+                  ? []
+                  : displayRole === 'class_teacher' || displayRole === 'subject_teacher'
+                    ? null
+                    : editableClassIds
               }
               defaultClassId={filterClassId !== 'all' ? filterClassId : undefined}
-              canManageSubjects={canAdmin}
+              canManageSubjects={effectiveCanAdmin}
               canPublish={
-                portalRole === 'admin' ||
-                portalRole === 'class_teacher' ||
-                portalRole === 'subject_teacher'
+                displayRole === 'admin' ||
+                displayRole === 'class_teacher' ||
+                displayRole === 'subject_teacher'
               }
-              canManageSchedules={portalRole === 'admin' || portalRole === 'class_teacher'}
-              readOnlyGuardian={portalRole === 'guardian'}
+              canManageSchedules={displayRole === 'admin' || displayRole === 'class_teacher'}
+              readOnlyGuardian={displayRole === 'guardian'}
               lang={lang}
               onSeedBoardSubjects={async (classId) => {
                 if (!verifyUnlockOrPrompt('বোর্ড বিষয় লোড')) return;
@@ -4658,7 +4825,7 @@ export default function App() {
                 );
                 refreshCachedCollections('examResults');
               }}
-              canBackfillLegacy={portalRole === 'admin'}
+              canBackfillLegacy={effectiveCanAdmin}
               onBackfillLegacy={async () => {
                 if (!verifyUnlockOrPrompt('পুরনো রেজাল্ট আপডেট')) return;
                 await backfillExamResultTerms(
@@ -4669,7 +4836,7 @@ export default function App() {
                 refreshCachedCollections('examResults');
               }}
               examSchedules={examSchedules}
-              showPrivateContact={isOfficeManager}
+              showPrivateContact={effectiveIsOfficeManager}
               onSaveExamSchedule={async (payload) => {
                 if (!verifyUnlockOrPrompt('পরীক্ষার রুটিন সংরক্ষণ')) return;
                 await saveExamScheduleEntry(workspace.id, payload);
@@ -4709,30 +4876,30 @@ export default function App() {
               lang={lang}
               academicYear={workspace.academicYear}
               classes={classes}
-              students={portalRole === 'guardian' ? guardianStudents : students}
-              feePayments={isOfficeManager ? feePayments : []}
+              students={displayRole === 'guardian' ? effectiveGuardianStudents : students}
+              feePayments={effectiveIsOfficeManager ? feePayments : []}
               examResults={examResults}
               messages={guardianMessages}
               reads={guardianMessageReads}
               currentUid={authUser?.uid || ''}
               senderRole={
-                portalRole === 'admin'
+                displayRole === 'admin'
                   ? 'admin'
-                  : portalRole === 'moderator'
+                  : displayRole === 'moderator'
                     ? 'moderator'
-                    : portalRole === 'class_teacher'
+                    : displayRole === 'class_teacher'
                       ? 'class_teacher'
-                      : portalRole === 'subject_teacher'
+                      : displayRole === 'subject_teacher'
                         ? 'teacher'
                         : null
               }
               assignedClassIds={
-                portalRole === 'class_teacher' || portalRole === 'subject_teacher'
+                displayRole === 'class_teacher' || displayRole === 'subject_teacher'
                   ? editableClassIds
                   : null
               }
-              isAdmin={canAdmin}
-              isGuardian={portalRole === 'guardian'}
+              isAdmin={effectiveCanAdmin}
+              isGuardian={displayRole === 'guardian'}
               onSend={async (recipients) => {
                 if (!authUser) throw new Error('লগইন করুন');
                 const role: StaffRole =
@@ -4845,6 +5012,7 @@ export default function App() {
               onMarkCommitSeen={handleMarkCommitSeen}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
               onOpenAdminLogin={() => openUnlockModal('staff')}
+              onManualSync={handleManualSync}
               onNotify={showToast}
               backupHealth={backupHealth}
               backupCounts={{
@@ -5409,17 +5577,26 @@ export default function App() {
         onTestNotification={handleTestNotification}
         onUpdatePrefs={handleUpdateNotificationPrefs}
         onNavigate={navigateTo}
-        onEditStudent={handleOpenEditStudentModal}
+        onEditStudent={(stu) => {
+          returnToNotificationsRef.current = true;
+          handleOpenEditStudentModal(stu);
+        }}
       />
 
       {/* Add / Edit Student Modal */}
       <Suspense fallback={null}>
       <StudentModal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setModalOpen(false);
+          if (returnToNotificationsRef.current) {
+            returnToNotificationsRef.current = false;
+            setNotificationsOpen(true);
+          }
+        }}
         onSave={handleSaveStudent}
         onDelete={handleDeleteStudent}
-        canDelete={canAdmin}
+        canDelete={effectiveCanAdmin}
         studentToEdit={editingStudent}
         classes={classes}
         editableClassIds={studentEntryClassIds}
@@ -5441,11 +5618,33 @@ export default function App() {
       {/* Offline Status Pill */}
       <OfflineIndicator lang={lang} />
 
-      {/* Save Feedback Toast */}
+      {/* Save Feedback & Undo Toast */}
       {toastMsg && (
-        <div role="status" aria-live="polite" className="no-print fixed bottom-24 lg:bottom-5 right-4 sm:right-5 z-50 inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-[#092C44] border border-[#E5A913]/40 rounded-xl shadow-lg animate-crest-fade-up">
+        <div role="status" aria-live="polite" className="no-print fixed bottom-24 lg:bottom-5 right-4 sm:right-5 z-50 inline-flex items-center gap-2.5 px-4 py-3 text-sm font-semibold text-white bg-[#092C44] border border-[#E5A913]/40 rounded-xl shadow-lg animate-crest-fade-up max-w-[92vw]">
           <CheckCircle2 className="w-4 h-4 text-[#E5A913] shrink-0" />
-          <span>{toastMsg}</span>
+          <span className="truncate">{toastMsg}</span>
+          {undoToast && (
+            <button
+              type="button"
+              disabled={undoBusy}
+              onClick={async () => {
+                setUndoBusy(true);
+                const action = undoToast;
+                setUndoToast(null);
+                try {
+                  await action.onUndo();
+                  showToast(lang === 'bn' ? 'আগের অবস্থায় ফিরিয়ে আনা হয়েছে' : 'Action undone');
+                } catch {
+                  showToast(lang === 'bn' ? 'ফিরিয়ে আনা যায়নি — আবার চেষ্টা করুন' : 'Could not undo action');
+                } finally {
+                  setUndoBusy(false);
+                }
+              }}
+              className="ml-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#D4AF37] text-[#092C44] text-xs font-extrabold hover:bg-[#E8C97A] transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+            >
+              {undoToast.label}
+            </button>
+          )}
         </div>
       )}
     </div>

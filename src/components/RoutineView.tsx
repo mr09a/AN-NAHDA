@@ -116,6 +116,7 @@ export function RoutineView({
   // আদর্শ রুটিন লোডের আগে সতর্কতা-সম্মতি: কোন শ্রেণির জন্য চাওয়া হয়েছে।
   const [confirmSeedClassId, setConfirmSeedClassId] = useState<string | null>(null);
   const [showAllConflicts, setShowAllConflicts] = useState(false);
+  const [conflictFilter, setConflictFilter] = useState<'all' | 'teacher' | 'room' | 'class'>('all');
   const [standardizing, setStandardizing] = useState(false);
   const [confirmStandardize, setConfirmStandardize] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -898,20 +899,54 @@ export function RoutineView({
         </div>
       )}
 
-      {canEdit && conflictHighlights.length > 0 && (
-        <div className="no-print bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2">
+      {canEdit && conflictHighlights.length > 0 && (() => {
+        const teacherCount = conflictHighlights.filter((c) => c.type === 'teacher').length;
+        const roomCount = conflictHighlights.filter((c) => c.type === 'room').length;
+        const sameClassCount = conflictHighlights.filter((c) => c.type === 'class').length;
+        const filteredConflicts =
+          conflictFilter === 'all'
+            ? conflictHighlights
+            : conflictHighlights.filter((c) => c.type === conflictFilter);
+        return (
+        <div className="no-print bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-2.5">
           <div className="flex items-start gap-2.5 text-amber-950">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1 space-y-1">
+            <div className="min-w-0 flex-1 space-y-2">
               <p className="text-xs font-bold">
                 {lang === 'bn'
-                  ? `সতর্কতা: মোট ${formatNumber(conflictHighlights.length, 'bn')} জোড়া সংঘর্ষ রয়েছে (শিক্ষক, কক্ষ, অথবা একই শ্রেণির একই পিরিয়ডে দুটি বিষয়)`
-                  : `Schedule Alert: ${conflictHighlights.length} conflict pair(s) in total (teacher, room, or two subjects in the same class period)`}
+                  ? `সতর্কতা: মোট ${formatNumber(conflictHighlights.length, 'bn')} জোড়া সংঘর্ষ রয়েছে (শিক্ষক: ${formatNumber(teacherCount, 'bn')} · কক্ষ: ${formatNumber(roomCount, 'bn')} · একই পিরিয়ড: ${formatNumber(sameClassCount, 'bn')})`
+                  : `Schedule Alert: ${conflictHighlights.length} conflict pair(s) (Teacher: ${teacherCount} · Room: ${roomCount} · Same period: ${sameClassCount})`}
               </p>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', bn: `সব (${formatNumber(conflictHighlights.length, 'bn')})`, en: `All (${conflictHighlights.length})` },
+                    { id: 'teacher', bn: `শিক্ষক (${formatNumber(teacherCount, 'bn')})`, en: `Teacher (${teacherCount})` },
+                    { id: 'room', bn: `কক্ষ (${formatNumber(roomCount, 'bn')})`, en: `Room (${roomCount})` },
+                    { id: 'class', bn: `একই পিরিয়ড (${formatNumber(sameClassCount, 'bn')})`, en: `Same period (${sameClassCount})` },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => {
+                      setConflictFilter(chip.id);
+                      setShowAllConflicts(false);
+                    }}
+                    className={`min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-lg border cursor-pointer ${
+                      conflictFilter === chip.id
+                        ? 'bg-[#092C44] text-white border-[#092C44]'
+                        : 'bg-white text-amber-950 border-amber-300 hover:bg-amber-100'
+                    }`}
+                  >
+                    {lang === 'bn' ? chip.bn : chip.en}
+                  </button>
+                ))}
+              </div>
               <div className="text-xs text-amber-900 space-y-1.5">
                 {(showAllConflicts
-                  ? conflictHighlights
-                  : conflictHighlights.slice(0, 5)
+                  ? filteredConflicts
+                  : filteredConflicts.slice(0, 5)
                 ).map((item) => (
                   <button
                     key={item.id}
@@ -943,7 +978,7 @@ export function RoutineView({
                     </span>
                   </button>
                 ))}
-                {conflictHighlights.length > 5 && (
+                {filteredConflicts.length > 5 && (
                   <button
                     type="button"
                     onClick={() => setShowAllConflicts((v) => !v)}
@@ -955,15 +990,16 @@ export function RoutineView({
                         ? 'কম দেখুন'
                         : 'Show less'
                       : lang === 'bn'
-                        ? `সব দেখুন (আরও ${formatNumber(conflictHighlights.length - 5, 'bn')} জোড়া)`
-                        : `Show all (${conflictHighlights.length - 5} more pair(s))`}
+                        ? `সব দেখুন (আরও ${formatNumber(filteredConflicts.length - 5, 'bn')} জোড়া)`
+                        : `Show all (${filteredConflicts.length - 5} more pair(s))`}
                   </button>
                 )}
               </div>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* VIEW 1: CLASS TIMETABLE */}
       {viewMode === 'by_class' && (

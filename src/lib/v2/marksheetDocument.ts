@@ -103,6 +103,8 @@ export interface DetailedMarksheetItem {
 export interface ClassMarksheetSummary {
   classObj: AcademicClass;
   evaluatedCount: number;
+  partialCount: number;
+  incompleteCount: number;
   passedCount: number;
   failedCount: number;
   aPlusCount: number;
@@ -118,6 +120,8 @@ export interface MarksheetBatchBundle {
   items: DetailedMarksheetItem[];
   classSummaries: ClassMarksheetSummary[];
   totalEvaluated: number;
+  totalPartial: number;
+  totalIncomplete: number;
   totalPassed: number;
   totalFailed: number;
   totalAPlus: number;
@@ -360,9 +364,14 @@ export function buildMarksheetBatchBundle(input: {
       }
     }
 
+    const partialResults = scopedResults.filter((res) => !isResultComplete(res) && Object.keys(res.marksBySubject || {}).length > 0);
+    const incompleteClassCount = Math.max(0, classStudentCount - completeResults.length);
+
     classSummaries.push({
       classObj: cls,
-      evaluatedCount: completeResults.length,
+      evaluatedCount: completeResults.length + partialResults.length,
+      partialCount: partialResults.length,
+      incompleteCount: incompleteClassCount,
       passedCount,
       failedCount,
       aPlusCount,
@@ -498,28 +507,13 @@ export function buildMarksheetBatchBundle(input: {
         enteredCount > 0
           ? enteredSubjects.reduce((acc, r) => acc + r.passMarks, 0)
           : totalPassMarks;
-      const displayPassed = enteredCount > 0 && failedSubjectCount === 0;
-      const displayGpa =
-        enteredCount === 0
-          ? 0
-          : isComplete
-            ? res.gpa
-            : displayPassed
-              ? Number(
-                  (
-                    enteredSubjects.reduce((acc, r) => acc + r.gpa, 0) /
-                    enteredCount
-                  ).toFixed(2)
-                )
-              : 0;
-      const displayLetterGrade: LetterGrade =
-        enteredCount === 0
-          ? 'F'
-          : isComplete
-            ? res.letterGrade
-            : getGradeFromGpa(displayGpa, displayPassed);
+      const displayPassed = isComplete && failedSubjectCount === 0;
+      const displayGpa = isComplete ? res.gpa : 0;
+      const displayLetterGrade: LetterGrade = isComplete
+        ? res.letterGrade
+        : 'F';
       const resultStatusEn: 'Passed' | 'Failed' | 'Incomplete' =
-        enteredCount === 0 ? 'Incomplete' : displayPassed ? 'Passed' : 'Failed';
+        !isComplete ? 'Incomplete' : displayPassed ? 'Passed' : 'Failed';
       const hasResultTotalMismatch =
         isComplete &&
         configuredSubjects.length > 0 &&
@@ -539,20 +533,19 @@ export function buildMarksheetBatchBundle(input: {
         academicYear: year,
         student: stu,
         className: cls.nameEn || cls.nameBn,
-        examLabel:
-          enteredCount > 0
-            ? `${examTitle} · GPA ${displayGpa.toFixed(2)} (${displayLetterGrade})`
-            : `${examTitle} · Incomplete`,
+        examLabel: isComplete
+          ? `${examTitle} · GPA ${displayGpa.toFixed(2)} (${displayLetterGrade})`
+          : `${examTitle} · Incomplete (${enteredCount}/${subjectRows.length})`,
       });
 
       const { remarkBn, remarkEn } =
-        enteredCount === 0
+        !isComplete
           ? subjectRows.length === 0
             ? {
                 remarkBn: 'ফলাফল অসম্পূর্ণ — এই শ্রেণির বিষয় ও নম্বর এখনো বসানো হয়নি।',
                 remarkEn: 'Result incomplete — subjects and marks are not entered yet.',
               }
-            : buildAcademicRemarks(res, subjectRows, meritPosition)
+            : buildAcademicRemarks(res, subjectRows, null)
           : buildAcademicRemarks(
               {
                 ...res,
@@ -560,7 +553,7 @@ export function buildMarksheetBatchBundle(input: {
                 letterGrade: displayLetterGrade,
                 passed: displayPassed,
               },
-              enteredSubjects,
+              subjectRows,
               meritPosition
             );
 
@@ -602,10 +595,16 @@ export function buildMarksheetBatchBundle(input: {
     }
   }
 
+  const totalComplete = items.filter((i) => i.isComplete).length;
+  const totalPartial = items.filter((i) => !i.isComplete && i.enteredCount > 0).length;
+  const totalIncomplete = items.filter((i) => !i.isComplete).length;
+
   return {
     items,
     classSummaries,
-    totalEvaluated: items.length,
+    totalEvaluated: totalComplete + totalPartial,
+    totalPartial,
+    totalIncomplete,
     totalPassed: items.filter((i) => i.isComplete && i.result.passed).length,
     totalFailed: items.filter((i) => i.isComplete && !i.result.passed).length,
     totalAPlus: items.filter((i) => i.isComplete && i.result.letterGrade === 'A+').length,

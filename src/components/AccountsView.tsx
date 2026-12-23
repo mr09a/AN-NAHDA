@@ -18,6 +18,7 @@ import type {
   AccountEntry,
   AccountEntryKind,
   AccountEntryPayload,
+  FeePayment,
   LangMode,
   PaymentMethod,
 } from '../types/madrasa';
@@ -25,6 +26,7 @@ import type {
 interface AccountsViewProps {
   lang: LangMode;
   entries: AccountEntry[];
+  feePayments?: FeePayment[];
   customCategories: AccountCustomCategory[];
   isAdmin: boolean;
   onSave: (payload: AccountEntryPayload) => Promise<void>;
@@ -39,7 +41,7 @@ const todayKey = () => {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 };
 
-export function AccountsView({ lang, entries, customCategories, isAdmin, onSave, onVoid, onAddCategory, onNotify }: AccountsViewProps) {
+export function AccountsView({ lang, entries, feePayments = [], customCategories, isAdmin, onSave, onVoid, onAddCategory, onNotify }: AccountsViewProps) {
   const bn = lang === 'bn';
   const [month, setMonth] = useState(todayKey().slice(0, 7));
   const [kind, setKind] = useState<AccountEntryKind>('income');
@@ -58,6 +60,19 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
   const [voiding, setVoiding] = useState(false);
 
   const summary = useMemo(() => summarizeAccounts(entries, month), [entries, month]);
+  const monthFeeSummary = useMemo(() => {
+    let total = 0;
+    let count = 0;
+    for (const p of feePayments) {
+      if (!(p.dateKey || '').startsWith(month)) continue;
+      const amt = Math.round(Number(p.paidAmount) || 0);
+      total += amt;
+      if ((p.entryType || 'payment') === 'payment' && amt > 0) count += 1;
+    }
+    return { total, count };
+  }, [feePayments, month]);
+  const combinedIncome = monthFeeSummary.total + summary.income;
+  const combinedBalance = combinedIncome - summary.expense;
   const voided = useMemo(() => voidedAccountEntryIds(entries), [entries]);
   const monthEntries = useMemo(
     () => sortAccountEntries(entries.filter((e) => e.dateKey.startsWith(month))),
@@ -180,24 +195,24 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
             <p className="text-sm font-semibold text-emerald-800 flex items-center gap-1.5">
               <TrendingUp className="w-4 h-4" /> {bn ? 'মোট আয়' : 'Total income'}
             </p>
-            <p className="text-2xl font-bold text-emerald-900 mt-1">{money(summary.income)}</p>
-            <p className="text-sm text-emerald-800 mt-1">
-              {bn ? 'মাসিক বেতন' : 'Tuition'} {money(summary.byCategory.tuition || 0)} ·{' '}
-              {bn ? 'ভর্তি ফি' : 'Admission'} {money(summary.byCategory.admission_fee || 0)}
+            <p className="font-mono-tabular text-2xl font-bold text-emerald-900 mt-1">{money(combinedIncome)}</p>
+            <p className="text-xs sm:text-sm text-emerald-800 mt-1 font-mono-tabular">
+              {bn ? 'ফি আদায়' : 'Fees'} {money(monthFeeSummary.total)} ({formatNumber(monthFeeSummary.count, lang)}{bn ? ' রসিদ' : ' rcpts'}) ·{' '}
+              {bn ? 'অন্যান্য আয়' : 'Other'} {money(summary.income)}
             </p>
           </div>
           <div className="rounded-xl border border-red-200 bg-red-50 p-4">
             <p className="text-sm font-semibold text-red-800 flex items-center gap-1.5">
               <TrendingDown className="w-4 h-4" /> {bn ? 'মোট ব্যয়' : 'Total expense'}
             </p>
-            <p className="text-2xl font-bold text-red-900 mt-1">{money(summary.expense)}</p>
+            <p className="font-mono-tabular text-2xl font-bold text-red-900 mt-1">{money(summary.expense)}</p>
           </div>
           <div className="rounded-xl border border-slate-300 bg-slate-50 p-4">
             <p className="text-sm font-semibold text-slate-700 flex items-center gap-1.5">
-              <Wallet className="w-4 h-4" /> {bn ? 'নিট স্থিতি (আয় − ব্যয়)' : 'Balance'}
+              <Wallet className="w-4 h-4" /> {bn ? 'নিট স্থিতি (আয় − ব্যয়)' : 'Net Balance'}
             </p>
-            <p className={`text-2xl font-bold mt-1 ${summary.balance >= 0 ? 'text-[#092C44]' : 'text-red-700'}`}>
-              {money(summary.balance)}
+            <p className={`font-mono-tabular text-2xl font-bold mt-1 ${combinedBalance >= 0 ? 'text-[#092C44]' : 'text-red-700'}`}>
+              {money(combinedBalance)}
             </p>
           </div>
         </div>
@@ -320,14 +335,30 @@ export function AccountsView({ lang, entries, customCategories, isAdmin, onSave,
           />
         </label>
         {error && <p className="text-sm font-semibold text-red-700">{error}</p>}
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => void handleSave()}
-          className="min-h-[52px] w-full px-4 py-3 text-base font-bold rounded-lg bg-[#092C44] text-white cursor-pointer disabled:opacity-60"
-        >
-          {saving ? (bn ? 'সংরক্ষণ হচ্ছে…' : 'Saving…') : bn ? 'হিসাব সংরক্ষণ করুন' : 'Save entry'}
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              setAmount('');
+              setNotes('');
+              setDateKey(todayKey());
+              setMethod('cash');
+              setError(null);
+            }}
+            className="min-h-[52px] sm:w-40 px-4 py-3 text-base font-bold rounded-lg bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 cursor-pointer disabled:opacity-60"
+          >
+            {bn ? 'বাতিল / রিসেট' : 'Cancel / Reset'}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSave()}
+            className="min-h-[52px] flex-1 px-4 py-3 text-base font-bold rounded-lg bg-[#092C44] text-white cursor-pointer disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
+          >
+            {saving ? (bn ? 'সংরক্ষণ হচ্ছে…' : 'Saving…') : bn ? 'হিসাব সংরক্ষণ করুন' : 'Save entry'}
+          </button>
+        </div>
       </section>
 
       <section className="bg-white border border-slate-200 rounded-xl p-5">

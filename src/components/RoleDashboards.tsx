@@ -3287,11 +3287,11 @@ export function RoleDashboards({
   if (portalRole === 'moderator') {
     // অর্থনৈতিক ব্যবস্থাপক (অ্যাকাউন্ট্যান্ট): পুরো হিসাব এক নজরে।
     const monthAccounts = summarizeAccounts(accountEntries, currentMonthPrefix);
+    const combinedMonthIncome = metrics.monthTotalAllFees + monthAccounts.income;
+    const combinedMonthBalance = combinedMonthIncome - monthAccounts.expense;
+    const expectedByStudentId = expectedMonthlyFeeByStudentId(scopedStudents, sortedClasses);
     const classRows = sortedClasses.map((cls) => {
-      const inClass = students.filter((st) => st.classId === cls.id);
-      // Per-student net due, same rule as the fees page; expected fees
-      // use the whole-roster sibling plan so class rows add up.
-      const expectedByStudentId = expectedMonthlyFeeByStudentId(students, sortedClasses);
+      const inClass = scopedStudents.filter((st) => st.classId === cls.id);
       let expected = 0;
       let collected = 0;
       let due = 0;
@@ -3447,17 +3447,35 @@ export function RoleDashboards({
         </section>
 
         {/* মাসের আয়-ব্যয়-ব্যালান্স */}
-        <section className="grid grid-cols-3 gap-3 sm:gap-4">
+        <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           {[
-            { label: lang === 'bn' ? `${currentMonthLabel} মাসের আয়` : 'Month income', value: monthAccounts.income, cls: 'text-[#136F46] border-emerald-200' },
-            { label: lang === 'bn' ? `${currentMonthLabel} মাসের ব্যয়` : 'Month expense', value: monthAccounts.expense, cls: 'text-[#B91C1C] border-red-200' },
-            { label: lang === 'bn' ? 'ব্যালান্স' : 'Balance', value: monthAccounts.balance, cls: 'text-[#092C44] border-[#E5A913]' },
+            {
+              label: lang === 'bn' ? `${currentMonthLabel} মাসের মোট আয়` : 'Month total income',
+              value: combinedMonthIncome,
+              sub:
+                lang === 'bn'
+                  ? `ফি ৳${formatNumber(metrics.monthTotalAllFees, 'bn')} + অন্যান্য ৳${formatNumber(monthAccounts.income, 'bn')}`
+                  : `Fees ৳${metrics.monthTotalAllFees} + Other ৳${monthAccounts.income}`,
+              cls: 'text-[#136F46] border-emerald-200',
+            },
+            {
+              label: lang === 'bn' ? `${currentMonthLabel} মাসের ব্যয়` : 'Month expense',
+              value: monthAccounts.expense,
+              sub: lang === 'bn' ? 'আয়-ব্যয় খুলুন →' : 'Open accounts →',
+              cls: 'text-[#B91C1C] border-red-200',
+            },
+            {
+              label: lang === 'bn' ? 'নিট ব্যালান্স' : 'Net balance',
+              value: combinedMonthBalance,
+              sub: lang === 'bn' ? 'আয় − ব্যয়' : 'Income − Expense',
+              cls: 'text-[#092C44] border-[#E5A913]',
+            },
           ].map((c) => (
             <button key={c.label} type="button" onClick={onOpenAccountsTab}
               className={`bg-white border-2 rounded-2xl p-4 sm:p-5 text-left crest-card-hover cursor-pointer ${c.cls}`}>
               <p className="text-xs font-semibold text-slate-500">{c.label}</p>
               <p className="mt-2 font-mono-tabular text-xl sm:text-3xl font-bold">৳{formatNumber(c.value, lang)}</p>
-              <p className="mt-1 text-xs text-slate-500">{lang === 'bn' ? 'আয়-ব্যয় খুলুন →' : 'Open accounts →'}</p>
+              <p className="mt-1 text-xs text-slate-500 font-mono-tabular">{c.sub}</p>
             </button>
           ))}
         </section>

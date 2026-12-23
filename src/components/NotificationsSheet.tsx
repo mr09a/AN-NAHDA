@@ -581,10 +581,26 @@ export function NotificationsSheet({
                     {notificationPermission === 'granted'
                       ? bn ? 'অনুমোদিত ও সক্রিয়' : 'Active'
                       : notificationPermission === 'denied'
-                        ? bn ? 'ব্রাউজারে বন্ধ' : 'Blocked'
-                        : bn ? 'চালু করা বাকি' : 'Pending'}
+                        ? bn ? 'ব্রাউজারে বন্ধ (Blocked)' : 'Blocked'
+                        : notificationPermission === 'unsupported'
+                          ? bn ? 'সমর্থিত নয়' : 'Unsupported'
+                          : bn ? 'চালু করা বাকি' : 'Pending'}
                   </span>
                 </div>
+                {notificationPermission === 'denied' && (
+                  <p className="text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-2">
+                    {bn
+                      ? 'ব্রাউজার বা ফোনের সাইট সেটিংসে Notifications বন্ধ আছে। সেটিংসে গিয়ে Allow করুন, তারপর নিচের বাটনে আবার চাপুন।'
+                      : 'Notifications are blocked in your browser/device settings. Enable Allow there, then retry.'}
+                  </p>
+                )}
+                {notificationPermission === 'unsupported' && (
+                  <p className="text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                    {bn
+                      ? 'এই ব্রাউজার বা ওয়েবভিউতে ডিভাইস পুশ নোটিফিকেশন সমর্থিত নয় (ইন-অ্যাপ নোটিফিকেশন তবু কাজ করবে)।'
+                      : 'Device push alerts are not supported in this browser/WebView (in-app alerts still work).'}
+                  </p>
+                )}
 
                 <div className="flex flex-wrap gap-2">
                   {(notificationPermission !== 'granted' || (isOfficeManager && !storageHealth?.persisted)) && (

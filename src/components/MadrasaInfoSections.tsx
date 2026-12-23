@@ -104,3 +104,91 @@ export function PosterFeeStructureSection({
     </section>
   );
 }
+
+/**
+ * Public Admission & Office Information section (#38).
+ * Intentionally avoids fabricating admission dates or contact phone numbers —
+ * office staff verify live dates and contact channels directly.
+ */
+export function PublicAdmissionInfoSection({ lang }: { lang: LangMode }) {
+  const bn = lang === 'bn';
+  const cards = [
+    {
+      title: bn ? 'ভর্তির প্রয়োজনীয় কাগজপত্র' : 'Required Admission Documents',
+      items: bn
+        ? [
+            'শিক্ষার্থীর জন্ম নিবন্ধন সনদের ফটোকপি',
+            'পিতা ও মাতার জাতীয় পরিচয়পত্রের ফটোকপি',
+            'শিক্ষার্থীর ২ কপি পাসপোর্ট সাইজের ছবি',
+            'পূর্ববর্তী প্রতিষ্ঠানের ছাড়পত্র (প্রযোজ্য ক্ষেত্রে)',
+          ]
+        : [
+            'Copy of student birth registration certificate',
+            'Copies of father and mother NID cards',
+            '2 passport-size photographs of the student',
+            'Previous school transfer certificate (if applicable)',
+          ],
+    },
+    {
+      title: bn ? 'ভর্তি প্রক্রিয়া' : 'Admission Process',
+      items: bn
+        ? [
+            'অফিস চলাকালীন মাদ্রাসা থেকে ভর্তি ফরম সংগ্রহ করুন',
+            'প্রয়োজনীয় কাগজপত্রসহ ফরমটি জমা দিন',
+            'শ্রেণি যাচাই ও নির্ধারিত ফি পরিশোধের মাধ্যমে ভর্তি সম্পন্ন করুন',
+            'ভর্তির রসিদ ও শিক্ষার্থী আইডি সংগ্রহ করুন',
+          ]
+        : [
+            'Collect the admission form from the madrasa office',
+            'Submit the completed form with required documents',
+            'Complete class placement and applicable fee payment',
+            'Collect the official receipt and student ID',
+          ],
+    },
+    {
+      title: bn ? 'ভর্তির সময়সূচি ও যোগাযোগ' : 'Schedule & Contact',
+      items: bn
+        ? [
+            'চলতি সেশনের ভর্তির শেষ তারিখ ও সাক্ষাৎকারের সময় অফিস থেকে নিশ্চিত করা হয়',
+            'নতুন নোটিশ ও ছুটির তালিকা “নোটিশ” মেনুতে প্রকাশ করা হয়',
+            'সঠিক মোবাইল নম্বর ও ঠিকানার জন্য সরাসরি মাদ্রাসা অফিসে যোগাযোগ করুন',
+          ]
+        : [
+            'Exact admission deadlines and interview schedules are confirmed by the office',
+            'Official announcements and holiday lists are published under Notices',
+            'Please contact the madrasa office directly for verified phone and address details',
+          ],
+    },
+  ];
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+      <div className="border-b border-slate-200 pb-3">
+        <h3 className="font-display text-base font-bold text-[#092C44]">
+          {bn ? 'ভর্তি তথ্য ও নির্দেশিকা' : 'Admission Information & Guidelines'}
+        </h3>
+        <p className="text-xs text-slate-500 mt-1">
+          {bn
+            ? 'নতুন ও পুরোনো অভিভাবকদের জন্য সাধারণ ভর্তি নিয়মাবলি (কোনো চূড়ান্ত তারিখ বা ফোন নম্বরের জন্য সরাসরি অফিসের সাথে যোগাযোগ করুন)।'
+            : 'General admission guide for parents (confirm live dates and phone details directly with the office).'}
+        </p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {cards.map((card) => (
+          <div
+            key={card.title}
+            className="bg-[#F6F8FA] border border-slate-200 rounded-xl p-4 space-y-2"
+          >
+            <h4 className="text-sm font-bold text-[#092C44]">{card.title}</h4>
+            <ul className="space-y-1.5 text-xs text-slate-700 leading-relaxed list-disc list-inside">
+              {card.items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+

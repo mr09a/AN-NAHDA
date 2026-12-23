@@ -69,7 +69,30 @@ interface StudentsAndMissingViewProps {
   onEditStudent: (student: StudentAdmission) => void;
   onToggleDoc: (student: StudentAdmission, docId: string) => Promise<void>;
   onRemoveStudent?: (student: StudentAdmission, reasonBn?: string, status?: 'transferred' | 'dropped' | 'graduated' | 'archived') => Promise<void>;
+  focusedStudentId?: string | null;
+  onClearFocusedStudent?: () => void;
   onNotify?: (msg: string) => void;
+}
+
+function formatGuardianRelation(relation: string | undefined, lang: LangMode): string {
+  if (!relation) return '';
+  if (lang === 'bn') return relation;
+  const map: Record<string, string> = {
+    পিতা: 'Father',
+    মাতা: 'Mother',
+    'বড় ভাই': 'Brother',
+    'বড় ভাই': 'Brother',
+    ভাই: 'Brother',
+    বোন: 'Sister',
+    চাচা: 'Uncle',
+    মামা: 'Maternal Uncle',
+    দাদা: 'Grandfather',
+    নানা: 'Maternal Grandfather',
+    খালা: 'Aunt',
+    ফুফু: 'Aunt',
+    অন্যান্য: 'Other',
+  };
+  return map[relation.trim()] || relation;
 }
 
 export function StudentsAndMissingView({
@@ -93,6 +116,8 @@ export function StudentsAndMissingView({
   onEditStudent,
   onToggleDoc,
   onRemoveStudent,
+  focusedStudentId,
+  onClearFocusedStudent,
   onNotify,
 }: StudentsAndMissingViewProps) {
   const t = UI_TEXT[lang];
@@ -137,26 +162,59 @@ export function StudentsAndMissingView({
   } | null>(null);
 
   const profileSheetRef = useRef<HTMLDivElement | null>(null);
+  const profileScrollRef = useRef<HTMLDivElement | null>(null);
+  const tcReturnStudentRef = useRef<StudentAdmission | null>(null);
   const tcSheetRef = useRef<HTMLDivElement | null>(null);
   const rosterPrintRef = useRef<HTMLDivElement | null>(null);
   const classSummaryPrintRef = useRef<HTMLDivElement | null>(null);
+
+  const closeTcModal = () => {
+    setTcModal(null);
+    if (tcReturnStudentRef.current) {
+      const returnStu = tcReturnStudentRef.current;
+      tcReturnStudentRef.current = null;
+      setProfileStudent(returnStu);
+    }
+  };
 
   useBackLayer(Boolean(profileStudent), 'student-profile-modal', () => {
     setShowDangerActions(false);
     setProfileStudent(null);
   });
   useBackLayer(Boolean(removingStudent), 'student-remove-modal', () => setRemovingStudent(null));
-  useBackLayer(Boolean(tcModal), 'student-tc-modal', () => setTcModal(null));
+  useBackLayer(Boolean(tcModal), 'student-tc-modal', closeTcModal);
 
   useEffect(() => {
     setShowDangerActions(false);
+    if (profileStudent && profileScrollRef.current) {
+      profileScrollRef.current.scrollTop = 0;
+    }
   }, [profileStudent?.id]);
+
+  // #44: Open student profile directly when selected from Global Search
+  useEffect(() => {
+    if (!focusedStudentId) return;
+    const match = students.find((s) => s.id === focusedStudentId);
+    if (match) {
+      setProfileStudent(match);
+    }
+    onClearFocusedStudent?.();
+  }, [focusedStudentId, students, onClearFocusedStudent]);
 
   useEffect(() => {
     if (filterResetNonce > 0) {
       setRosterFilter('all');
       setStatusFilter('all');
       setSearchQuery('');
+      // #29: Reset stale empty class filter when entering from main navigation
+      if (selectedClassId !== 'all') {
+        const hasActiveInSelected = students.some(
+          (s) => s.classId === selectedClassId && isActiveStudent(s)
+        );
+        if (!hasActiveInSelected) {
+          onClassFilterChange('all');
+        }
+      }
     }
   }, [filterResetNonce]);
 
@@ -257,7 +315,7 @@ export function StudentsAndMissingView({
       if (effectiveStatusFilter === 'complete' && !isComplete) return false;
       if (effectiveStatusFilter === 'incomplete' && isComplete) return false;
 
-      if (selectedMissingDocId !== 'all') {
+      if (selectedMissingDocId !== 'all' && effectiveStatusFilter !== 'complete') {
         if (sType === 'existing') return false;
         const applicable = getApplicableDocs(sortedDocs, s.classId);
         const isApp = applicable.some((d) => d.id === selectedMissingDocId);
@@ -676,7 +734,12 @@ export function StudentsAndMissingView({
                   <button
                     key={tab}
                     type="button"
-                    onClick={() => setStatusFilter(tab)}
+                    onClick={() => {
+                      setStatusFilter(tab);
+                      if (tab === 'all' || tab === 'complete') {
+                        onMissingDocFilterChange('all');
+                      }
+                    }}
                     className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                       statusFilter === tab
                         ? 'bg-white text-slate-900 shadow-sm'
@@ -940,7 +1003,13 @@ export function StudentsAndMissingView({
                                         : 'bg-slate-100 text-[#092C44] border-slate-200'
                                     }`}
                                   >
-                                    {sibInfo.effectiveRole === 'half' ? '৫০% ফি' : '১০০% ফি'}
+                                    {sibInfo.effectiveRole === 'half'
+                                      ? lang === 'bn'
+                                        ? '৫০% ছাড়'
+                                        : '50% Off'
+                                      : lang === 'bn'
+                                        ? 'পূর্ণ ফি'
+                                        : 'Full Fee'}
                                   </span>
                                 )}
                               </div>
@@ -1157,14 +1226,20 @@ export function StudentsAndMissingView({
                               }`}
                             >
                               <Link2 className="w-2.5 h-2.5" />
-                              {sibInfo.effectiveRole === 'half' ? 'সহোদর ৫০%' : 'সহোদর ১০০%'}
+                              {sibInfo.effectiveRole === 'half'
+                                ? lang === 'bn'
+                                  ? 'সহোদর ৫০% ছাড়'
+                                  : 'Sibling 50% Off'
+                                : lang === 'bn'
+                                  ? '১ম সন্তান · পূর্ণ ফি'
+                                  : '1st Child · Full'}
                             </span>
                           )}
                         </div>
                         <button
                           type="button"
-                          onClick={() => setExpandedStudentId(isExpanded ? null : stu.id)}
-                          className="text-left text-sm font-bold text-slate-900 hover:text-[#092C44] mt-0.5 cursor-pointer"
+                          onClick={() => setProfileStudent(stu)}
+                          className="text-left text-sm font-bold text-slate-900 hover:text-[#092C44] hover:underline mt-0.5 cursor-pointer"
                         >
                           {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
                         </button>
@@ -1188,7 +1263,7 @@ export function StudentsAndMissingView({
                               ? `${lang === 'bn' ? 'পিতা:' : 'Father:'} ${stu.fatherName}`
                               : `${lang === 'bn' ? 'ভর্তি নং:' : 'Adm:'} ${stu.admissionNo}`
                             : stu.guardianName}
-                          {!readOnly && stu.guardianRelation ? ` (${stu.guardianRelation})` : ''}
+                          {!readOnly && stu.guardianRelation ? ` (${formatGuardianRelation(stu.guardianRelation, lang)})` : ''}
                         </span>
                         {readOnly ? (
                           <span className="font-mono-tabular text-slate-500">
@@ -1371,9 +1446,7 @@ export function StudentsAndMissingView({
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() =>
-                                setExpandedStudentId(isExpanded ? null : stu.id)
-                              }
+                              onClick={() => setProfileStudent(stu)}
                               className="text-left font-semibold text-slate-900 hover:text-[#092C44] hover:underline cursor-pointer"
                             >
                               {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
@@ -1388,8 +1461,12 @@ export function StudentsAndMissingView({
                               >
                                 <Link2 className="w-2.5 h-2.5" />
                                 {siblingPlan.byStudentId.get(stu.id)?.effectiveRole === 'half'
-                                  ? 'সহোদর ৫০%'
-                                  : 'সহোদর ১০০%'}
+                                  ? lang === 'bn'
+                                    ? 'সহোদর ৫০% ছাড়'
+                                    : 'Sibling 50% Off'
+                                  : lang === 'bn'
+                                    ? '১ম সন্তান · পূর্ণ ফি'
+                                    : '1st Child · Full'}
                               </span>
                             )}
                           </div>
@@ -1415,7 +1492,7 @@ export function StudentsAndMissingView({
                             {!readOnly && stu.guardianRelation ? (
                               <span className="text-slate-500 font-normal">
                                 {' '}
-                                ({stu.guardianRelation})
+                                ({formatGuardianRelation(stu.guardianRelation, lang)})
                               </span>
                             ) : null}
                           </div>
@@ -1772,6 +1849,7 @@ export function StudentsAndMissingView({
                     type="button"
                     onClick={() => {
                       const stu = profileStudent;
+                      tcReturnStudentRef.current = stu;
                       setProfileStudent(null);
                       setTcModal({
                         student: stu,
@@ -1819,7 +1897,7 @@ export function StudentsAndMissingView({
                 </div>
               </div>
 
-              <div className="p-5 sm:p-8 space-y-5 text-xs overflow-y-auto flex-1">
+              <div ref={profileScrollRef} className="p-5 sm:p-8 space-y-5 text-xs overflow-y-auto flex-1">
                 <div className="h-1.5 bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#E5A913] rounded-full" />
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
@@ -1923,7 +2001,7 @@ export function StudentsAndMissingView({
                     <span className="text-slate-500">{lang === 'bn' ? 'অভিভাবক:' : 'Guardian:'} </span>
                     <span className="font-semibold text-slate-800">
                       {profileStudent.guardianName}
-                      {profileStudent.guardianRelation ? ` (${profileStudent.guardianRelation})` : ''}
+                      {profileStudent.guardianRelation ? ` (${formatGuardianRelation(profileStudent.guardianRelation, lang)})` : ''}
                     </span>
                   </div>
                   <div>
@@ -2305,7 +2383,7 @@ export function StudentsAndMissingView({
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
-                    onClick={() => setTcModal(null)}
+                    onClick={closeTcModal}
                     className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />

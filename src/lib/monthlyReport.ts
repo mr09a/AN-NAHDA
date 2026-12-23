@@ -29,6 +29,8 @@ export interface MonthlyReport {
   newAdmissions: number;
   totalStudents: number;
   feeCollected: number;
+  feeIncome: number;
+  otherIncome: number;
   feeWaiver: number;
   duesOutstanding: number;
   income: number;
@@ -109,16 +111,21 @@ export function buildMonthlyReport(input: {
     })
     .filter((row) => row.students > 0 || row.feeCollected !== 0 || row.dues > 0);
 
+  const otherIncome = Math.round(accounts.income);
+  const totalIncome = feeCollected + otherIncome;
+
   return {
     monthKey,
     newAdmissions: active.filter((s) => inMonth(s.admissionDate)).length,
     totalStudents: activeIds.size,
     feeCollected,
+    feeIncome: feeCollected,
+    otherIncome,
     feeWaiver,
     duesOutstanding,
-    income: accounts.income,
+    income: totalIncome,
     expense: accounts.expense,
-    balance: accounts.balance,
+    balance: totalIncome - accounts.expense,
     byClass,
   };
 }
@@ -242,6 +249,9 @@ export function buildPeriodReport(input: {
     })
     .filter((row) => row.students > 0 || row.feeCollected !== 0 || row.dues > 0);
 
+  const otherIncome = Math.round(accounts.income);
+  const totalIncome = feeCollected + otherIncome;
+
   return {
     periodMode,
     periodKey,
@@ -249,11 +259,13 @@ export function buildPeriodReport(input: {
     newAdmissions: active.filter((s) => matchesPeriod(s.admissionDate)).length,
     totalStudents: active.length,
     feeCollected,
+    feeIncome: feeCollected,
+    otherIncome,
     feeWaiver,
     duesOutstanding,
-    income: accounts.income,
+    income: totalIncome,
     expense: accounts.expense,
-    balance: accounts.balance,
+    balance: totalIncome - accounts.expense,
     byClass,
     dueStudents,
     receipts,

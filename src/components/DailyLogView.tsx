@@ -104,20 +104,31 @@ export function DailyLogView({
     [classes]
   );
 
-  // Activity Log computations
+  // Activity Log computations (deduplicated by email/name so same person never appears twice)
   const uniqueActors = useMemo(() => {
     const map = new Map<
       string,
       { uid: string; name: string; email: string; role: ActivityActorRole; count: number }
     >();
     for (const log of activityLogs) {
-      const existing = map.get(log.actorUid);
+      const emailKey = (log.actorEmail || '').trim().toLowerCase();
+      const nameKey = (log.actorName || '').trim().toLowerCase();
+      const dedupeKey = emailKey || (nameKey && nameKey !== 'ব্যবহারকারী' ? nameKey : log.actorUid);
+      const existing = map.get(dedupeKey);
       if (existing) {
         existing.count += 1;
       } else {
-        map.set(log.actorUid, {
+        const displayName =
+          (log.actorName && log.actorName.trim() !== 'ব্যবহারকারী'
+            ? log.actorName.trim()
+            : '') ||
+          log.actorEmail?.trim() ||
+          (log.actorRole === 'guardian'
+            ? lang === 'bn' ? 'অভিভাবক' : 'Guardian'
+            : lang === 'bn' ? 'স্টাফ / ব্যবহারকারী' : 'Staff / User');
+        map.set(dedupeKey, {
           uid: log.actorUid,
-          name: log.actorName || log.actorEmail || log.actorUid,
+          name: displayName,
           email: log.actorEmail || '',
           role: log.actorRole,
           count: 1,
@@ -125,7 +136,7 @@ export function DailyLogView({
       }
     }
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
-  }, [activityLogs]);
+  }, [activityLogs, lang]);
 
   const activityYears = useMemo(() => getActivityYears(activityLogs), [activityLogs]);
 
@@ -217,17 +228,19 @@ export function DailyLogView({
     });
   };
 
-  // Office Register computations
+  // Office Register computations (exclude default admissionDate 2026-01-01 placeholders)
   const recentActiveDates = useMemo(() => {
     const set = new Set<string>([todayKey]);
-    for (const log of dailyLogs) set.add(log.dateKey);
-    for (const stu of students) {
-      if (stu.admissionDate) set.add(stu.admissionDate);
+    for (const log of dailyLogs) {
+      if (log.dateKey) set.add(log.dateKey);
+    }
+    for (const act of activityLogs) {
+      if (act.dateKey) set.add(act.dateKey);
     }
     return Array.from(set)
       .sort((a, b) => b.localeCompare(a))
-      .slice(0, 12);
-  }, [dailyLogs, students, todayKey]);
+      .slice(0, 14);
+  }, [dailyLogs, activityLogs, todayKey]);
 
   const logsForDate = useMemo(
     () => dailyLogs.filter((l) => l.dateKey === selectedDateKey),

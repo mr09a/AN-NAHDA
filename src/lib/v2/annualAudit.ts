@@ -9,6 +9,7 @@ export interface AnnualAuditMonthRow {
   labelBn: string;
   labelEn: string;
   feeCollected: number;
+  otherIncome: number;
   feeWaiver: number;
   income: number;
   expense: number;
@@ -21,6 +22,7 @@ export interface AnnualAuditSummary {
   year: string;
   months: AnnualAuditMonthRow[];
   totalFeeCollected: number;
+  totalOtherIncome: number;
   totalFeeWaiver: number;
   totalIncome: number;
   totalExpense: number;
@@ -66,7 +68,8 @@ export function buildAnnualAuditSummary(input: {
     ).length;
 
     const acctSummary = summarizeAccounts(input.accountEntries, monthKey);
-    const income = Math.round(acctSummary.income);
+    const otherIncome = Math.round(acctSummary.income);
+    const income = feeCollected + otherIncome;
     const expense = Math.round(acctSummary.expense);
     const netBalance = income - expense;
     cumulative += netBalance;
@@ -77,6 +80,7 @@ export function buildAnnualAuditSummary(input: {
       labelBn: MONTH_LABELS[m].bn,
       labelEn: MONTH_LABELS[m].en,
       feeCollected,
+      otherIncome,
       feeWaiver,
       income,
       expense,
@@ -87,6 +91,7 @@ export function buildAnnualAuditSummary(input: {
   }
 
   const totalFeeCollected = months.reduce((s, r) => s + r.feeCollected, 0);
+  const totalOtherIncome = months.reduce((s, r) => s + r.otherIncome, 0);
   const totalFeeWaiver = months.reduce((s, r) => s + r.feeWaiver, 0);
   const totalIncome = months.reduce((s, r) => s + r.income, 0);
   const totalExpense = months.reduce((s, r) => s + r.expense, 0);
@@ -105,6 +110,7 @@ export function buildAnnualAuditSummary(input: {
     year,
     months,
     totalFeeCollected,
+    totalOtherIncome,
     totalFeeWaiver,
     totalIncome,
     totalExpense,

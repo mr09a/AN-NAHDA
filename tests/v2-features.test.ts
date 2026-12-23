@@ -227,11 +227,12 @@ describe('v2 annualAudit & fee reminders', () => {
     expect(summary.months).toHaveLength(12);
     expect(summary.totalFeeCollected).toBe(800);
     expect(summary.totalFeeWaiver).toBe(200);
-    expect(summary.totalIncome).toBe(800);
+    expect(summary.totalOtherIncome).toBe(800);
+    expect(summary.totalIncome).toBe(1600);
     expect(summary.totalExpense).toBe(300);
-    expect(summary.netBalance).toBe(500);
-    expect(summary.months[0].cumulativeBalance).toBe(800);
-    expect(summary.months[1].cumulativeBalance).toBe(500);
+    expect(summary.netBalance).toBe(1300);
+    expect(summary.months[0].cumulativeBalance).toBe(1600);
+    expect(summary.months[1].cumulativeBalance).toBe(1300);
     expect(summary.peakIncomeMonth?.monthIndex).toBe(0);
     expect(summary.peakExpenseMonth?.monthIndex).toBe(1);
 
@@ -689,14 +690,14 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(item.enteredSubjects[0].subjectId).toBe('sub1');
     expect(item.displayTotalFullMarks).toBe(100);
     expect(item.liveTotalObtained).toBe(87);
-    expect(item.displayPassed).toBe(true);
-    expect(item.displayGpa).toBe(5);
-    expect(item.displayLetterGrade).toBe('A+');
+    expect(item.displayPassed).toBe(false);
+    expect(item.displayGpa).toBe(0);
+    expect(item.resultStatusEn).toBe('Incomplete');
     expect(item.subjects[0].entered).toBe(true);
     expect(item.subjects[1].entered).toBe(false);
     const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
-    expect(examSrc).toContain('item.enteredSubjects.map((subj) => (');
-    expect(examSrc).toContain('item.displayTotalFullMarks');
+    expect(examSrc).toContain('item.subjects.map((subj) => (');
+    expect(examSrc).toContain('item.totalFullMarks');
     expect(examSrc).toContain('item.displayGpa.toFixed(2)');
     expect(examSrc).toContain('item.displayLetterGrade');
   });
@@ -943,7 +944,7 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(sheetJsx).toContain('Grade Point');
     expect(sheetJsx).toContain('Total Marks');
     expect(sheetJsx).toContain('item.resultStatusEn');
-    expect(sheetJsx).toContain('No marks entered yet — Result: Incomplete');
+    expect(sheetJsx).toContain('Pending Marks (');
     expect(sheetJsx).toContain('Class Teacher');
     expect(sheetJsx).toContain('Principal');
     expect(sheetJsx).toContain('Student');

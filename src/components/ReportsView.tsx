@@ -354,9 +354,10 @@ export function ReportsView({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 {[
                   { label: bn ? 'বেতন ও ফি আদায়' : 'Fees Collected', value: money(report.feeCollected), tone: 'text-[#136F46]' },
+                  { label: bn ? 'অন্যান্য আয় (খাতা)' : 'Other Income', value: money(report.otherIncome), tone: 'text-[#092C44]' },
+                  { label: bn ? 'মোট আয় (ফি + অন্যান্য)' : 'Total Income', value: money(report.income), tone: 'text-[#092C44]' },
                   { label: bn ? 'মোট ছাড় (আদায় নয়)' : 'Total Waiver (not collected)', value: money(report.feeWaiver), tone: 'text-[#092C44]' },
                   { label: bn ? 'মোট অনাদায়ী বকেয়া' : 'Dues Outstanding', value: money(report.duesOutstanding), tone: 'text-amber-700' },
-                  { label: bn ? 'মোট আয়' : 'Income', value: money(report.income), tone: 'text-[#092C44]' },
                   { label: bn ? 'মোট ব্যয়' : 'Expense', value: money(report.expense), tone: 'text-red-700' },
                   { label: bn ? 'নিট স্থিতি (আয় − ব্যয়)' : 'Net Balance', value: money(report.balance), tone: report.balance >= 0 ? 'text-[#136F46]' : 'text-red-700' },
                   { label: bn ? 'নতুন ভর্তি' : 'New Admissions', value: num(report.newAdmissions), tone: 'text-[#092C44]' },
@@ -717,12 +718,22 @@ export function ReportsView({
                       {bn ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
                     </p>
                     <p className="text-xs sm:text-sm text-slate-600">
-                      {bn ? 'অফিসিয়াল রসিদ নিবন্ধন' : 'Official Receipt Register'} · {periodTitle}
+                      {periodMode === 'day'
+                        ? bn
+                          ? `আজকের / নির্বাচিত দিনের রসিদ (${periodKey})`
+                          : `Receipts for day (${periodKey})`
+                        : periodMode === 'year'
+                          ? bn
+                            ? `বার্ষিক রসিদ তালিকা (${formatNumber(periodKey, 'bn')})`
+                            : `Annual receipts (${periodKey})`
+                          : bn
+                            ? `মাসিক রসিদ তালিকা (${periodKey})`
+                            : `Monthly receipts (${periodKey})`}
                     </p>
                   </div>
                 </div>
                 <p className="text-sm font-bold text-[#136F46] font-mono-tabular">
-                  {bn ? `মোট আদায়: ${money(report.feeCollected)}` : `Total Collected: ${money(report.feeCollected)}`}
+                  {bn ? `মোট আদায়: ${money(report.feeCollected)} (${num(report.receipts.length)}টি রসিদ)` : `Total Collected: ${money(report.feeCollected)} (${report.receipts.length} receipts)`}
                 </p>
               </div>
               {report.receipts.length === 0 ? (
@@ -730,16 +741,17 @@ export function ReportsView({
                   {bn ? 'নির্বাচিত সময়ে কোনো রসিদ পাওয়া যায়নি।' : 'No receipts found for the selected period.'}
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm sm:text-base">
+                <div className="overflow-x-auto -mx-2 px-2">
+                  <table className="w-full min-w-[680px] text-sm sm:text-base">
                     <thead>
                       <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
-                        <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt'}</th>
+                        <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt No.'}</th>
                         <th className="py-2 pr-3">{bn ? 'তারিখ' : 'Date'}</th>
                         <th className="py-2 pr-3">{bn ? 'শিক্ষার্থী' : 'Student'}</th>
                         <th className="py-2 pr-3">{bn ? 'আদায়ের খাত' : 'Fee Head'}</th>
                         <th className="py-2 pr-3">{bn ? 'মাস / সময়কাল' : 'Month / Period'}</th>
-                        <th className="py-2 text-right">{bn ? 'পরিমাণ (৳)' : 'Amount'}</th>
+                        <th className="py-2 pr-3 text-right">{bn ? 'পরিমাণ (৳)' : 'Amount'}</th>
+                        <th className="no-print py-2 text-right">{bn ? 'পাঠান' : 'Share'}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -759,14 +771,25 @@ export function ReportsView({
                             : bn
                               ? ftFallback.bn
                               : ftFallback.en;
+                        const receiptCode =
+                          p.receiptNo ||
+                          (p.receiptNumber
+                            ? `AN-${(p.dateKey || periodKey).slice(0, 4)}-${String(p.receiptNumber).padStart(6, '0')}`
+                            : '—');
+                        const stuDisplayName = stu ? (bn ? stu.nameBn : stu.nameEn || stu.nameBn) : p.studentId;
+                        const shareText = bn
+                          ? `আসসালামু আলাইকুম। ${madrasaNameBn} — রসিদ নং: ${receiptCode}\nশিক্ষার্থী: ${stuDisplayName} (${classLabel(p.classId)})\nখাত: ${feeHeadText}\nতারিখ: ${p.dateKey || '—'}\nপরিশোধিত: ৳${formatNumber(Math.round(p.paidAmount || 0), 'bn')}। জাযাকাল্লাহু খাইরান।`
+                          : `Assalamu Alaikum. ${madrasaNameEn || madrasaNameBn} — Receipt: ${receiptCode}\nStudent: ${stuDisplayName} (${classLabel(p.classId)})\nHead: ${feeHeadText}\nDate: ${p.dateKey || '—'}\nPaid: BDT ${Math.round(p.paidAmount || 0)}. JazakAllah Khair.`;
+                        const waReceiptUrl = buildWhatsAppReminderUrl(stu?.guardianPhone, shareText);
+                        const smsReceiptUrl = buildSmsReminderUrl(stu?.guardianPhone, shareText);
                         return (
                           <tr key={p.id} className="border-b border-slate-100">
-                            <td className="py-2 pr-3 font-mono-tabular font-semibold text-[#092C44]">
-                              {p.receiptNumber ? `#${num(p.receiptNumber)}` : '—'}
+                            <td className="py-2 pr-3 font-mono-tabular font-semibold text-[#092C44] whitespace-nowrap">
+                              {receiptCode}
                             </td>
-                            <td className="py-2 pr-3 font-mono-tabular text-slate-600">{p.dateKey || '—'}</td>
+                            <td className="py-2 pr-3 font-mono-tabular text-slate-600 whitespace-nowrap">{p.dateKey || '—'}</td>
                             <td className="py-2 pr-3 font-semibold text-slate-900">
-                              {stu ? (bn ? stu.nameBn : stu.nameEn || stu.nameBn) : p.studentId}
+                              {stuDisplayName}
                               <span className="ml-1.5 text-xs font-normal text-slate-500">
                                 ({classLabel(p.classId)})
                               </span>
@@ -775,8 +798,43 @@ export function ReportsView({
                             <td className="py-2 pr-3 text-slate-700">
                               {(bn ? p.periodLabelBn : p.periodLabelEn) || '—'}
                             </td>
-                            <td className="py-2 text-right font-mono-tabular font-bold text-[#136F46]">
+                            <td className="py-2 pr-3 text-right font-mono-tabular font-bold text-[#136F46] whitespace-nowrap">
                               {money(p.paidAmount)}
+                            </td>
+                            <td className="no-print py-2 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                {waReceiptUrl && (
+                                  <a
+                                    href={waReceiptUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2 py-1 text-[11px] font-bold text-white bg-[#136F46] rounded-md hover:bg-[#0f5838]"
+                                    title="WhatsApp"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5 inline-block" />
+                                  </a>
+                                )}
+                                {smsReceiptUrl && (
+                                  <a
+                                    href={smsReceiptUrl}
+                                    className="px-2 py-1 text-[11px] font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200"
+                                    title="SMS"
+                                  >
+                                    SMS
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(shareText).catch(() => undefined);
+                                    onNotify?.(bn ? 'রসিদের তথ্য কপি হয়েছে' : 'Receipt details copied');
+                                  }}
+                                  className="p-1.5 text-slate-600 hover:text-[#092C44] rounded-md cursor-pointer"
+                                  title={bn ? 'রসিদ কপি' : 'Copy receipt'}
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -912,7 +970,12 @@ export function ReportsView({
                 </div>
                 <div className="flex justify-between border-b border-slate-100 py-1">
                   <dt className="text-slate-500">{bn ? 'অভিভাবক' : 'Guardian'}</dt>
-                  <dd className="font-semibold">{student.guardianName || '—'}</dd>
+                  <dd className="font-semibold">
+                    {student.guardianName?.trim() ||
+                      student.fatherName?.trim() ||
+                      student.motherName?.trim() ||
+                      '—'}
+                  </dd>
                 </div>
                 {docKind === 'admission_receipt' && (admissionFee > 0 || admissionPaid > 0) && (
                   <>
@@ -922,8 +985,23 @@ export function ReportsView({
                     </div>
                     <div className="flex justify-between border-b border-slate-100 py-1">
                       <dt className="text-slate-500">{bn ? 'পরিশোধিত' : 'Paid'}</dt>
-                      <dd className="font-semibold font-mono-tabular">{money(admissionPaid)}</dd>
+                      <dd className="font-semibold font-mono-tabular text-[#136F46]">
+                        {money(admissionPaid)}
+                        {admissionPaid === 0 && admissionFee > 0
+                          ? bn
+                            ? ' (পরিশোধ বাকি)'
+                            : ' (Unpaid)'
+                          : ''}
+                      </dd>
                     </div>
+                    {admissionFee > admissionPaid && (
+                      <div className="flex justify-between border-b border-slate-100 py-1">
+                        <dt className="text-slate-500">{bn ? 'ভর্তি ফি বকেয়া' : 'Admission due'}</dt>
+                        <dd className="font-semibold font-mono-tabular text-amber-700">
+                          {money(Math.max(0, admissionFee - admissionPaid))}
+                        </dd>
+                      </div>
+                    )}
                   </>
                 )}
               </dl>

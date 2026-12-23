@@ -390,11 +390,11 @@ export function FeesView({
     const siblingBadge = siblingInfo?.isLinked
       ? siblingInfo.effectiveRole === 'half'
         ? lang === 'bn'
-          ? 'সহোদর সুবিধা (৫০% ছাড়)'
-          : 'Sibling (50% Half)'
+          ? 'সহোদর ছাড় (৫০%)'
+          : 'Sibling · 50% Off'
         : lang === 'bn'
-          ? 'সহোদর পরিবার (১০০% মূল হার)'
-          : 'Sibling (100% Full)'
+          ? '১ম সন্তান — পূর্ণ ফি'
+          : '1st Child · Full Fee'
       : undefined;
     return { cls, baseAmount, expectedAmount, siblingInfo, siblingBadge };
   };
@@ -945,11 +945,11 @@ export function FeesView({
                     const sibBadgeLabel = sib?.isLinked
                       ? sib.effectiveRole === 'half'
                         ? lang === 'bn'
-                          ? 'সহোদর সুবিধা (৫০% ছাড়)'
-                          : 'Sibling · 50%'
+                          ? 'সহোদর ছাড় (৫০%)'
+                          : 'Sibling · 50% Off'
                         : lang === 'bn'
-                          ? 'সহোদর পরিবার (১০০%)'
-                          : 'Sibling · 100%'
+                          ? '১ম সন্তান — পূর্ণ ফি'
+                          : '1st Child · Full Fee'
                       : undefined;
                     return (
                       <div key={row.student.id} className="p-4 space-y-2.5">
@@ -970,7 +970,9 @@ export function FeesView({
                                   }`}
                                 >
                                   <Link2 className="w-2.5 h-2.5" />
-                                  {sib.effectiveRole === 'half' ? 'সহোদর ৫০%' : 'সহোদর ১০০%'}
+                                  {sib.effectiveRole === 'half'
+                                    ? lang === 'bn' ? '৫০% ছাড়' : '50% Off'
+                                    : lang === 'bn' ? 'পূর্ণ ফি' : 'Full Fee'}
                                 </span>
                               )}
                             </div>
@@ -1110,11 +1112,11 @@ export function FeesView({
                         const sibBadgeLabel = sib?.isLinked
                           ? sib.effectiveRole === 'half'
                             ? lang === 'bn'
-                              ? 'সহোদর সুবিধা (৫০% ছাড়)'
-                              : 'Sibling (50% Half)'
+                              ? 'সহোদর ছাড় (৫০%)'
+                              : 'Sibling · 50% Off'
                             : lang === 'bn'
-                              ? 'সহোদর পরিবার (১০০% মূল হার)'
-                              : 'Sibling (100% Full)'
+                              ? '১ম সন্তান — পূর্ণ ফি'
+                              : '1st Child · Full Fee'
                           : undefined;
                         return (
                           <tr key={row.student.id} className="hover:bg-slate-50/70">
@@ -1137,12 +1139,18 @@ export function FeesView({
                                     }`}
                                   >
                                     <Link2 className="w-2.5 h-2.5" />
-                                    {sib.effectiveRole === 'half' ? 'সহোদর ৫০%' : 'সহোদর ১০০%'}
+                                    {sib.effectiveRole === 'half'
+                                      ? lang === 'bn' ? '৫০% ছাড়' : '50% Off'
+                                      : lang === 'bn' ? 'পূর্ণ ফি' : 'Full Fee'}
                                   </span>
                                 )}
                               </div>
                               <p className="text-xs text-slate-500">
-                                {row.student.fatherName ? `পিতা: ${row.student.fatherName} · ` : `${row.student.guardianName} · `}
+                                {row.student.fatherName
+                                  ? lang === 'bn'
+                                    ? `পিতা: ${row.student.fatherName} · `
+                                    : `Father: ${row.student.fatherName} · `
+                                  : `${row.student.guardianName} · `}
                                 <span className="font-mono-tabular">{row.student.guardianPhone}</span>
                               </p>
                             </td>
@@ -1811,8 +1819,8 @@ export function FeesView({
                         <Users className="w-3.5 h-3.5" />
                         <span>
                           {lang === 'bn'
-                            ? 'সহোদর পরিবার (১ জন ১০০% · সহোদর ৫০% ছাড়)'
-                            : 'Sibling Family (1 Full · Others 50%)'}
+                            ? 'সহোদর পরিবার (১ম সন্তান পূর্ণ ফি · অন্যরা ৫০% ছাড়)'
+                            : 'Sibling Family (1st Full Fee · Others 50% Off)'}
                         </span>
                       </span>
                       <span
@@ -1823,8 +1831,12 @@ export function FeesView({
                         }`}
                       >
                         {siblingInfo.effectiveRole === 'half'
-                          ? `৫০% ছাড় (৳${formatNumber(expectedAmount, 'bn')})`
-                          : `১০০% মূল হার (৳${formatNumber(expectedAmount, 'bn')})`}
+                          ? lang === 'bn'
+                            ? `৫০% ছাড় (৳${formatNumber(expectedAmount, 'bn')})`
+                            : `50% Off (৳${expectedAmount})`
+                          : lang === 'bn'
+                            ? `পূর্ণ ফি (৳${formatNumber(expectedAmount, 'bn')})`
+                            : `Full Fee (৳${expectedAmount})`}
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1.5 pt-1">
@@ -1842,13 +1854,15 @@ export function FeesView({
                             key={sib.id}
                             className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-200 rounded text-xs text-slate-700"
                           >
-                            <span className="font-semibold">{sib.nameBn}</span>
+                            <span className="font-semibold">
+                              {lang === 'bn' ? sib.nameBn : sib.nameEn || sib.nameBn}
+                            </span>
                             <span className={isFull ? 'text-[#092C44] font-bold' : 'text-[#136F46] font-bold'}>
-                              ({isFull ? '১০০%' : '৫০%'})
+                              ({isFull ? (lang === 'bn' ? 'পূর্ণ ফি' : 'Full') : (lang === 'bn' ? '৫০% ছাড়' : '50% Off')})
                             </span>
                             {sibPaid > 0 && (
                               <span className="text-emerald-700 font-mono-tabular">
-                                · পরিশোধ ৳{formatNumber(sibPaid, lang)}
+                                · {lang === 'bn' ? 'পরিশোধ' : 'Paid'} ৳{formatNumber(sibPaid, lang)}
                               </span>
                             )}
                           </span>

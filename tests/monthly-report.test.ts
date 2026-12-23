@@ -76,10 +76,11 @@ describe('monthly report', () => {
     expect(report.newAdmissions).toBe(1);
     expect(report.totalStudents).toBe(2);
     expect(report.feeCollected).toBe(1600);
+    expect(report.otherIncome).toBe(5000);
     expect(report.duesOutstanding).toBe(400);
-    expect(report.income).toBe(5000);
+    expect(report.income).toBe(6600);
     expect(report.expense).toBe(800);
-    expect(report.balance).toBe(4200);
+    expect(report.balance).toBe(5800);
     expect(report.byClass).toEqual([
       { classId: 'class-5', students: 2, newAdmissions: 1, feeCollected: 1600, dues: 400 },
     ]);
@@ -115,7 +116,8 @@ describe('monthly report', () => {
       accountEntries,
     });
     expect(daily.feeCollected).toBe(800);
-    expect(daily.income).toBe(800);
+    expect(daily.otherIncome).toBe(800);
+    expect(daily.income).toBe(1600);
     expect(daily.newAdmissions).toBe(1);
     expect(daily.receipts.map((r) => r.receiptNumber)).toEqual([12, 11]);
     expect(daily.dueStudents.map((d) => [d.studentId, d.dueAmount])).toEqual([
@@ -132,7 +134,8 @@ describe('monthly report', () => {
       accountEntries,
     });
     expect(annual.feeCollected).toBe(1800);
-    expect(annual.income).toBe(1800);
+    expect(annual.otherIncome).toBe(1800);
+    expect(annual.income).toBe(3600);
     expect(annual.newAdmissions).toBe(2);
     expect(annual.receipts.length).toBe(3);
 
