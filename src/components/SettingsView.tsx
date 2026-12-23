@@ -67,7 +67,7 @@ import {
   detectCurriculumMismatch,
   getCurriculumMetaForClass,
 } from '../lib/curriculum';
-import { formatNumber, LEVEL_LABELS, ROLE_LABELS, toLatinDigits, UI_TEXT } from '../lib/i18n';
+import { formatNumber, getClassFeeRates, LEVEL_LABELS, ROLE_LABELS, toLatinDigits, UI_TEXT } from '../lib/i18n';
 import { canManageMemberRecord } from '../lib/authAccess';
 import type {
   NotificationPrefs,
@@ -439,6 +439,7 @@ export function SettingsView({
     password?: string;
   } | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [showInvitePassword, setShowInvitePassword] = useState(false);
   const [copiedInviteEmail, setCopiedInviteEmail] = useState<string | null>(null);
   // Quick Admin: direct instant password account OR Gmail (Google sign-in).
   const [quickAdminMode, setQuickAdminMode] = useState<'direct' | 'invite'>(
@@ -632,7 +633,7 @@ export function SettingsView({
     setMemberEmail('');
     setMemberName('');
     setMemberPassword(withAutoPassword && useDirect ? makeStaffPassword() : '');
-    setShowMemberPassword(withAutoPassword && useDirect);
+    setShowMemberPassword(false);
     setMemberRole('teacher');
     setMemberUid('');
     setMemberStatus('active');
@@ -643,7 +644,7 @@ export function SettingsView({
 
   const generateStaffPassword = () => {
     setMemberPassword(makeStaffPassword());
-    setShowMemberPassword(true);
+    setShowMemberPassword(false);
   };
 
   const startDirectActivateFromInvite = (inv: MemberInvite) => {
@@ -655,7 +656,7 @@ export function SettingsView({
     setMemberEmail(inv.email);
     setMemberName(inv.displayName || '');
     setMemberPassword(makeStaffPassword());
-    setShowMemberPassword(true);
+    setShowMemberPassword(false);
     setMemberRole(inv.role);
     setMemberUid('');
     setMemberStatus('active');
@@ -1076,6 +1077,9 @@ export function SettingsView({
     setDocRequired(d.isRequired);
     setDocScope(d.applicableClassIds.length === 0 ? 'all' : 'selected');
     setDocClassIds(d.applicableClassIds);
+    window.setTimeout(() => {
+      document.getElementById('doc-edit-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   };
 
   const resetDocForm = () => {
@@ -1128,6 +1132,9 @@ export function SettingsView({
     setClassPrevious(
       String(students.filter((s) => s.classId === c.id && s.studentType === 'existing').length)
     );
+    window.setTimeout(() => {
+      document.getElementById('class-edit-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   };
 
   const resetClassForm = () => {
@@ -1184,6 +1191,9 @@ export function SettingsView({
     setSubjMcq(String(s.mcqMarks));
     setSubjOral(String(s.oralPracticalMarks));
     setSubjPass(String(s.passMarks));
+    window.setTimeout(() => {
+      document.getElementById('subject-edit-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   };
 
   const resetSubjectForm = () => {
@@ -2565,7 +2575,7 @@ export function SettingsView({
           <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="font-bold text-sm text-amber-950">
-                {lang === 'bn' ? '👑 ১ ক্লিকে নতুন অ্যাডমিন যুক্ত করুন' : '👑 1-Tap Add New Admin'}
+                {lang === 'bn' ? '👑 নতুন অ্যাডমিন যুক্ত করুন (নিচের মূল ফর্মেই)' : '👑 Add New Admin (main form below)'}
               </p>
               <p className="text-xs text-amber-900 mt-0.5">
                 {lang === 'bn'
@@ -2755,7 +2765,7 @@ export function SettingsView({
 
           <details className="bg-[#092C44] rounded-xl border-b-4 border-[#E5A913] overflow-hidden">
             <summary className="px-4 py-3.5 sm:px-5 text-sm sm:text-base font-bold text-white cursor-pointer select-none list-none flex items-center justify-between gap-2">
-              <span>{lang === 'bn' ? '👑 দ্রুত শুধু Admin যুক্ত করার শর্টকাট (ঐচ্ছিক)' : '👑 Quick Add Admin Shortcut (Optional)'}</span>
+              <span>{lang === 'bn' ? '👑 শুধু Admin-এর ঐচ্ছিক শর্টকাট — মূল ফর্ম নিচে (একই কাজ)' : '👑 Optional Admin-only shortcut — main form below (same thing)'}</span>
               <span className="text-xs font-normal text-amber-300">{lang === 'bn' ? 'খুলুন' : 'Toggle'}</span>
             </summary>
           <form
@@ -2770,7 +2780,7 @@ export function SettingsView({
                     setQuickAdminMode('direct');
                     if (!quickAdminPassword) {
                       setQuickAdminPassword(makeStaffPassword());
-                      setShowQuickAdminPassword(true);
+                      setShowQuickAdminPassword(false);
                     }
                     setActionError(null);
                   }}
@@ -2864,7 +2874,7 @@ export function SettingsView({
                     type="button"
                     onClick={() => {
                       setQuickAdminPassword(makeStaffPassword());
-                      setShowQuickAdminPassword(true);
+                      setShowQuickAdminPassword(false);
                     }}
                     className="min-h-[52px] px-4 py-2 text-sm font-bold text-[#092C44] bg-amber-300 rounded-lg hover:bg-amber-200 cursor-pointer whitespace-nowrap"
                   >
@@ -2906,7 +2916,13 @@ export function SettingsView({
                 resetMemberForm(true);
                 setInviteSuccess(null);
                 setActionError(null);
+                setShowMemberPassword(false);
                 setShowMemberForm(true);
+                window.setTimeout(() => {
+                  document
+                    .getElementById('member-invite-form')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 50);
               }
             }}
             className="w-full min-h-[58px] inline-flex items-center justify-center gap-2 px-6 py-3.5 text-base sm:text-lg font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5C3A] cursor-pointer"
@@ -2951,9 +2967,17 @@ export function SettingsView({
                       <strong className="font-sans">{lang === 'bn' ? 'ইমেইল:' : 'Email:'}</strong>{' '}
                       {inviteSuccess.email}
                     </span>
-                    <span>
-                      <strong className="font-sans">{lang === 'bn' ? 'পাসওয়ার্ড:' : 'Password:'}</strong>{' '}
-                      {inviteSuccess.password}
+                    <span className="inline-flex items-center gap-1.5">
+                      <strong className="font-sans">{lang === 'bn' ? 'অস্থায়ী পাসওয়ার্ড:' : 'Temporary password:'}</strong>{' '}
+                      {showInvitePassword ? inviteSuccess.password : '••••••••'}
+                      <button
+                        type="button"
+                        onClick={() => setShowInvitePassword((v) => !v)}
+                        aria-label={showInvitePassword ? (lang === 'bn' ? 'পাসওয়ার্ড লুকান' : 'Hide password') : lang === 'bn' ? 'পাসওয়ার্ড দেখান' : 'Show password'}
+                        className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                      >
+                        {showInvitePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
                     </span>
                   </div>
                   <p className="text-xs text-amber-900">
@@ -2964,13 +2988,18 @@ export function SettingsView({
                 </div>
               )}
               <pre className="whitespace-pre-wrap break-words bg-white border border-emerald-200 rounded-lg p-3.5 text-sm text-slate-800 leading-relaxed">
-                {inviteMessageFor(
-                  inviteSuccess.email,
-                  inviteSuccess.name,
-                  inviteSuccess.role,
-                  inviteSuccess.mode,
-                  inviteSuccess.password
-                )}
+                {(() => {
+                  const text = inviteMessageFor(
+                    inviteSuccess.email,
+                    inviteSuccess.name,
+                    inviteSuccess.role,
+                    inviteSuccess.mode,
+                    inviteSuccess.password
+                  );
+                  return !showInvitePassword && inviteSuccess.password
+                    ? text.split(inviteSuccess.password).join('••••••••')
+                    : text;
+                })()}
               </pre>
               <div className="flex flex-wrap gap-2">
                 <a
@@ -3050,7 +3079,7 @@ export function SettingsView({
                       setMemberCreateMode('direct');
                       if (!memberPassword) {
                         setMemberPassword(makeStaffPassword());
-                        setShowMemberPassword(true);
+                        setShowMemberPassword(false);
                       }
                       setExistingAuthFallback(null);
                       setActionError(null);
@@ -4099,9 +4128,10 @@ export function SettingsView({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteKey(delKey)}
-                        className="p-1.5 text-slate-400 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-700 border border-red-200 rounded hover:bg-red-50 cursor-pointer" aria-label={lang === 'bn' ? `মুছুন: ${docItem.nameBn}` : `Delete: ${docItem.nameEn || docItem.nameBn}`} title={lang === 'bn' ? 'মুছুন' : 'Delete'}
                       >
                         <Trash2 className="w-4 h-4" />
+                        <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
                       </button>
                     )}
                   </div>
@@ -4111,7 +4141,7 @@ export function SettingsView({
           </div>
 
           <form
-            onSubmit={handleDocSubmit}
+            id="doc-edit-form" onSubmit={handleDocSubmit}
             className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-4"
           >
             <div className="flex items-center justify-between">
@@ -4253,6 +4283,16 @@ export function SettingsView({
                         {formatNumber(verifiedPrev, lang)}
                       </span>
                     </p>
+                    {(() => {
+                      const rates = getClassFeeRates(cls);
+                      return (
+                        <p className="text-slate-500 mt-0.5 font-mono-tabular">
+                          {lang === 'bn'
+                            ? `ফি: মাসিক ৳${formatNumber(rates.monthlyFee, 'bn')} · ভর্তি ৳${formatNumber(rates.admissionFee, 'bn')} · সেশন ৳${formatNumber(rates.sessionFee, 'bn')} · উন্নয়ন ৳${formatNumber(rates.developmentFee, 'bn')} · পরীক্ষা ফি ৳${formatNumber(rates.examFee, 'bn')}`
+                            : `Fees: Monthly ৳${rates.monthlyFee} · Admission ৳${rates.admissionFee} · Session ৳${rates.sessionFee} · Development ৳${rates.developmentFee} · Exam fee ৳${rates.examFee}`}
+                        </p>
+                      );
+                    })()}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
@@ -4287,9 +4327,10 @@ export function SettingsView({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteKey(delKey)}
-                        className="p-1.5 text-slate-400 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-700 border border-red-200 rounded hover:bg-red-50 cursor-pointer" aria-label={lang === 'bn' ? `মুছুন: ${cls.nameBn}` : `Delete: ${cls.nameEn || cls.nameBn}`} title={lang === 'bn' ? 'মুছুন' : 'Delete'}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
                       </button>
                     )}
                   </div>
@@ -4299,7 +4340,7 @@ export function SettingsView({
           </div>
 
           <form
-            onSubmit={handleClassSubmit}
+            id="class-edit-form" onSubmit={handleClassSubmit}
             className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3"
           >
             <div className="flex items-center justify-between">
@@ -4497,9 +4538,10 @@ export function SettingsView({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteKey(delKey)}
-                          className="p-1.5 text-slate-400 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-700 border border-red-200 rounded hover:bg-red-50 cursor-pointer" aria-label={lang === 'bn' ? `মুছুন: ${s.nameBn}` : `Delete: ${s.nameEn || s.nameBn}`} title={lang === 'bn' ? 'মুছুন' : 'Delete'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
+                          <span>{lang === 'bn' ? 'মুছুন' : 'Delete'}</span>
                         </button>
                       )
                     )}
@@ -4510,7 +4552,7 @@ export function SettingsView({
           </div>
 
           <form
-            onSubmit={handleSubjectSubmit}
+            id="subject-edit-form" onSubmit={handleSubjectSubmit}
             className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3"
           >
             <div className="flex items-center justify-between">

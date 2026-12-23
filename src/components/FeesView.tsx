@@ -5,9 +5,11 @@ import {
   ArrowLeft,
   Banknote,
   CheckCircle2,
+  Copy,
   Download,
   Edit3,
   Link2,
+  MessageCircle,
   Plus,
   Printer,
   Receipt,
@@ -51,6 +53,8 @@ import {
   summarizeFeeLedger,
 } from '../lib/feeLedger';
 import { studentMonthlyDueNet } from '../lib/guardianMessages';
+import { formatReceiptNo } from '../lib/accounts';
+import { buildSmsReminderUrl, buildWhatsAppReminderUrl } from '../lib/v2/annualAudit';
 import type {
   AcademicClass,
   ClassLevel,
@@ -454,7 +458,7 @@ export function FeesView({
   ) => {
     const kind = resolveFeeKindFromPayment(payment);
     setPrintingReceipt({
-      receiptNo: payment.receiptNo || `REC-${payment.dateKey.replace(/-/g, '')}`,
+      receiptNo: formatReceiptNo(payment),
       dateKey: payment.dateKey,
       paidAmount: payment.paidAmount,
       paymentMethod: payment.paymentMethod,
@@ -526,7 +530,7 @@ export function FeesView({
       const savedStudent = collectingStudent;
       setCollectingStudent(null);
       setPrintingReceipt({
-        receiptNo: saved.receiptNo,
+        receiptNo: formatReceiptNo({ receiptNo: saved.receiptNo, dateKey: dateDraft }),
         dateKey: dateDraft,
         paidAmount,
         paymentMethod,
@@ -790,8 +794,8 @@ export function FeesView({
                   <Users className="w-4 h-4 text-[#136F46] shrink-0" />
                   <span>
                     {lang === 'bn'
-                      ? `সহোদর ছাড় নীতিমালা কার্যকর (${formatNumber(siblingPlan.groups.length, 'bn')}টি পরিবার): প্রতিটি পরিবারের একজন শিক্ষার্থী ১০০% নির্ধারিত ফি এবং অন্যান্য সহোদর ৫০% অর্ধ-বেতন সুবিধা পাবেন।`
-                      : `Sibling Concession Active (${siblingPlan.groups.length} families): 1 Full 100%, other siblings 50% concession.`}
+                      ? `সহোদর ছাড় নীতিমালা কার্যকর (${formatNumber(siblingPlan.groups.length, 'bn')}টি পরিবার): প্রতিটি পরিবারের প্রথমজন পূর্ণ ফি দেবেন, অন্য সহোদররা ৫০% ছাড়ে অর্ধেক ফি দেবেন।`
+                      : `Sibling Concession Active (${siblingPlan.groups.length} families): first child pays full fee, other siblings get 50% off (half fee).`}
                   </span>
                 </div>
                 <button
@@ -893,7 +897,9 @@ export function FeesView({
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
               <p className="text-xs font-medium text-slate-500">
-                {lang === 'bn' ? 'সর্বমোট বকেয়া' : 'Total Remaining Due'}
+                {lang === 'bn'
+                  ? `বকেয়া (${activeHeadLabel} · সময়কাল: ${activePeriod.periodLabelBn})`
+                  : `Due (${activeHeadLabel} · Period: ${activePeriod.periodLabelEn})`}
               </p>
               <p className="mt-1.5 font-mono-tabular text-2xl font-bold text-red-700">
                 ৳ {formatNumber(totals.due, lang)}
@@ -1888,7 +1894,7 @@ export function FeesView({
                         >
                           <div className="min-w-0">
                             <p className="font-mono-tabular font-semibold text-emerald-950">
-                              ৳{formatNumber(p.paidAmount, lang)} · {feeEntryLabelBn(p.entryType)} · {p.receiptNo}
+                              ৳{formatNumber(p.paidAmount, lang)} · {feeEntryLabelBn(p.entryType)} · {formatReceiptNo(p)}
                             </p>
                             <p className="text-xs text-emerald-800 truncate">
                               {p.dateKey} {p.notes ? `· ${p.notes}` : ''}
@@ -2066,6 +2072,18 @@ export function FeesView({
             Math.min(printingReceipt.waiverForPeriod || 0, printingReceipt.expectedAmount) -
             printingReceipt.totalPaidForPeriod
         );
+        const receiptShareText =
+          lang === 'bn'
+            ? `আসসালামু আলাইকুম। ${madrasaName} — রসিদ নং: ${printingReceipt.receiptNo}\nশিক্ষার্থী: ${printingReceipt.student.nameBn}\nখাত: ${printingReceipt.feeTypeLabelBn} (${printingReceipt.periodLabelBn})\nতারিখ: ${printingReceipt.dateKey}\nপরিশোধিত: ৳${formatNumber(printingReceipt.paidAmount, 'bn')}। জাযাকাল্লাহু খাইরান।`
+            : `Assalamu Alaikum. ${madrasaName} — Receipt: ${printingReceipt.receiptNo}\nStudent: ${printingReceipt.student.nameEn || printingReceipt.student.nameBn}\nHead: ${printingReceipt.feeTypeLabelEn} (${printingReceipt.periodLabelEn})\nDate: ${printingReceipt.dateKey}\nPaid: BDT ${printingReceipt.paidAmount}. JazakAllah Khair.`;
+        const receiptWaUrl = buildWhatsAppReminderUrl(
+          printingReceipt.student.guardianPhone,
+          receiptShareText
+        );
+        const receiptSmsUrl = buildSmsReminderUrl(
+          printingReceipt.student.guardianPhone,
+          receiptShareText
+        );
         return (
           <div
             className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-2 sm:p-4 pt-safe overflow-y-auto"
@@ -2090,7 +2108,40 @@ export function FeesView({
                     {lang === 'bn' ? 'অফিসিয়াল টাকার রসিদ' : 'Official Money Receipt'}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {receiptWaUrl && (
+                    <a
+                      href={receiptWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38]"
+                      title="WhatsApp"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+                  {receiptSmsUrl && (
+                    <a
+                      href={receiptSmsUrl}
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
+                      title="SMS"
+                    >
+                      SMS
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(receiptShareText).catch(() => undefined);
+                      onNotify?.(lang === 'bn' ? 'রসিদের তথ্য কপি হয়েছে' : 'Receipt details copied');
+                    }}
+                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    title={lang === 'bn' ? 'রসিদ কপি' : 'Copy receipt'}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'কপি' : 'Copy'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -2197,7 +2248,8 @@ export function FeesView({
                   </div>
                 </div>
 
-                <table className="w-full text-left border-collapse border border-slate-200">
+                <div className="overflow-x-auto -mx-2 px-2">
+                <table className="w-full min-w-[480px] text-[11px] sm:text-xs text-left border-collapse border border-slate-200">
                   <thead>
                     <tr className="bg-slate-100 border-b border-slate-200 text-xs font-semibold text-slate-700">
                       <th className="py-2.5 px-3 border-r border-slate-200">
@@ -2257,6 +2309,7 @@ export function FeesView({
                     </tr>
                   </tbody>
                 </table>
+                </div>
 
                 <div className="bg-[#F6F8FA] border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div>

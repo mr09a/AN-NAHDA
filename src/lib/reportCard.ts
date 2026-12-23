@@ -71,6 +71,50 @@ export function isPublishedResult(result: Pick<ExamResult, 'published'>): boolea
   return result.published === true;
 }
 
+/**
+ * Full marks that can safely be printed / used in calculations.
+ * A stored value that is missing, non-finite or <= 0 falls back to the
+ * written+MCQ+oral split, and finally to the standard 100 — a marksheet
+ * must never show a blank/0 "Full Marks" column.
+ */
+export function effectiveFullMarks(subject: {
+  fullMarks?: number | null;
+  writtenMarks?: number | null;
+  mcqMarks?: number | null;
+  oralPracticalMarks?: number | null;
+}): number {
+  const full = Number(subject?.fullMarks);
+  if (Number.isFinite(full) && full > 0) return full;
+  const parts =
+    Math.max(0, Number(subject?.writtenMarks) || 0) +
+    Math.max(0, Number(subject?.mcqMarks) || 0) +
+    Math.max(0, Number(subject?.oralPracticalMarks) || 0);
+  return parts > 0 ? parts : 100;
+}
+
+/**
+ * Pass marks that can safely be printed / used in calculations.
+ *
+ * Stored pass marks are sometimes copied from a 100-mark subject onto a
+ * 50-mark one (pass 33/50), left at 0, or set above the full marks.
+ * Anything missing/invalid, or outside a sane 25%–50% band of the full
+ * marks, is replaced by the board standard: ceil(33% of full marks)
+ * (full 50 -> pass 17, full 100 -> pass 33). A deliberately configured
+ * pass mark inside that band (e.g. 40/100) is kept as-is.
+ */
+export function effectivePassMarks(
+  fullMarks: number,
+  passMarks?: number | null
+): number {
+  const full = Number.isFinite(fullMarks) && fullMarks > 0 ? fullMarks : 100;
+  const standard = Math.ceil(full * 0.33);
+  const pass = Number(passMarks);
+  if (!Number.isFinite(pass) || pass <= 0 || pass > full) return standard;
+  const ratio = pass / full;
+  if (ratio < 0.25 || ratio > 0.5) return standard;
+  return Math.round(pass);
+}
+
 /** Average as a percentage of full marks (0 when there are no full marks). */
 export function averagePercent(
   result: Pick<ExamResult, 'totalObtained' | 'totalFullMarks' | 'averagePercent'>

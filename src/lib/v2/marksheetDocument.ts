@@ -7,6 +7,8 @@ import {
 import {
   averagePercent as calcAveragePercent,
   dedupeExamResults,
+  effectiveFullMarks,
+  effectivePassMarks,
   meritRanks,
   normalizeExamYear,
   resultTerm,
@@ -62,6 +64,7 @@ export interface MarksheetSubjectRow {
   grade: LetterGrade;
   gpa: number;
   passed: boolean;
+  isOptional: boolean;
 }
 
 export interface DetailedMarksheetItem {
@@ -102,7 +105,12 @@ export interface DetailedMarksheetItem {
 
 export interface ClassMarksheetSummary {
   classObj: AcademicClass;
+  /** Every student enrolled in the class (পরীক্ষার্থী). */
+  studentCount: number;
+  /** Students with at least one subject mark entered. */
   evaluatedCount: number;
+  /** Students with every subject mark entered. */
+  completeCount: number;
   partialCount: number;
   incompleteCount: number;
   passedCount: number;
@@ -119,6 +127,11 @@ export interface ClassMarksheetSummary {
 export interface MarksheetBatchBundle {
   items: DetailedMarksheetItem[];
   classSummaries: ClassMarksheetSummary[];
+  /** Sheets/students in this bundle (পরীক্ষার্থী). */
+  totalStudents: number;
+  /** Students with every subject entered. */
+  totalComplete: number;
+  /** Students with at least one subject entered. */
   totalEvaluated: number;
   totalPartial: number;
   totalIncomplete: number;
@@ -161,7 +174,7 @@ function buildAcademicRemarks(
     };
   }
   if (!result.passed) {
-    const failedRows = rows.filter((r) => !r.passed);
+    const failedRows = rows.filter((r) => r.entered && !r.passed && !r.isOptional);
     const bnNames = failedRows
       .slice(0, 3)
       .map((r) => r.nameBn)
@@ -222,6 +235,141 @@ function buildAcademicRemarks(
     remarkEn: weakestRow
       ? `Passed; regular practice in ${weakestRow.nameEn || weakestRow.nameBn} will further improve overall results.`
       : 'Passed; consistent daily study is recommended to improve grades.',
+  };
+}
+
+
+interface SubjectEvaluation {
+  rows: MarksheetSubjectRow[];
+  hasPartBreakdown: boolean;
+  enteredCount: number;
+  missingCount: number;
+  /** Failed compulsory subjects (a failed optional subject never fails the student). */
+  failedSubjectCount: number;
+  isComplete: boolean;
+  liveTotalObtained: number;
+  totalFullMarks: number;
+  totalPassMarks: number;
+  displayTotalFullMarks: number;
+  displayTotalPassMarks: number;
+  displayPassed: boolean;
+  displayGpa: number;
+  displayLetterGrade: LetterGrade;
+  averagePercent: number;
+}
+
+/**
+ * Recompute one student's sheet from the actual entered marks.
+ * Stored result totals/GPA/passed can be stale (e.g. after a subject's
+ * full/pass marks were corrected), so the printed sheet and every
+ * summary count derive from these rows, never from the stored summary.
+ * Full/pass marks are normalised (see effectiveFullMarks /
+ * effectivePassMarks) so a 50-mark subject never prints pass 33.
+ * An incomplete result has no GPA and is never "passed".
+ */
+function evaluateSubjects(
+  subjectsForSheet: ExamSubject[],
+  res: ExamResult,
+  highestBySubject: Map<string, number> | null
+): SubjectEvaluation {
+  let hasPartBreakdown = false;
+  let totalFullMarks = 0;
+  let totalPassMarks = 0;
+
+  const rows: MarksheetSubjectRow[] = subjectsForSheet.map((subj) => {
+    const fullMarks = effectiveFullMarks(subj);
+    const passMarks = effectivePassMarks(fullMarks, subj.passMarks);
+    const entry = res.marksBySubject?.[subj.id];
+    const total = entry ? Math.max(0, Math.min(fullMarks, Number(entry.total) || 0)) : 0;
+    const written = entry ? Math.max(0, Number(entry.written) || 0) : 0;
+    const mcq = entry ? Math.max(0, Number(entry.mcq) || 0) : 0;
+    const oral = entry ? Math.max(0, Number(entry.oral) || 0) : 0;
+    const directTotal =
+      Boolean(entry?.directTotal) || (written === 0 && mcq === 0 && oral === 0 && total > 0);
+    if (!directTotal && (written > 0 || mcq > 0 || oral > 0)) {
+      hasPartBreakdown = true;
+    }
+    const pct = fullMarks > 0 ? Math.round((total / fullMarks) * 1000) / 10 : 0;
+    const entered = Boolean(entry);
+    const passed = entered && total >= passMarks;
+    const gradeInfo = passed
+      ? getGradeFromPercentage(pct)
+      : { grade: 'F' as LetterGrade, gpa: 0 };
+    totalFullMarks += fullMarks;
+    totalPassMarks += passMarks;
+
+    return {
+      subjectId: subj.id,
+      code: subj.code,
+      nameBn: subj.nameBn,
+      nameEn: subj.nameEn || subj.nameBn,
+      fullMarks,
+      passMarks,
+      written,
+      mcq,
+      oral,
+      directTotal,
+      entered,
+      total,
+      percent: pct,
+      highestInClass: highestBySubject ? (highestBySubject.get(subj.id) ?? null) : null,
+      grade: gradeInfo.grade,
+      gpa: gradeInfo.gpa,
+      passed,
+      isOptional: Boolean(subj.isOptional),
+    };
+  });
+
+  const enteredRows = rows.filter((r) => r.entered);
+  const enteredCount = enteredRows.length;
+  const missingCount = rows.length - enteredCount;
+  const isComplete = rows.length > 0 && missingCount === 0;
+  const hasCompulsory = rows.some((r) => !r.isOptional);
+  const compulsoryRows = hasCompulsory ? rows.filter((r) => !r.isOptional) : rows;
+  const optionalRows = hasCompulsory ? rows.filter((r) => r.isOptional) : [];
+  const failedSubjectCount = compulsoryRows.filter((r) => r.entered && !r.passed).length;
+  const liveTotalObtained = enteredRows.reduce((acc, r) => acc + r.total, 0);
+  const displayTotalFullMarks =
+    enteredCount > 0 ? enteredRows.reduce((acc, r) => acc + r.fullMarks, 0) : totalFullMarks;
+  const displayTotalPassMarks =
+    enteredCount > 0 ? enteredRows.reduce((acc, r) => acc + r.passMarks, 0) : totalPassMarks;
+
+  const displayPassed = isComplete && failedSubjectCount === 0;
+  let displayGpa = 0;
+  if (displayPassed && compulsoryRows.length > 0) {
+    const compulsoryGpaSum = compulsoryRows.reduce((acc, r) => acc + r.gpa, 0);
+    const optionalBonus = optionalRows.reduce(
+      (acc, r) => acc + (r.passed && r.gpa > 2.0 ? r.gpa - 2.0 : 0),
+      0
+    );
+    displayGpa =
+      Math.round(
+        Math.min(5.0, (compulsoryGpaSum + optionalBonus) / compulsoryRows.length) * 100
+      ) / 100;
+  }
+  const displayLetterGrade: LetterGrade = isComplete
+    ? getGradeFromGpa(displayGpa, displayPassed)
+    : 'F';
+
+  return {
+    rows,
+    hasPartBreakdown,
+    enteredCount,
+    missingCount,
+    failedSubjectCount,
+    isComplete,
+    liveTotalObtained,
+    totalFullMarks,
+    totalPassMarks,
+    displayTotalFullMarks,
+    displayTotalPassMarks,
+    displayPassed,
+    displayGpa,
+    displayLetterGrade,
+    averagePercent:
+      displayTotalFullMarks > 0
+        ? Math.round((liveTotalObtained / displayTotalFullMarks) * 1000) / 10
+        : 0,
   };
 }
 
@@ -300,16 +448,6 @@ export function buildMarksheetBatchBundle(input: {
       .filter((s) => s.classId === cls.id)
       .sort((a, b) => a.order - b.order);
 
-    const isResultComplete = (res: ExamResult): boolean =>
-      configuredSubjects.length === 0
-        ? Object.keys(res.marksBySubject || {}).length > 0
-        : configuredSubjects.every((subj) => Boolean(res.marksBySubject?.[subj.id]));
-
-    const completeResults = scopedResults.filter(isResultComplete);
-    const liveMeritMap = !readOnlyGuardian ? meritRanks(completeResults) : new Map<string, number>();
-
-    const canShowClassStats = !readOnlyGuardian && completeResults.length >= 2;
-
     const highestBySubject = new Map<string, number>();
     if (!readOnlyGuardian && scopedResults.length >= 2) {
       for (const res of scopedResults) {
@@ -321,57 +459,126 @@ export function buildMarksheetBatchBundle(input: {
         }
       }
     }
+    const highestForSheet =
+      !readOnlyGuardian && scopedResults.length >= 2 ? highestBySubject : null;
+
+    // Evaluate EVERY student in the class from the actual entered marks
+    // (students without a result count as incomplete, never as failed),
+    // so the class summary, merit and topper cannot drift from the sheets.
+    const classStudents = students.filter((st) => st.classId === cls.id);
+    const evaluationByStudentId = new Map<string, SubjectEvaluation>();
+    for (const stu of classStudents) {
+      const res = resultByStudentId.get(stu.id);
+      const subjectsForSheet =
+        configuredSubjects.length > 0
+          ? configuredSubjects
+          : res
+            ? buildFallbackSubjectsForResult(res)
+            : [];
+      const placeholder: ExamResult = res ?? {
+        id: `unentered_${year}_${term}_${stu.id}`,
+        examYear: year,
+        term,
+        examTitle,
+        studentId: stu.id,
+        classId: cls.id,
+        marksBySubject: {},
+        totalObtained: 0,
+        totalFullMarks: 0,
+        gpa: 0,
+        letterGrade: 'F',
+        passed: false,
+        published: false,
+        meritPosition: null,
+        updatedBy: '',
+        updatedAt: null,
+      };
+      evaluationByStudentId.set(
+        stu.id,
+        evaluateSubjects(subjectsForSheet, placeholder, highestForSheet)
+      );
+    }
+    const evaluations = Array.from(evaluationByStudentId.values());
+    const completeEvaluations = evaluations.filter((e) => e.isComplete);
+    const partialCount = evaluations.filter((e) => !e.isComplete && e.enteredCount > 0).length;
+    const evaluatedCount = evaluations.filter((e) => e.enteredCount > 0).length;
+
+    // Merit from recomputed GPA/total of complete, passed students only.
+    const liveMeritMap = !readOnlyGuardian
+      ? meritRanks(
+          classStudents
+            .filter((stu) => evaluationByStudentId.get(stu.id)?.isComplete)
+            .map((stu) => {
+              const ev = evaluationByStudentId.get(stu.id)!;
+              const base = resultByStudentId.get(stu.id)!;
+              return {
+                ...base,
+                totalObtained: ev.liveTotalObtained,
+                totalFullMarks: ev.totalFullMarks,
+                averagePercent: ev.averagePercent,
+                gpa: ev.displayGpa,
+                letterGrade: ev.displayLetterGrade,
+                passed: ev.displayPassed,
+              };
+            })
+        )
+      : new Map<string, number>();
+
+    const canShowClassStats = !readOnlyGuardian && completeEvaluations.length >= 2;
 
     const classAvgPercent = canShowClassStats
       ? Math.round(
-          (completeResults.reduce((acc, r) => acc + calcAveragePercent(r), 0) /
-            completeResults.length) *
+          (completeEvaluations.reduce((acc, e) => acc + e.averagePercent, 0) /
+            completeEvaluations.length) *
             10
         ) / 10
       : null;
 
     const classTopTotal = canShowClassStats
-      ? Math.max(...completeResults.map((r) => r.totalObtained || 0))
+      ? Math.max(...completeEvaluations.map((e) => e.liveTotalObtained))
       : null;
 
-    // Class-level summary metrics (complete results only)
-    const passedCount = completeResults.filter((r) => r.passed).length;
-    const failedCount = completeResults.length - passedCount;
-    const aPlusCount = completeResults.filter((r) => r.letterGrade === 'A+').length;
+    // Class summary, all from the evaluations above:
+    // পরীক্ষার্থী = studentCount, উত্তীর্ণ/অনুত্তীর্ণ = complete only,
+    // অসম্পূর্ণ = everyone not complete (partial + no marks yet).
+    const passedCount = completeEvaluations.filter((e) => e.displayPassed).length;
+    const failedCount = completeEvaluations.length - passedCount;
+    const aPlusCount = completeEvaluations.filter(
+      (e) => e.displayLetterGrade === 'A+'
+    ).length;
     const passRatePercent =
-      completeResults.length > 0
-        ? Math.round((passedCount / completeResults.length) * 1000) / 10
+      !readOnlyGuardian && completeEvaluations.length > 0
+        ? Math.round((passedCount / completeEvaluations.length) * 1000) / 10
         : 0;
     const avgPctSummary =
-      completeResults.length > 0
+      !readOnlyGuardian && completeEvaluations.length > 0
         ? Math.round(
-            (completeResults.reduce((acc, r) => acc + calcAveragePercent(r), 0) /
-              completeResults.length) *
+            (completeEvaluations.reduce((acc, e) => acc + e.averagePercent, 0) /
+              completeEvaluations.length) *
               10
           ) / 10
         : 0;
 
     let topperStudent: StudentAdmission | null = null;
-    let topperResult: ExamResult | null = null;
+    let topperEvaluation: SubjectEvaluation | null = null;
     if (!readOnlyGuardian) {
-      for (const res of completeResults) {
-        if (!res.passed) continue;
-        if (liveMeritMap.get(res.studentId) === 1) {
-          topperStudent = studentById.get(res.studentId) || null;
-          topperResult = res;
+      for (const stu of classStudents) {
+        const ev = evaluationByStudentId.get(stu.id);
+        if (ev?.displayPassed && liveMeritMap.get(stu.id) === 1) {
+          topperStudent = stu;
+          topperEvaluation = ev;
           break;
         }
       }
     }
 
-    const partialResults = scopedResults.filter((res) => !isResultComplete(res) && Object.keys(res.marksBySubject || {}).length > 0);
-    const incompleteClassCount = Math.max(0, classStudentCount - completeResults.length);
-
     classSummaries.push({
       classObj: cls,
-      evaluatedCount: completeResults.length + partialResults.length,
-      partialCount: partialResults.length,
-      incompleteCount: incompleteClassCount,
+      studentCount: classStudents.length,
+      evaluatedCount,
+      completeCount: completeEvaluations.length,
+      partialCount,
+      incompleteCount: classStudents.length - completeEvaluations.length,
       passedCount,
       failedCount,
       aPlusCount,
@@ -379,8 +586,8 @@ export function buildMarksheetBatchBundle(input: {
       averagePercent: avgPctSummary,
       topperNameBn: topperStudent?.nameBn || null,
       topperNameEn: topperStudent?.nameEn || topperStudent?.nameBn || null,
-      topperGpa: topperResult ? topperResult.gpa : null,
-      topperTotal: topperResult ? topperResult.totalObtained : null,
+      topperGpa: topperEvaluation ? topperEvaluation.displayGpa : null,
+      topperTotal: topperEvaluation ? topperEvaluation.liveTotalObtained : null,
     });
 
     // Determine target students within this class
@@ -413,8 +620,12 @@ export function buildMarksheetBatchBundle(input: {
             ? resB.meritPosition
             : 9999;
         if (rankA !== rankB) return rankA - rankB;
-        if ((resB?.gpa ?? -1) !== (resA?.gpa ?? -1)) return (resB?.gpa ?? -1) - (resA?.gpa ?? -1);
-        if ((resB?.totalObtained ?? -1) !== (resA?.totalObtained ?? -1)) return (resB?.totalObtained ?? -1) - (resA?.totalObtained ?? -1);
+        const evA = evaluationByStudentId.get(a.id);
+        const evB = evaluationByStudentId.get(b.id);
+        if ((evB?.displayGpa ?? -1) !== (evA?.displayGpa ?? -1))
+          return (evB?.displayGpa ?? -1) - (evA?.displayGpa ?? -1);
+        if ((evB?.liveTotalObtained ?? -1) !== (evA?.liveTotalObtained ?? -1))
+          return (evB?.liveTotalObtained ?? -1) - (evA?.liveTotalObtained ?? -1);
       }
       const rollDiff = (a.classRoll ?? 9999) - (b.classRoll ?? 9999);
       if (rollDiff !== 0) return rollDiff;
@@ -434,7 +645,7 @@ export function buildMarksheetBatchBundle(input: {
         classId: cls.id,
         marksBySubject: {},
         totalObtained: 0,
-        totalFullMarks: configuredSubjects.reduce((acc, x) => acc + x.fullMarks, 0),
+        totalFullMarks: configuredSubjects.reduce((acc, x) => acc + effectiveFullMarks(x), 0),
         gpa: 0,
         letterGrade: 'F',
         passed: false,
@@ -444,74 +655,33 @@ export function buildMarksheetBatchBundle(input: {
         updatedAt: null,
       };
 
-      const subjectsForSheet =
-        configuredSubjects.length > 0 ? configuredSubjects : buildFallbackSubjectsForResult(res);
-
-      let hasPartBreakdown = false;
-      let totalFullMarks = 0;
-      let totalPassMarks = 0;
-
-      const subjectRows: MarksheetSubjectRow[] = subjectsForSheet.map((subj) => {
-        const entry = res.marksBySubject?.[subj.id];
-        const total = entry ? Math.max(0, Math.min(subj.fullMarks, Number(entry.total) || 0)) : 0;
-        const written = entry ? Math.max(0, Number(entry.written) || 0) : 0;
-        const mcq = entry ? Math.max(0, Number(entry.mcq) || 0) : 0;
-        const oral = entry ? Math.max(0, Number(entry.oral) || 0) : 0;
-        const directTotal = Boolean(entry?.directTotal) || (written === 0 && mcq === 0 && oral === 0 && total > 0);
-        if (!directTotal && (written > 0 || mcq > 0 || oral > 0)) {
-          hasPartBreakdown = true;
-        }
-        const pct = subj.fullMarks > 0 ? Math.round((total / subj.fullMarks) * 1000) / 10 : 0;
-        const entered = Boolean(entry);
-        const passed = entered && total >= subj.passMarks;
-        const gradeInfo = passed ? getGradeFromPercentage(pct) : { grade: 'F' as LetterGrade, gpa: 0 };
-        totalFullMarks += subj.fullMarks;
-        totalPassMarks += subj.passMarks;
-
-        return {
-          subjectId: subj.id,
-          code: subj.code,
-          nameBn: subj.nameBn,
-          nameEn: subj.nameEn || subj.nameBn,
-          fullMarks: subj.fullMarks,
-          passMarks: subj.passMarks,
-          written,
-          mcq,
-          oral,
-          directTotal,
-          entered,
-          total,
-          percent: pct,
-          highestInClass:
-            !readOnlyGuardian && scopedResults.length >= 2
-              ? (highestBySubject.get(subj.id) ?? null)
-              : null,
-          grade: gradeInfo.grade,
-          gpa: gradeInfo.gpa,
-          passed,
-        };
-      });
-
-      const curriculumMeta = getCurriculumMetaForClass(cls.id);
+      const evaluation =
+        evaluationByStudentId.get(stu.id) ??
+        evaluateSubjects(
+          configuredSubjects.length > 0
+            ? configuredSubjects
+            : buildFallbackSubjectsForResult(res),
+          res,
+          highestForSheet
+        );
+      const subjectRows = evaluation.rows;
       const enteredSubjects = subjectRows.filter((r) => r.entered);
-      const enteredCount = enteredSubjects.length;
-      const missingCount = subjectRows.length - enteredCount;
-      const failedSubjectCount = enteredSubjects.filter((r) => !r.passed).length;
-      const isComplete = subjectRows.length > 0 && missingCount === 0;
-      const liveTotalObtained = enteredSubjects.reduce((acc, r) => acc + r.total, 0);
-      const displayTotalFullMarks =
-        enteredCount > 0
-          ? enteredSubjects.reduce((acc, r) => acc + r.fullMarks, 0)
-          : totalFullMarks;
-      const displayTotalPassMarks =
-        enteredCount > 0
-          ? enteredSubjects.reduce((acc, r) => acc + r.passMarks, 0)
-          : totalPassMarks;
-      const displayPassed = isComplete && failedSubjectCount === 0;
-      const displayGpa = isComplete ? res.gpa : 0;
-      const displayLetterGrade: LetterGrade = isComplete
-        ? res.letterGrade
-        : 'F';
+      const {
+        hasPartBreakdown,
+        enteredCount,
+        missingCount,
+        failedSubjectCount,
+        isComplete,
+        liveTotalObtained,
+        totalFullMarks,
+        totalPassMarks,
+        displayTotalFullMarks,
+        displayTotalPassMarks,
+        displayPassed,
+        displayGpa,
+        displayLetterGrade,
+      } = evaluation;
+      const curriculumMeta = getCurriculumMetaForClass(cls.id);
       const resultStatusEn: 'Passed' | 'Failed' | 'Incomplete' =
         !isComplete ? 'Incomplete' : displayPassed ? 'Passed' : 'Failed';
       const hasResultTotalMismatch =
@@ -580,9 +750,7 @@ export function buildMarksheetBatchBundle(input: {
         hasResultTotalMismatch,
         curriculumMeta,
         averagePercent:
-          displayTotalFullMarks > 0
-            ? Math.round((liveTotalObtained / displayTotalFullMarks) * 1000) / 10
-            : calcAveragePercent(res),
+          subjectRows.length > 0 ? evaluation.averagePercent : calcAveragePercent(res),
         classAveragePercent: classAvgPercent,
         classTopTotal,
         meritPosition,
@@ -602,11 +770,15 @@ export function buildMarksheetBatchBundle(input: {
   return {
     items,
     classSummaries,
+    totalStudents: items.length,
+    totalComplete,
     totalEvaluated: totalComplete + totalPartial,
     totalPartial,
     totalIncomplete,
-    totalPassed: items.filter((i) => i.isComplete && i.result.passed).length,
-    totalFailed: items.filter((i) => i.isComplete && !i.result.passed).length,
-    totalAPlus: items.filter((i) => i.isComplete && i.result.letterGrade === 'A+').length,
+    // উত্তীর্ণ/অনুত্তীর্ণ count complete results only, recomputed from the
+    // entered marks; incomplete students are in neither count.
+    totalPassed: items.filter((i) => i.isComplete && i.displayPassed).length,
+    totalFailed: items.filter((i) => i.isComplete && !i.displayPassed).length,
+    totalAPlus: items.filter((i) => i.isComplete && i.displayLetterGrade === 'A+').length,
   };
 }

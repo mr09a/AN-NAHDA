@@ -653,6 +653,81 @@ export interface DownloadTextFileOptions {
   printFallbackTarget?: HTMLElement | null;
 }
 
+
+/**
+ * Share/save a generated file through the OS share sheet. This is the
+ * fallback that keeps Print/PDF/Download buttons responsive inside an
+ * Android WebView/Capacitor shell that has no native save/print bridge:
+ * blob: downloads and window.print() are silent no-ops there.
+ * Returns true when the share sheet was actually started.
+ */
+function tryShareTextFile(input: {
+  blob: Blob;
+  filename: string;
+  mimeType: string;
+  title: string;
+  lang: LangMode;
+  onNotify?: (msg: string) => void;
+  onShareFailed: () => void;
+}): boolean {
+  const { blob, filename, mimeType, title, lang, onNotify, onShareFailed } = input;
+  try {
+    const nav = navigator as Navigator & {
+      canShare?: (data: ShareData) => boolean;
+      share?: (data: ShareData) => Promise<void>;
+    };
+    if (typeof File === 'undefined' || typeof nav.share !== 'function') return false;
+    const file = new File([blob], filename, { type: `${mimeType};charset=utf-8` });
+    if (typeof nav.canShare === 'function' && !nav.canShare({ files: [file] })) {
+      return false;
+    }
+    void nav
+      .share({ title, files: [file] })
+      .then(() => {
+        onNotify?.(
+          lang === 'bn'
+            ? 'ডকুমেন্ট শেয়ার / সেভ অপশন খোলা হয়েছে — সেখান থেকে ফাইল সেভ বা প্রিন্ট করুন'
+            : 'Document share/save opened — save or print the file from there'
+        );
+      })
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        onShareFailed();
+      });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Native print bridge attempt; onFailed runs when it is missing/rejects. */
+function tryNativePrintFallback(input: {
+  title: string;
+  target?: HTMLElement | null;
+  lang: LangMode;
+  onNotify?: (msg: string) => void;
+  onFailed: () => void;
+}): boolean {
+  const nativePrint = resolveNativePrint();
+  if (!nativePrint) return false;
+  try {
+    markActivePrintTarget(input.target);
+    const result = nativePrint(input.title);
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => input.onFailed());
+    }
+    input.onNotify?.(
+      input.lang === 'bn'
+        ? "প্রিন্ট পর্দা খোলা হয়েছে — 'Save as PDF' বেছে সেভ করুন"
+        : "Print dialog opened — choose 'Save as PDF' to save"
+    );
+    return true;
+  } catch {
+    input.onFailed();
+    return true;
+  }
+}
+
 export function downloadTextFile(options: DownloadTextFileOptions): boolean {
   const {
     content,
@@ -695,24 +770,51 @@ export function downloadTextFile(options: DownloadTextFileOptions): boolean {
           if (errCode === 'save/cancelled') {
             return;
           }
-          if (printFallbackTitle) {
-            const nativePrint = resolveNativePrint();
-            if (nativePrint) {
-              markActivePrintTarget(printFallbackTarget);
-              void nativePrint(printFallbackTitle);
-              onNotify?.(
-                lang === 'bn'
-                  ? "প্রিন্ট পর্দা খোলা হয়েছে — 'Save as PDF' বেছে সেভ করুন"
-                  : "Print dialog opened — choose 'Save as PDF' to save"
-              );
-              return;
+          // Never leave the tap unanswered: share the file, then native
+          // print, then a clear message.
+          const blob = new Blob([payload], { type: `${mimeType};charset=utf-8` });
+          const notifyFailed = () =>
+            onNotify?.(
+              lang === 'bn'
+                ? 'ফাইল সেভ করা যায়নি — নতুন APK আপডেট দিয়ে আবার চেষ্টা করুন'
+                : 'Could not save the file — please update the APK and try again'
+            );
+          const shared = tryShareTextFile({
+            blob,
+            filename,
+            mimeType,
+            title: printFallbackTitle || filename,
+            lang,
+            onNotify,
+            onShareFailed: () => {
+              if (
+                !printFallbackTitle ||
+                !tryNativePrintFallback({
+                  title: printFallbackTitle,
+                  target: printFallbackTarget,
+                  lang,
+                  onNotify,
+                  onFailed: notifyFailed,
+                })
+              ) {
+                notifyFailed();
+              }
+            },
+          });
+          if (!shared) {
+            if (
+              !printFallbackTitle ||
+              !tryNativePrintFallback({
+                title: printFallbackTitle,
+                target: printFallbackTarget,
+                lang,
+                onNotify,
+                onFailed: notifyFailed,
+              })
+            ) {
+              notifyFailed();
             }
           }
-          onNotify?.(
-            lang === 'bn'
-              ? 'ফাইল সেভ করা যায়নি — অনুগ্রহ করে প্রিন্ট / PDF ব্যবহার করুন'
-              : 'Could not save file — please use Print / PDF'
-          );
         });
       return true;
     }
@@ -722,69 +824,40 @@ export function downloadTextFile(options: DownloadTextFileOptions): boolean {
     // 2. Older Android WebView APK (before saveDocument plugin update):
     // Android WebView DownloadManager ignores blob: URLs silently, so never fake a blob download.
     if (isNativeAndroidApp()) {
-      try {
-        const nav = navigator as Navigator & {
-          canShare?: (data: ShareData) => boolean;
-          share?: (data: ShareData) => Promise<void>;
-        };
-        if (typeof File !== 'undefined' && typeof nav.share === 'function' && typeof nav.canShare === 'function') {
-          const file = new File([blob], filename, { type: `${mimeType};charset=utf-8` });
-          if (nav.canShare({ files: [file] })) {
-            void nav
-              .share({
-                title: printFallbackTitle || filename,
-                files: [file],
-              })
-              .then(() => {
-                onNotify?.(
-                  lang === 'bn'
-                    ? 'ডকুমেন্ট শেয়ার / সেভ অপশন খোলা হয়েছে'
-                    : 'Document share/save opened'
-                );
-              })
-              .catch((err: unknown) => {
-                if (err instanceof Error && err.name === 'AbortError') {
-                  return;
-                }
-                const nativePrint = resolveNativePrint();
-                if (nativePrint && printFallbackTitle) {
-                  markActivePrintTarget(printFallbackTarget);
-                  void nativePrint(printFallbackTitle);
-                } else {
-                  onNotify?.(
-                    lang === 'bn'
-                      ? 'ডকুমেন্ট শেয়ার করা যায়নি — প্রিন্ট / PDF বাটন ব্যবহার করুন'
-                      : 'Could not share document — please use Print / PDF'
-                  );
-                }
-              });
-            return true;
-          }
+      const notifyFailed = () =>
+        onNotify?.(
+          lang === 'bn'
+            ? 'এই অ্যাপে সরাসরি ফাইল সেভের ব্যবস্থা নেই — নতুন APK আপডেট দিন, তাহলে প্রিন্ট / PDF ও ফাইল ডাউনলোড কাজ করবে'
+            : 'This app version cannot save files directly — update the APK for Print / PDF and file download'
+        );
+      const printOrNotify = () => {
+        if (
+          !printFallbackTitle ||
+          !tryNativePrintFallback({
+            title: printFallbackTitle,
+            target: printFallbackTarget,
+            lang,
+            onNotify,
+            onFailed: notifyFailed,
+          })
+        ) {
+          notifyFailed();
         }
-      } catch {
-        // fall through to native print fallback
-      }
-
-      if (printFallbackTitle) {
-        const nativePrint = resolveNativePrint();
-        if (nativePrint) {
-          markActivePrintTarget(printFallbackTarget);
-          void nativePrint(printFallbackTitle);
-          onNotify?.(
-            lang === 'bn'
-              ? "প্রিন্ট পর্দা খোলা হয়েছে — 'Save as PDF' বেছে সেভ করুন (সরাসরি HTML সেভের জন্য নতুন APK আপডেট দিন)"
-              : "Print dialog opened — choose 'Save as PDF' (update APK for direct file save)"
-          );
-          return true;
-        }
-      }
-
-      onNotify?.(
-        lang === 'bn'
-          ? 'মোবাইল অ্যাপে সরাসরি এই ফাইল ডাউনলোডের জন্য নতুন APK আপডেট দিন অথবা প্রিন্ট / PDF ব্যবহার করুন'
-          : 'Update APK for direct file download or use Print / PDF'
-      );
-      return false;
+      };
+      // 1) OS share sheet with the standalone file, 2) native print,
+      // 3) a clear message. The button always reacts.
+      const shared = tryShareTextFile({
+        blob,
+        filename,
+        mimeType,
+        title: printFallbackTitle || filename,
+        lang,
+        onNotify,
+        onShareFailed: printOrNotify,
+      });
+      if (shared) return true;
+      printOrNotify();
+      return true;
     }
 
     // 3. Standard Web Browser (Desktop & Mobile Chrome/Safari/Edge)
@@ -893,6 +966,23 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
     return;
   }
 
+  if (!activeEl) {
+    onNotify?.(
+      lang === 'bn'
+        ? 'প্রিন্ট করার মতো কোনো ডকুমেন্ট পাওয়া যায়নি'
+        : 'No printable document content found'
+    );
+    return;
+  }
+
+  // Last-resort fallback: hand over a standalone HTML file (native save,
+  // OS share sheet, or browser download) so the tap always produces
+  // something the user can open, print or save as PDF.
+  const exportFileFallback = () => {
+    cleanupPrintMarker();
+    exportPrintableHtmlFile(activeEl, title, lang, onNotify);
+  };
+
   hydrateDomPrintLogos(activeEl);
 
   if (activeEl) {
@@ -907,34 +997,21 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
   const nativePrint = resolveNativePrint();
 
   const runLiveNativePrintFallback = () => {
-    if (!nativePrint) {
-      cleanupPrintMarker();
-      onNotify?.(
-        lang === 'bn'
-          ? 'প্রিন্টের পর্দা খোলা যায়নি — আবার প্রিন্ট বাটনে চাপুন'
-          : 'Could not open the print screen — please tap Print again'
-      );
+    const started = tryNativePrintFallback({
+      title,
+      target: activeEl,
+      lang,
+      onNotify,
+      onFailed: exportFileFallback,
+    });
+    if (!started) {
+      exportFileFallback();
       return;
     }
-    try {
-      const result = nativePrint(title);
-      if (result && typeof result.catch === 'function') {
-        result.catch(() => {
-          cleanupPrintMarker();
-          onNotify?.(
-            lang === 'bn'
-              ? 'প্রিন্টের পর্দা খোলা যায়নি — আবার প্রিন্ট বাটনে চাপুন'
-              : 'Could not open the print screen — please tap Print again'
-          );
-        });
-      }
-      setTimeout(cleanupPrintMarker, 20000);
-    } catch {
-      cleanupPrintMarker();
-    }
+    setTimeout(cleanupPrintMarker, 20000);
   };
 
-  if (nativePrintHtml && activeEl) {
+  if (nativePrintHtml) {
     try {
       const standaloneHtml = buildStandalonePrintableHtml(activeEl, title, {
         includeToolbar: false,
@@ -959,6 +1036,14 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
     return;
   }
 
+  // Inside the Android app/WebView without a native print bridge,
+  // window.print() silently does nothing — go straight to the
+  // standalone-file share/save fallback instead of faking a dialog.
+  if (isNativeAndroidApp()) {
+    exportFileFallback();
+    return;
+  }
+
   // Web / mobile browser: open the browser print screen directly.
   // Do NOT second-guess with a timer: on mobile Chrome window.print()
   // returns immediately while the print preview is still opening and
@@ -980,12 +1065,8 @@ export function triggerSmartPrint(options: SmartPrintOptions): void {
     } catch {
       window.removeEventListener('afterprint', restoreTitle);
       restoreTitle();
-      cleanupPrintMarker();
-      onNotify?.(
-        lang === 'bn'
-          ? 'প্রিন্টের পর্দা খোলা যায়নি — “ফাইল ডাউনলোড” বাটন ব্যবহার করুন'
-          : 'Could not open the print screen — please use the Download File button'
-      );
+      // Print screen unavailable: deliver the standalone file instead.
+      exportFileFallback();
     }
   };
   const fontsReady =

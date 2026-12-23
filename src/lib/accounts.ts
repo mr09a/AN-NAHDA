@@ -106,6 +106,50 @@ export function accountMethodLabel(method: PaymentMethod, lang: LangMode): strin
   return meta ? (lang === 'bn' ? meta.bn : meta.en) : method;
 }
 
+/**
+ * Income heads that duplicate the fee register. Fee collections are
+ * already added to income automatically from fee receipts, so entering
+ * the same money again under one of these heads would double-count it.
+ */
+export const FEE_INCOME_CATEGORIES: AccountCategory[] = [
+  'tuition',
+  'admission_fee',
+  'annual_exam_fee',
+  'term_exam_fee',
+  'weekly_exam_fee',
+];
+
+export function isFeeIncomeCategory(category: AccountCategory): boolean {
+  return FEE_INCOME_CATEGORIES.includes(category);
+}
+
+/**
+ * One receipt-number format everywhere: AN-YYYY-000001.
+ * Normalizes legacy/short values (bare number, AN-2026-12) using the
+ * receipt number and the payment date's year; '—' when unknown.
+ */
+export function formatReceiptNo(payment: {
+  receiptNo?: string | null;
+  receiptNumber?: number | null;
+  dateKey?: string | null;
+}): string {
+  const raw = (payment.receiptNo || '').trim().toUpperCase();
+  const full = raw.match(/^AN-(\d{4})-(\d{1,6})$/);
+  if (full) return `AN-${full[1]}-${full[2].padStart(6, '0')}`;
+  const year =
+    (payment.dateKey || '').match(/^(\d{4})/)?.[1] ||
+    raw.match(/(\d{4})/)?.[1] ||
+    String(new Date().getFullYear());
+  const num =
+    typeof payment.receiptNumber === 'number' && payment.receiptNumber > 0
+      ? payment.receiptNumber
+      : /^\d{1,6}$/.test(raw)
+        ? Number(raw)
+        : 0;
+  if (num > 0) return `AN-${year}-${String(num).padStart(6, '0')}`;
+  return raw || '—';
+}
+
 /** Ids of originals cancelled by a void entry. */
 export function voidedAccountEntryIds(entries: AccountEntry[]): Set<string> {
   const ids = new Set<string>();

@@ -239,32 +239,29 @@ export function StudentModal({
     initialSnapshotRef.current = studentToEdit
       ? JSON.stringify([
           studentToEdit.studentType || 'new',
+          studentToEdit.admissionNo,
           studentToEdit.classId,
           String(studentToEdit.classRoll ?? 1),
+          studentToEdit.section || '',
           studentToEdit.nameBn,
           studentToEdit.nameEn,
           studentToEdit.fatherName || '',
           studentToEdit.motherName || '',
+          studentToEdit.birthDate || '',
+          studentToEdit.birthRegNo || '',
+          studentToEdit.bloodGroup || '',
           studentToEdit.guardianName,
+          studentToEdit.guardianRelation || 'পিতা',
           studentToEdit.guardianPhone,
           studentToEdit.guardianPhone2 || '',
+          studentToEdit.siblingGroupId || '',
+          studentToEdit.siblingFeeRole || 'auto',
+          studentToEdit.admissionDate,
+          [...(studentToEdit.submittedDocIds || [])].sort(),
           studentToEdit.address || '',
           studentToEdit.notes,
         ])
-      : JSON.stringify([
-          'existing',
-          defaultClassId || allowedClasses[0]?.id || 'play',
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
-        ]);
+      : '';
   }, [isOpen, studentToEdit, defaultClassId]);
 
   const isDirty = (() => {
@@ -275,24 +272,38 @@ export function StudentModal({
           nameEn.trim() ||
           fatherName.trim() ||
           motherName.trim() ||
+          birthDate.trim() ||
+          birthRegNo.trim() ||
           guardianName.trim() ||
           guardianPhone.trim() ||
+          guardianPhone2.trim() ||
           address.trim() ||
           notes.trim() ||
+          submittedDocIds.length > 0 ||
           bulkNamesText.trim()
       );
     }
     const current = JSON.stringify([
       studentType,
+      admissionNo,
       classId,
       classRoll,
+      section,
       nameBn,
       nameEn,
       fatherName,
       motherName,
+      birthDate,
+      birthRegNo,
+      bloodGroup,
       guardianName,
+      guardianRelation,
       guardianPhone,
       guardianPhone2,
+      siblingGroupId,
+      siblingFeeRole,
+      admissionDate,
+      [...submittedDocIds].sort(),
       address,
       notes,
     ]);
@@ -711,6 +722,9 @@ export function StudentModal({
       className="no-print fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-start sm:items-center justify-center p-2.5 sm:p-4 pt-safe overflow-y-auto"
       role="dialog"
       aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) requestClose();
+      }}
     >
       <div className="animate-modal-pop bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[94dvh] flex flex-col my-auto overflow-hidden shadow-2xl">
         <div className="px-5 sm:px-6 py-4 bg-[#092C44] text-white flex items-center justify-between gap-4 border-b-2 border-[#E5A913]/60">
@@ -1341,11 +1355,15 @@ export function StudentModal({
                 >
                   {GUARDIAN_RELATION_OPTIONS.map((opt) => (
                     <option key={opt.bn} value={opt.bn}>
-                      {lang === 'bn' ? opt.bn : `${opt.en} (${opt.bn})`}
+                      {lang === 'bn' ? opt.bn : opt.en}
                     </option>
                   ))}
                   {!GUARDIAN_RELATION_OPTIONS.some((o) => o.bn === guardianRelation) && (
-                    <option value="__custom__">{guardianRelation}</option>
+                    <option value="__custom__">
+                      {lang === 'bn'
+                        ? guardianRelation
+                        : GUARDIAN_RELATION_OPTIONS.find((o) => o.bn === guardianRelation)?.en || guardianRelation}
+                    </option>
                   )}
                 </select>
               </div>

@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   averagePercent,
   dedupeExamResults,
+  effectiveFullMarks,
+  effectivePassMarks,
   examResultId,
   isLegacyExamResult,
   isPublishedResult,
@@ -174,5 +176,28 @@ describe('direct total marks entry', () => {
     });
     expect(summary.totalObtained).toBe(165);
     expect(summary.passed).toBe(true);
+  });
+});
+
+describe('effective full/pass marks (marksheet)', () => {
+  test('board standard pass marks: full 50 -> 17, full 100 -> 33', () => {
+    expect(effectivePassMarks(50, 33)).toBe(17); // copied from a 100-mark subject
+    expect(effectivePassMarks(100, 17)).toBe(33); // copied from a 50-mark subject
+    expect(effectivePassMarks(100, 0)).toBe(33);
+    expect(effectivePassMarks(50, undefined)).toBe(17);
+    expect(effectivePassMarks(100, 150)).toBe(33); // above full marks
+    expect(effectivePassMarks(30, null)).toBe(10); // ceil(33% of 30)
+  });
+
+  test('deliberately configured pass marks inside a sane band are kept', () => {
+    expect(effectivePassMarks(100, 33)).toBe(33);
+    expect(effectivePassMarks(50, 17)).toBe(17);
+    expect(effectivePassMarks(100, 40)).toBe(40);
+  });
+
+  test('full marks never print as blank/0', () => {
+    expect(effectiveFullMarks({ fullMarks: 50 })).toBe(50);
+    expect(effectiveFullMarks({ fullMarks: 0, writtenMarks: 25, mcqMarks: 15, oralPracticalMarks: 10 })).toBe(50);
+    expect(effectiveFullMarks({ fullMarks: undefined })).toBe(100);
   });
 });

@@ -24,6 +24,7 @@ import {
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import {
   calculateStudentExamSummary,
+  getBoardSubjectsForClass,
   getGradeFromPercentage,
   subjectEntryFromParts,
   subjectEntryFromTotal,
@@ -34,6 +35,8 @@ import { formatNumber, toLatinDigits } from '../lib/i18n';
 import {
   EXAM_TERMS,
   averagePercent,
+  effectiveFullMarks,
+  effectivePassMarks,
   examTermLabel,
   examTitleFor,
   isLegacyExamResult,
@@ -264,6 +267,30 @@ export function ExamResultsView({
     [examSubjects, selectedClassId]
   );
 
+  // Board subjects not loaded yet (e.g. Play): CSV must not be blocked.
+  // Fall back to the standard subject list for this class, using the same
+  // canonical ids the seeder writes (`<classId>-subj-<n>`), so any marks
+  // already entered still line up. The reason is shown to the user.
+  const csvSubjects = useMemo<ExamSubject[]>(() => {
+    if (classSubjects.length > 0) return classSubjects;
+    return getBoardSubjectsForClass(selectedClassId).map((tpl, idx) => ({
+      id: `${selectedClassId}-subj-${idx + 1}`.replace(/[^a-zA-Z0-9_-]/g, ''),
+      classId: selectedClassId,
+      code: tpl.code,
+      nameBn: tpl.nameBn,
+      nameEn: tpl.nameEn,
+      fullMarks: tpl.fullMarks,
+      writtenMarks: tpl.writtenMarks,
+      mcqMarks: tpl.mcqMarks,
+      oralPracticalMarks: tpl.oralPracticalMarks,
+      passMarks: tpl.passMarks,
+      order: idx + 1,
+      isOptional: tpl.isOptional,
+      updatedAt: null,
+    }));
+  }, [classSubjects, selectedClassId]);
+  const usingFallbackCsvSubjects = classSubjects.length === 0;
+
   const classStudents = useMemo(
     () =>
       students
@@ -334,14 +361,71 @@ export function ExamResultsView({
   const publishConfirmPending =
     missingResultCount > 0 && publishConfirmKey === publishKey;
 
+  // The publish button is always visible on the results page (staff);
+  // when it cannot be used, the reason is shown instead of hiding it.
+  const publishBlockedReason: string | null = !onPublishResults
+    ? lang === 'bn'
+      ? 'প্রকাশের ব্যবস্থা এই পেজে যুক্ত হয়নি — অ্যাডমিনকে জানান।'
+      : 'Publishing is not connected on this page — please tell the Admin.'
+    : !canPublish
+      ? lang === 'bn'
+        ? 'ফলাফল প্রকাশের অনুমতি আপনার নেই — শ্রেণী শিক্ষক বা অ্যাডমিন প্রকাশ করবেন।'
+        : 'You do not have publish permission — the class teacher or Admin publishes.'
+      : !canEditSelectedClass
+        ? lang === 'bn'
+          ? 'এই শ্রেণি আপনার দায়িত্বে নয় — শুধু দেখার অনুমতি আছে, প্রকাশ করা যাবে না।'
+          : 'This class is not assigned to you — view only, cannot publish.'
+        : resultsByStudentId.size === 0
+          ? lang === 'bn'
+            ? 'এখনো কোনো শিক্ষার্থীর নম্বর এন্ট্রি হয়নি — নম্বর বসালে প্রকাশ করা যাবে।'
+            : 'No marks entered yet — enter marks first, then publish.'
+          : null;
+
+  // Summary from the actual entered marks: a student counts as
+  // passed/failed only when every subject is entered; everyone else
+  // (partial or no marks) is incomplete, never failed.
   const classSummary = useMemo(() => {
-    const results = Array.from(resultsByStudentId.values());
-    const evaluated = results.length;
-    const passed = results.filter((r) => r.passed).length;
-    const failed = evaluated - passed;
-    const aPlus = results.filter((r) => r.letterGrade === 'A+').length;
-    return { evaluated, passed, failed, aPlus };
-  }, [resultsByStudentId]);
+    let complete = 0;
+    let passed = 0;
+    let aPlus = 0;
+    for (const stu of classStudents) {
+      const res = resultsByStudentId.get(stu.id);
+      if (!res || classSubjects.length === 0) continue;
+      if (!classSubjects.every((subj) => Boolean(res.marksBySubject?.[subj.id]))) continue;
+      complete += 1;
+      const hasCompulsory = classSubjects.some((subj) => !subj.isOptional);
+      const failedCompulsory = classSubjects.some((subj) => {
+        if (hasCompulsory && subj.isOptional) return false;
+        const full = effectiveFullMarks(subj);
+        const obtained = Math.max(
+          0,
+          Math.min(full, Number(res.marksBySubject?.[subj.id]?.total) || 0)
+        );
+        return obtained < effectivePassMarks(full, subj.passMarks);
+      });
+      if (!failedCompulsory) {
+        passed += 1;
+        const summary = calculateStudentExamSummary(
+          classSubjects.map((subj) => ({
+            ...subj,
+            fullMarks: effectiveFullMarks(subj),
+            passMarks: effectivePassMarks(effectiveFullMarks(subj), subj.passMarks),
+          })),
+          res.marksBySubject || {}
+        );
+        if (summary.letterGrade === 'A+') aPlus += 1;
+      }
+    }
+    return {
+      students: classStudents.length,
+      evaluated: resultsByStudentId.size,
+      complete,
+      passed,
+      failed: complete - passed,
+      incomplete: classStudents.length - complete,
+      aPlus,
+    };
+  }, [classStudents, resultsByStudentId, classSubjects]);
 
   const openMarksEditor = (stu: StudentAdmission) => {
     const existing = resultsByStudentId.get(stu.id);
@@ -426,7 +510,15 @@ export function ExamResultsView({
   };
 
   const draftSummary = useMemo(
-    () => calculateStudentExamSummary(classSubjects, marksDraft),
+    () =>
+      calculateStudentExamSummary(
+        classSubjects.map((subj) => ({
+          ...subj,
+          fullMarks: effectiveFullMarks(subj),
+          passMarks: effectivePassMarks(effectiveFullMarks(subj), subj.passMarks),
+        })),
+        marksDraft
+      ),
     [classSubjects, marksDraft]
   );
 
@@ -763,12 +855,19 @@ export function ExamResultsView({
               <>
                 <button
                   type="button"
-                  disabled={classStudents.length === 0 || classSubjects.length === 0}
+                  disabled={classStudents.length === 0}
+                  title={
+                    usingFallbackCsvSubjects
+                      ? lang === 'bn'
+                        ? 'বোর্ড বিষয় লোড হয়নি — আদর্শ ফলব্যাক বিষয় দিয়ে CSV তৈরি হবে'
+                        : 'Board subjects not loaded — CSV will use standard fallback subjects'
+                      : undefined
+                  }
                   onClick={() => {
                     const csv = buildTabulationCsv({
                       classObj,
                       classStudents,
-                      classSubjects,
+                      classSubjects: csvSubjects,
                       resultsByStudentId,
                       meritRankByStudentId,
                     });
@@ -779,11 +878,19 @@ export function ExamResultsView({
                       mimeType: 'text/csv',
                       lang,
                       onNotify,
-                      successMessageBn: 'ট্যাবুলেশন CSV ফাইল ডাউনলোড হয়েছে',
-                      successMessageEn: 'Tabulation CSV downloaded',
+                      successMessageBn: usingFallbackCsvSubjects
+                        ? 'বোর্ড বিষয় লোড হয়নি বলে আদর্শ ফলব্যাক বিষয় দিয়ে CSV তৈরি হয়েছে — স্থায়ী ঠিক করতে নিচ থেকে বিষয় লোড করুন'
+                        : 'ট্যাবুলেশন CSV ফাইল ডাউনলোড হয়েছে',
+                      successMessageEn: usingFallbackCsvSubjects
+                        ? 'Board subjects are not loaded, so the CSV used standard fallback subjects — load subjects below to fix permanently'
+                        : 'Tabulation CSV downloaded',
                     });
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-lg whitespace-nowrap shrink-0 ${
+                    classStudents.length === 0
+                      ? 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed'
+                      : 'text-[#136F46] bg-emerald-50 border-emerald-200 hover:bg-emerald-100 cursor-pointer'
+                  }`}
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'CSV এক্সপোর্ট' : 'CSV Export'}</span>
@@ -835,10 +942,15 @@ export function ExamResultsView({
           </div>
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
             <p className="text-xs text-slate-500">
-              {lang === 'bn' ? 'রেজাল্ট এন্ট্রি সম্পন্ন' : 'Evaluated'}
+              {lang === 'bn' ? 'সব বিষয়ের নম্বর এন্ট্রি সম্পন্ন' : 'Complete Results'}
             </p>
             <p className="font-mono-tabular text-lg font-bold text-slate-900 mt-0.5">
-              {formatNumber(classSummary.evaluated, lang)}
+              {formatNumber(classSummary.complete, lang)}
+              <span className="text-xs font-semibold text-amber-700">
+                {' '}
+                · {lang === 'bn' ? 'অসম্পূর্ণ' : 'Incomplete'}{' '}
+                {formatNumber(classSummary.incomplete, lang)}
+              </span>
             </p>
           </div>
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
@@ -860,17 +972,27 @@ export function ExamResultsView({
           </div>
         </div>
 
-        {!readOnlyGuardian && canPublish && canEditSelectedClass && onPublishResults && resultsByStudentId.size > 0 && (
+        {!readOnlyGuardian && usingFallbackCsvSubjects && classStudents.length > 0 && (
+          <p className="text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3">
+            {lang === 'bn'
+              ? `⚠️ ${classObj?.nameBn || selectedClassId}-এর বোর্ড বিষয় এখনো লোড হয়নি। তাই CSV এক্সপোর্ট বন্ধ না করে আদর্শ ফলব্যাক বিষয় (${formatNumber(csvSubjects.length, 'bn')}টি) দিয়ে তৈরি করা হবে। নম্বর এন্ট্রির জন্য নিচ থেকে বিষয় লোড করুন।`
+              : `⚠️ Board subjects are not loaded for ${classObj?.nameEn || selectedClassId} yet. CSV export stays available using standard fallback subjects (${csvSubjects.length}). Load subjects below for marks entry.`}
+          </p>
+        )}
+
+        {!readOnlyGuardian && (
           <div className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-lg p-3">
             <p className="text-xs text-emerald-900">
-              {allPublished
+              {publishBlockedReason ? (
+                <span className="font-semibold text-slate-700">{publishBlockedReason}</span>
+              ) : allPublished
                 ? lang === 'bn'
                   ? 'এই শ্রেণির ফলাফল প্রকাশিত — অভিভাবকরা নিজের সন্তানের রিপোর্ট কার্ড দেখতে পাচ্ছেন।'
                   : 'Published — guardians can see their own child report card.'
                 : lang === 'bn'
                   ? `প্রকাশিত ${formatNumber(publishedCount, 'bn')}/${formatNumber(resultsByStudentId.size, 'bn')} জন। প্রকাশ করলে অভিভাবকরা নিজের সন্তানের রিপোর্ট কার্ড ও মেধাক্রম দেখতে পাবেন।`
                   : `Published ${publishedCount}/${resultsByStudentId.size}. Publishing lets guardians see their own child report card and merit.`}
-              {missingResultCount > 0 && (
+              {!publishBlockedReason && missingResultCount > 0 && (
                 <span className="block mt-1 font-bold text-amber-800">
                   {lang === 'bn'
                     ? `⚠️ এই শ্রেণির ${formatNumber(missingResultCount, 'bn')} জন শিক্ষার্থীর ফলাফল এখনো এন্ট্রি হয়নি।`
@@ -885,8 +1007,10 @@ export function ExamResultsView({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={publishing}
+                disabled={publishing || Boolean(publishBlockedReason)}
+                title={publishBlockedReason || undefined}
                 onClick={async () => {
+                  if (!onPublishResults || publishBlockedReason) return;
                   // Incomplete class: first press only warns (how many are
                   // missing); publishing anyway needs a second press.
                   if (missingResultCount > 0 && !publishConfirmPending) {
@@ -916,7 +1040,11 @@ export function ExamResultsView({
                     setPublishing(false);
                   }
                 }}
-                className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
+                className={`min-h-[40px] px-4 py-2 text-xs font-bold rounded-lg ${
+                  publishing || publishBlockedReason
+                    ? 'text-slate-500 bg-slate-300 cursor-not-allowed'
+                    : 'text-white bg-emerald-700 hover:bg-emerald-800 cursor-pointer'
+                }`}
               >
                 {publishing
                   ? lang === 'bn' ? 'প্রকাশ হচ্ছে...' : 'Publishing...'
@@ -934,11 +1062,12 @@ export function ExamResultsView({
                   {lang === 'bn' ? 'বাতিল' : 'Cancel'}
                 </button>
               )}
-              {publishedCount > 0 && (
+              {publishedCount > 0 && !publishBlockedReason && onPublishResults && (
                 <button
                   type="button"
                   disabled={publishing}
                   onClick={async () => {
+                    if (!onPublishResults) return;
                     setPublishing(true);
                     try {
                       await onPublishResults({
@@ -1019,8 +1148,8 @@ export function ExamResultsView({
           </h3>
           <p className="text-xs text-slate-500 mt-1.5 max-w-lg mx-auto">
             {lang === 'bn'
-              ? 'নিচের বোতামে ক্লিক করলে বাংলাদেশ মাদ্রাসা শিক্ষা বোর্ড অনুমোদিত বিষয়সমূহ (কুরআন মাজিদ, হাদিস, আকাইদ, আরবি, বাংলা, ইংরেজি, গণিত ইত্যাদি) ও পূর্ণমান স্বয়ংক্রিয়ভাবে যুক্ত হয়ে যাবে।'
-              : 'Click below to load Bangladesh Madrasah Education Board approved subjects and marks split for this class.'}
+              ? 'নিচের বোতামে ক্লিক করলে বাংলাদেশ মাদ্রাসা শিক্ষা বোর্ড অনুমোদিত বিষয়সমূহ (কুরআন মাজিদ, হাদিস, আকাইদ, আরবি, বাংলা, ইংরেজি, গণিত ইত্যাদি) ও পূর্ণমান স্বয়ংক্রিয়ভাবে যুক্ত হয়ে যাবে। বিষয় লোড না হলেও উপরের CSV এক্সপোর্ট আদর্শ ফলব্যাক বিষয় দিয়ে কাজ করবে।'
+              : 'Click below to load Bangladesh Madrasah Education Board approved subjects and marks split for this class. CSV export above still works with standard fallback subjects until then.'}
           </p>
           {actionError && (
             <div className="mt-4 max-w-lg mx-auto text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
@@ -1368,7 +1497,7 @@ export function ExamResultsView({
               <tbody className="divide-y divide-slate-100">
                 {classStudents
                   .map((stu) => ({ stu, res: resultsByStudentId.get(stu.id) }))
-                  .filter((row) => row.res?.passed)
+                  .filter((row) => meritFor(row.stu.id, row.res) !== undefined)
                   .sort(
                     (a, b) =>
                       (meritFor(a.stu.id, a.res) ?? 9999) -
@@ -1517,9 +1646,10 @@ export function ExamResultsView({
                       };
                       const savedForSubj = resultsByStudentId.get(editingStudent.id)?.marksBySubject?.[subj.id];
                       const isSubjLocked = Boolean(savedForSubj) && !unlockedSubjectIds.has(subj.id);
-                      const pct = (entry.total / subj.fullMarks) * 100;
+                      const pct = (entry.total / effectiveFullMarks(subj)) * 100;
                       const g =
-                        entry.total < subj.passMarks
+                        entry.total <
+                        effectivePassMarks(effectiveFullMarks(subj), subj.passMarks)
                           ? { grade: 'F', gpa: 0 }
                           : getGradeFromPercentage(pct);
 
@@ -1714,8 +1844,13 @@ export function ExamResultsView({
                   </button>
                   <button
                     type="submit"
-                    disabled={savingMarks}
-                    className="px-5 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed cursor-pointer"
+                    disabled={savingMarks || classSubjects.length === 0}
+                    aria-disabled={savingMarks || classSubjects.length === 0}
+                    className={`px-5 py-2 text-xs font-semibold rounded-lg ${
+                      savingMarks || classSubjects.length === 0
+                        ? 'text-slate-500 bg-slate-300 cursor-not-allowed'
+                        : 'text-white bg-[#092C44] hover:bg-[#0E3D5E] cursor-pointer'
+                    }`}
                   >
                     {savingMarks
                       ? lang === 'bn'
@@ -1758,15 +1893,15 @@ export function ExamResultsView({
                   <div className="min-w-0">
                     <p className="text-xs sm:text-sm font-bold text-[#092C44] truncate">
                       {lang === 'bn'
-                        ? `মার্কশীট (${formatNumber(marksheetBundle.totalEvaluated, 'bn')}টি)`
-                        : `Mark Sheets (${marksheetBundle.totalEvaluated})`}
+                        ? `মার্কশীট (${formatNumber(marksheetBundle.items.length, 'bn')}টি)`
+                        : `Mark Sheets (${marksheetBundle.items.length})`}
                     </p>
                     <p className="text-[11px] text-slate-500 truncate">
                       {marksheetExamTitleEn}
-                      {marksheetBundle.totalEvaluated > 0
+                      {marksheetBundle.items.length > 0
                         ? lang === 'bn'
-                          ? ` · উত্তীর্ণ: ${formatNumber(marksheetBundle.totalPassed, 'bn')} · অনুত্তীর্ণ: ${formatNumber(marksheetBundle.totalFailed, 'bn')} · অসম্পূর্ণ: ${formatNumber(marksheetBundle.totalEvaluated - marksheetBundle.totalPassed - marksheetBundle.totalFailed, 'bn')}`
-                          : ` · Passed: ${marksheetBundle.totalPassed} · Failed: ${marksheetBundle.totalFailed} · Incomplete: ${marksheetBundle.totalEvaluated - marksheetBundle.totalPassed - marksheetBundle.totalFailed}`
+                          ? ` · পরীক্ষার্থী: ${formatNumber(marksheetBundle.totalStudents, 'bn')} · উত্তীর্ণ: ${formatNumber(marksheetBundle.totalPassed, 'bn')} · অনুত্তীর্ণ: ${formatNumber(marksheetBundle.totalFailed, 'bn')} · অসম্পূর্ণ: ${formatNumber(marksheetBundle.totalIncomplete, 'bn')}`
+                          : ` · Students: ${marksheetBundle.totalStudents} · Passed: ${marksheetBundle.totalPassed} · Failed: ${marksheetBundle.totalFailed} · Incomplete: ${marksheetBundle.totalIncomplete}`
                         : ''}
                     </p>
                   </div>
@@ -1775,8 +1910,16 @@ export function ExamResultsView({
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    disabled={marksheetBundle.items.length === 0}
+                    aria-disabled={marksheetBundle.items.length === 0}
                     onClick={() => {
+                      if (marksheetBundle.items.length === 0) {
+                        onNotify?.(
+                          lang === 'bn'
+                            ? 'এই নির্বাচনে কোনো মার্কশীট নেই — আগে শিক্ষার্থী/শ্রেণি বাছাই করুন'
+                            : 'No marksheet in this selection — choose a student/class first'
+                        );
+                        return;
+                      }
                       const targetItem =
                         marksheetModal.scope === 'student' ? marksheetBundle.items[0] : undefined;
                       onLogActivity?.({
@@ -1798,7 +1941,11 @@ export function ExamResultsView({
                         onNotify
                       );
                     }}
-                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer ${
+                      marksheetBundle.items.length === 0
+                        ? 'text-slate-400 bg-slate-100 border-slate-200'
+                        : 'text-[#092C44] bg-white border-slate-300 hover:bg-slate-100'
+                    }`}
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>
@@ -1813,8 +1960,16 @@ export function ExamResultsView({
                   </button>
                   <button
                     type="button"
-                    disabled={marksheetBundle.items.length === 0}
+                    aria-disabled={marksheetBundle.items.length === 0}
                     onClick={() => {
+                      if (marksheetBundle.items.length === 0) {
+                        onNotify?.(
+                          lang === 'bn'
+                            ? 'এই নির্বাচনে কোনো মার্কশীট নেই — আগে শিক্ষার্থী/শ্রেণি বাছাই করুন'
+                            : 'No marksheet in this selection — choose a student/class first'
+                        );
+                        return;
+                      }
                       const targetItem =
                         marksheetModal.scope === 'student' ? marksheetBundle.items[0] : undefined;
                       onLogActivity?.({
@@ -1836,7 +1991,11 @@ export function ExamResultsView({
                         onNotify,
                       });
                     }}
-                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:opacity-50 cursor-pointer"
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                      marksheetBundle.items.length === 0
+                        ? 'text-slate-500 bg-slate-300'
+                        : 'text-white bg-[#092C44] hover:bg-[#0E3D5E]'
+                    }`}
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>{lang === 'bn' ? 'প্রিন্ট / PDF' : 'Print / PDF'}</span>
@@ -2018,10 +2177,10 @@ export function ExamResultsView({
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
                             <p className="text-xs text-slate-500">
-                              {lang === 'bn' ? 'পরীক্ষার্থী (নম্বর এন্ট্রি)' : 'Entered Students'}
+                              {lang === 'bn' ? 'পরীক্ষার্থী (মোট শিক্ষার্থী)' : 'Students (Total)'}
                             </p>
                             <p className="font-mono-tabular text-lg font-bold text-[#092C44]">
-                              {formatNumber(marksheetBundle.totalEvaluated, lang)}
+                              {formatNumber(marksheetBundle.totalStudents, lang)}
                             </p>
                           </div>
                           <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
@@ -2066,7 +2225,10 @@ export function ExamResultsView({
                               <tr className="bg-[#092C44] text-white">
                                 <th className="py-2.5 px-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
                                 <th className="py-2.5 px-3 text-center">
-                                  {lang === 'bn' ? 'পরীক্ষার্থী' : 'Evaluated'}
+                                  {lang === 'bn' ? 'পরীক্ষার্থী' : 'Students'}
+                                </th>
+                                <th className="py-2.5 px-3 text-center">
+                                  {lang === 'bn' ? 'অসম্পূর্ণ' : 'Incomplete'}
                                 </th>
                                 <th className="py-2.5 px-3 text-center">
                                   {lang === 'bn' ? 'উত্তীর্ণ' : 'Passed'}
@@ -2093,7 +2255,10 @@ export function ExamResultsView({
                                     {lang === 'bn' ? cs.classObj.nameBn : cs.classObj.nameEn}
                                   </td>
                                   <td className="py-2 px-3 text-center font-mono-tabular">
-                                    {formatNumber(cs.evaluatedCount, lang)}
+                                    {formatNumber(cs.studentCount, lang)}
+                                  </td>
+                                  <td className="py-2 px-3 text-center font-mono-tabular font-semibold text-amber-800">
+                                    {formatNumber(cs.incompleteCount, lang)}
                                   </td>
                                   <td className="py-2 px-3 text-center font-mono-tabular font-semibold text-emerald-700">
                                     {formatNumber(cs.passedCount, lang)}
@@ -2249,6 +2414,21 @@ export function ExamResultsView({
                                 ))}
                               </tbody>
                             </table>
+
+                            {qrSrc && (
+                              <div className="flex flex-col items-center gap-0.5 shrink-0">
+                                <div className="bg-white/95 border border-slate-300 rounded p-1">
+                                  <img
+                                    src={qrSrc}
+                                    alt={`QR ${item.verificationCode}`}
+                                    className="marksheet-header-qr w-12 h-12 sm:w-14 sm:h-14 object-contain"
+                                  />
+                                </div>
+                                <span className="font-mono-tabular text-[8.5px] leading-none text-slate-600">
+                                  {item.verificationCode}
+                                </span>
+                              </div>
+                            )}
                           </div>
 
                           {/* Centered MARK SHEET Banner + Examination, Session & Date */}
@@ -2279,7 +2459,7 @@ export function ExamResultsView({
                               <span className="text-slate-600 font-medium w-28 shrink-0">
                                 Name of Student
                               </span>
-                              <span className="font-bold text-slate-900">
+                              <span className="text-sm sm:text-base font-extrabold text-[#092C44] leading-snug">
                                 : {studentNameDisplay}
                               </span>
                             </div>
@@ -2469,23 +2649,8 @@ export function ExamResultsView({
                             </div>
                           </div>
 
-                          {/* Footer: Centered QR Verification + Class Teacher, Principal & Student Signatures/Seals */}
+                          {/* Footer: Class Teacher, Principal & Student Signatures/Seals (QR is in the header) */}
                           <div className="marksheet-signature-footer relative z-10 pt-2 space-y-5 text-xs text-slate-700">
-                            {qrSrc && (
-                              <div className="flex flex-col items-center justify-center gap-0.5">
-                                <div className="bg-white/95 border border-slate-300 rounded p-1">
-                                  <img
-                                    src={qrSrc}
-                                    alt={`QR ${item.verificationCode}`}
-                                    className="marksheet-footer-qr w-12 h-12 sm:w-14 sm:h-14 object-contain"
-                                  />
-                                </div>
-                                <span className="font-mono-tabular text-[8.5px] leading-none text-slate-600">
-                                  {item.verificationCode}
-                                </span>
-                              </div>
-                            )}
-
                             <div className="grid grid-cols-3 gap-4 items-end text-center pt-5">
                               <div className="border-t border-dotted border-slate-600 pt-1 font-semibold text-slate-800">
                                 Class Teacher

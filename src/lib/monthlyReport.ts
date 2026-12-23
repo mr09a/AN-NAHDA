@@ -5,7 +5,7 @@ import type {
   StudentAdmission,
 } from '../types/madrasa';
 import { cappedWaiverAmount } from './feeLedger';
-import { expectedMonthlyFeeByStudentId } from './dues';
+import { summarizeOutstandingDues } from './dues';
 import { summarizeAccounts } from './accounts';
 import { studentDuesTotal } from './guardianMessages';
 
@@ -77,23 +77,29 @@ export function buildMonthlyReport(input: {
     );
   }
 
-  const duesByStudent = new Map<string, number>();
-  let duesOutstanding = 0;
+  // Same dues rule as the dashboard/fees page (summarizeOutstandingDues):
+  // recorded periods plus this month's fee when unpaid.
   const isMonthKey = /^\d{4}-\d{2}$/.test(monthKey);
-  const expectedByStudentId = expectedMonthlyFeeByStudentId(active, input.classes);
-  for (const student of active) {
-    const monthlyFee = isMonthKey ? expectedByStudentId.get(student.id) || 0 : 0;
-    const due =
-      isMonthKey && monthlyFee > 0
-        ? studentDuesTotal(student.id, input.feePayments, {
-            periodKey: monthKey,
-            expectedAmount: monthlyFee,
-            academicYear: targetYear,
-          })
-        : studentDuesTotal(student.id, input.feePayments, targetYear);
-    duesByStudent.set(student.id, due);
-    duesOutstanding += due;
-  }
+  const duesSummary = isMonthKey
+    ? summarizeOutstandingDues({
+        students: active,
+        classes: input.classes,
+        feePayments: input.feePayments,
+        periodKey: monthKey,
+        academicYear: targetYear,
+      })
+    : null;
+  const duesByStudent = duesSummary
+    ? duesSummary.byStudentId
+    : new Map(
+        active.map((student) => [
+          student.id,
+          studentDuesTotal(student.id, input.feePayments, targetYear),
+        ])
+      );
+  const duesOutstanding = duesSummary
+    ? duesSummary.totalDue
+    : [...duesByStudent.values()].reduce((sum, due) => sum + due, 0);
 
   const accounts = summarizeAccounts(input.accountEntries, monthKey);
 
@@ -111,6 +117,7 @@ export function buildMonthlyReport(input: {
     })
     .filter((row) => row.students > 0 || row.feeCollected !== 0 || row.dues > 0);
 
+  // Manual account income only; fee receipts are added once via feeCollected.
   const otherIncome = Math.round(accounts.income);
   const totalIncome = feeCollected + otherIncome;
 
@@ -205,17 +212,21 @@ export function buildPeriodReport(input: {
         ? periodKey.slice(0, 7)
         : null;
 
-  const expectedByStudentId = expectedMonthlyFeeByStudentId(active, input.classes);
+  // Month/day: identical dues rule to dashboard & fees page.
+  // Year: recorded periods only (no future month is charged).
+  const duesSummary = monthForDue
+    ? summarizeOutstandingDues({
+        students: active,
+        classes: input.classes,
+        feePayments: input.feePayments,
+        periodKey: monthForDue,
+        academicYear: targetYear,
+      })
+    : null;
   for (const student of active) {
-    const monthlyFee = monthForDue ? expectedByStudentId.get(student.id) || 0 : 0;
-    const due =
-      monthForDue && monthlyFee > 0
-        ? studentDuesTotal(student.id, input.feePayments, {
-            periodKey: monthForDue,
-            expectedAmount: monthlyFee,
-            academicYear: targetYear,
-          })
-        : studentDuesTotal(student.id, input.feePayments, targetYear);
+    const due = duesSummary
+      ? duesSummary.byStudentId.get(student.id) || 0
+      : studentDuesTotal(student.id, input.feePayments, targetYear);
     duesByStudent.set(student.id, due);
     duesOutstanding += due;
     if (due > 0) {
@@ -249,6 +260,7 @@ export function buildPeriodReport(input: {
     })
     .filter((row) => row.students > 0 || row.feeCollected !== 0 || row.dues > 0);
 
+  // Manual account income only; fee receipts are added once via feeCollected.
   const otherIncome = Math.round(accounts.income);
   const totalIncome = feeCollected + otherIncome;
 

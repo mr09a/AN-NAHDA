@@ -40,7 +40,7 @@ import {
   sortActivityLogsNewestFirst,
 } from '../lib/activityLog';
 import { filterPaymentsForAcademicYear, getFeeHeadLabel } from '../lib/feeLedger';
-import { summarizeAccounts } from '../lib/accounts';
+import { formatReceiptNo, summarizeAccounts } from '../lib/accounts';
 import { latestPublishedResult, studentMonthlyDueNet } from '../lib/guardianMessages';
 import {
   expectedMonthlyFeeByStudentId,
@@ -285,6 +285,9 @@ export function RoleDashboards({
   const [selectedChildId, setSelectedChildId] = useState<string>(
     () => effectiveGuardianStudents[0]?.id || ''
   );
+  // Guardian preview: report card stays inline (own child only) instead
+  // of opening the full Admin results page.
+  const [showGuardianReportCard, setShowGuardianReportCard] = useState(false);
 
   const activeChild = useMemo(() => {
     if (effectiveGuardianStudents.length === 0) return null;
@@ -878,6 +881,13 @@ export function RoleDashboards({
     const childMissing = getMissingDocs(activeChild, sortedDocs);
     // Latest published report only; unpublished marks never reach guardians.
     const childResult = latestPublishedResult(activeChild.id, examResults);
+    const openGuardianReportCard = (classId?: string) => {
+      if (isPreviewMode) {
+        setShowGuardianReportCard((v) => !v);
+      } else {
+        onOpenResultsTab(classId);
+      }
+    };
 
     return (
       <div className="space-y-5 animate-crest-fade-up">
@@ -917,7 +927,7 @@ export function RoleDashboards({
               </button>
               <button
                 type="button"
-                onClick={() => onOpenResultsTab()}
+                onClick={() => openGuardianReportCard()}
                 className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-white border border-[#C59B38]/60 rounded-xl hover:bg-[#FFFBEB] cursor-pointer"
               >
                 <Award className="w-4 h-4 text-[#B45309]" />
@@ -953,7 +963,7 @@ export function RoleDashboards({
                         ? cSib.effectiveRole === 'half'
                           ? lang === 'bn'
                             ? ' · ৫০% ছাড়'
-                            : ' · 50%'
+                            : ' · 50% Off'
                           : lang === 'bn'
                             ? ' · পূর্ণ ফি'
                             : ' · Full'
@@ -966,6 +976,37 @@ export function RoleDashboards({
             </div>
           )}
         </section>
+
+        {isPreviewMode && showGuardianReportCard && (
+          <section className="bg-white border border-[#C59B38]/60 rounded-2xl p-4 sm:p-5 space-y-2" aria-label={lang === 'bn' ? 'রিপোর্ট কার্ড' : 'Report Card'}>
+            <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44] flex items-center gap-2">
+              <Award className="w-4 h-4 text-[#B45309]" />
+              <span>
+                {lang === 'bn'
+                  ? `${activeChild.nameBn} — রিপোর্ট কার্ড`
+                  : `${activeChild.nameEn || activeChild.nameBn} — Report Card`}
+              </span>
+            </h2>
+            {childResult ? (
+              <p className="text-sm text-slate-700 tabular-nums">
+                {lang === 'bn'
+                  ? `গ্রেড: ${childResult.letterGrade} · GPA ${formatNumber(childResult.gpa.toFixed(2), 'bn')} · প্রাপ্ত নম্বর: ${formatNumber(childResult.totalObtained, 'bn')} / ${formatNumber(childResult.totalFullMarks, 'bn')}`
+                  : `Grade: ${childResult.letterGrade} · GPA ${childResult.gpa.toFixed(2)} · Marks: ${childResult.totalObtained} / ${childResult.totalFullMarks}`}
+              </p>
+            ) : (
+              <p className="text-sm text-slate-600">
+                {lang === 'bn'
+                  ? 'ফলাফল এখনো প্রকাশ হয়নি / অসম্পূর্ণ — প্রকাশ হলে নিজের সন্তানের রিপোর্ট কার্ড এখানেই দেখা যাবে।'
+                  : 'Result not published yet / incomplete — your child’s report card will appear here once published.'}
+              </p>
+            )}
+            <p className="text-xs text-slate-500">
+              {lang === 'bn'
+                ? 'প্রিভিউতে শুধু নিজের সন্তানের কার্ড দেখানো হয়; পুরো Admin রেজাল্ট পেজ খোলে না।'
+                : 'Preview shows only your own child’s card; the full Admin results page does not open.'}
+            </p>
+          </section>
+        )}
 
         {/* All Siblings Together Overview (for families with 2+ children) */}
         {effectiveGuardianStudents.length > 1 && (() => {
@@ -1097,7 +1138,7 @@ export function RoleDashboards({
             </div>
             <button
               type="button"
-              onClick={() => onOpenResultsTab(activeChild.classId)}
+              onClick={() => openGuardianReportCard(activeChild.classId)}
               className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer shrink-0"
             >
               <FileSpreadsheet className="w-4 h-4 text-[#E8C97A]" />
@@ -1140,7 +1181,7 @@ export function RoleDashboards({
               {childSibling?.isLinked && childSibling.effectiveRole === 'half'
                 ? lang === 'bn'
                   ? ' (৫০% সহোদর ছাড়)'
-                  : ' (50% Sibling)'
+                  : ' (50% Sibling Off)'
                 : ''}
             </p>
           </button>
@@ -1168,7 +1209,7 @@ export function RoleDashboards({
 
           <button
             type="button"
-            onClick={() => onOpenResultsTab()}
+            onClick={() => openGuardianReportCard()}
             className="bg-white border border-slate-200 rounded-2xl p-4 text-left hover:border-[#136F46] crest-card-hover cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
@@ -1263,7 +1304,7 @@ export function RoleDashboards({
                         </span>
                       </p>
                       <p className="text-xs text-slate-500 font-mono-tabular">
-                        {p.dateKey} {p.receiptNo ? `· #${p.receiptNo}` : ''}
+                        {p.dateKey} · {formatReceiptNo(p)}
                       </p>
                     </div>
                     <span className="font-mono-tabular font-bold text-[#136F46] shrink-0">
@@ -3202,6 +3243,50 @@ export function RoleDashboards({
               {lang === 'bn' ? 'অফিস লগইন →' : 'Office Sign In →'}
             </p>
           </button>
+        </section>
+
+        {/* Admission info for the public: no guessed dates — office + fee list. */}
+        <section className="bg-white border border-emerald-200 rounded-2xl p-4 sm:p-5 space-y-3">
+          <h2 className="font-display text-sm sm:text-base font-bold text-[#092C44] flex items-center gap-2">
+            <GraduationCap className="w-5 h-5 text-[#136F46]" />
+            <span>{lang === 'bn' ? 'ভর্তির তথ্য' : 'Admission Information'}</span>
+          </h2>
+          <p className="text-sm text-slate-700 leading-relaxed">
+            {lang === 'bn'
+              ? `নতুন শিক্ষার্থী ভর্তির জন্য মাদ্রাসা অফিসে যোগাযোগ করুন। ভর্তির তারিখ ও আসন সম্পর্কে অফিস থেকেই নিশ্চিত তথ্য পাবেন। নিচে শ্রেণিভিত্তিক ফি তালিকা দেওয়া হলো (শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')})। সহোদর থাকলে প্রথমজন পূর্ণ ফি, অন্যরা ৫০% ছাড়ে অর্ধেক মাসিক বেতন দেবেন।`
+              : `For new admissions, please contact the madrasa office for confirmed dates and seats. Class-wise fees are listed below (${academicYear}). For siblings, the first child pays full fee and others get 50% off monthly tuition.`}
+          </p>
+          <div className="overflow-x-auto -mx-2 px-2">
+            <table className="w-full min-w-[560px] text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
+                  <th className="py-2 pr-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
+                  <th className="py-2 pr-3 text-right">{lang === 'bn' ? 'মাসিক বেতন' : 'Monthly'}</th>
+                  <th className="py-2 pr-3 text-right">{lang === 'bn' ? 'ভর্তি ফি' : 'Admission'}</th>
+                  <th className="py-2 pr-3 text-right">{lang === 'bn' ? 'সেশন + উন্নয়ন' : 'Session + Dev.'}</th>
+                  <th className="py-2 text-right">{lang === 'bn' ? 'পরীক্ষা ফি' : 'Exam Fee'}</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono-tabular">
+                {sortedClasses.map((cls) => {
+                  const rates = getClassFeeRates(cls);
+                  return (
+                    <tr key={cls.id} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-sans font-semibold text-slate-900">
+                        {lang === 'bn' ? cls.nameBn : cls.nameEn || cls.nameBn}
+                      </td>
+                      <td className="py-2 pr-3 text-right">৳{formatNumber(rates.monthlyFee, lang)}</td>
+                      <td className="py-2 pr-3 text-right">৳{formatNumber(rates.admissionFee, lang)}</td>
+                      <td className="py-2 pr-3 text-right">
+                        ৳{formatNumber(rates.sessionFee + rates.developmentFee, lang)}
+                      </td>
+                      <td className="py-2 text-right">৳{formatNumber(rates.examFee, lang)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

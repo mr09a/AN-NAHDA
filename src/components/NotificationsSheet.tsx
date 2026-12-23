@@ -139,6 +139,8 @@ export function NotificationsSheet({
   const [activeSection, setActiveSection] = useState<'alerts' | 'missing' | 'prefs'>('alerts');
   const [filterChip, setFilterChip] = useState<'all' | 'warning' | 'info'>('all');
   const [missingQuery, setMissingQuery] = useState('');
+  const [enableFeedback, setEnableFeedback] = useState<string | null>(null);
+  const [enabling, setEnabling] = useState(false);
 
   const unreadAlerts = useMemo(
     () => alerts.filter((a) => !dismissedAlertIds.includes(a.id)),
@@ -162,20 +164,72 @@ export function NotificationsSheet({
     return [...base].sort((a, b) => weight(a.severity) - weight(b.severity));
   }, [unreadAlerts, filterChip]);
 
+  // Single source of truth for every count shown in this sheet.
+  const unreadCount = unreadAlerts.length;
+  const incompleteCount = incompleteProfiles.length;
+
+  // Reconcile "incomplete info" with the documents/profile rule: a blank
+  // father, mother or date of birth must always be listed as missing here,
+  // even if the caller only flagged other fields.
+  const reconciledMissing = useMemo<IncompleteProfileEntry[]>(() => {
+    const labels = {
+      father: lang === 'bn' ? 'পিতার নাম' : "Father's Name",
+      mother: lang === 'bn' ? 'মাতার নাম' : "Mother's Name",
+      birth: lang === 'bn' ? 'জন্ম তারিখ' : 'Birth Date',
+    };
+    const known = {
+      father: ['পিতার নাম', "Father's Name", 'Father'],
+      mother: ['মাতার নাম', "Mother's Name", 'Mother'],
+      birth: ['জন্ম তারিখ', 'Birth Date', 'DOB'],
+    };
+    return incompleteProfiles.map((entry) => {
+      const coreMissing = [...entry.coreMissing];
+      const extraMissing = [...entry.extraMissing];
+      const has = (names: string[]) =>
+        [...coreMissing, ...extraMissing].some((x) => names.includes(x));
+      if (!entry.student.fatherName?.trim() && !has(known.father)) coreMissing.push(labels.father);
+      if (!entry.student.motherName?.trim() && !has(known.mother)) coreMissing.push(labels.mother);
+      if (!entry.student.birthDate?.trim() && !has(known.birth)) extraMissing.push(labels.birth);
+      return { ...entry, coreMissing, extraMissing };
+    });
+  }, [incompleteProfiles, lang]);
+
+  // Alert cards for incomplete students / missing docs must show the same
+  // number as the "Incomplete" tab, so their text is rebuilt from it here.
+  const displayAlerts = useMemo(
+    () =>
+      visibleAlerts.map((alert) => {
+        if (alert.id !== 'incomplete-students' && alert.id !== 'missing-docs') return alert;
+        if (incompleteCount === 0) return alert;
+        return {
+          ...alert,
+          title:
+            lang === 'bn'
+              ? `${formatNumber(incompleteCount, 'bn')} জন শিক্ষার্থীর তথ্য অসম্পূর্ণ`
+              : `${incompleteCount} students have incomplete information`,
+          desc:
+            lang === 'bn'
+              ? 'বাবা-মা, জন্মতারিখ বা অন্য তথ্য ফাঁকা থাকলে “সম্পূর্ণ” ধরা হবে না। নাম চেপে তথ্য পূরণ করুন।'
+              : 'A blank father, mother or date of birth is never counted as complete. Tap a name to fill it in.',
+        };
+      }),
+    [visibleAlerts, incompleteCount, lang]
+  );
+
   const filteredMissing = useMemo(() => {
     const q = missingQuery.trim().toLowerCase();
-    if (!q) return incompleteProfiles;
-    return incompleteProfiles.filter((entry) =>
+    if (!q) return reconciledMissing;
+    return reconciledMissing.filter((entry) =>
       [entry.student.nameBn, entry.student.nameEn, entry.classLabel, String(entry.student.classRoll ?? '')]
         .join(' ')
         .toLowerCase()
         .includes(q)
     );
-  }, [incompleteProfiles, missingQuery]);
+  }, [reconciledMissing, missingQuery]);
 
   if (!isOpen) return null;
 
-  const hasMissing = canManageStudents && incompleteProfiles.length > 0;
+  const hasMissing = canManageStudents && incompleteCount > 0;
   const resolvedSection =
     activeSection === 'missing' && !hasMissing ? 'alerts' : activeSection;
 
@@ -204,9 +258,9 @@ export function NotificationsSheet({
             <div className="min-w-0">
               <h3 className="font-display font-bold text-sm sm:text-base truncate flex items-center gap-2">
                 <span>{bn ? 'বিজ্ঞপ্তি ও সতর্কতা কেন্দ্র' : 'Notifications & Alerts'}</span>
-                {unreadAlerts.length > 0 && (
+                {unreadCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-[#E5A913] text-[#092C44] text-xs font-bold font-mono-tabular">
-                    {formatNumber(unreadAlerts.length, lang)}
+                    {formatNumber(unreadCount, lang)}
                   </span>
                 )}
               </h3>
@@ -223,7 +277,7 @@ export function NotificationsSheet({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {unreadAlerts.length > 0 && resolvedSection === 'alerts' && (
+            {unreadCount > 0 && resolvedSection === 'alerts' && (
               <button
                 type="button"
                 onClick={onMarkAllRead}
@@ -261,8 +315,8 @@ export function NotificationsSheet({
             <Bell className="w-3.5 h-3.5" />
             <span>
               {bn
-                ? `আপডেট (${formatNumber(unreadAlerts.length, 'bn')})`
-                : `Alerts (${unreadAlerts.length})`}
+                ? `আপডেট (${formatNumber(unreadCount, 'bn')})`
+                : `Alerts (${unreadCount})`}
             </span>
           </button>
 
@@ -279,8 +333,8 @@ export function NotificationsSheet({
               <ClipboardList className="w-3.5 h-3.5" />
               <span>
                 {bn
-                  ? `অসম্পূর্ণ তথ্য (${formatNumber(incompleteProfiles.length, 'bn')})`
-                  : `Incomplete (${incompleteProfiles.length})`}
+                  ? `অসম্পূর্ণ তথ্য (${formatNumber(incompleteCount, 'bn')})`
+                  : `Incomplete (${incompleteCount})`}
               </span>
             </button>
           )}
@@ -377,7 +431,7 @@ export function NotificationsSheet({
                 )}
               </div>
 
-              {visibleAlerts.length === 0 ? (
+              {displayAlerts.length === 0 ? (
                 <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-6 text-center space-y-2.5">
                   <div className="w-12 h-12 rounded-full bg-emerald-100 text-[#136F46] flex items-center justify-center mx-auto">
                     <CheckCircle2 className="w-6 h-6" />
@@ -393,7 +447,7 @@ export function NotificationsSheet({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {visibleAlerts.map((alert) => {
+                  {displayAlerts.map((alert) => {
                     const isWarn = alert.severity === 'warning';
                     const isOk = alert.severity === 'success';
                     const cat = getCategoryLabel(alert, lang);
@@ -483,8 +537,8 @@ export function NotificationsSheet({
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-bold text-[#092C44]">
                   {bn
-                    ? `তথ্য অসম্পূর্ণ রয়েছে: ${formatNumber(incompleteProfiles.length, 'bn')} জন শিক্ষার্থী`
-                    : `${incompleteProfiles.length} students need details`}
+                    ? `তথ্য অসম্পূর্ণ রয়েছে: ${formatNumber(incompleteCount, 'bn')} জন শিক্ষার্থী`
+                    : `${incompleteCount} students need details`}
                 </p>
                 <button
                   type="button"
@@ -510,7 +564,7 @@ export function NotificationsSheet({
               </div>
 
               <div className="space-y-2">
-                {filteredMissing.slice(0, 40).map((entry) => (
+                {filteredMissing.slice(0, 100).map((entry) => (
                   <div
                     key={entry.student.id}
                     className="bg-amber-50/40 border border-amber-200 rounded-xl p-3 flex items-center justify-between gap-2.5"
@@ -518,7 +572,7 @@ export function NotificationsSheet({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                          {entry.student.nameBn}
+                          {bn ? entry.student.nameBn : entry.student.nameEn || entry.student.nameBn}
                         </span>
                         <span className="text-xs font-mono-tabular font-semibold px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700">
                           {entry.classLabel} · {bn ? 'রোল' : 'Roll'}{' '}
@@ -602,17 +656,55 @@ export function NotificationsSheet({
                   </p>
                 )}
 
+                {enableFeedback && (
+                  <p className="text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2" role="status">
+                    {enableFeedback}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   {(notificationPermission !== 'granted' || (isOfficeManager && !storageHealth?.persisted)) && (
                     <button
                       type="button"
-                      disabled={enablingNotifyStorage}
-                      onClick={() => void onEnableNotificationsAndStorage()}
+                      disabled={enablingNotifyStorage || enabling}
+                      onClick={async () => {
+                        setEnabling(true);
+                        setEnableFeedback(null);
+                        try {
+                          await onEnableNotificationsAndStorage();
+                          const perm =
+                            typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+                          if (perm !== 'granted') {
+                            setEnableFeedback(
+                              perm === 'denied'
+                                ? bn
+                                  ? 'অনুমতি পাওয়া যায়নি — ব্রাউজার/ফোনের সাইট সেটিংসে Notifications বন্ধ (Blocked) আছে। সেখানে Allow করে আবার চাপুন।'
+                                  : 'Permission was not granted — notifications are blocked in browser/device site settings. Allow them there, then retry.'
+                                : perm === 'unsupported'
+                                  ? bn
+                                    ? 'এই ব্রাউজার/ওয়েবভিউতে পুশ নোটিফিকেশন সমর্থিত নয়, তাই চালু হয়নি। ইন-অ্যাপ নোটিফিকেশন কাজ করবে।'
+                                    : 'Push notifications are not supported in this browser/WebView, so they were not enabled. In-app alerts still work.'
+                                  : bn
+                                    ? 'অনুমতি এখনো পাওয়া যায়নি — অনুমতির জানালায় Allow চাপুন, তারপর আবার চেষ্টা করুন।'
+                                    : 'Permission is still pending — tap Allow in the permission prompt, then try again.'
+                            );
+                          }
+                        } catch (err) {
+                          setEnableFeedback(
+                            err instanceof Error
+                              ? err.message
+                              : bn
+                                ? 'নোটিফিকেশন চালু করা যায়নি। আবার চেষ্টা করুন।'
+                                : 'Could not enable notifications. Please try again.'
+                          );
+                        } finally {
+                          setEnabling(false);
+                        }
+                      }}
                       className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
                     >
                       <Bell className="w-3.5 h-3.5" />
                       <span>
-                        {enablingNotifyStorage
+                        {enablingNotifyStorage || enabling
                           ? '...'
                           : bn
                             ? 'নোটিফিকেশন ও স্টোরেজ সক্রিয় করুন'

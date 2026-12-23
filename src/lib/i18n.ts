@@ -1060,7 +1060,7 @@ export function numberToEnglishWords(amount: number): string {
   return `${parts.join(' ')} Taka Only`;
 }
 
-// ---------- Sibling Sub-Linking & 100% + 50% Fee Resolution ----------
+// ---------- Sibling Sub-Linking: first child full fee, others 50% off ----------
 
 export type SiblingMatchReason = 'manual' | 'phone' | 'father' | 'mixed' | 'solo';
 

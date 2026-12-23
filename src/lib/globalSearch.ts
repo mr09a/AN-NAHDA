@@ -148,9 +148,12 @@ export function searchWorkspace(
             kind: 'student',
             title: data.lang === 'bn' ? student.nameBn : student.nameEn || student.nameBn,
             subtitle:
-              data.lang === 'bn'
-                ? `${cls?.nameBn || 'শ্রেণি'} · রোল ${student.classRoll ?? '—'} · ${matchedPhone}`
-                : `${cls?.nameEn || 'Class'} · Roll ${student.classRoll ?? '—'} · ${matchedPhone}`,
+              (data.lang === 'bn'
+                ? `${cls?.nameBn || 'শ্রেণি'} · রোল ${student.classRoll ?? '—'} · ${matchedPhone} · প্রোফাইল খুলুন`
+                : `${cls?.nameEn || 'Class'} · Roll ${student.classRoll ?? '—'} · ${matchedPhone} · Open profile`) +
+              (student.enrollmentStatus && student.enrollmentStatus !== 'active'
+                ? data.lang === 'bn' ? ' · আর্কাইভ' : ' · Archived'
+                : ''),
             tab: allowed.has('students') ? 'students' : 'overview',
             classId: student.classId,
             studentId: student.id,
@@ -191,9 +194,12 @@ export function searchWorkspace(
           kind: 'student',
           title: data.lang === 'bn' ? student.nameBn : student.nameEn || student.nameBn,
           subtitle:
-            data.lang === 'bn'
-              ? `${cls?.nameBn || 'শ্রেণি'} · রোল ${student.classRoll ?? '—'} · ভর্তি নম্বর ${student.admissionNo}`
-              : `${cls?.nameEn || 'Class'} · Roll ${student.classRoll ?? '—'} · Admission ${student.admissionNo}`,
+            (data.lang === 'bn'
+              ? `${cls?.nameBn || 'শ্রেণি'} · রোল ${student.classRoll ?? '—'} · ভর্তি নম্বর ${student.admissionNo} · প্রোফাইল খুলুন`
+              : `${cls?.nameEn || 'Class'} · Roll ${student.classRoll ?? '—'} · Admission ${student.admissionNo} · Open profile`) +
+            (student.enrollmentStatus && student.enrollmentStatus !== 'active'
+              ? data.lang === 'bn' ? ' · আর্কাইভ' : ' · Archived'
+              : ''),
           tab: allowed.has('students') ? 'students' : 'overview',
           classId: student.classId,
           studentId: student.id,

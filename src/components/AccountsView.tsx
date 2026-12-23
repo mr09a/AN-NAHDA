@@ -6,7 +6,9 @@ import {
   accountCategoryLabel,
   accountMethodLabel,
   cleanCustomCategoryName,
+  formatReceiptNo,
   isDuplicateCategoryName,
+  isFeeIncomeCategory,
   sortAccountEntries,
   summarizeAccounts,
   voidedAccountEntryIds,
@@ -71,6 +73,19 @@ export function AccountsView({ lang, entries, feePayments = [], customCategories
     }
     return { total, count };
   }, [feePayments, month]);
+  // Fee receipts are income automatically (added once, above); they are
+  // listed read-only below so the register shows where the money came from.
+  const monthFeeReceipts = useMemo(
+    () =>
+      feePayments
+        .filter((p) => (p.dateKey || '').startsWith(month))
+        .sort(
+          (a, b) =>
+            (b.dateKey || '').localeCompare(a.dateKey || '') ||
+            (b.receiptNumber || 0) - (a.receiptNumber || 0)
+        ),
+    [feePayments, month]
+  );
   const combinedIncome = monthFeeSummary.total + summary.income;
   const combinedBalance = combinedIncome - summary.expense;
   const voided = useMemo(() => voidedAccountEntryIds(entries), [entries]);
@@ -198,7 +213,7 @@ export function AccountsView({ lang, entries, feePayments = [], customCategories
             <p className="font-mono-tabular text-2xl font-bold text-emerald-900 mt-1">{money(combinedIncome)}</p>
             <p className="text-xs sm:text-sm text-emerald-800 mt-1 font-mono-tabular">
               {bn ? 'ফি আদায়' : 'Fees'} {money(monthFeeSummary.total)} ({formatNumber(monthFeeSummary.count, lang)}{bn ? ' রসিদ' : ' rcpts'}) ·{' '}
-              {bn ? 'অন্যান্য আয়' : 'Other'} {money(summary.income)}
+              {bn ? 'খাতার আয় (ফি ছাড়া)' : 'Ledger income (excl. fees)'} {money(summary.income)}
             </p>
           </div>
           <div className="rounded-xl border border-red-200 bg-red-50 p-4">
@@ -324,6 +339,13 @@ export function AccountsView({ lang, entries, feePayments = [], customCategories
               : 'Added heads are saved and appear in the list next time.'}
           </p>
         </div>
+        {kind === 'income' && isFeeIncomeCategory(category) && (
+          <p className="text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2" role="note">
+            {bn
+              ? 'সতর্কতা: ফি পেজে আদায় করা টাকা রসিদ থেকে নিজে নিজেই আয়ে যোগ হয়। একই টাকা এখানে আবার লিখলে আয় দ্বিগুণ দেখাবে — শুধু ফি রসিদের বাইরের টাকা হলে লিখুন।'
+              : 'Note: fees collected on the Fees page are added to income automatically from receipts. Entering the same money here would double-count it — only enter money outside fee receipts.'}
+          </p>
+        )}
         <label className="text-sm font-semibold text-slate-700 space-y-1 block">
           <span>{bn ? 'নোট (কার কাছ থেকে / কিসের জন্য)' : 'Note'}</span>
           <input
@@ -420,6 +442,54 @@ export function AccountsView({ lang, entries, feePayments = [], customCategories
               );
             })}
           </ul>
+        )}
+      </section>
+
+      <section className="bg-white border border-slate-200 rounded-xl p-5">
+        <h3 className="font-display text-base font-bold text-slate-900">
+          {bn ? 'নির্বাচিত মাসের ফি আদায় (রসিদ থেকে আয়ে যোগ)' : 'Fee collections this month (added to income from receipts)'}
+        </h3>
+        <p className="text-sm text-slate-500 mt-1">
+          {bn
+            ? 'এই টাকা উপরের মোট আয়ে একবারই যোগ হয়েছে; এখানে আবার লিখতে হবে না। বাতিল/ফেরত থাকলে তা বিয়োগ হয়ে দেখাবে।'
+            : 'Already counted once in total income above; do not enter it again. Voids/refunds appear as deductions.'}
+        </p>
+        {monthFeeReceipts.length === 0 ? (
+          <p className="text-sm text-slate-500 mt-2">
+            {bn ? 'নির্বাচিত মাসে কোনো ফি রসিদ নেই।' : 'No fee receipts this month.'}
+          </p>
+        ) : (
+          <div className="overflow-x-auto -mx-2 px-2 mt-2">
+            <table className="w-full min-w-[520px] text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
+                  <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt No.'}</th>
+                  <th className="py-2 pr-3">{bn ? 'তারিখ' : 'Date'}</th>
+                  <th className="py-2 pr-3">{bn ? 'খাত / সময়কাল' : 'Head / Period'}</th>
+                  <th className="py-2 text-right">{bn ? 'আয় (৳)' : 'Income (৳)'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthFeeReceipts.map((p) => (
+                  <tr key={p.id} className="border-b border-slate-100">
+                    <td className="py-2 pr-3 font-mono-tabular font-semibold text-[#092C44] whitespace-nowrap">
+                      {formatReceiptNo(p)}
+                    </td>
+                    <td className="py-2 pr-3 font-mono-tabular text-slate-600 whitespace-nowrap">{p.dateKey || '—'}</td>
+                    <td className="py-2 pr-3 text-slate-700">
+                      {(bn ? p.periodLabelBn : p.periodLabelEn) || p.feeType}
+                      {p.entryType && p.entryType !== 'payment'
+                        ? ` · ${p.entryType}`
+                        : ''}
+                    </td>
+                    <td className={`py-2 text-right font-mono-tabular font-bold whitespace-nowrap ${p.paidAmount >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {p.paidAmount >= 0 ? '+' : '−'}{money(Math.abs(p.paidAmount))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 

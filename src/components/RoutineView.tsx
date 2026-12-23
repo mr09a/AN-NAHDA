@@ -46,6 +46,9 @@ interface RoutineViewProps {
   members: WorkspaceMember[];
   canEdit: boolean;
   canDelete?: boolean;
+  /** Role preview / read-only: hides edit, delete, seed and standardize. */
+  readOnly?: boolean;
+  isPreviewMode?: boolean;
   editableClassIds: string[] | null;
   defaultClassId?: string;
   defaultDay?: WeekdayKey;
@@ -69,8 +72,10 @@ export function RoutineView({
   classes,
   routines,
   members,
-  canEdit,
+  canEdit: canEditProp,
   canDelete,
+  readOnly = false,
+  isPreviewMode = false,
   editableClassIds,
   defaultClassId,
   defaultDay,
@@ -85,7 +90,8 @@ export function RoutineView({
   onPromptUnlock,
   onNotify,
 }: RoutineViewProps) {
-  const effectiveCanDelete = canDelete ?? canEdit;
+  const canEdit = canEditProp && !readOnly && !isPreviewMode;
+  const effectiveCanDelete = canEdit && (canDelete ?? true);
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
     [classes]

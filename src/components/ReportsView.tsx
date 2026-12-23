@@ -3,6 +3,7 @@ import { Award, BarChart3, Copy, Download, FileText, MessageCircle, Printer, QrC
 import { formatNumber } from '../lib/i18n';
 import { getFeeHeadLabel } from '../lib/feeLedger';
 import { buildPeriodReport, type ReportPeriodMode } from '../lib/monthlyReport';
+import { formatReceiptNo } from '../lib/accounts';
 import { getAssetUrl } from '../lib/appVersion';
 import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import {
@@ -354,10 +355,10 @@ export function ReportsView({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 {[
                   { label: bn ? 'বেতন ও ফি আদায়' : 'Fees Collected', value: money(report.feeCollected), tone: 'text-[#136F46]' },
-                  { label: bn ? 'অন্যান্য আয় (খাতা)' : 'Other Income', value: money(report.otherIncome), tone: 'text-[#092C44]' },
-                  { label: bn ? 'মোট আয় (ফি + অন্যান্য)' : 'Total Income', value: money(report.income), tone: 'text-[#092C44]' },
+                  { label: bn ? 'খাতার আয় (ফি ছাড়া)' : 'Ledger Income (excl. fees)', value: money(report.otherIncome), tone: 'text-[#092C44]' },
+                  { label: bn ? 'মোট আয় (ফি + খাতার আয়, একবার)' : 'Total Income (fees + ledger, once)', value: money(report.income), tone: 'text-[#092C44]' },
                   { label: bn ? 'মোট ছাড় (আদায় নয়)' : 'Total Waiver (not collected)', value: money(report.feeWaiver), tone: 'text-[#092C44]' },
-                  { label: bn ? 'মোট অনাদায়ী বকেয়া' : 'Dues Outstanding', value: money(report.duesOutstanding), tone: 'text-amber-700' },
+                  { label: bn ? (periodMode === 'year' ? 'অনাদায়ী বকেয়া (নথিভুক্ত)' : 'অনাদায়ী বকেয়া (চলতি মাসসহ)') : periodMode === 'year' ? 'Dues Outstanding (recorded)' : 'Dues Outstanding (incl. current month)', value: money(report.duesOutstanding), tone: 'text-amber-700' },
                   { label: bn ? 'মোট ব্যয়' : 'Expense', value: money(report.expense), tone: 'text-red-700' },
                   { label: bn ? 'নিট স্থিতি (আয় − ব্যয়)' : 'Net Balance', value: money(report.balance), tone: report.balance >= 0 ? 'text-[#136F46]' : 'text-red-700' },
                   { label: bn ? 'নতুন ভর্তি' : 'New Admissions', value: num(report.newAdmissions), tone: 'text-[#092C44]' },
@@ -430,8 +431,8 @@ export function ReportsView({
               )}
 
               {report.byClass.length > 0 && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm sm:text-base">
+                <div className="overflow-x-auto -mx-2 px-2">
+                  <table className="w-full min-w-[560px] text-xs sm:text-base">
                     <thead>
                       <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
                         <th className="py-2 pr-3">{bn ? 'শ্রেণি' : 'Class'}</th>
@@ -580,8 +581,8 @@ export function ReportsView({
                   {bn ? 'নির্বাচিত শ্রেণিতে কোনো শিক্ষার্থীর বকেয়া নেই।' : 'No students with outstanding dues.'}
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm sm:text-base">
+                <div className="overflow-x-auto -mx-2 px-2">
+                  <table className="w-full min-w-[560px] text-xs sm:text-base">
                     <thead>
                       <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
                         <th className="py-2 pr-3">{bn ? 'নাম' : 'Name'}</th>
@@ -742,7 +743,7 @@ export function ReportsView({
                 </p>
               ) : (
                 <div className="overflow-x-auto -mx-2 px-2">
-                  <table className="w-full min-w-[680px] text-sm sm:text-base">
+                  <table className="w-full min-w-[680px] text-xs sm:text-base">
                     <thead>
                       <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
                         <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt No.'}</th>
@@ -771,11 +772,7 @@ export function ReportsView({
                             : bn
                               ? ftFallback.bn
                               : ftFallback.en;
-                        const receiptCode =
-                          p.receiptNo ||
-                          (p.receiptNumber
-                            ? `AN-${(p.dateKey || periodKey).slice(0, 4)}-${String(p.receiptNumber).padStart(6, '0')}`
-                            : '—');
+                        const receiptCode = formatReceiptNo(p);
                         const stuDisplayName = stu ? (bn ? stu.nameBn : stu.nameEn || stu.nameBn) : p.studentId;
                         const shareText = bn
                           ? `আসসালামু আলাইকুম। ${madrasaNameBn} — রসিদ নং: ${receiptCode}\nশিক্ষার্থী: ${stuDisplayName} (${classLabel(p.classId)})\nখাত: ${feeHeadText}\nতারিখ: ${p.dateKey || '—'}\nপরিশোধিত: ৳${formatNumber(Math.round(p.paidAmount || 0), 'bn')}। জাযাকাল্লাহু খাইরান।`

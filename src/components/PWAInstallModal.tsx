@@ -151,11 +151,11 @@ export function PWAInstallButton({
 
       {openGuide && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 pt-safe overflow-y-auto"
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-2.5 sm:p-4 pt-safe pb-safe overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-xl my-1 sm:my-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-xl my-auto">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 bg-white">
               <div className="flex items-center gap-2.5">
                 <img

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   CalendarDays,
@@ -26,7 +26,6 @@ import { getAssetUrl } from '../lib/appVersion';
 import {
   getDualCalendarSnapshot,
   parseDateKeyToLocalNoon,
-  toLocalDateKey,
 } from '../lib/calendar';
 import { formatNumber } from '../lib/i18n';
 import {
@@ -60,12 +59,85 @@ interface DailyLogViewProps {
   onNotify?: (msg: string) => void;
 }
 
+const DHAKA_TZ = 'Asia/Dhaka';
+
+function isValidDateKey(value: string | undefined): boolean {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function dhakaWhen(date: Date): { dateKey: string; time24: string } {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: DHAKA_TZ,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((x) => x.type === t)?.value || '00';
+  const hour = get('hour') === '24' ? '00' : get('hour');
+  return {
+    dateKey: `${get('year')}-${get('month')}-${get('day')}`,
+    time24: `${hour}:${get('minute')}:${get('second')}`,
+  };
+}
+
+function timestampToDate(value: unknown): Date | null {
+  if (!value) return null;
+  const v = value as { toDate?: () => Date; seconds?: number; _seconds?: number };
+  if (typeof v.toDate === 'function') {
+    const d = v.toDate();
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const secs = typeof v.seconds === 'number' ? v.seconds : v._seconds;
+  if (typeof secs === 'number' && secs > 0) return new Date(secs * 1000);
+  return null;
+}
+
+/** Align a log's date/time to Asia/Dhaka from its real timestamp, so the
+ *  register and the activity log never disagree by timezone. Logs with a
+ *  fake/invalid stored date and no timestamp are dropped. */
+function normalizeWhen<T extends { dateKey: string; time24: string; createdAt: unknown }>(
+  rows: T[]
+): T[] {
+  const out: T[] = [];
+  for (const row of rows) {
+    const dt = timestampToDate(row.createdAt);
+    if (dt) {
+      const when = dhakaWhen(dt);
+      out.push({ ...row, dateKey: when.dateKey, time24: when.time24 });
+    } else if (isValidDateKey(row.dateKey)) {
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+function actorKeyOf(log: ActivityLog): string {
+  const name = (log.actorName || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  if (name && name !== 'ব্যবহারকারী') return `name:${name}`;
+  const email = (log.actorEmail || '').trim().toLowerCase();
+  return email ? `email:${email}` : `uid:${log.actorUid}`;
+}
+
+function relationEn(relation: string | undefined, lang: LangMode): string {
+  if (!relation) return '';
+  if (lang === 'bn') return relation;
+  const map: Record<string, string> = {
+    'পিতা': 'Father', 'মাতা': 'Mother', 'ভাই': 'Brother', 'বোন': 'Sister',
+    'চাচা': 'Uncle', 'মামা': 'Maternal Uncle', 'দাদা': 'Grandfather',
+    'নানা': 'Maternal Grandfather', 'খালা': 'Aunt', 'ফুফু': 'Aunt', 'অন্যান্য': 'Other',
+  };
+  return map[relation.trim()] || relation;
+}
+
 export function DailyLogView({
   madrasaName,
   classes,
   students,
-  dailyLogs,
-  activityLogs = [],
+  dailyLogs: rawDailyLogs,
+  activityLogs: rawActivityLogs = [],
   portalRole = 'admin',
   currentUserUid = '',
   isOfficeManager = true,
@@ -73,7 +145,9 @@ export function DailyLogView({
   lang,
   onNotify,
 }: DailyLogViewProps) {
-  const todayKey = toLocalDateKey(new Date());
+  const todayKey = dhakaWhen(new Date()).dateKey;
+  const dailyLogs = useMemo(() => normalizeWhen(rawDailyLogs), [rawDailyLogs]);
+  const activityLogs = useMemo(() => normalizeWhen(rawActivityLogs), [rawActivityLogs]);
   const canViewOfficeRegister = isOfficeManager !== false;
   const [viewMode, setViewMode] = useState<'activity' | 'register'>('activity');
 
@@ -90,7 +164,7 @@ export function DailyLogView({
   const [actActionFilter, setActActionFilter] = useState<string>('all');
   const [actSearch, setActSearch] = useState<string>('');
   const [actSensitiveOnly, setActSensitiveOnly] = useState<boolean>(false);
-  const [actPageLimit, setActPageLimit] = useState<number>(50);
+  const [actPageLimit, setActPageLimit] = useState<number>(100);
 
   const selectedSnapshot = useMemo(() => {
     const dt = parseDateKeyToLocalNoon(
@@ -111,9 +185,7 @@ export function DailyLogView({
       { uid: string; name: string; email: string; role: ActivityActorRole; count: number }
     >();
     for (const log of activityLogs) {
-      const emailKey = (log.actorEmail || '').trim().toLowerCase();
-      const nameKey = (log.actorName || '').trim().toLowerCase();
-      const dedupeKey = emailKey || (nameKey && nameKey !== 'ব্যবহারকারী' ? nameKey : log.actorUid);
+      const dedupeKey = actorKeyOf(log);
       const existing = map.get(dedupeKey);
       if (existing) {
         existing.count += 1;
@@ -127,7 +199,7 @@ export function DailyLogView({
             ? lang === 'bn' ? 'অভিভাবক' : 'Guardian'
             : lang === 'bn' ? 'স্টাফ / ব্যবহারকারী' : 'Staff / User');
         map.set(dedupeKey, {
-          uid: log.actorUid,
+          uid: dedupeKey,
           name: displayName,
           email: log.actorEmail || '',
           role: log.actorRole,
@@ -143,13 +215,20 @@ export function DailyLogView({
   const filteredActivityLogs = useMemo(() => {
     const base = filterActivityLogs(activityLogs, {
       dateKey: actDateFilter,
-      actorUid: actActorUid,
+      actorUid: 'all',
       actorRole: actRoleFilter,
       moduleKey: actModuleFilter,
       actionType: actActionFilter,
       search: actSearch,
     });
     return base.filter((l) => {
+      if (actActorUid !== 'all') {
+        const matchesActor =
+          actActorUid === currentUserUid
+            ? l.actorUid === currentUserUid
+            : actorKeyOf(l) === actActorUid || l.actorUid === actActorUid;
+        if (!matchesActor) return false;
+      }
       if (actYearFilter !== 'all' && !(l.dateKey || '').startsWith(actYearFilter)) return false;
       if (actSensitiveOnly && !isSensitiveActivityAction(l.actionType)) return false;
       return true;
@@ -164,7 +243,12 @@ export function DailyLogView({
     actActionFilter,
     actSearch,
     actSensitiveOnly,
+    currentUserUid,
   ]);
+
+  useEffect(() => {
+    setActPageLimit(100);
+  }, [actYearFilter, actDateFilter, actActorUid, actRoleFilter, actModuleFilter, actActionFilter, actSearch, actSensitiveOnly]);
 
   const paginatedActivityLogs = useMemo(
     () => filteredActivityLogs.slice(0, actPageLimit),
@@ -203,7 +287,7 @@ export function DailyLogView({
     setActActionFilter('all');
     setActSensitiveOnly(false);
     setActSearch('');
-    setActPageLimit(50);
+    setActPageLimit(100);
   };
 
   const handleDownloadCsv = () => {
@@ -232,10 +316,10 @@ export function DailyLogView({
   const recentActiveDates = useMemo(() => {
     const set = new Set<string>([todayKey]);
     for (const log of dailyLogs) {
-      if (log.dateKey) set.add(log.dateKey);
+      if (isValidDateKey(log.dateKey)) set.add(log.dateKey);
     }
     for (const act of activityLogs) {
-      if (act.dateKey) set.add(act.dateKey);
+      if (isValidDateKey(act.dateKey)) set.add(act.dateKey);
     }
     return Array.from(set)
       .sort((a, b) => b.localeCompare(a))
@@ -250,7 +334,12 @@ export function DailyLogView({
   const admissionsForDate = useMemo(
     () =>
       students.filter(
-        (s) => s.admissionDate === selectedDateKey && s.studentType !== 'existing'
+        (s) =>
+          s.admissionDate === selectedDateKey &&
+          // 2026-01-01 is the bulk-entry placeholder, not a real admission day.
+          s.admissionDate !== '2026-01-01' &&
+          isValidDateKey(s.admissionDate) &&
+          s.studentType !== 'existing'
       ),
     [students, selectedDateKey]
   );
@@ -646,6 +735,11 @@ export function DailyLogView({
                 <option value="all">
                   {lang === 'bn' ? 'সকল ব্যবহারকারী (কে)' : 'All Users (Who)'}
                 </option>
+                {currentUserUid && actActorUid === currentUserUid && (
+                  <option value={currentUserUid}>
+                    {lang === 'bn' ? 'শুধু আমার কার্যক্রম' : 'My Actions Only'}
+                  </option>
+                )}
                 {uniqueActors.map((actor) => (
                   <option key={actor.uid} value={actor.uid}>
                     {actor.name} ({formatNumber(actor.count, lang)})
@@ -789,7 +883,9 @@ export function DailyLogView({
                                 {log.dateKey} · {log.time24}
                               </p>
                               <p className="text-[11px] text-slate-500 mt-0.5">
-                                {log.weekdayBn} · {log.hijriDateLabel}
+                                {lang === 'bn'
+                                  ? `${log.weekdayBn} · ${log.hijriDateLabel}`
+                                  : parseDateKeyToLocalNoon(log.dateKey).toLocaleDateString('en-GB', { weekday: 'long' })}
                               </p>
                             </td>
                             <td className="py-3 px-3">
@@ -882,15 +978,24 @@ export function DailyLogView({
                 </div>
 
                 {filteredActivityLogs.length > actPageLimit && (
-                  <div className="no-print p-4 border-t border-slate-100 text-center">
+                  <div className="no-print p-4 border-t border-slate-100 text-center flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setActPageLimit((cur) => cur + 50)}
+                      onClick={() => setActPageLimit((cur) => cur + 100)}
                       className="min-h-[38px] px-5 py-2 text-xs font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 cursor-pointer"
                     >
                       {lang === 'bn'
-                        ? `আরও ৫০টি দেখুন (দেখানো হচ্ছে ${formatNumber(paginatedActivityLogs.length, 'bn')} / ${formatNumber(filteredActivityLogs.length, 'bn')})`
-                        : `Load 50 more (${paginatedActivityLogs.length} / ${filteredActivityLogs.length})`}
+                        ? `আরও ১০০টি দেখুন (দেখানো হচ্ছে ${formatNumber(paginatedActivityLogs.length, 'bn')} / ${formatNumber(filteredActivityLogs.length, 'bn')})`
+                        : `Load 100 more (${paginatedActivityLogs.length} / ${filteredActivityLogs.length})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActPageLimit(filteredActivityLogs.length)}
+                      className="min-h-[38px] px-5 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+                    >
+                      {lang === 'bn'
+                        ? `সব ${formatNumber(filteredActivityLogs.length, 'bn')}টি দেখুন`
+                        : `Show all ${filteredActivityLogs.length}`}
                     </button>
                   </div>
                 )}
@@ -1051,9 +1156,9 @@ export function DailyLogView({
                           <td className="py-2.5 pr-6 pl-3 text-slate-600">
                             <div>
                               {s.guardianName}
-                              {s.guardianRelation ? ` (${s.guardianRelation})` : ''} ·{' '}
+                              {s.guardianRelation ? ` (${relationEn(s.guardianRelation, lang)})` : ''} ·{' '}
                               <span className="font-mono-tabular text-[#092C44]">
-                                {s.guardianPhone}
+                                {s.guardianPhone?.trim() || (lang === 'bn' ? 'মোবাইল নেই' : 'No mobile')}
                               </span>
                             </div>
                             {s.address && (
@@ -1108,10 +1213,10 @@ export function DailyLogView({
                       </span>
                       <div>
                         <p className="font-semibold text-slate-900">
-                          {lang === 'bn' ? log.summaryBn : log.summaryEn}
+                          {lang === 'bn' ? log.summaryBn : log.summaryEn || log.summaryBn}
                         </p>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          {actionLabels[log.actionType][lang]} · {log.hijriDateLabel} ·{' '}
+                          {actionLabels[log.actionType][lang]}{lang === 'bn' && log.hijriDateLabel ? ` · ${log.hijriDateLabel}` : ''} ·{' '}
                           {log.actorEmail}
                         </p>
                       </div>

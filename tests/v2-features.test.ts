@@ -932,7 +932,7 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(sheetJsx).toContain('marksheet-student-grid');
     expect(sheetJsx).toContain('marksheet-summary-grid');
     expect(sheetJsx).toContain('marksheet-signature-footer');
-    expect(sheetJsx).toContain('marksheet-footer-qr');
+    expect(sheetJsx).toContain('marksheet-header-qr');
     expect(sheetJsx).toContain('Name of Student');
     expect(sheetJsx).toContain('Student ID');
     expect(sheetJsx).toContain("Father&apos;s Name");

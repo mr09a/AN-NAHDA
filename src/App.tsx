@@ -20,7 +20,6 @@ import {
   Award,
   Banknote,
   Bell,
-  BellRing,
   Calendar,
   CalendarDays,
   CheckCircle2,
@@ -1776,7 +1775,6 @@ export default function App() {
   const missingDocsCount = useMemo(() => {
     let count = 0;
     for (const s of activeStudents) {
-      if (s.studentType === 'existing') continue;
       const { missingRequired } = getMissingDocs(s, docTypes);
       if (missingRequired.length > 0) count += 1;
     }
@@ -2684,6 +2682,10 @@ export default function App() {
       settingsSec?: SettingsSection;
     }
   ) => {
+    if (!allowedTabsForRole.includes(nextTab)) {
+      showToast(lang === 'bn' ? 'এই পেজ এই রোলের জন্য নয়' : 'This page is not available for this role');
+      return;
+    }
     const sameSpot =
       nextTab === activeTab &&
       (opts?.classId === undefined || opts.classId === filterClassId) &&
@@ -3255,6 +3257,23 @@ export default function App() {
                 </button>
               );
             })}
+            {displayRole !== 'viewer' && (
+              <button
+                type="button"
+                onClick={() => { setMobileMenuOpen(false); setNotificationsOpen(true); }}
+                className={`w-full min-h-[44px] text-sm flex items-center justify-between px-3 py-2 rounded-xl transition-colors cursor-pointer border-l-[3px] border-transparent ${solar.headerDarkSurface ? 'text-slate-300 font-medium hover:bg-white/10 hover:text-white' : 'text-slate-600 font-medium hover:bg-slate-100/80 hover:text-slate-900'}`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Bell className="w-4 h-4 shrink-0 text-slate-400" />
+                  <span className="truncate">{lang === 'bn' ? 'নোটিফিকেশন ও স্টোরেজ' : 'Notifications & Storage'}</span>
+                </span>
+                {notificationAlerts.filter((a) => !dismissedAlertIds.includes(a.id)).length > 0 && (
+                  <span className="font-mono-tabular text-xs font-bold text-red-600">
+                    {formatNumber(notificationAlerts.filter((a) => !dismissedAlertIds.includes(a.id)).length, lang)}
+                  </span>
+                )}
+              </button>
+            )}
           </nav>
         </div>
 
@@ -3480,34 +3499,6 @@ export default function App() {
                   navigateTo(result.tab, { classId: result.classId });
                 }}
               />
-              <button
-                type="button"
-                onClick={() => setNotificationsOpen(true)}
-                className={`relative min-h-[42px] min-w-[42px] inline-flex items-center justify-center px-2 py-1.5 text-xs font-semibold border rounded-xl transition-all shrink-0 cursor-pointer active:scale-95 ${
-                  solar.headerDarkSurface
-                    ? 'text-slate-200 border-white/20 hover:bg-white/10'
-                    : 'text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-                aria-label={lang === 'bn' ? 'নোটিফিকেশন ও স্টোরেজ' : 'Notifications & Storage'}
-              >
-                {(() => {
-                  const unreadCount = notificationAlerts.filter((a) => !dismissedAlertIds.includes(a.id)).length;
-                  return (
-                    <>
-                      {unreadCount > 0 ? (
-                        <BellRing className={`w-4 h-4 ${solar.headerDarkSurface ? 'text-[#F3D98B]' : 'text-[#092C44]'}`} />
-                      ) : (
-                        <Bell className={`w-4 h-4 ${solar.headerDarkSurface ? 'text-slate-300' : 'text-slate-600'}`} />
-                      )}
-                      {unreadCount > 0 && (
-                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-xs font-bold font-mono-tabular flex items-center justify-center shadow-sm ring-2 ring-white">
-                          {formatNumber(unreadCount, lang)}
-                        </span>
-                      )}
-                    </>
-                  );
-                })()}
-              </button>
               <button
                 type="button"
                 onClick={toggleLang}
@@ -4325,7 +4316,8 @@ export default function App() {
               classes={classes}
               routines={routines}
               members={members}
-              canEdit={effectiveCanAdminOrMod}
+              canEdit={effectiveCanAdminOrMod && !isPreviewingOtherRole}
+              isPreviewMode={isPreviewingOtherRole}
               editableClassIds={effectiveCanAdminOrMod ? editableClassIds : []}
               defaultClassId={
                 filterClassId !== 'all'

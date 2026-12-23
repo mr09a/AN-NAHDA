@@ -131,6 +131,7 @@ export function GuardianMessagesView({
             s.enrollmentStatus !== 'archived' &&
             s.enrollmentStatus !== 'dropped' &&
             s.enrollmentStatus !== 'transferred' &&
+            s.enrollmentStatus !== 'graduated' &&
             (!assignedClassIds || assignedClassIds.includes(s.classId))
         )
         .sort((a, b) => (a.classRoll ?? 9999) - (b.classRoll ?? 9999)),
@@ -140,13 +141,19 @@ export function GuardianMessagesView({
   // Same dues rule as the dashboard/fees page: current month's fee
   // counts even when a student has no ledger entry yet.
   const currentMonthDuesInput = useMemo(() => {
-    const now = new Date();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
+    // Dhaka calendar month, and the period key is always YYYY-MM of the
+    // current month (academicYear may be like "2026-2027", which must not
+    // leak into the period key or the dues count is wrong from the start).
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit',
+    }).formatToParts(new Date());
+    const year = parts.find((x) => x.type === 'year')?.value || String(new Date().getFullYear());
+    const month = parts.find((x) => x.type === 'month')?.value || '01';
     return {
-      periodKey: `${academicYear || String(now.getFullYear())}-${month}`,
-      expectedByStudentId: expectedMonthlyFeeByStudentId(students, classes),
+      periodKey: `${year}-${month}`,
+      expectedByStudentId: expectedMonthlyFeeByStudentId(sendableStudents, classes),
     };
-  }, [students, classes, academicYear]);
+  }, [sendableStudents, classes]);
 
   const [scope, setScope] = useState<Scope>(() => (assignedClassIds ? 'class' : 'all'));
   const [classId, setClassId] = useState<string>(sendableClasses[0]?.id || '');
@@ -213,9 +220,11 @@ export function GuardianMessagesView({
   const [duesClassId, setDuesClassId] = useState<string>('');
   const [duesSending, setDuesSending] = useState(false);
   const todayDateKey = useMemo(() => {
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (t: string) => parts.find((x) => x.type === t)?.value || '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
   }, []);
   const isOfficeSender = senderRole === 'admin' || senderRole === 'moderator';
   const duesPlan = useMemo(
@@ -292,8 +301,10 @@ export function GuardianMessagesView({
   const unreadCount = isGuardian
     ? unreadGuardianMessageCount(messages, reads, currentUid)
     : 0;
-  const studentName = (id: string) =>
-    students.find((s) => s.id === id)?.nameBn || '';
+  const studentName = (id: string) => {
+    const stu = students.find((s) => s.id === id);
+    return stu ? (bn ? stu.nameBn : stu.nameEn || stu.nameBn) : '';
+  };
   const className = (id: string) => {
     const cls = classes.find((c) => c.id === id);
     return cls ? (bn ? cls.nameBn : cls.nameEn) : id;
@@ -505,12 +516,12 @@ export function GuardianMessagesView({
               : `Active dues: ${duesPlan.recipients.length + duesPlan.alreadyRemindedToday.length} student(s), total ৳${formatNumber(Math.round(duesPlan.totalDues), 'en')} (pending reminder: ${duesPlan.recipients.length} · sent today: ${duesPlan.alreadyRemindedToday.length}). Each guardian sees only their own child's amount.`}
           </p>
           <div className="flex flex-wrap gap-3 items-end">
-            <label className="text-sm font-semibold text-slate-700 space-y-1 block">
+            <label className="text-sm font-semibold text-slate-700 flex flex-col gap-1">
               <span>{bn ? 'শ্রেণি' : 'Class'}</span>
               <select
                 value={duesClassId}
                 onChange={(e) => setDuesClassId(e.target.value)}
-                className="min-h-[48px] px-3 py-2 text-base bg-white border border-slate-300 rounded-lg"
+                className="w-full sm:w-auto min-h-[48px] px-3 py-2 text-base bg-white border border-slate-300 rounded-lg"
               >
                 <option value="">{bn ? 'সব শ্রেণি' : 'All classes'}</option>
                 {sortedClasses.map((c) => (
@@ -585,7 +596,7 @@ export function GuardianMessagesView({
 
           {scope !== 'all' && (
             <div className="grid sm:grid-cols-2 gap-3">
-              <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+              <label className="text-xs font-semibold text-slate-700 flex flex-col gap-1">
                 <span>{bn ? 'শ্রেণি' : 'Class'}</span>
                 <select
                   value={effectiveClassId}
@@ -600,7 +611,7 @@ export function GuardianMessagesView({
                 </select>
               </label>
               {scope === 'student' && (
-                <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+                <label className="text-xs font-semibold text-slate-700 flex flex-col gap-1">
                   <span>{bn ? 'শিক্ষার্থী' : 'Student'}</span>
                   <select
                     value={effectiveStudentId}
@@ -609,7 +620,7 @@ export function GuardianMessagesView({
                   >
                     {classStudents.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.nameBn}
+                        {bn ? s.nameBn : s.nameEn || s.nameBn}
                         {s.classRoll ? ` · ${bn ? 'রোল' : 'Roll'} ${formatNumber(s.classRoll, lang)}` : ''}
                       </option>
                     ))}
@@ -650,23 +661,29 @@ export function GuardianMessagesView({
             </p>
           )}
 
-          <label className="text-xs font-semibold text-slate-700 space-y-1 block">
-            <span>{bn ? 'শিরোনাম' : 'Title'}{type === 'dues' || type === 'result' ? (bn ? ' (খালি রাখলে স্বয়ংক্রিয়)' : ' (optional)') : ''}</span>
+          <label className="text-xs font-semibold text-slate-700 flex flex-col gap-1">
+            <span>{bn ? 'শিরোনাম' : 'Title'}{type === 'dues' || type === 'result' ? (bn ? ' (খালি রাখলে স্বয়ংক্রিয়)' : ' (optional)') : ' *'}</span>
             <input
               value={titleBn}
-              onChange={(e) => setTitleBn(e.target.value)}
+              onChange={(e) => { setTitleBn(e.target.value); if (e.target.value.trim()) setError(null); }}
               maxLength={160}
+              aria-invalid={type !== 'dues' && type !== 'result' && !titleBn.trim()}
               placeholder={bn ? 'যেমন: আগামীকাল মাদ্রাসা বন্ধ' : 'e.g. Madrasa closed tomorrow'}
-              className="w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg"
+              className={`w-full min-h-[42px] px-3 py-2 text-sm bg-slate-50 border rounded-lg ${type !== 'dues' && type !== 'result' && !titleBn.trim() ? 'border-amber-400' : 'border-slate-200'}`}
             />
+            {type !== 'dues' && type !== 'result' && !titleBn.trim() && (
+              <span className="text-xs font-semibold text-amber-700">
+                {bn ? 'শিরোনাম না লিখলে বার্তা পাঠানো যাবে না।' : 'A title is required before sending.'}
+              </span>
+            )}
           </label>
 
           {type !== 'dues' && type !== 'result' && (
-            <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+            <label className="text-xs font-semibold text-slate-700 flex flex-col gap-1">
               <span>{bn ? 'বার্তা' : 'Message'}</span>
               <textarea
                 value={bodyBn}
-                onChange={(e) => setBodyBn(e.target.value)}
+                onChange={(e) => { setBodyBn(e.target.value); if (e.target.value.trim()) setError(null); }}
                 maxLength={1000}
                 rows={4}
                 placeholder={
@@ -720,7 +737,7 @@ export function GuardianMessagesView({
 
           <button
             type="button"
-            disabled={sending || recipients.length === 0 || (type !== 'dues' && type !== 'result' && (!titleBn.trim() || !bodyBn.trim()))}
+            disabled={sending}
             onClick={() => void handleSend()}
             className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed cursor-pointer"
           >

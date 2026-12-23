@@ -164,6 +164,7 @@ export function StudentsAndMissingView({
   const profileSheetRef = useRef<HTMLDivElement | null>(null);
   const profileScrollRef = useRef<HTMLDivElement | null>(null);
   const tcReturnStudentRef = useRef<StudentAdmission | null>(null);
+  const lastFocusedStudentIdRef = useRef<string | null>(null);
   const tcSheetRef = useRef<HTMLDivElement | null>(null);
   const rosterPrintRef = useRef<HTMLDivElement | null>(null);
   const classSummaryPrintRef = useRef<HTMLDivElement | null>(null);
@@ -177,11 +178,17 @@ export function StudentsAndMissingView({
     }
   };
 
+  const closeRemovingToProfile = () => {
+    const stu = removingStudent;
+    setRemovingStudent(null);
+    if (stu) setProfileStudent(stu);
+  };
+
   useBackLayer(Boolean(profileStudent), 'student-profile-modal', () => {
     setShowDangerActions(false);
     setProfileStudent(null);
   });
-  useBackLayer(Boolean(removingStudent), 'student-remove-modal', () => setRemovingStudent(null));
+  useBackLayer(Boolean(removingStudent), 'student-remove-modal', closeRemovingToProfile);
   useBackLayer(Boolean(tcModal), 'student-tc-modal', closeTcModal);
 
   useEffect(() => {
@@ -193,13 +200,28 @@ export function StudentsAndMissingView({
 
   // #44: Open student profile directly when selected from Global Search
   useEffect(() => {
-    if (!focusedStudentId) return;
-    const match = students.find((s) => s.id === focusedStudentId);
-    if (match) {
-      setProfileStudent(match);
+    if (!focusedStudentId) {
+      lastFocusedStudentIdRef.current = null;
+      return;
     }
+    if (lastFocusedStudentIdRef.current === focusedStudentId) return;
+    const match = students.find((s) => s.id === focusedStudentId);
+    if (!match) {
+      // Students may not have loaded yet; only give up once we have a
+      // non-empty list that definitely does not contain the student.
+      if (students.length > 0) onClearFocusedStudent?.();
+      return;
+    }
+    lastFocusedStudentIdRef.current = focusedStudentId;
+    setSearchQuery('');
+    setRosterFilter('all');
+    setStatusFilter('all');
+    onMissingDocFilterChange('all');
+    onClassFilterChange(match.classId);
+    setExpandedStudentId(match.id);
+    setProfileStudent(match);
     onClearFocusedStudent?.();
-  }, [focusedStudentId, students, onClearFocusedStudent]);
+  }, [focusedStudentId, students, onClearFocusedStudent, onClassFilterChange, onMissingDocFilterChange]);
 
   useEffect(() => {
     if (filterResetNonce > 0) {
@@ -310,7 +332,10 @@ export function StudentsAndMissingView({
       }
 
       const { missingRequired } = getMissingDocs(s, sortedDocs);
-      const isComplete = missingRequired.length === 0;
+      const hasCoreInfo = Boolean(
+        s.fatherName?.trim() && s.motherName?.trim() && s.birthDate?.trim()
+      );
+      const isComplete = missingRequired.length === 0 && hasCoreInfo;
 
       if (effectiveStatusFilter === 'complete' && !isComplete) return false;
       if (effectiveStatusFilter === 'incomplete' && isComplete) return false;
@@ -511,6 +536,27 @@ export function StudentsAndMissingView({
     }
   };
 
+  const handleClassChange = (classId: string) => {
+    onClassFilterChange(classId);
+    if (mode === 'students') {
+      // Choosing a class must open that class list immediately, even if a
+      // search / roster / document filter was hiding everyone in it.
+      setSearchQuery('');
+      setRosterFilter('all');
+      setStatusFilter('all');
+      onMissingDocFilterChange('all');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleMissingDocChange = (docId: string) => {
+    onMissingDocFilterChange(docId);
+    if (mode === 'students') {
+      // Keep the dropdown and the সব/সম্পূর্ণ/অসম্পূর্ণ tabs in sync.
+      setStatusFilter(docId === 'all' ? 'all' : 'incomplete');
+    }
+  };
+
   const anyPrintOverlayOpen = Boolean(profileStudent || tcModal);
 
   return (
@@ -672,11 +718,11 @@ export function StudentsAndMissingView({
           </div>
         </div>
 
-        {!isClassOverviewMode && (
+        {(
           <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
             <select
               value={selectedClassId}
-              onChange={(e) => onClassFilterChange(e.target.value)}
+              onChange={(e) => handleClassChange(e.target.value)}
               className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
             >
               <option value="all">{t.allClasses}</option>
@@ -715,7 +761,7 @@ export function StudentsAndMissingView({
 
             <select
               value={selectedMissingDocId}
-              onChange={(e) => onMissingDocFilterChange(e.target.value)}
+              onChange={(e) => handleMissingDocChange(e.target.value)}
               className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
             >
               <option value="all">
@@ -835,10 +881,7 @@ export function StudentsAndMissingView({
                 {classSummaryRows.map((row) => (
                   <tr
                     key={row.cls.id}
-                    onClick={() => {
-                      onClassFilterChange(row.cls.id);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
+                    onClick={() => handleClassChange(row.cls.id)}
                     className="hover:bg-slate-50 transition-colors cursor-pointer"
                   >
                     <td className="py-3 pl-4 sm:pl-5 pr-3 font-bold text-[#092C44]">
@@ -863,8 +906,7 @@ export function StudentsAndMissingView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onClassFilterChange(row.cls.id);
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                          handleClassChange(row.cls.id);
                         }}
                         className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-[#092C44] hover:text-white transition-colors cursor-pointer"
                       >
@@ -1013,9 +1055,9 @@ export function StudentsAndMissingView({
                                   </span>
                                 )}
                               </div>
-                              <p className="text-sm font-bold text-slate-900">
+                              <button type="button" onClick={() => setProfileStudent(sib)} className="text-left text-sm font-bold text-slate-900 hover:underline cursor-pointer">
                                 {lang === 'bn' ? sib.nameBn : sib.nameEn || sib.nameBn}
-                              </p>
+                              </button>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
@@ -1061,9 +1103,9 @@ export function StudentsAndMissingView({
                         {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '-', lang)}
                       </span>
                     </div>
-                    <p className="text-sm font-bold text-slate-900">
+                    <button type="button" onClick={() => setProfileStudent(stu)} className="text-left text-sm font-bold text-slate-900 hover:underline cursor-pointer">
                       {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
-                    </p>
+                    </button>
                     <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-0.5">
                       {stu.fatherName && (
                         <span>
@@ -1132,7 +1174,15 @@ export function StudentsAndMissingView({
           <div className="p-12 text-center">
             <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto mb-3" />
             <h3 className="text-sm font-semibold text-slate-900">
-              {mode === 'missing_docs' ? t.allClearTitle : t.noStudentsTitle}
+              {mode === 'missing_docs'
+                ? t.allClearTitle
+                : rosterFilter === 'new'
+                  ? lang === 'bn' ? 'কোনো নতুন ভর্তি শিক্ষার্থী নেই' : 'No new-admission students'
+                  : rosterFilter === 'archived'
+                    ? lang === 'bn' ? 'আর্কাইভে কোনো শিক্ষার্থী নেই' : 'No archived students'
+                    : rosterFilter === 'existing'
+                      ? lang === 'bn' ? 'কোনো পূর্ববর্তী শিক্ষার্থী নেই' : 'No continuing students'
+                      : t.noStudentsTitle}
             </h3>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
               {readOnly && isPhoneLikeQuery(searchQuery)
@@ -1141,7 +1191,11 @@ export function StudentsAndMissingView({
                   : 'Searching by private guardian mobile number is available only in Office / Admin accounts. Please search by name or roll.'
                 : mode === 'missing_docs'
                   ? t.allClearDesc
-                  : t.noStudentsDesc}
+                  : rosterFilter === 'new'
+                    ? lang === 'bn' ? 'এই নির্বাচনে নতুন ভর্তি কেউ নেই। পূর্ববর্তী শিক্ষার্থীরা “মোট তালিকা” বা “পূর্ববর্তী”-তে আছেন।' : 'No new admissions match this selection. Continuing students are under All Students / Previous.'
+                    : rosterFilter === 'archived'
+                      ? lang === 'bn' ? 'বিদায়/ছাড়পত্র নেওয়া কেউ আর্কাইভে নেই। সক্রিয় শিক্ষার্থীরা মূল তালিকাতেই আছেন।' : 'Nobody has been archived yet. Active students remain in the main list.'
+                      : t.noStudentsDesc}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               {archivedSearchCount > 0 && (
@@ -1191,7 +1245,7 @@ export function StudentsAndMissingView({
                 ).length;
                 const { missingRequired, missingOptional } = getMissingDocs(stu, sortedDocs);
                 const isExpanded = expandedStudentId === stu.id;
-                const isComplete = missingRequired.length === 0;
+                const isComplete = missingRequired.length === 0 && Boolean(stu.fatherName?.trim() && stu.motherName?.trim() && stu.birthDate?.trim());
                 const editable = canModifyClass(stu.classId);
                 const sibInfo = siblingPlan.byStudentId.get(stu.id);
 
@@ -1269,14 +1323,16 @@ export function StudentsAndMissingView({
                           <span className="font-mono-tabular text-slate-500">
                             {stu.admissionNo}
                           </span>
-                        ) : (
+                        ) : stu.guardianPhone?.trim() ? (
                         <a
-                          href={`tel:${stu.guardianPhone}`}
+                          href={`tel:${stu.guardianPhone.trim()}`}
                           className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#092C44] hover:underline"
                         >
                           <Phone className="w-3 h-3" />
                           <span>{stu.guardianPhone}</span>
                         </a>
+                        ) : (
+                          <span className="text-amber-700 font-semibold">{lang === 'bn' ? 'মোবাইল নেই' : 'No mobile'}</span>
                         )}
                       </div>
                       {!isExisting && (
@@ -1420,7 +1476,7 @@ export function StudentsAndMissingView({
                   ).length;
                   const { missingRequired, missingOptional } = getMissingDocs(stu, sortedDocs);
                   const isExpanded = expandedStudentId === stu.id;
-                  const isComplete = missingRequired.length === 0;
+                  const isComplete = missingRequired.length === 0 && Boolean(stu.fatherName?.trim() && stu.motherName?.trim() && stu.birthDate?.trim());
                   const editable = canModifyClass(stu.classId);
 
                   return (
@@ -1498,13 +1554,17 @@ export function StudentsAndMissingView({
                           </div>
                           {!readOnly && (
                           <div className="font-mono-tabular text-xs text-[#092C44] mt-0.5 flex flex-wrap items-center gap-2">
+                            {stu.guardianPhone?.trim() ? (
                             <a
-                              href={`tel:${stu.guardianPhone}`}
+                              href={`tel:${stu.guardianPhone.trim()}`}
                               className="inline-flex items-center gap-1 hover:underline"
                             >
                               <Phone className="w-3 h-3 shrink-0" />
                               <span>{stu.guardianPhone}</span>
                             </a>
+                            ) : (
+                              <span className="text-amber-700 font-sans font-semibold">{lang === 'bn' ? 'মোবাইল নেই' : 'No mobile'}</span>
+                            )}
                             {stu.guardianPhone2 && (
                               <a
                                 href={`tel:${stu.guardianPhone2}`}
@@ -1590,7 +1650,15 @@ export function StudentsAndMissingView({
                         </td>
                         <td className="py-3 px-3 max-w-[240px]">
                           {isExisting ? (
-                            <span className="text-slate-400">—</span>
+                            isComplete ? (
+                              <span className="text-slate-400">—</span>
+                            ) : (
+                              <span className="text-amber-700 font-medium">{lang === 'bn' ? 'তথ্য অসম্পূর্ণ (বাবা-মা/জন্মতারিখ)' : 'Profile incomplete (parents/date of birth)'}</span>
+                            )
+                          ) : missingRequired.length === 0 && !isComplete ? (
+                            <span className="text-amber-700 font-medium">
+                              {lang === 'bn' ? 'কাগজপত্র ঠিক আছে, কিন্তু তথ্য অসম্পূর্ণ (বাবা-মা/জন্মতারিখ)' : 'Documents OK, but profile incomplete (parents/date of birth)'}
+                            </span>
                           ) : missingRequired.length === 0 ? (
                             <span className="text-emerald-700 font-medium">
                               {lang === 'bn' ? 'প্রয়োজনীয় সব জমা' : 'All required submitted'}
@@ -1666,7 +1734,7 @@ export function StudentsAndMissingView({
                                   {!readOnly && (
                                     <>
                                       {' '}· {lang === 'bn' ? 'অভিভাবক:' : 'Guardian:'} {stu.guardianName}{' '}
-                                      {stu.guardianRelation ? `(${stu.guardianRelation})` : ''}
+                                      {stu.guardianRelation ? `(${formatGuardianRelation(stu.guardianRelation, lang)})` : ''}
                                     </>
                                   )}
                                 </p>
@@ -1705,9 +1773,13 @@ export function StudentsAndMissingView({
                                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
                                   <span className="inline-flex items-center gap-1 font-mono-tabular">
                                     <Phone className="w-3.5 h-3.5 text-[#092C44]" />
-                                    <a href={`tel:${stu.guardianPhone}`} className="hover:underline">
-                                      {stu.guardianPhone}
-                                    </a>
+                                    {stu.guardianPhone?.trim() ? (
+                                      <a href={`tel:${stu.guardianPhone.trim()}`} className="hover:underline">
+                                        {stu.guardianPhone}
+                                      </a>
+                                    ) : (
+                                      <span className="text-amber-700 font-semibold">{lang === 'bn' ? 'মোবাইল নেই' : 'No mobile'}</span>
+                                    )}
                                     {stu.guardianPhone2 ? `, ${stu.guardianPhone2}` : ''}
                                   </span>
                                   <span className="inline-flex items-center gap-1">
@@ -1853,8 +1925,8 @@ export function StudentsAndMissingView({
                       setProfileStudent(null);
                       setTcModal({
                         student: stu,
-                        reason: 'প্রাতিষ্ঠানিক পড়াশোনা / অভিভাবকের আবেদনে সনদ প্রদান',
-                        conduct: 'অত্যন্ত ভালো ও ভদ্র (Excellent)',
+                        reason: lang === 'bn' ? 'প্রাতিষ্ঠানিক পড়াশোনা / অভিভাবকের আবেদনে সনদ প্রদান' : 'Certificate issued for further study / on guardian request',
+                        conduct: lang === 'bn' ? 'অত্যন্ত ভালো ও ভদ্র (Excellent)' : 'Excellent and well-mannered',
                         issueDate: new Date().toISOString().slice(0, 10),
                       });
                     }}
@@ -2007,7 +2079,7 @@ export function StudentsAndMissingView({
                   <div>
                     <span className="text-slate-500">{lang === 'bn' ? 'মোবাইল নম্বর:' : 'Phone:'} </span>
                     <span className="font-mono-tabular font-semibold text-slate-800">
-                      {profileStudent.guardianPhone}
+                      {profileStudent.guardianPhone?.trim() || (lang === 'bn' ? 'মোবাইল নেই' : 'No mobile')}
                       {profileStudent.guardianPhone2 ? `, ${profileStudent.guardianPhone2}` : ''}
                     </span>
                   </div>
@@ -2211,14 +2283,14 @@ export function StudentsAndMissingView({
                   </h3>
                   <p className="text-xs text-slate-200 truncate">
                     {removingStudent.nameBn} ·{' '}
-                    {classMap.get(removingStudent.classId)?.nameBn || removingStudent.classId} ·{' '}
+                    {(lang === 'bn' ? classMap.get(removingStudent.classId)?.nameBn : classMap.get(removingStudent.classId)?.nameEn) || removingStudent.classId} ·{' '}
                     {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(removingStudent.classRoll ?? '-', lang)}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setRemovingStudent(null)}
+                onClick={closeRemovingToProfile}
                 className="p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -2268,11 +2340,18 @@ export function StudentsAndMissingView({
                   className="w-full min-h-[38px] px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 />
                 <div className="flex flex-wrap gap-1.5 mt-2">
-                  {[
-                    'অভিভাবকের আবেদনে অন্যত্র ভর্তি',
-                    'শ্রেণি উত্তীর্ণ / পাঠ সমাপ্ত',
-                    'পারিবারিক / ঠিকানা পরিবর্তন',
-                  ].map((preset) => (
+                  {(lang === 'bn'
+                    ? [
+                        'অভিভাবকের আবেদনে অন্যত্র ভর্তি',
+                        'শ্রেণি উত্তীর্ণ / পাঠ সমাপ্ত',
+                        'পারিবারিক / ঠিকানা পরিবর্তন',
+                      ]
+                    : [
+                        'Transfer on guardian request',
+                        'Promoted / course completed',
+                        'Family / address change',
+                      ]
+                  ).map((preset) => (
                     <button
                       key={preset}
                       type="button"
@@ -2302,6 +2381,8 @@ export function StudentsAndMissingView({
                 <button
                   type="button"
                   onClick={() => {
+                    tcReturnStudentRef.current = removingStudent;
+                    setRemovingStudent(null);
                     setTcModal({
                       student: removingStudent,
                       reason: removeReason,
@@ -2318,7 +2399,7 @@ export function StudentsAndMissingView({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setRemovingStudent(null)}
+                    onClick={closeRemovingToProfile}
                     className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
                   >
                     {t.cancel}
@@ -2463,35 +2544,35 @@ export function StudentsAndMissingView({
 
                 <div className="leading-loose text-sm bg-[#F6F8FA] border border-slate-200 rounded-xl p-5 space-y-3">
                   <p>
-                    এই মর্মে প্রত্যয়ন করা যাচ্ছে যে,{' '}
-                    <span className="font-bold text-[#092C44]">{tcModal.student.nameBn}</span>
-                    {tcModal.student.nameEn ? ` (${tcModal.student.nameEn})` : ''},{' '}
-                    পিতা:{' '}
+                    {lang === 'bn' ? 'এই মর্মে প্রত্যয়ন করা যাচ্ছে যে,' : 'This is to certify that'}{' '}
+                    <span className="font-bold text-[#092C44]">{lang === 'bn' ? tcModal.student.nameBn : tcModal.student.nameEn || tcModal.student.nameBn}</span>
+                    {lang === 'bn' && tcModal.student.nameEn ? ` (${tcModal.student.nameEn})` : ''},{' '}
+                    {lang === 'bn' ? 'পিতা:' : 'Father:'}{' '}
                     <span className="font-semibold">{tcModal.student.fatherName || tcModal.student.guardianName}</span>,{' '}
-                    মাতা:{' '}
+                    {lang === 'bn' ? 'মাতা:' : 'Mother:'}{' '}
                     <span className="font-semibold">{tcModal.student.motherName || '—'}</span>,{' '}
-                    জন্ম তারিখ:{' '}
+                    {lang === 'bn' ? 'জন্ম তারিখ:' : 'Date of birth:'}{' '}
                     <span className="font-mono-tabular font-semibold">{tcModal.student.birthDate || '—'}</span>,{' '}
-                    ঠিকানা: {tcModal.student.address || '—'}।
+                    {lang === 'bn' ? 'ঠিকানা:' : 'Address:'} {tcModal.student.address || '—'}{lang === 'bn' ? '।' : '.'}
                   </p>
                   <p>
-                    সে অত্র মাদ্রাসার{' '}
+                    {lang === 'bn' ? 'সে অত্র মাদ্রাসার' : 'He/She was a regular student of'}{' '}
                     <span className="font-bold text-[#092C44]">
-                      {cls ? cls.nameBn : tcModal.student.classId}
+                      {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : tcModal.student.classId}
                     </span>
-                    -এর নিয়মিত শিক্ষার্থী ছিল (শ্রেণি রোল:{' '}
+                    {lang === 'bn' ? '-এর নিয়মিত শিক্ষার্থী ছিল (শ্রেণি রোল:' : ' (Class roll:'}{' '}
                     <span className="font-mono-tabular font-bold">
-                      {formatNumber(tcModal.student.classRoll ?? '-', 'bn')}
+                      {formatNumber(tcModal.student.classRoll ?? '-', lang)}
                     </span>
-                    , ভর্তি নং:{' '}
-                    <span className="font-mono-tabular font-bold">{tcModal.student.admissionNo}</span>)।
-                    মাদ্রাসায় অধ্যয়নকালে তার স্বভাব-চরিত্র ও আচরণ{' '}
-                    <span className="font-bold text-[#136F46]">{tcModal.conduct}</span> ছিল এবং অত্র
-                    প্রতিষ্ঠানের কোনো বকেয়া পাওনা নেই।
+                    {lang === 'bn' ? ', ভর্তি নং:' : ', Admission no:'}{' '}
+                    <span className="font-mono-tabular font-bold">{tcModal.student.admissionNo}</span>
+                    {lang === 'bn' ? ')। মাদ্রাসায় অধ্যয়নকালে তার স্বভাব-চরিত্র ও আচরণ' : '). During study at this madrasa, conduct and character were'}{' '}
+                    <span className="font-bold text-[#136F46]">{tcModal.conduct}</span>
+                    {lang === 'bn' ? ' ছিল এবং অত্র প্রতিষ্ঠানের কোনো বকেয়া পাওনা নেই।' : ', and there are no outstanding dues to this institution.'}
                   </p>
                   <p className="text-xs text-slate-600">
-                    ছাড়পত্র প্রদানের কারণ: <span className="font-semibold text-slate-900">{tcModal.reason}</span>।
-                    আমি তার সর্বাঙ্গীণ মঙ্গল ও দ্বীনি-দুনিয়াবি উন্নতি কামনা করি।
+                    {lang === 'bn' ? 'ছাড়পত্র প্রদানের কারণ:' : 'Reason for issuing this certificate:'} <span className="font-semibold text-slate-900">{tcModal.reason}</span>{lang === 'bn' ? '।' : '.'}{' '}
+                    {lang === 'bn' ? 'আমি তার সর্বাঙ্গীণ মঙ্গল ও দ্বীনি-দুনিয়াবি উন্নতি কামনা করি।' : 'We wish him/her every success in religious and worldly life.'}
                   </p>
                 </div>
 
