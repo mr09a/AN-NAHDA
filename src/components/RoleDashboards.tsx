@@ -842,15 +842,15 @@ export function RoleDashboards({
           </p>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-xl mx-auto">
             {lang === 'bn'
-              ? 'অভিভাবক লগইনে নিজের মোবাইল নম্বর আর সন্তানের রোল নম্বর দিয়ে ঢুকুন — ইমেইল বা পাসওয়ার্ড লাগবে না। ঢুকতে না পারলে অফিসে মোবাইল নম্বরটা ঠিক আছে কিনা যাচাই করুন।'
-              : 'Use guardian sign-in with your mobile number and your child’s roll number — no email or password needed. If it fails, ask the office to check the mobile number on record.'}
+              ? 'অভিভাবক লগইনে শুধু অফিসে দেওয়া মোবাইল নম্বর দিয়ে ঢুকুন — রোল, ইমেইল বা পাসওয়ার্ড লাগবে না। ঢুকতে না পারলে অফিসে মোবাইল নম্বরটা ঠিক আছে কিনা যাচাই করুন।'
+              : 'Use guardian sign-in with only your mobile number — no roll, email or password needed. If it fails, ask the office to check the mobile number on record.'}
           </p>
           <button
             type="button"
             onClick={() => onOpenLoginModal('guardian')}
             className="min-h-[52px] px-6 py-3 text-base font-bold text-white bg-[#136F46] rounded-xl cursor-pointer"
           >
-            {lang === 'bn' ? 'মোবাইল + রোল দিয়ে লগইন' : 'Sign in with Mobile + Roll'}
+            {lang === 'bn' ? 'মোবাইল নম্বর দিয়ে লগইন' : 'Sign in with Mobile Number'}
           </button>
           </div>
         </div>

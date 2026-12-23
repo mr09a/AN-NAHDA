@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   MAX_GUARDIAN_ACCESS_STUDENTS,
   buildGuardianAccessDocs,
+  extractGuardianPhones,
   filterAccessStudentsByName,
   filterAccessStudentsByRoll,
   guardianAccessId,
@@ -13,9 +14,14 @@ import {
 describe('guardian mobile-only access', () => {
   test('normalizes Bangladeshi mobiles and Bengali digits', () => {
     expect(normalizeGuardianPhone('+8801712345678')).toBe('01712345678');
+    expect(normalizeGuardianPhone('008801712345678')).toBe('01712345678');
     expect(normalizeGuardianPhone('০১৭১২৩৪৫৬৭৮')).toBe('01712345678');
     expect(normalizeGuardianPhone('1712345678')).toBe('01712345678');
     expect(normalizeGuardianPhone('12345')).toBe('');
+    expect(extractGuardianPhones('01712345678 / ০১৮১২৩৪৫৬৭৮')).toEqual([
+      '01712345678',
+      '01812345678',
+    ]);
     expect(normalizeRoll('৫')).toBe(5);
     expect(normalizeRoll('0')).toBe(0);
   });
@@ -85,5 +91,22 @@ describe('guardian mobile-only access', () => {
     expect(filterAccessStudentsByName(students, '').length).toBe(2);
     expect(filterAccessStudentsByName(students, 'আলী').map((s) => s.studentId)).toEqual(['student-1']);
     expect(filterAccessStudentsByName(students, 'nobody')).toEqual([]);
+  });
+
+  test('links a student with slash-separated numbers to both phone-only access docs', async () => {
+    const docs = await buildGuardianAccessDocs([
+      {
+        id: 'student-multi',
+        nameBn: 'রাফি',
+        nameEn: 'Rafi',
+        classId: 'c3',
+        classRoll: 4,
+        guardianPhone: '01712345678 / ০১৮১২৩৪৫৬৭৮',
+      },
+    ]);
+    const doc1 = docs.get(await guardianPhoneAccessId('01712345678'));
+    const doc2 = docs.get(await guardianPhoneAccessId('01812345678'));
+    expect(doc1?.studentIds).toEqual(['student-multi']);
+    expect(doc2?.studentIds).toEqual(['student-multi']);
   });
 });

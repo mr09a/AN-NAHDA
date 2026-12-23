@@ -36,9 +36,34 @@ export interface GuardianAccessDoc {
 /** Normalizes a Bangladeshi mobile to 01XXXXXXXXX form, or '' if invalid. */
 export function normalizeGuardianPhone(raw: string): string {
   let digits = toLatinDigits(raw || '').replace(/\D/g, '');
-  if (digits.startsWith('880')) digits = digits.slice(3);
+  if (digits.startsWith('00880')) digits = digits.slice(5);
+  else if (digits.startsWith('880')) digits = digits.slice(3);
   if (digits.length === 10 && digits.startsWith('1')) digits = `0${digits}`;
   return /^01[3-9]\d{8}$/.test(digits) ? digits : '';
+}
+
+/**
+ * Extracts all valid Bangladeshi mobile numbers from a raw phone field,
+ * supporting Bengali digits, +880/00880/880 prefixes, spaces, dashes,
+ * and multiple numbers written in one field (e.g. "017... / 018...").
+ */
+export function extractGuardianPhones(raw: string): string[] {
+  const latin = toLatinDigits(raw || '').trim();
+  if (!latin) return [];
+  const results = new Set<string>();
+  const single = normalizeGuardianPhone(latin);
+  if (single) results.add(single);
+  const parts = latin.split(/[/,;|\n]+/);
+  for (const part of parts) {
+    const normalized = normalizeGuardianPhone(part);
+    if (normalized) results.add(normalized);
+  }
+  const matches = latin.match(/(?:\+?88|0088)?0?1[3-9](?:[\s\-]*\d){8}/g) || [];
+  for (const m of matches) {
+    const normalized = normalizeGuardianPhone(m);
+    if (normalized) results.add(normalized);
+  }
+  return Array.from(results);
 }
 
 export function normalizeRoll(raw: string | number): number {
@@ -110,11 +135,10 @@ export async function buildGuardianAccessDocs(
     }
     const roll = normalizeRoll(student.classRoll ?? 0);
     const phones = Array.from(
-      new Set(
-        [student.guardianPhone || '', student.guardianPhone2 || '']
-          .map(normalizeGuardianPhone)
-          .filter(Boolean)
-      )
+      new Set([
+        ...extractGuardianPhones(student.guardianPhone || ''),
+        ...extractGuardianPhones(student.guardianPhone2 || ''),
+      ])
     );
     if (phones.length === 0) continue;
 

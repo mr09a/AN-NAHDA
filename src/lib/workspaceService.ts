@@ -2309,6 +2309,12 @@ export async function rebuildGuardianAccess(workspaceId: string): Promise<number
       enrollmentStatus: String(s.enrollmentStatus || 'active'),
     }))
   );
+  if (
+    desired.size === 0 &&
+    students.some((s) => Boolean(String(s.guardianPhone || '').trim() || String(s.guardianPhone2 || '').trim()))
+  ) {
+    return 0;
+  }
   const existingDocs = await getAllDocsPaged(
     collection(db, 'workspaces', workspaceId, 'guardianAccess')
   );
@@ -2373,6 +2379,8 @@ export async function signInGuardianWithPhoneRoll(
   let user: AuthUser;
   try {
     user = await signInGuardianAnonymous();
+    // Ensure the anonymous Auth ID token is ready before Firestore reads/writes.
+    await user.getIdToken();
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
     if (code === 'auth/operation-not-allowed') {
@@ -2383,7 +2391,7 @@ export async function signInGuardianWithPhoneRoll(
     throw new Error(formatAuthError(err, 'bn'));
   }
 
-  try {
+  const executeLookupAndBind = async () => {
     // 1. Primary path: phone-only access doc (returns all active siblings)
     let accessId = await guardianPhoneAccessId(normalizedPhone);
     let snap = await getDoc(
@@ -2422,6 +2430,20 @@ export async function signInGuardianWithPhoneRoll(
       updatedAt: serverTimestamp(),
     });
     return { uid: user.uid, studentIds };
+  };
+
+  try {
+    try {
+      return await executeLookupAndBind();
+    } catch (firstErr) {
+      const code = (firstErr as { code?: string })?.code || '';
+      if (code === 'permission-denied') {
+        // Retry once after force-refreshing the brand-new anonymous token.
+        await user.getIdToken(true);
+        return await executeLookupAndBind();
+      }
+      throw firstErr;
+    }
   } catch (error) {
     await signOutUser().catch(() => undefined);
     if (
@@ -2504,6 +2526,38 @@ export async function resolveWorkspaceAccess(
     }
   }
 
+  // Fast path for mobile-only anonymous guardians: avoid unnecessary
+  // guardians/{uid} and guardianLinks list queries that can time out or fail.
+  if (isAnonymous) {
+    const sessionStudentIds = await getGuardianSessionStudentIds(workspaceId, uid);
+    if (sessionStudentIds.length > 0) {
+      return {
+        uid,
+        email: email || '',
+        displayName: displayName || '',
+        kind: 'guardian',
+        portalRole: 'guardian',
+        status: 'active',
+        assignedClassIds: [],
+        studentIds: sessionStudentIds,
+        member: null,
+        guardian: null,
+        guardianLinks: [],
+        isAdmin: false,
+        isStaff: false,
+        isGuardian: true,
+      };
+    }
+    return resolveAccessFromRecords({
+      uid,
+      email,
+      displayName,
+      member: null,
+      guardian: null,
+      guardianLinks: [],
+    });
+  }
+
   const [guardian, guardianLinks, sessionStudentIds] = await Promise.all([
     getGuardianProfile(workspaceId, uid),
     listGuardianLinks(workspaceId, { guardianUid: uid }),
@@ -2517,8 +2571,8 @@ export async function resolveWorkspaceAccess(
     guardian,
     guardianLinks,
   });
-  // Mobile+roll guardian session (anonymous auth). Staff records and
-  // suspensions above always win; a session only grants guardian scope.
+  // Mobile guardian session. Staff records and suspensions always win;
+  // a session only grants guardian scope.
   if (sessionStudentIds.length > 0 && guardian?.status !== 'suspended') {
     return {
       ...resolved,

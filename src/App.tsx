@@ -434,6 +434,7 @@ export default function App() {
 
   const workspaceInitStarted = useRef(false);
   const hasLoadedDataRef = useRef(false);
+  const guardianSignInInFlightRef = useRef(false);
   const workspaceIdRef = useRef<string>(workspace?.id || 'madrasa-annahda-global');
   workspaceIdRef.current = workspace?.id || 'madrasa-annahda-global';
   const handleBackRef = useRef<(fromSystemBack?: boolean) => void>(() => {});
@@ -537,9 +538,16 @@ export default function App() {
 
   useEffect(() => {
     if (!workspace || !authUser) return;
+    // During mobile-only guardian login, signInGuardianAnonymous() fires
+    // onAuthStateChanged before guardianSessions/{uid} is written. Let
+    // handleGuardianPhoneRollSubmit complete the write and set access directly.
+    if (authUser.isAnonymous && guardianSignInInFlightRef.current) return;
     let active = true;
     const isExplicitRecheck = accessRefreshNonce > 0;
-    const cached = readCachedAccess(workspace.id, authUser.uid);
+    const cachedRaw = readCachedAccess(workspace.id, authUser.uid);
+    // Ignore stale cached 'none' entries for anonymous guardians so a retry
+    // always verifies against the live guardianSessions/{uid} document.
+    const cached = authUser.isAnonymous && cachedRaw?.kind === 'none' ? null : cachedRaw;
     // Returning users with a cached access profile never see a blocking loader;
     // live verification runs quietly in the background with a 10s timeout guard.
     if (!cached || isExplicitRecheck) {
@@ -549,7 +557,7 @@ export default function App() {
     void (async () => {
       try {
         let ws = workspace;
-        const preferCache = !isExplicitRecheck;
+        const preferCache = !isExplicitRecheck && Boolean(cached);
         const timeoutMsg =
           lang === 'bn'
             ? 'অনুমতি যাচাই হতে বেশি সময় লাগছে — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
@@ -1285,7 +1293,7 @@ export default function App() {
   // One-time silent backfill so existing families get phone-only guardianAccess docs automatically.
   useEffect(() => {
     if (!workspace?.id || portalRole !== 'admin' || students.length === 0) return;
-    const flagKey = `annahda_guardian_phone_sync_v1_${workspace.id}`;
+    const flagKey = `annahda_guardian_phone_sync_v2_${workspace.id}`;
     try {
       if (localStorage.getItem(flagKey) === '1') return;
     } catch {
@@ -1937,16 +1945,36 @@ export default function App() {
     setLoginBusy(true);
     setPinError(null);
     setAccessError(null);
+    guardianSignInInFlightRef.current = true;
     try {
-      await signInGuardianWithPhoneRoll(
+      const { uid, studentIds } = await signInGuardianWithPhoneRoll(
         workspace.id,
         guardianPhoneInput.trim(),
         guardianRollInput.trim(),
         guardianStudentNameInput.trim()
       );
-      // Always trigger a fresh access check after guardianSessions/{uid} is written,
-      // avoiding the race where onAuthStateChanged fires before the session doc exists.
-      setAccessRefreshNonce((n) => n + 1);
+      // Immediately hydrate active guardian access before closing the modal so
+      // guardians never flash onto the "access not active / ID verification" screen.
+      const guardianAccess: AccessProfile = {
+        uid,
+        email: '',
+        displayName: '',
+        kind: 'guardian',
+        portalRole: 'guardian',
+        status: 'active',
+        member: null,
+        guardian: null,
+        guardianLinks: [],
+        studentIds,
+        assignedClassIds: [],
+        isAdmin: false,
+        isStaff: false,
+        isGuardian: true,
+      };
+      writeCachedAccess(workspace.id, uid, guardianAccess);
+      setAccess(guardianAccess);
+      setAccessLoading(false);
+      setAccessError(null);
       finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
     } catch (err) {
       setPinError(
@@ -1957,6 +1985,7 @@ export default function App() {
             : 'This mobile number was not found. Please try again.'
       );
     } finally {
+      guardianSignInInFlightRef.current = false;
       setLoginBusy(false);
     }
   };
@@ -3174,55 +3203,85 @@ export default function App() {
               {lang === 'bn' ? 'পড়তে এখানে চাপ দিন।' : 'Tap to read.'}
             </button>
           )}
-          {authUser && !accessLoading && (!access || access.kind === 'none') && (
+          {authUser && !accessLoading && (!access || access.kind === 'none') && authUser.isAnonymous && (
+            <div className="no-print mb-4 bg-emerald-50 border border-[#136F46]/30 rounded-2xl px-4 py-4 text-sm text-[#092C44] space-y-3">
+              <div>
+                <p className="font-bold text-base">
+                  {lang === 'bn'
+                    ? 'অভিভাবক হিসেবে প্রবেশ করতে মোবাইল নম্বর দিন'
+                    : 'Enter your mobile number to access the guardian portal'}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                  {lang === 'bn'
+                    ? 'কোনো আইডি যাচাই, ইমেইল বা পাসওয়ার্ড লাগবে না — শুধু অফিসে নিবন্ধিত ১১ সংখ্যার মোবাইল নম্বর দিলেই আপনার সন্তানের তথ্য দেখতে পারবেন।'
+                    : 'No ID verification, email, or password is required — just enter your registered 11-digit mobile number.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openUnlockModal('guardian')}
+                  className="min-h-[42px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer"
+                >
+                  {lang === 'bn' ? 'মোবাইল নম্বর দিয়ে লগইন' : 'Sign in with mobile number'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLockSession()}
+                  className="min-h-[42px] px-4 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'ফিরে যান' : 'Back'}
+                </button>
+              </div>
+            </div>
+          )}
+          {authUser && !accessLoading && (!access || access.kind === 'none') && !authUser.isAnonymous && (
             <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950 space-y-2.5">
               <div>
                 <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
                 <p className="mt-1 leading-relaxed">{accessError || (lang === 'bn' ? 'নিচ থেকে অ্যাডমিনের কাছে অনুমোদনের অনুরোধ পাঠান — অ্যাডমিন ১ ক্লিকে চালু করে দিলেই আপনার পর্দা খুলবে (ইমেইল ভেরিফিকেশনের অপেক্ষা করতে হবে না)।' : 'Send an approval request below — once the admin approves in 1 tap, your dashboard opens immediately.')}</p>
               </div>
-              {!authUser.isAnonymous && (
-                <div className="flex flex-wrap items-center gap-2 bg-white/80 border border-amber-200 rounded-xl p-2.5">
-                  <select
-                    value={requestRoleChoice}
-                    onChange={(e) => setRequestRoleChoice(e.target.value as StaffRole)}
-                    aria-label={lang === 'bn' ? 'কাঙ্ক্ষিত দায়িত্ব' : 'Requested role'}
-                    className="min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg"
-                  >
-                    <option value="teacher">{lang === 'bn' ? 'শিক্ষক হিসেবে অনুরোধ' : 'Request Teacher'}</option>
-                    <option value="class_teacher">{lang === 'bn' ? 'শ্রেণি শিক্ষক হিসেবে অনুরোধ' : 'Request Class Teacher'}</option>
-                    <option value="moderator">{lang === 'bn' ? 'অ্যাকাউন্ট্যান্ট হিসেবে অনুরোধ' : 'Request Accountant'}</option>
-                    <option value="admin">{lang === 'bn' ? 'অ্যাডমিন হিসেবে অনুরোধ' : 'Request Admin'}</option>
-                  </select>
-                  <button
-                    type="button"
-                    disabled={requestBusy}
-                    onClick={async () => {
-                      setRequestBusy(true);
-                      setRequestSentMsg(null);
-                      try {
-                        await submitStaffAccessRequest(workspace.id, authUser, {
-                          displayName: authUser.displayName || loginName.trim(),
-                          requestedRole: requestRoleChoice,
-                        });
-                        setRequestSentMsg(
-                          lang === 'bn'
-                            ? 'অনুরোধ পাঠানো হয়েছে! অ্যাডমিনকে সেটিংস থেকে অনুমোদন দিতে বলুন, তারপর "আবার যাচাই করুন" চাপুন।'
-                            : 'Request sent! Ask the admin to approve it in Settings, then tap Recheck access.'
-                        );
-                      } catch (err) {
-                        setAccessError(err instanceof Error ? err.message : formatAuthError(err, lang));
-                      } finally {
-                        setRequestBusy(false);
-                      }
-                    }}
-                    className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
-                  >
-                    {requestBusy
-                      ? lang === 'bn' ? 'পাঠানো হচ্ছে…' : 'Sending…'
-                      : lang === 'bn' ? '📩 অ্যাডমিনের অনুমোদন চান' : '📩 Request Admin Approval'}
-                  </button>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2 bg-white/80 border border-amber-200 rounded-xl p-2.5">
+                <select
+                  value={requestRoleChoice}
+                  onChange={(e) => setRequestRoleChoice(e.target.value as StaffRole)}
+                  aria-label={lang === 'bn' ? 'কাঙ্ক্ষিত দায়িত্ব' : 'Requested role'}
+                  className="min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg"
+                >
+                  <option value="teacher">{lang === 'bn' ? 'শিক্ষক হিসেবে অনুরোধ' : 'Request Teacher'}</option>
+                  <option value="class_teacher">{lang === 'bn' ? 'শ্রেণি শিক্ষক হিসেবে অনুরোধ' : 'Request Class Teacher'}</option>
+                  <option value="moderator">{lang === 'bn' ? 'অ্যাকাউন্ট্যান্ট হিসেবে অনুরোধ' : 'Request Accountant'}</option>
+                  <option value="admin">{lang === 'bn' ? 'অ্যাডমিন হিসেবে অনুরোধ' : 'Request Admin'}</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={requestBusy}
+                  onClick={async () => {
+                    setRequestBusy(true);
+                    setRequestSentMsg(null);
+                    try {
+                      await submitStaffAccessRequest(workspace.id, authUser, {
+                        displayName: authUser.displayName || loginName.trim(),
+                        requestedRole: requestRoleChoice,
+                      });
+                      setRequestSentMsg(
+                        lang === 'bn'
+                          ? 'অনুরোধ পাঠানো হয়েছে! অ্যাডমিনকে সেটিংস থেকে অনুমোদন দিতে বলুন, তারপর "আবার যাচাই করুন" চাপুন।'
+                          : 'Request sent! Ask the admin to approve it in Settings, then tap Recheck access.'
+                      );
+                    } catch (err) {
+                      setAccessError(err instanceof Error ? err.message : formatAuthError(err, lang));
+                    } finally {
+                      setRequestBusy(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
+                >
+                  {requestBusy
+                    ? lang === 'bn' ? 'পাঠানো হচ্ছে…' : 'Sending…'
+                    : lang === 'bn' ? '📩 অ্যাডমিনের অনুমোদন চান' : '📩 Request Admin Approval'}
+                </button>
+              </div>
               {requestSentMsg && (
                 <p className="text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2" role="status">
                   {requestSentMsg}
@@ -3248,7 +3307,7 @@ export default function App() {
                     ? lang === 'bn' ? '⏳ যাচাই হচ্ছে…' : '⏳ Checking…'
                     : lang === 'bn' ? '🔄 আবার যাচাই করুন' : '🔄 Recheck access'}
                 </button>
-                {!authUser.isAnonymous && !authUser.emailVerified && (
+                {!authUser.emailVerified && (
                   <>
                     <button
                       type="button"
@@ -4416,7 +4475,7 @@ export default function App() {
                 if (!verifyAdminOrPrompt('অভিভাবক প্রবেশাধিকার সিঙ্ক')) return 0;
                 const count = await rebuildGuardianAccess(workspace.id);
                 try {
-                  localStorage.setItem(`annahda_guardian_phone_sync_v1_${workspace.id}`, '1');
+                  localStorage.setItem(`annahda_guardian_phone_sync_v2_${workspace.id}`, '1');
                 } catch {
                   // ignore storage errors
                 }
