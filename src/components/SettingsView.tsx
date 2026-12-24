@@ -68,6 +68,7 @@ import {
   getCurriculumMetaForClass,
 } from '../lib/curriculum';
 import { formatNumber, getClassFeeRates, LEVEL_LABELS, ROLE_LABELS, toLatinDigits, UI_TEXT } from '../lib/i18n';
+import { effectiveFullMarks, effectivePassMarks } from '../lib/reportCard';
 import { canManageMemberRecord } from '../lib/authAccess';
 import type {
   NotificationPrefs,
@@ -491,7 +492,9 @@ export function SettingsView({
   const [subjWritten, setSubjWritten] = useState('70');
   const [subjMcq, setSubjMcq] = useState('30');
   const [subjOral, setSubjOral] = useState('0');
+  const [subjFull, setSubjFull] = useState('100');
   const [subjPass, setSubjPass] = useState('33');
+  const [subjFormError, setSubjFormError] = useState<string | null>(null);
   const [savingSubj, setSavingSubj] = useState(false);
   const [seedingSubj, setSeedingSubj] = useState(false);
   const [confirmSyncSubj, setConfirmSyncSubj] = useState(false);
@@ -531,7 +534,7 @@ export function SettingsView({
     [subjClassId, classSubjects]
   );
   const classSubjectsTotalMarks = useMemo(
-    () => classSubjects.reduce((sum, s) => sum + (Number(s.fullMarks) || 0), 0),
+    () => classSubjects.reduce((sum, s) => sum + effectiveFullMarks(s), 0),
     [classSubjects]
   );
   const enteredResultsByClass = useMemo(() => {
@@ -1193,14 +1196,18 @@ export function SettingsView({
   };
 
   const startEditSubject = (s: ExamSubject) => {
+    const full = effectiveFullMarks(s);
+    const pass = effectivePassMarks(full, s.passMarks);
     setEditingSubjId(s.id);
     setSubjCode(s.code);
     setSubjNameBn(s.nameBn);
     setSubjNameEn(s.nameEn);
-    setSubjWritten(String(s.writtenMarks));
-    setSubjMcq(String(s.mcqMarks));
-    setSubjOral(String(s.oralPracticalMarks));
-    setSubjPass(String(s.passMarks));
+    setSubjWritten(String(s.writtenMarks ?? 0));
+    setSubjMcq(String(s.mcqMarks ?? 0));
+    setSubjOral(String(s.oralPracticalMarks ?? 0));
+    setSubjFull(String(full));
+    setSubjPass(String(pass));
+    setSubjFormError(null);
     window.setTimeout(() => {
       document.getElementById('subject-edit-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
@@ -1214,27 +1221,91 @@ export function SettingsView({
     setSubjWritten('70');
     setSubjMcq('30');
     setSubjOral('0');
+    setSubjFull('100');
     setSubjPass('33');
+    setSubjFormError(null);
+  };
+
+  const applySubjFullPreset = (targetFull: number) => {
+    const clamped = Math.max(10, Math.min(200, Math.round(targetFull)));
+    setSubjFull(String(clamped));
+    setSubjWritten(String(clamped));
+    setSubjMcq('0');
+    setSubjOral('0');
+    setSubjPass(String(Math.max(1, Math.ceil(clamped * 0.33))));
+    setSubjFormError(null);
+  };
+
+  const handleSubjFullChange = (rawVal: string) => {
+    setSubjFull(rawVal);
+    setSubjFormError(null);
+    const targetFull = parseInt(toLatinDigits(rawVal), 10);
+    if (!Number.isFinite(targetFull) || targetFull < 10) return;
+    const clampedFull = Math.min(200, targetFull);
+    const prevW = Math.max(0, parseInt(toLatinDigits(subjWritten), 10) || 0);
+    const prevM = Math.max(0, parseInt(toLatinDigits(subjMcq), 10) || 0);
+    const prevO = Math.max(0, parseInt(toLatinDigits(subjOral), 10) || 0);
+    const prevSum = prevW + prevM + prevO;
+    if (prevSum !== clampedFull) {
+      setSubjWritten(String(clampedFull));
+      setSubjMcq('0');
+      setSubjOral('0');
+    }
+    const curPass = Math.max(0, parseInt(toLatinDigits(subjPass), 10) || 0);
+    const prevStandardPass = Math.max(1, Math.ceil(Math.max(10, prevSum || 100) * 0.33));
+    if (curPass > clampedFull || curPass === prevStandardPass || curPass === 33 || curPass === 17) {
+      setSubjPass(String(Math.max(1, Math.ceil(clampedFull * 0.33))));
+    }
+  };
+
+  const handleSubjPartChange = (part: 'written' | 'mcq' | 'oral', rawVal: string) => {
+    setSubjFormError(null);
+    const nextW = part === 'written' ? Math.max(0, parseInt(toLatinDigits(rawVal), 10) || 0) : Math.max(0, parseInt(toLatinDigits(subjWritten), 10) || 0);
+    const nextM = part === 'mcq' ? Math.max(0, parseInt(toLatinDigits(rawVal), 10) || 0) : Math.max(0, parseInt(toLatinDigits(subjMcq), 10) || 0);
+    const nextO = part === 'oral' ? Math.max(0, parseInt(toLatinDigits(rawVal), 10) || 0) : Math.max(0, parseInt(toLatinDigits(subjOral), 10) || 0);
+    if (part === 'written') setSubjWritten(rawVal);
+    else if (part === 'mcq') setSubjMcq(rawVal);
+    else setSubjOral(rawVal);
+
+    const prevSum =
+      Math.max(0, parseInt(toLatinDigits(subjWritten), 10) || 0) +
+      Math.max(0, parseInt(toLatinDigits(subjMcq), 10) || 0) +
+      Math.max(0, parseInt(toLatinDigits(subjOral), 10) || 0);
+    const nextSum = nextW + nextM + nextO;
+    if (nextSum > 0) {
+      setSubjFull(String(nextSum));
+      const curPass = Math.max(0, parseInt(toLatinDigits(subjPass), 10) || 0);
+      const prevStandard = Math.max(1, Math.ceil(Math.max(10, prevSum || 100) * 0.33));
+      if (nextSum >= 10 && (curPass > nextSum || curPass === prevStandard || curPass === 33 || curPass === 17)) {
+        setSubjPass(String(Math.max(1, Math.ceil(nextSum * 0.33))));
+      }
+    }
   };
 
   const handleSubjectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!subjNameBn.trim()) return;
-    const w = Math.max(0, parseInt(toLatinDigits(subjWritten), 10) || 0);
+    let w = Math.max(0, parseInt(toLatinDigits(subjWritten), 10) || 0);
     const m = Math.max(0, parseInt(toLatinDigits(subjMcq), 10) || 0);
     const o = Math.max(0, parseInt(toLatinDigits(subjOral), 10) || 0);
+    const typedFull = Math.max(0, parseInt(toLatinDigits(subjFull), 10) || 0);
+    if (w + m + o <= 0 && typedFull >= 10) {
+      w = typedFull;
+    }
     const fullMarks = Math.max(10, w + m + o);
-    const passMarks = Math.max(1, parseInt(toLatinDigits(subjPass), 10) || 33);
+    const passMarks = Math.max(1, parseInt(toLatinDigits(subjPass), 10) || Math.ceil(fullMarks * 0.33));
     if (passMarks > fullMarks) {
-      setActionError(
+      const msg =
         lang === 'bn'
           ? `পাস নম্বর (${formatNumber(passMarks, 'bn')}) পূর্ণমানের (${formatNumber(fullMarks, 'bn')}) বেশি হতে পারে না। পাস নম্বর ঠিক করে আবার সেভ করুন।`
-          : `Pass marks (${passMarks}) cannot exceed full marks (${fullMarks}). Correct the pass marks and save again.`
-      );
+          : `Pass marks (${passMarks}) cannot exceed full marks (${fullMarks}). Correct the pass marks and save again.`;
+      setSubjFormError(msg);
+      setActionError(msg);
       return;
     }
 
     setSavingSubj(true);
+    setSubjFormError(null);
     setActionError(null);
     try {
       const existing = classSubjects.find((s) => s.id === editingSubjId);
@@ -1257,13 +1328,14 @@ export function SettingsView({
       });
       resetSubjectForm();
     } catch (err) {
-      setActionError(
+      const msg =
         err instanceof Error
           ? err.message
           : lang === 'bn'
             ? 'বিষয় সংরক্ষণ করা যায়নি'
-            : 'Failed to save subject'
-      );
+            : 'Failed to save subject';
+      setSubjFormError(msg);
+      setActionError(msg);
     } finally {
       setSavingSubj(false);
     }
@@ -4542,12 +4614,12 @@ export function SettingsView({
                     )}
                     <span className="font-semibold text-slate-900">{s.nameBn}</span>
                     <span className="text-slate-500 ml-2">
-                      ({lang === 'bn' ? 'পূর্ণমান' : 'Full'}: {formatNumber(s.fullMarks, lang)} ·{' '}
+                      ({lang === 'bn' ? 'পূর্ণমান' : 'Full'}: {formatNumber(effectiveFullMarks(s), lang)} ·{' '}
                       {lang === 'bn' ? 'লিখিত' : 'W'}: {formatNumber(s.writtenMarks, lang)} · MCQ:{' '}
                       {formatNumber(s.mcqMarks, lang)} ·{' '}
                       {lang === 'bn' ? 'মৌখিক/ব্যব.' : 'Oral'}:{' '}
                       {formatNumber(s.oralPracticalMarks, lang)} ·{' '}
-                      {lang === 'bn' ? 'পাস' : 'Pass'}: {formatNumber(s.passMarks, lang)})
+                      {lang === 'bn' ? 'পাস' : 'Pass'}: {formatNumber(effectivePassMarks(effectiveFullMarks(s), s.passMarks), lang)})
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -4656,7 +4728,59 @@ export function SettingsView({
                 className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
               />
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-medium text-slate-600">
+                {lang === 'bn'
+                  ? `বর্তমান মোট পূর্ণমান: ${formatNumber(
+                      Math.max(
+                        10,
+                        (parseInt(toLatinDigits(subjWritten), 10) || 0) +
+                          (parseInt(toLatinDigits(subjMcq), 10) || 0) +
+                          (parseInt(toLatinDigits(subjOral), 10) || 0) ||
+                          parseInt(toLatinDigits(subjFull), 10) ||
+                          100
+                      ),
+                      'bn'
+                    )} · পাস নম্বর: ${formatNumber(parseInt(toLatinDigits(subjPass), 10) || 0, 'bn')}`
+                  : `Total Full Marks: ${Math.max(
+                      10,
+                      (parseInt(toLatinDigits(subjWritten), 10) || 0) +
+                        (parseInt(toLatinDigits(subjMcq), 10) || 0) +
+                        (parseInt(toLatinDigits(subjOral), 10) || 0) ||
+                        parseInt(toLatinDigits(subjFull), 10) ||
+                        100
+                    )} · Pass: ${parseInt(toLatinDigits(subjPass), 10) || 0}`}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applySubjFullPreset(50)}
+                  className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100 cursor-pointer"
+                >
+                  {lang === 'bn' ? '৫০ পূর্ণমান (পাস ১৭)' : '50 Full (Pass 17)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applySubjFullPreset(100)}
+                  className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100 cursor-pointer"
+                >
+                  {lang === 'bn' ? '১০০ পূর্ণমান (পাস ৩৩)' : '100 Full (Pass 33)'}
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'bn' ? 'পূর্ণমান' : 'Full Marks'}
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={subjFull}
+                  onChange={(e) => handleSubjFullChange(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-mono-tabular font-bold bg-white border border-[#092C44]/40 rounded-lg"
+                />
+              </div>
               <div>
                 <label className="block text-xs text-slate-500 mb-1">
                   {lang === 'bn' ? 'লিখিত নম্বর' : 'Written'}
@@ -4665,7 +4789,7 @@ export function SettingsView({
                   type="text"
                   inputMode="numeric"
                   value={subjWritten}
-                  onChange={(e) => setSubjWritten(e.target.value)}
+                  onChange={(e) => handleSubjPartChange('written', e.target.value)}
                   className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
                 />
               </div>
@@ -4675,7 +4799,7 @@ export function SettingsView({
                   type="text"
                   inputMode="numeric"
                   value={subjMcq}
-                  onChange={(e) => setSubjMcq(e.target.value)}
+                  onChange={(e) => handleSubjPartChange('mcq', e.target.value)}
                   className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
                 />
               </div>
@@ -4687,7 +4811,7 @@ export function SettingsView({
                   type="text"
                   inputMode="numeric"
                   value={subjOral}
-                  onChange={(e) => setSubjOral(e.target.value)}
+                  onChange={(e) => handleSubjPartChange('oral', e.target.value)}
                   className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
                 />
               </div>
@@ -4699,11 +4823,20 @@ export function SettingsView({
                   type="text"
                   inputMode="numeric"
                   value={subjPass}
-                  onChange={(e) => setSubjPass(e.target.value)}
+                  onChange={(e) => {
+                    setSubjPass(e.target.value);
+                    setSubjFormError(null);
+                  }}
                   className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-lg"
                 />
               </div>
             </div>
+            {(subjFormError || actionError) && (
+              <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-xs font-medium" role="alert">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{subjFormError || actionError}</span>
+              </div>
+            )}
             <div className="flex justify-end">
               <button
                 type="submit"

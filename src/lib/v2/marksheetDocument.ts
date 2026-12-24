@@ -449,7 +449,7 @@ export function buildMarksheetBatchBundle(input: {
       .sort((a, b) => a.order - b.order);
 
     const highestBySubject = new Map<string, number>();
-    if (!readOnlyGuardian && scopedResults.length >= 2) {
+    if (!readOnlyGuardian && scopedResults.length >= 1) {
       for (const res of scopedResults) {
         for (const [subjId, entry] of Object.entries(res.marksBySubject || {})) {
           if (!entry) continue;
@@ -460,7 +460,7 @@ export function buildMarksheetBatchBundle(input: {
       }
     }
     const highestForSheet =
-      !readOnlyGuardian && scopedResults.length >= 2 ? highestBySubject : null;
+      !readOnlyGuardian && scopedResults.length >= 1 ? highestBySubject : null;
 
     // Evaluate EVERY student in the class from the actual entered marks
     // (students without a result count as incomplete, never as failed),

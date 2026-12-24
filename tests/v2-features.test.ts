@@ -938,7 +938,8 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(sheetJsx).toContain("Father&apos;s Name");
     expect(sheetJsx).toContain("Mother&apos;s Name");
     expect(sheetJsx).toContain('Roll No.');
-    expect(sheetJsx).toContain('Pass Marks');
+    expect(sheetJsx).toContain('Highest Marks');
+    expect(sheetJsx).not.toContain('Pass Marks');
     expect(sheetJsx).toContain('Marks Obtained');
     expect(sheetJsx).toContain('Letter Grade');
     expect(sheetJsx).toContain('Grade Point');
@@ -1253,7 +1254,8 @@ describe('December result focus and native marksheet downloads', () => {
     expect(examSrc).toContain('Mark_Sheet${rollTag}');
     expect(examSrc).toContain('downloadTextFile({');
     expect(examSrc).toContain('Full Marks');
-    expect(examSrc).toContain('Pass Marks');
+    expect(examSrc).toContain('Highest Marks');
+    expect(examSrc).not.toContain('Pass Marks');
     expect(examSrc).toContain('Marks Obtained');
     expect(examSrc).not.toContain('(Obtaining)');
     expect(examSrc).toContain('onSaveResultsBatch={onSaveResultsBatch}');

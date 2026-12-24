@@ -1,4 +1,5 @@
 import { calculateStudentExamSummary } from '../curriculum';
+import { effectiveFullMarks, effectivePassMarks } from '../reportCard';
 import type {
   AcademicClass,
   ExamResult,
@@ -97,6 +98,8 @@ export function buildSubjectAnalyticsRows(input: {
   const sortedSubjects = [...classSubjects].sort((a, b) => a.order - b.order);
 
   return sortedSubjects.map((subject) => {
+    const full = effectiveFullMarks(subject);
+    const pass = effectivePassMarks(full, subject.passMarks);
     const marks: number[] = [];
     let passedCount = 0;
     let failedCount = 0;
@@ -109,11 +112,11 @@ export function buildSubjectAnalyticsRows(input: {
 
       const total = Math.max(
         0,
-        Math.min(subject.fullMarks, Number(rawEntry.total) || 0)
+        Math.min(full, Number(rawEntry.total) || 0)
       );
       marks.push(total);
 
-      if (total >= subject.passMarks) {
+      if (total >= pass) {
         passedCount += 1;
       } else {
         failedCount += 1;
@@ -173,7 +176,7 @@ export function buildTabulationCsv(input: {
     meritRankByStudentId,
   } = input;
   const sortedSubjects = [...classSubjects].sort((a, b) => a.order - b.order);
-  const fullMarksTotal = sortedSubjects.reduce((sum, s) => sum + s.fullMarks, 0);
+  const fullMarksTotal = sortedSubjects.reduce((sum, s) => sum + effectiveFullMarks(s), 0);
 
   const header = [
     'Roll',
@@ -198,7 +201,10 @@ export function buildTabulationCsv(input: {
       Boolean(res?.marksBySubject?.[s.id])
     ).length;
     const isComplete = sortedSubjects.length > 0 && enteredCount === sortedSubjects.length;
-    const totalObtained = res?.totalObtained ?? 0;
+    const summary = res
+      ? calculateStudentExamSummary(sortedSubjects, res.marksBySubject || {})
+      : null;
+    const totalObtained = summary?.totalObtained ?? 0;
     const pct =
       isComplete && fullMarksTotal > 0
         ? `${(Math.round((totalObtained / fullMarksTotal) * 1000) / 10).toFixed(1)}%`
@@ -208,7 +214,7 @@ export function buildTabulationCsv(input: {
       ? 'No Marks'
       : !isComplete
         ? `Incomplete (${sortedSubjects.length - enteredCount} missing)`
-        : res.passed
+        : summary?.passed
           ? 'Passed'
           : 'Failed';
 
@@ -220,13 +226,13 @@ export function buildTabulationCsv(input: {
       ...sortedSubjects.map((s) => {
         const entry = res?.marksBySubject?.[s.id];
         if (!entry) return '';
-        return Math.max(0, Math.min(s.fullMarks, Number(entry.total) || 0));
+        return Math.max(0, Math.min(effectiveFullMarks(s), Number(entry.total) || 0));
       }),
       enteredCount > 0 ? totalObtained : '',
       fullMarksTotal,
       pct,
-      isComplete && res ? res.letterGrade : '',
-      isComplete && res ? res.gpa.toFixed(2) : '',
+      isComplete && summary ? summary.letterGrade : '',
+      isComplete && summary ? summary.gpa.toFixed(2) : '',
       merit ?? '',
       status,
     ];

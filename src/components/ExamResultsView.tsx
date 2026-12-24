@@ -26,6 +26,7 @@ import {
   calculateStudentExamSummary,
   getBoardSubjectsForClass,
   getGradeFromPercentage,
+  recomputeExamResultWithSubjects,
   subjectEntryFromParts,
   subjectEntryFromTotal,
   subjectEntryToParts,
@@ -313,6 +314,14 @@ export function ExamResultsView({
     return map;
   }, [examResults, selectedClassId, examYear, selectedTerm]);
 
+  const liveResultByStudentId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof recomputeExamResultWithSubjects>>();
+    for (const [studentId, res] of resultsByStudentId.entries()) {
+      map.set(studentId, recomputeExamResultWithSubjects(res, classSubjects));
+    }
+    return map;
+  }, [resultsByStudentId, classSubjects]);
+
   const isResultCompleteForClass = (res?: ExamResult): boolean => {
     if (!res) return false;
     if (classSubjects.length === 0) {
@@ -327,13 +336,28 @@ export function ExamResultsView({
   const meritRankByStudentId = useMemo(
     () =>
       meritRanks(
-        Array.from(resultsByStudentId.values()).filter((r) =>
-          classSubjects.length === 0
-            ? Object.keys(r.marksBySubject || {}).length > 0
-            : classSubjects.every((subj) => Boolean(r.marksBySubject?.[subj.id]))
-        )
+        Array.from(resultsByStudentId.values())
+          .filter((r) =>
+            classSubjects.length === 0
+              ? Object.keys(r.marksBySubject || {}).length > 0
+              : classSubjects.every((subj) => Boolean(r.marksBySubject?.[subj.id]))
+          )
+          .map((r) => {
+            const live = liveResultByStudentId.get(r.studentId);
+            return live
+              ? {
+                  ...r,
+                  totalObtained: live.totalObtained,
+                  totalFullMarks: live.totalFullMarks,
+                  averagePercent: live.averagePercent,
+                  gpa: live.gpa,
+                  letterGrade: live.letterGrade,
+                  passed: live.passed,
+                }
+              : r;
+          })
       ),
-    [resultsByStudentId, classSubjects]
+    [resultsByStudentId, classSubjects, liveResultByStudentId]
   );
   const meritFor = (studentId: string, res?: ExamResult): number | undefined => {
     // Staff see the live rank from current marks; the stamped position is
@@ -448,13 +472,14 @@ export function ExamResultsView({
   };
 
   const updateSubjectTotal = (subj: ExamSubject, rawVal: string) => {
+    const full = effectiveFullMarks(subj);
     const num = parseInt(toLatinDigits(rawVal), 10) || 0;
     // Never clamp silently: tell the teacher the mark was capped.
     setMarksWarning(
-      num > subj.fullMarks
+      num > full
         ? lang === 'bn'
-          ? `⚠️ ${subj.nameBn}: পূর্ণমান ${formatNumber(subj.fullMarks, 'bn')}, কিন্তু ${formatNumber(num, 'bn')} লেখা হয়েছে — নম্বর ${formatNumber(subj.fullMarks, 'bn')}-এ সীমাবদ্ধ রাখা হলো। ঠিক করে লিখুন।`
-          : `⚠️ ${subj.nameEn}: full marks ${subj.fullMarks}, but ${num} was entered — capped at ${subj.fullMarks}. Please correct it.`
+          ? `⚠️ ${subj.nameBn}: পূর্ণমান ${formatNumber(full, 'bn')}, কিন্তু ${formatNumber(num, 'bn')} লেখা হয়েছে — নম্বর ${formatNumber(full, 'bn')}-এ সীমাবদ্ধ রাখা হলো। ঠিক করে লিখুন।`
+          : `⚠️ ${subj.nameEn}: full marks ${full}, but ${num} was entered — capped at ${full}. Please correct it.`
         : null
     );
     setMarksDraft((prev) => ({
@@ -605,7 +630,10 @@ export function ExamResultsView({
   const marksheetQrSignature = useMemo(() => {
     if (!marksheetBundle) return '';
     return marksheetBundle.items
-      .map((item) => `${item.verificationCode}:${item.result.totalObtained}:${item.result.gpa}`)
+      .map(
+        (item) =>
+          `${item.verificationCode}:${item.liveTotalObtained}:${item.displayGpa}:${item.totalFullMarks}`
+      )
       .join('|');
   }, [marksheetBundle]);
 
@@ -1026,7 +1054,20 @@ export function ExamResultsView({
                       classNameBn: classObj?.nameBn || selectedClassId,
                       examYear,
                       term: selectedTerm,
-                      results: Array.from(resultsByStudentId.values()),
+                      results: Array.from(resultsByStudentId.values()).map((r) => {
+                        const live = liveResultByStudentId.get(r.studentId);
+                        return live
+                          ? {
+                              ...r,
+                              totalObtained: live.totalObtained,
+                              totalFullMarks: live.totalFullMarks,
+                              averagePercent: live.averagePercent,
+                              gpa: live.gpa,
+                              letterGrade: live.letterGrade,
+                              passed: live.passed,
+                            }
+                          : r;
+                      }),
                       published: true,
                     });
                     onNotify?.(
@@ -1304,11 +1345,18 @@ export function ExamResultsView({
                 <tbody className="divide-y divide-slate-100">
                   {classStudents.map((stu) => {
                     const res = resultsByStudentId.get(stu.id);
+                    const live = liveResultByStudentId.get(stu.id);
                     const isCompleteRes = isResultCompleteForClass(res);
                     const enteredSubjCount = res
                       ? classSubjects.filter((s) => Boolean(res.marksBySubject?.[s.id])).length
                       : 0;
                     const merit = isCompleteRes ? meritFor(stu.id, res) : null;
+                    const totalObtainedDisplay = live ? live.totalObtained : (res?.totalObtained ?? 0);
+                    const totalFullDisplay = live ? live.totalFullMarks : (res?.totalFullMarks ?? 0);
+                    const avgPctDisplay = live ? live.averagePercent : (res ? averagePercent(res) : 0);
+                    const gpaDisplay = live ? live.gpa : (res?.gpa ?? 0);
+                    const gradeDisplay = live ? live.letterGrade : (res?.letterGrade ?? 'F');
+                    const passedDisplay = live ? live.passed : Boolean(res?.passed);
                     return (
                       <tr key={stu.id} className="hover:bg-slate-50/70">
                         <td className="py-3 pl-5 pr-3 font-mono-tabular font-bold text-[#092C44]">
@@ -1330,25 +1378,25 @@ export function ExamResultsView({
                         </td>
                         <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-slate-800">
                           {res && isCompleteRes
-                            ? `${formatNumber(res.totalObtained, lang)} / ${formatNumber(res.totalFullMarks, lang)}`
+                            ? `${formatNumber(totalObtainedDisplay, lang)} / ${formatNumber(totalFullDisplay, lang)}`
                             : '—'}
                         </td>
                         <td className="py-3 px-3 text-right font-mono-tabular font-semibold text-slate-800">
-                          {res && isCompleteRes ? `${formatNumber(averagePercent(res), lang)}%` : '—'}
+                          {res && isCompleteRes ? `${formatNumber(avgPctDisplay, lang)}%` : '—'}
                         </td>
                         <td className="py-3 px-3 text-right font-mono-tabular font-bold text-slate-900">
-                          {res && isCompleteRes ? res.gpa.toFixed(2) : '—'}
+                          {res && isCompleteRes ? gpaDisplay.toFixed(2) : '—'}
                         </td>
                         <td className="py-3 px-3 text-center font-mono-tabular font-bold">
                           {res && isCompleteRes ? (
                             <span
                               className={
-                                res.passed ? 'text-emerald-700' : 'text-red-700'
+                                passedDisplay ? 'text-emerald-700' : 'text-red-700'
                               }
                             >
-                              {res.letterGrade}
+                              {gradeDisplay}
                               <span className="block text-xs font-semibold">
-                                {res.passed
+                                {passedDisplay
                                   ? lang === 'bn' ? 'উত্তীর্ণ' : 'Passed'
                                   : lang === 'bn' ? 'অনুত্তীর্ণ' : 'Failed'}
                               </span>
@@ -1503,7 +1551,14 @@ export function ExamResultsView({
                       (meritFor(a.stu.id, a.res) ?? 9999) -
                       (meritFor(b.stu.id, b.res) ?? 9999)
                   )
-                  .map(({ stu, res }) => (
+                  .map(({ stu, res }) => {
+                    const live = liveResultByStudentId.get(stu.id);
+                    const totalObt = live ? live.totalObtained : res!.totalObtained;
+                    const totalFull = live ? live.totalFullMarks : res!.totalFullMarks;
+                    const avgPct = live ? live.averagePercent : averagePercent(res!);
+                    const gpaVal = live ? live.gpa : res!.gpa;
+                    const gradeVal = live ? live.letterGrade : res!.letterGrade;
+                    return (
                     <tr key={stu.id} className="hover:bg-slate-50/70">
                       <td className="py-2.5 pl-5 pr-3 font-mono-tabular font-bold text-[#092C44]">
                         #{formatNumber(meritFor(stu.id, res) ?? '-', lang)}
@@ -1515,20 +1570,21 @@ export function ExamResultsView({
                         {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono-tabular font-semibold">
-                        {formatNumber(res!.totalObtained, lang)} /{' '}
-                        {formatNumber(res!.totalFullMarks, lang)}
+                        {formatNumber(totalObt, lang)} /{' '}
+                        {formatNumber(totalFull, lang)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono-tabular">
-                        {formatNumber(averagePercent(res!), lang)}%
+                        {formatNumber(avgPct, lang)}%
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono-tabular font-bold">
-                        {res!.gpa.toFixed(2)}
+                        {gpaVal.toFixed(2)}
                       </td>
                       <td className="py-2.5 px-3 pr-5 text-center font-mono-tabular font-bold text-emerald-700">
-                        {res!.letterGrade}
+                        {gradeVal}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
               </tbody>
             </table>
           </div>
@@ -1664,7 +1720,7 @@ export function ExamResultsView({
                             </span>
                           </td>
                           <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-500">
-                            {formatNumber(subj.fullMarks, lang)}
+                            {formatNumber(effectiveFullMarks(subj), lang)}
                           </td>
                           {marksEntryMode === 'parts' && (
                             <>
@@ -2525,7 +2581,7 @@ export function ExamResultsView({
                                     Full Marks
                                   </th>
                                   <th className="py-1.5 px-1 sm:px-2 border border-slate-500 text-center whitespace-nowrap">
-                                    Pass Marks
+                                    Highest Marks
                                   </th>
                                   <th className="py-1.5 px-1 sm:px-2 border border-slate-500 text-center whitespace-nowrap">
                                     Marks Obtained
@@ -2568,7 +2624,7 @@ export function ExamResultsView({
                                         {subj.fullMarks}
                                       </td>
                                       <td className="py-1 px-1 sm:px-2 border border-slate-400 text-center font-mono-tabular text-slate-700">
-                                        {subj.passMarks}
+                                        {subj.highestInClass !== null ? subj.highestInClass : '—'}
                                       </td>
                                       <td className="py-1 px-1 sm:px-2 border border-slate-400 text-center font-mono-tabular font-bold text-[#092C44]">
                                         {subj.entered ? subj.total : ''}

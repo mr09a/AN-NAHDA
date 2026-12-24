@@ -13,12 +13,15 @@ import {
 } from '../src/lib/reportCard';
 import {
   calculateStudentExamSummary,
+  recomputeExamResultWithSubjects,
   subjectEntryFromParts,
   subjectEntryFromTotal,
   subjectEntryToParts,
   subjectEntryToTotal,
 } from '../src/lib/curriculum';
-import type { ExamResult, ExamSubject } from '../src/types/madrasa';
+import { buildMarksheetBatchBundle } from '../src/lib/v2/marksheetDocument';
+import { buildTabulationCsv } from '../src/lib/v2/teacherTools';
+import type { AcademicClass, ExamResult, ExamSubject, StudentAdmission } from '../src/types/madrasa';
 
 const result = (extra: Partial<ExamResult> = {}): ExamResult => ({
   id: '2026_annual_student-1',
@@ -200,4 +203,115 @@ describe('effective full/pass marks (marksheet)', () => {
     expect(effectiveFullMarks({ fullMarks: 0, writtenMarks: 25, mcqMarks: 15, oralPracticalMarks: 10 })).toBe(50);
     expect(effectiveFullMarks({ fullMarks: undefined })).toBe(100);
   });
+
+  test('changing subjects (100 -> 50) dynamically updates totalFullMarks, totalObtained, GPA, CSV, and marksheet', () => {
+    const bangla2Updated: ExamSubject = {
+      id: 'class-6-subj-2',
+      classId: 'class-6',
+      code: '102',
+      nameBn: 'বাংলা ২য় পত্র',
+      nameEn: 'Bangla 2nd Paper',
+      fullMarks: 50,
+      writtenMarks: 50,
+      mcqMarks: 0,
+      oralPracticalMarks: 0,
+      passMarks: 33, // stale copied pass marks must normalize to 17
+      order: 1,
+      updatedAt: null,
+    };
+    const english2Updated: ExamSubject = {
+      id: 'class-6-subj-4',
+      classId: 'class-6',
+      code: '108',
+      nameBn: 'ইংরেজি ২য় পত্র',
+      nameEn: 'English 2nd Paper',
+      fullMarks: 50,
+      writtenMarks: 50,
+      mcqMarks: 0,
+      oralPracticalMarks: 0,
+      passMarks: 17,
+      order: 2,
+      updatedAt: null,
+    };
+    const staleSavedResult = result({
+      id: '2026_annual_stu-1',
+      studentId: 'stu-1',
+      classId: 'class-6',
+      totalObtained: 95,
+      totalFullMarks: 200, // saved back when each subject was 100
+      gpa: 2.0,
+      letterGrade: 'C',
+      passed: false,
+      marksBySubject: {
+        'class-6-subj-2': { written: 40, mcq: 0, oral: 0, total: 40 },
+        'class-6-subj-4': { written: 45, mcq: 0, oral: 0, total: 45 },
+      },
+    });
+    const updatedSubjects = [bangla2Updated, english2Updated];
+    const live = recomputeExamResultWithSubjects(staleSavedResult, updatedSubjects);
+    expect(live.totalFullMarks).toBe(100);
+    expect(live.totalObtained).toBe(85);
+    expect(live.averagePercent).toBe(85);
+    expect(live.passed).toBe(true);
+    expect(live.gpa).toBe(5);
+    expect(live.letterGrade).toBe('A+');
+
+    const cls: AcademicClass = {
+      id: 'class-6',
+      nameBn: 'ষষ্ঠ শ্রেণি',
+      nameEn: 'Class Six',
+      level: 'dakhil',
+      previousCount: 0,
+      order: 6,
+    };
+    const stu: StudentAdmission = {
+      id: 'stu-1',
+      admissionNo: 'A-101',
+      nameBn: 'আবদুল্লাহ',
+      nameEn: 'Abdullah',
+      fatherName: 'রহমান',
+      motherName: 'আমিনা',
+      classId: 'class-6',
+      classRoll: 1,
+      studentType: 'existing',
+      guardianPhone: '01700000000',
+      address: '',
+      admissionDate: '2026-01-01',
+      admissionFee: 0,
+      monthlyFee: 0,
+      documents: {},
+      createdAt: null,
+      updatedAt: null,
+    };
+
+    const csv = buildTabulationCsv({
+      classObj: cls,
+      classStudents: [stu],
+      classSubjects: updatedSubjects,
+      resultsByStudentId: new Map([[stu.id, staleSavedResult]]),
+      meritRankByStudentId: new Map([[stu.id, 1]]),
+    });
+    expect(csv).toContain('"85","100","85.0%","A+","5.00","1","Passed"');
+
+    const bundle = buildMarksheetBatchBundle({
+      scope: 'student',
+      sortMode: 'roll',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা 2026',
+      madrasaNameEn: 'An-Nahda Madrasah',
+      madrasaNameBn: 'আন-নাহদা মাদ্রাসা',
+      classes: [cls],
+      students: [stu],
+      examSubjects: updatedSubjects,
+      examResults: [staleSavedResult],
+      selectedClassId: 'class-6',
+      selectedStudentId: 'stu-1',
+    });
+    expect(bundle.items[0]?.totalFullMarks).toBe(100);
+    expect(bundle.items[0]?.liveTotalObtained).toBe(85);
+    expect(bundle.items[0]?.displayGpa).toBe(5);
+    expect(bundle.items[0]?.displayLetterGrade).toBe('A+');
+  });
 });
+

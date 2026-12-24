@@ -1,4 +1,6 @@
+import { effectiveFullMarks, effectivePassMarks } from './reportCard';
 import type {
+  ExamResult,
   ExamSubject,
   LetterGrade,
   SubjectMarkEntry,
@@ -442,12 +444,14 @@ export function getGradeFromGpa(gpa: number, passed: boolean): LetterGrade {
 
 /** Direct-total entry: one box, clamped to the subject full marks. */
 export function subjectEntryFromTotal(
-  subj: Pick<ExamSubject, 'fullMarks'>,
+  subj: Pick<ExamSubject, 'fullMarks'> &
+    Partial<Pick<ExamSubject, 'writtenMarks' | 'mcqMarks' | 'oralPracticalMarks'>>,
   rawTotal: number
 ): SubjectMarkEntry {
+  const full = effectiveFullMarks(subj);
   const total = Math.max(
     0,
-    Math.min(subj.fullMarks, Math.round(rawTotal) || 0)
+    Math.min(full, Math.round(rawTotal) || 0)
   );
   return { written: 0, mcq: 0, oral: 0, total, directTotal: true };
 }
@@ -476,7 +480,8 @@ export function subjectEntryToParts(
   subj: Pick<ExamSubject, 'fullMarks' | 'writtenMarks' | 'mcqMarks' | 'oralPracticalMarks'>,
   entry: SubjectMarkEntry
 ): SubjectMarkEntry {
-  const total = Math.max(0, Math.min(subj.fullMarks, Math.round(entry.total) || 0));
+  const full = effectiveFullMarks(subj);
+  const total = Math.max(0, Math.min(full, Math.round(entry.total) || 0));
   const partsSum = (entry.written || 0) + (entry.mcq || 0) + (entry.oral || 0);
   if (!entry.directTotal && partsSum === total) {
     return { written: entry.written || 0, mcq: entry.mcq || 0, oral: entry.oral || 0, total };
@@ -506,10 +511,12 @@ export function subjectEntryToParts(
  * the part breakdown, so switching back restores it unchanged).
  */
 export function subjectEntryToTotal(
-  subj: Pick<ExamSubject, 'fullMarks'>,
+  subj: Pick<ExamSubject, 'fullMarks'> &
+    Partial<Pick<ExamSubject, 'writtenMarks' | 'mcqMarks' | 'oralPracticalMarks'>>,
   entry: SubjectMarkEntry
 ): SubjectMarkEntry {
-  const total = Math.max(0, Math.min(subj.fullMarks, Math.round(entry.total) || 0));
+  const full = effectiveFullMarks(subj);
+  const total = Math.max(0, Math.min(full, Math.round(entry.total) || 0));
   return {
     written: entry.written || 0,
     mcq: entry.mcq || 0,
@@ -549,15 +556,17 @@ export function calculateStudentExamSummary(
   const hasCompulsory = subjects.some((s) => !s.isOptional);
 
   for (const subj of subjects) {
+    const full = effectiveFullMarks(subj);
+    const pass = effectivePassMarks(full, subj.passMarks);
     const entry = marksBySubject[subj.id];
     const obtained = entry
-      ? Math.max(0, Math.min(subj.fullMarks, entry.total || 0))
+      ? Math.max(0, Math.min(full, entry.total || 0))
       : 0;
     totalObtained += obtained;
-    totalFullMarks += subj.fullMarks;
+    totalFullMarks += full;
 
-    const pct = subj.fullMarks > 0 ? (obtained / subj.fullMarks) * 100 : 0;
-    const subjPassed = obtained >= subj.passMarks;
+    const pct = full > 0 ? (obtained / full) * 100 : 0;
+    const subjPassed = obtained >= pass;
     const subjGp = subjPassed ? getGradeFromPercentage(pct).gpa : 0;
 
     if (subj.isOptional && hasCompulsory) {
@@ -588,5 +597,60 @@ export function calculateStudentExamSummary(
     gpa,
     letterGrade,
     passed,
+  };
+}
+
+/**
+ * Recomputes a saved ExamResult dynamically against the current classSubjects
+ * so editing a subject's fullMarks/passMarks immediately updates total marks,
+ * percentage, GPA, grade, and pass/fail everywhere without re-saving results.
+ */
+export function recomputeExamResultWithSubjects(
+  result: ExamResult,
+  classSubjects: ExamSubject[]
+): {
+  totalObtained: number;
+  totalFullMarks: number;
+  averagePercent: number;
+  gpa: number;
+  letterGrade: LetterGrade;
+  passed: boolean;
+  isComplete: boolean;
+  enteredCount: number;
+} {
+  if (classSubjects.length === 0) {
+    const enteredCount = Object.keys(result.marksBySubject || {}).length;
+    const totalFullMarks = Number(result.totalFullMarks) || 0;
+    const totalObtained = Number(result.totalObtained) || 0;
+    const pct =
+      totalFullMarks > 0
+        ? Math.round((totalObtained / totalFullMarks) * 1000) / 10
+        : 0;
+    return {
+      totalObtained,
+      totalFullMarks,
+      averagePercent: pct,
+      gpa: Number(result.gpa) || 0,
+      letterGrade: result.letterGrade || 'F',
+      passed: Boolean(result.passed),
+      isComplete: enteredCount > 0,
+      enteredCount,
+    };
+  }
+
+  const marks = result.marksBySubject || {};
+  const enteredCount = classSubjects.filter((s) => Boolean(marks[s.id])).length;
+  const isComplete = enteredCount === classSubjects.length;
+  const summary = calculateStudentExamSummary(classSubjects, marks);
+  const averagePercent =
+    summary.totalFullMarks > 0
+      ? Math.round((summary.totalObtained / summary.totalFullMarks) * 1000) / 10
+      : 0;
+
+  return {
+    ...summary,
+    averagePercent,
+    isComplete,
+    enteredCount,
   };
 }

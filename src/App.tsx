@@ -85,6 +85,7 @@ import {
   PUBLIC_NOTICE_TTL_MS,
   shouldLogPortalLogin,
   shouldRefreshFromServer,
+  SUBJECTS_SYNC_TTL_MS,
   writeCachedDashboardSummary,
   type DataScope,
 } from './lib/v2/cachePolicy';
@@ -1125,7 +1126,7 @@ export default function App() {
             lastSyncMs > 0;
 
           if (canDeltaSync) {
-            const sinceTs = Timestamp.fromMillis(Math.max(0, lastSyncMs - 5_000));
+            const sinceTs = Timestamp.fromMillis(Math.max(0, lastSyncMs - 120_000));
             const deltaSnap = await getDocs(
               query(
                 col(options!.deltaCollection!),
@@ -1269,7 +1270,7 @@ export default function App() {
           setExamSubjects,
           {
             pageSize: 250,
-            ttlMs: LOW_CHURN_TTL_MS,
+            ttlMs: SUBJECTS_SYNC_TTL_MS,
             deltaCollection: 'examSubjects',
             deltaField: 'updatedAt',
             sortRows: sortByOrder,
@@ -1474,7 +1475,7 @@ export default function App() {
           setExamSubjects,
           {
             pageSize: 250,
-            ttlMs: LOW_CHURN_TTL_MS,
+            ttlMs: SUBJECTS_SYNC_TTL_MS,
             deltaCollection: 'examSubjects',
             deltaField: 'updatedAt',
             sortRows: sortByOrder,
@@ -1637,7 +1638,13 @@ export default function App() {
             query(col('examSubjects'), orderBy('order', 'asc')),
             'examSubjects',
             setExamSubjects,
-            { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS }
+            {
+              pageSize: 250,
+              ttlMs: SUBJECTS_SYNC_TTL_MS,
+              deltaCollection: 'examSubjects',
+              deltaField: 'updatedAt',
+              sortRows: sortByOrder,
+            }
           );
         }
       } else {
@@ -5444,12 +5451,22 @@ export default function App() {
               onSaveSubject={async (subjectId, payload) => {
                 if (!verifyUnlockOrPrompt('বিষয় এডিট')) return;
                 await saveExamSubject(workspace.id, subjectId, payload);
+                if (subjectId) {
+                  setExamSubjects((prev) =>
+                    prev.map((s) =>
+                      s.id === subjectId
+                        ? { ...s, ...payload }
+                        : s
+                    )
+                  );
+                }
                 refreshCachedCollections('examSubjects');
                 showToast(lang === 'bn' ? 'বিষয় সংরক্ষণ হয়েছে' : 'Subject saved');
               }}
               onDeleteSubject={async (subjectId) => {
                 if (!verifyAdminOrPrompt('বিষয় মুছে ফেলা')) return;
                 await removeExamSubject(workspace.id, subjectId);
+                setExamSubjects((prev) => prev.filter((s) => s.id !== subjectId));
                 refreshCachedCollections('examSubjects');
                 showToast(lang === 'bn' ? 'বিষয় মুছে ফেলা হয়েছে' : 'Subject removed');
               }}

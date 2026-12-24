@@ -85,6 +85,7 @@ const LOGIN_LOG_TS_PREFIX = 'annahda_login_log_ts_v1:';
 export const LOW_CHURN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const MEDIUM_CHURN_TTL_MS = 60 * 60 * 1000; // 60 minutes
 export const PUBLIC_NOTICE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+export const SUBJECTS_SYNC_TTL_MS = 5 * 60 * 1000; // 5 minutes (delta-synced)
 export const DEFAULT_SYNC_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const WEEKLY_FULL_SYNC_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MANUAL_SYNC_COOLDOWN_MS = 10 * 1000; // 10 seconds debounce
