@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { CalendarClock, Download, LayoutGrid, Plus, Printer, Trash2 } from 'lucide-react';
 import { formatNumber } from '../../lib/i18n';
+import { todayLocalDateKey } from '../../lib/calendar';
 import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
 import { examTermLabel, normalizeExamYear } from '../../lib/reportCard';
 import {
@@ -55,7 +56,7 @@ export function ExamPlannerPanel({
   const [classFilter, setClassFilter] = useState<string>(sortedClasses[0]?.id || 'all');
 
   // Schedule creation form
-  const [dateKey, setDateKey] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [dateKey, setDateKey] = useState<string>(todayLocalDateKey());
   const [startTime, setStartTime] = useState<string>('10:00');
   const [endTime, setEndTime] = useState<string>('12:30');
   const [subjectBn, setSubjectBn] = useState<string>('');

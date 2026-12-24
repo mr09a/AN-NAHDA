@@ -128,6 +128,51 @@ export function toLocalDateKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+export function todayLocalDateKey(date: Date = new Date()): string {
+  return toLocalDateKey(date);
+}
+
+/**
+ * Safely converts live Firestore Timestamps, serialized cache/backup
+ * `{ seconds, nanoseconds }` / `{ _seconds }`, Date instances, epoch numbers,
+ * or ISO strings into epoch milliseconds (0 when absent/invalid).
+ */
+export function timestampToMillis(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const obj = value as {
+    toMillis?: () => number;
+    toDate?: () => Date;
+    seconds?: number;
+    _seconds?: number;
+    nanoseconds?: number;
+    _nanoseconds?: number;
+  };
+  if (typeof obj.toMillis === 'function') {
+    const ms = obj.toMillis();
+    if (Number.isFinite(ms)) return ms;
+  }
+  if (typeof obj.toDate === 'function') {
+    const d = obj.toDate();
+    const ms = d instanceof Date ? d.getTime() : NaN;
+    if (Number.isFinite(ms)) return ms;
+  }
+  const secs = typeof obj.seconds === 'number' ? obj.seconds : obj._seconds;
+  if (typeof secs === 'number' && Number.isFinite(secs)) {
+    const nanos = typeof obj.nanoseconds === 'number' ? obj.nanoseconds : (obj._nanoseconds ?? 0);
+    return Math.round(secs * 1000 + (Number.isFinite(nanos) ? nanos / 1_000_000 : 0));
+  }
+  return 0;
+}
+
 export function parseDateKeyToLocalNoon(dateKey: string): Date {
   const parts = dateKey.split('-').map((p) => parseInt(p, 10));
   if (parts.length === 3 && !parts.some(Number.isNaN)) {

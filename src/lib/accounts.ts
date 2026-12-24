@@ -6,6 +6,7 @@ import type {
   LangMode,
   PaymentMethod,
 } from '../types/madrasa';
+import { timestampToMillis } from './calendar';
 
 /**
  * Madrasa income & expense (আয়-ব্যয়) helpers. Pure functions only.
@@ -190,12 +191,8 @@ export function summarizeAccounts(entries: AccountEntry[], monthKey = ''): Accou
 }
 
 export function sortAccountEntries(entries: AccountEntry[]): AccountEntry[] {
-  const millis = (e: AccountEntry) => {
-    const ts = e.createdAt as { toMillis?: () => number } | null | undefined;
-    return typeof ts?.toMillis === 'function' ? ts.toMillis() : 0;
-  };
   return [...entries].sort((a, b) => {
     const byDate = (b.dateKey || '').localeCompare(a.dateKey || '');
-    return byDate !== 0 ? byDate : millis(b) - millis(a);
+    return byDate !== 0 ? byDate : timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt);
   });
 }

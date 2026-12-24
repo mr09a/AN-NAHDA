@@ -67,7 +67,7 @@ const runTransaction: typeof fsRunTransaction = (async (...args: any[]) => {
   recordUsageWrites(1);
   return result;
 }) as unknown as typeof fsRunTransaction;
-import { getDualCalendarSnapshot } from './calendar';
+import { getDualCalendarSnapshot, todayLocalDateKey } from './calendar';
 import { downloadTextFile } from './printDocument';
 import { encryptBackupText } from './backupCrypto';
 import { enqueueFeePayment } from './v2/feeOutbox';
@@ -75,6 +75,7 @@ import { enrollmentBackfillId, normalizeAcademicYear, nextAcademicYear, sortEnro
 import { getBoardSubjectsForClass } from './curriculum';
 import {
   averagePercent,
+  diffExamMarks,
   examResultId,
   examTitleFor,
   isLegacyExamResult,
@@ -3606,9 +3607,13 @@ export async function saveStudentAdmission(
   docTypes: DocumentType[],
   hijriOffsetDays: number,
   options?: { academicYear?: string; reason?: string; canEditSensitiveFields?: boolean }
-): Promise<void> {
+): Promise<string> {
   const isExisting = payload.studentType === 'existing';
   const cleanPhone = toLatinDigits(payload.guardianPhone).replace(/\D/g, '');
+  const normalizedBdPhone =
+    cleanPhone.length === 13 && cleanPhone.startsWith('88') ? cleanPhone.slice(2) : cleanPhone;
+  const phoneValid =
+    /^01[3-9]\d{8}$/.test(normalizedBdPhone) && normalizedBdPhone !== '01700000000';
   if (!payload.admissionNo.trim() || !payload.nameBn.trim() || !payload.classId) {
     throw new Error('শিক্ষার্থীর নাম, ভর্তি নং এবং শ্রেণি দেওয়া বাধ্যতামূলক।');
   }
@@ -3620,8 +3625,7 @@ export async function saveStudentAdmission(
       !payload.motherName.trim() ||
       !payload.guardianName.trim() ||
       !payload.guardianRelation.trim() ||
-      cleanPhone.length < 10 ||
-      cleanPhone === '01700000000' ||
+      !phoneValid ||
       !payload.address.trim())
   ) {
     throw new Error(
@@ -3865,8 +3869,10 @@ export async function saveStudentAdmission(
         actionType: studentId ? 'student_edit' : 'admission',
       },
     });
+    return id;
   } catch (error) {
     handleFirestoreError(error, studentId ? OperationType.UPDATE : OperationType.CREATE, path);
+    return id;
   }
 }
 
@@ -4169,7 +4175,7 @@ export async function archiveStudentAdmission(
     if (student.enrollmentStatus === status) return;
     const academicYear = normalizeAcademicYear(logInfo?.academicYear || student.academicYear, student.admissionDate);
     const historyId = generateCleanId('enroll');
-    const dateKey = new Date().toISOString().slice(0, 10);
+    const dateKey = todayLocalDateKey();
     const batch = writeBatch(db);
     batch.set(
       enrollmentHistoryRef(workspaceId, historyId),
@@ -4247,7 +4253,7 @@ export async function restoreStudentAdmission(
   const student = { id: studentId, ...(snap.data() as Partial<StudentAdmission>) } as StudentAdmission;
   const academicYear = normalizeAcademicYear(options?.academicYear || student.academicYear, student.admissionDate);
   const historyId = generateCleanId('enroll');
-  const dateKey = new Date().toISOString().slice(0, 10);
+  const dateKey = todayLocalDateKey();
   const batch = writeBatch(db);
   batch.set(
     enrollmentHistoryRef(workspaceId, historyId),
@@ -4319,7 +4325,7 @@ export async function promoteStudentsToClass(
   const fromYear = normalizeAcademicYear(options?.academicYear);
   const toYear = nextAcademicYear(fromYear);
   const repeated = fromClass.id === toClass.id;
-  const dateKey = new Date().toISOString().slice(0, 10);
+  const dateKey = todayLocalDateKey();
   // Four writes per student: closing history, new history, student, directory.
   const CHUNK_SIZE = 100;
   try {
@@ -4563,7 +4569,8 @@ export async function saveExamResult(
   actorName: string,
   hijriOffsetDays: number,
   result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
-  studentName: string
+  studentName: string,
+  audit?: { previousResult?: ExamResult | null; subjects?: ExamSubject[] }
 ): Promise<void> {
   // Term-scoped id: first/second/annual results in one year no longer
   // overwrite each other (the old id was only `${year}_${studentId}`).
@@ -4609,6 +4616,28 @@ export async function saveExamResult(
     });
     if (offlineNow) void logPromise.catch(() => undefined);
     else await logPromise;
+
+    const diff = diffExamMarks(audit?.previousResult, result, audit?.subjects || []);
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'results',
+      locationBn: 'পরীক্ষা ও নম্বর এন্ট্রি',
+      locationEn: 'Exams & Marks Entry',
+      actionType: 'exam_marks',
+      classId: result.classId,
+      targetId: resultId,
+      targetLabel: sanitizeText(studentName, 120),
+      summaryBn: sanitizeText(
+        `${studentName} (${result.examTitle}): ${diff.summaryBn}`,
+        380
+      ),
+      summaryEn: sanitizeText(
+        `${studentName} (${result.examTitle}): ${diff.summaryEn}`,
+        380
+      ),
+      scope: 'academic',
+      actorName,
+      hijriOffsetDays,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -4622,11 +4651,21 @@ export async function saveExamResultsBatch(
     result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
     studentName: string;
   }>,
-  contextLabel?: string
+  contextLabel?: string,
+  audit?: { previousResults?: ExamResult[]; subjects?: ExamSubject[] }
 ): Promise<number> {
   if (!entries.length) return 0;
   const path = `workspaces/${workspaceId}/examResults`;
   const cleanActor = sanitizeText(actorName, 128);
+  const prevById = new Map<string, ExamResult>();
+  for (const prev of audit?.previousResults || []) {
+    const pTerm = resultTerm(prev);
+    const pYear = normalizeExamYear(prev.examYear);
+    prevById.set(examResultId(pYear, pTerm, prev.studentId), prev);
+  }
+  const diffSnippetsBn: string[] = [];
+  const diffSnippetsEn: string[] = [];
+  let editedPublishedCount = 0;
   try {
     for (let i = 0; i < entries.length; i += 400) {
       const batch = writeBatch(db);
@@ -4636,6 +4675,13 @@ export async function saveExamResultsBatch(
         const examYear = normalizeExamYear(res.examYear);
         const resultId = examResultId(examYear, term, res.studentId);
         const published = res.published === true;
+        const prev = prevById.get(resultId) || null;
+        const diff = diffExamMarks(prev, res, audit?.subjects || []);
+        if (diff.wasPublished && diff.changedCount > 0) editedPublishedCount += 1;
+        if (diff.changedCount > 0 && diffSnippetsBn.length < 3) {
+          diffSnippetsBn.push(`${item.studentName}: ${diff.summaryBn}`);
+          diffSnippetsEn.push(`${item.studentName}: ${diff.summaryEn}`);
+        }
         const ref = doc(db, 'workspaces', workspaceId, 'examResults', resultId);
         batch.set(ref, {
           examYear,
@@ -4681,6 +4727,32 @@ export async function saveExamResultsBatch(
           : `${entries.length} জন শিক্ষার্থী`,
       summaryBn: `${label}: মোট ${entries.length} জন শিক্ষার্থীর নম্বর একসাথে সংরক্ষণ হয়েছে`,
       summaryEn: `Batch saved ${entries.length} student exam results (${label})`,
+    });
+    const pubPrefixBn =
+      editedPublishedCount > 0 ? `[প্রকাশিত ফল পরিবর্তন: ${editedPublishedCount} জন] ` : '';
+    const pubPrefixEn =
+      editedPublishedCount > 0 ? `[Published edited: ${editedPublishedCount}] ` : '';
+    const tailBn = diffSnippetsBn.length > 0 ? ` — ${diffSnippetsBn.join(' | ')}` : '';
+    const tailEn = diffSnippetsEn.length > 0 ? ` — ${diffSnippetsEn.join(' | ')}` : '';
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'results',
+      locationBn: 'পরীক্ষা ও নম্বর এন্ট্রি',
+      locationEn: 'Exams & Marks Entry',
+      actionType: 'exam_marks',
+      classId: first?.classId || '',
+      targetId: first?.studentId || label,
+      targetLabel: label,
+      summaryBn: sanitizeText(
+        `${pubPrefixBn}${label}: ${entries.length} জন শিক্ষার্থীর নম্বর সংরক্ষণ হয়েছে${tailBn}`,
+        380
+      ),
+      summaryEn: sanitizeText(
+        `${pubPrefixEn}Batch saved ${entries.length} exam results (${label})${tailEn}`,
+        380
+      ),
+      scope: 'academic',
+      actorName,
+      hijriOffsetDays,
     });
     return entries.length;
   } catch (error) {
@@ -5123,7 +5195,7 @@ export function exportStudentsCsv(
 
   downloadTextFile({
     content: csvContent,
-    filename: `annahda-students-${new Date().toISOString().slice(0, 10)}.csv`,
+    filename: `annahda-students-${todayLocalDateKey()}.csv`,
     mimeType: 'text/csv',
     lang,
     onNotify,
@@ -5364,7 +5436,7 @@ export function exportFeePaymentsCsv(
 
   downloadTextFile({
     content: csvContent,
-    filename: `annahda-fees-${new Date().toISOString().slice(0, 10)}.csv`,
+    filename: `annahda-fees-${todayLocalDateKey()}.csv`,
     mimeType: 'text/csv',
     lang,
     onNotify,
@@ -5574,7 +5646,7 @@ export function exportRoutineCsv(
 
   downloadTextFile({
     content: csvContent,
-    filename: `annahda-routine-${new Date().toISOString().slice(0, 10)}.csv`,
+    filename: `annahda-routine-${todayLocalDateKey()}.csv`,
     mimeType: 'text/csv',
     lang,
     onNotify,

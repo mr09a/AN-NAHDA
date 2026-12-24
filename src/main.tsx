@@ -10,7 +10,7 @@ import './index.css';
 
 // Recover smoothly once if a newly deployed bundle invalidates a lazy chunk mid-session
 if (typeof window !== 'undefined') {
-  window.addEventListener('vite:preloadError', () => {
+  const recoverStaleChunkReload = () => {
     try {
       const key = 'annahda_preload_reload_ts';
       const prev = Number(sessionStorage.getItem(key) || '0');
@@ -21,6 +21,23 @@ if (typeof window !== 'undefined') {
       }
     } catch {
       // ignore storage restrictions
+    }
+  };
+  window.addEventListener('vite:preloadError', recoverStaleChunkReload);
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event.reason;
+    const message =
+      typeof reason === 'string'
+        ? reason
+        : reason instanceof Error
+          ? reason.message
+          : '';
+    if (
+      /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError|Loading chunk \d+ failed/i.test(
+        message
+      )
+    ) {
+      recoverStaleChunkReload();
     }
   });
 }

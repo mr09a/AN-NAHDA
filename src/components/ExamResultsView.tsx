@@ -104,6 +104,7 @@ interface ExamResultsViewProps {
     }>,
     contextLabel?: string
   ) => Promise<void>;
+  onQuickAddStudent?: (classId: string, nameBn: string) => Promise<StudentAdmission | null>;
   onOpenSubjectSettings: () => void;
   onNotify?: (msg: string) => void;
   /** Publish/unpublish the selected class+term results (stamps merit). */
@@ -153,6 +154,7 @@ export function ExamResultsView({
   onSeedBoardSubjects,
   onSaveResult,
   onSaveResultsBatch,
+  onQuickAddStudent,
   onOpenSubjectSettings,
   onNotify,
   onPublishResults,
@@ -3068,6 +3070,7 @@ export function ExamResultsView({
               }
             }
           }}
+          onQuickAddStudent={onQuickAddStudent}
           onNotify={onNotify}
         />
       )}

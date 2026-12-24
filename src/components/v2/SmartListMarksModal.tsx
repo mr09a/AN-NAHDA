@@ -8,6 +8,7 @@ import {
   Loader2,
   Save,
   Sparkles,
+  UserPlus,
   UserX,
   X,
 } from 'lucide-react';
@@ -51,6 +52,7 @@ interface SmartListMarksModalProps {
     }>,
     contextLabel?: string
   ) => Promise<void>;
+  onQuickAddStudent?: (classId: string, nameBn: string) => Promise<StudentAdmission | null>;
   onNotify?: (msg: string) => void;
 }
 
@@ -80,6 +82,7 @@ export function SmartListMarksModal({
   defaultTerm,
   yearOptions,
   onSaveResultsBatch,
+  onQuickAddStudent,
   onNotify,
 }: SmartListMarksModalProps) {
   const bn = lang === 'bn';
@@ -91,6 +94,9 @@ export function SmartListMarksModal({
   const [sections, setSections] = useState<ResolvedClassSection[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [confirmSaveStep, setConfirmSaveStep] = useState(false);
+  const [quickAddingRowId, setQuickAddingRowId] = useState<string | null>(null);
+  const [quickAddedStudents, setQuickAddedStudents] = useState<StudentAdmission[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [doneSummary, setDoneSummary] = useState<{
@@ -118,20 +124,56 @@ export function SmartListMarksModal({
     ? `${examTermLabel(term, 'bn')} পরীক্ষা ${formatNumber(examYear, 'bn')}`
     : `${examTermLabel(term, 'en')} Exam ${examYear}`;
 
+  const allStudents = useMemo(() => {
+    if (quickAddedStudents.length === 0) return students;
+    const seen = new Set(students.map((s) => s.id));
+    return [...students, ...quickAddedStudents.filter((s) => !seen.has(s.id))];
+  }, [students, quickAddedStudents]);
+
   const prepared = useMemo(
     () =>
       buildBatchFromResolvedSections({
         sections,
         classes: sortedClasses,
-        students,
+        students: allStudents,
         examSubjects,
         existingResults,
         examYear,
         term,
         examTitle,
       }),
-    [sections, sortedClasses, students, examSubjects, existingResults, examYear, term, examTitle]
+    [sections, sortedClasses, allStudents, examSubjects, existingResults, examYear, term, examTitle]
   );
+
+  const confirmSummary = useMemo(() => {
+    return sections
+      .map((sec) => {
+        if (!sec.classId) return null;
+        const secClassId = sec.classId;
+        const cls = classById.get(secClassId);
+        const classSubjs = examSubjects.filter((s) => s.classId === secClassId);
+        const mappedSubjects = sec.rawSubjectHeaders
+          .map((_, idx) => {
+            if (sec.excludedSubjectIndexes.includes(idx)) return null;
+            const sId = sec.subjectIds[idx];
+            const found = sId ? classSubjs.find((cs) => cs.id === sId) : undefined;
+            return found ? (bn ? found.nameBn : found.nameEn || found.nameBn) : null;
+          })
+          .filter((name): name is string => Boolean(name));
+        const activeRows = sec.rows.filter((r) => r.included && r.selectedStudentId);
+        if (activeRows.length === 0 || mappedSubjects.length === 0) return null;
+        return {
+          classId: secClassId,
+          className: cls ? (bn ? cls.nameBn : cls.nameEn || cls.nameBn) : secClassId,
+          subjectNames: mappedSubjects,
+          count: activeRows.length,
+        };
+      })
+      .filter(
+        (x): x is { classId: string; className: string; subjectNames: string[]; count: number } =>
+          Boolean(x)
+      );
+  }, [sections, classById, examSubjects, bn]);
 
   const stats = useMemo(() => {
     let total = 0;
@@ -168,6 +210,8 @@ export function SmartListMarksModal({
     setParseError(null);
     setSaveError(null);
     setConfirmOverwrite(false);
+    setConfirmSaveStep(false);
+    setQuickAddedStudents([]);
     setDoneSummary(null);
   };
 
@@ -175,6 +219,7 @@ export function SmartListMarksModal({
     setParseError(null);
     setSaveError(null);
     setConfirmOverwrite(false);
+    setConfirmSaveStep(false);
     if (!rawText.trim()) {
       setParseError(
         bn
@@ -211,6 +256,7 @@ export function SmartListMarksModal({
     updater: (sec: ResolvedClassSection) => ResolvedClassSection
   ) => {
     setConfirmOverwrite(false);
+    setConfirmSaveStep(false);
     setSaveError(null);
     setSections((prev) =>
       prev.map((sec) => {
@@ -325,8 +371,9 @@ export function SmartListMarksModal({
       );
       return;
     }
-    if (prepared.overwriteCount > 0 && !confirmOverwrite) {
-      setConfirmOverwrite(true);
+    if (!confirmSaveStep) {
+      setConfirmSaveStep(true);
+      if (prepared.overwriteCount > 0) setConfirmOverwrite(true);
       return;
     }
 
@@ -748,8 +795,21 @@ export function SmartListMarksModal({
                                     {row.rawName}
                                   </span>
                                   {chosen && (
-                                    <span className="text-[11px] text-slate-500">
-                                      → {bn ? `রোল ${formatNumber(chosen.classRoll ?? '-', 'bn')}` : `Roll ${chosen.classRoll ?? '-'}`}
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-sm font-extrabold font-mono-tabular border ${
+                                        row.candidates.length > 1
+                                          ? 'bg-amber-100 text-amber-950 border-amber-400'
+                                          : 'bg-[#092C44]/10 text-[#092C44] border-[#092C44]/20'
+                                      }`}
+                                    >
+                                      {bn
+                                        ? `রোল ${formatNumber(chosen.classRoll ?? '-', 'bn')}`
+                                        : `Roll ${chosen.classRoll ?? '-'}`}
+                                    </span>
+                                  )}
+                                  {!chosen && row.status === 'ambiguous' && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-extrabold bg-red-100 text-red-900 border border-red-300">
+                                      {bn ? 'একই নামে একাধিক ছাত্র — রোল মিলিয়ে বেছে নিন' : 'Duplicate name — pick by roll'}
                                     </span>
                                   )}
                                   {row.autoSplit && (
@@ -758,6 +818,45 @@ export function SmartListMarksModal({
                                     </span>
                                   )}
                                 </div>
+                                {!chosen && row.status === 'unmatched' && onQuickAddStudent && sec.classId && (
+                                  <button
+                                    type="button"
+                                    disabled={quickAddingRowId === row.id}
+                                    onClick={async () => {
+                                      const targetClassId = sec.classId;
+                                      if (!targetClassId) return;
+                                      setQuickAddingRowId(row.id);
+                                      setSaveError(null);
+                                      try {
+                                        const created = await onQuickAddStudent(targetClassId, row.rawName);
+                                        if (created) {
+                                          setQuickAddedStudents((prev) => [...prev, created]);
+                                          handleRowStudentSelect(sec.id, row.id, created.id);
+                                        }
+                                      } catch (err) {
+                                        setSaveError(
+                                          err instanceof Error
+                                            ? err.message
+                                            : bn
+                                              ? 'নতুন ছাত্র যোগ করা যায়নি'
+                                              : 'Failed to quick-add student'
+                                        );
+                                      } finally {
+                                        setQuickAddingRowId(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-[#136F46] bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+                                  >
+                                    {quickAddingRowId === row.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <UserPlus className="w-3 h-3" />
+                                    )}
+                                    <span>
+                                      {bn ? 'নতুন ছাত্র যোগ করুন' : 'Quick add student'}
+                                    </span>
+                                  </button>
+                                )}
                                 <select
                                   value={row.selectedStudentId || ''}
                                   onChange={(e) =>
@@ -901,13 +1000,47 @@ export function SmartListMarksModal({
                 </div>
               )}
 
-              {confirmOverwrite && prepared.overwriteCount > 0 && (
-                <div className="rounded-xl border border-amber-400 bg-amber-50 p-3.5 text-xs sm:text-sm text-amber-950 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold">
+              {confirmSaveStep && (
+                <div
+                  className={`rounded-xl border p-3.5 text-xs sm:text-sm space-y-2 ${
+                    prepared.overwriteCount > 0
+                      ? 'border-amber-400 bg-amber-50 text-amber-950'
+                      : 'border-[#136F46]/40 bg-emerald-50 text-emerald-950'
+                  }`}
+                >
+                  <p className="font-bold">
                     {bn
-                      ? `সতর্কতা: ${formatNumber(prepared.overwriteCount, 'bn')} জন শিক্ষার্থীর আগে থাকা নম্বর বদলে যাবে। নিশ্চিত হলে আবার “নিশ্চিত করে সব সেভ করুন” চাপুন।`
-                      : `Warning: Existing marks for ${prepared.overwriteCount} student(s) will be updated. Click confirm to proceed.`}
-                  </span>
+                      ? 'চূড়ান্ত যাচাই (সেভ করার আগে মিলিয়ে নিন):'
+                      : 'Final confirmation (verify before saving):'}
+                  </p>
+                  <ul className="space-y-1 text-xs">
+                    {confirmSummary.map((item) => (
+                      <li key={item.classId} className="font-semibold">
+                        • {item.className} — {bn ? 'বিষয়:' : 'Subject:'}{' '}
+                        <span className="underline">{item.subjectNames.join(', ')}</span> —{' '}
+                        {bn
+                          ? `${formatNumber(item.count, 'bn')} জন শিক্ষার্থী`
+                          : `${item.count} student(s)`}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs font-medium">
+                    {bn
+                      ? `মোট সেভ হবে: ${formatNumber(prepared.studentCount, 'bn')} জন${
+                          prepared.overwriteCount > 0
+                            ? ` · আগের নম্বর বদলাবে: ${formatNumber(prepared.overwriteCount, 'bn')} জন`
+                            : ''
+                        }${
+                          prepared.skippedCount > 0
+                            ? ` · বাদ দেওয়া হবে: ${formatNumber(prepared.skippedCount, 'bn')} জন`
+                            : ''
+                        }। সব ঠিক থাকলে আবার “নিশ্চিত করে সব সেভ করুন” চাপুন।`
+                      : `Total to save: ${prepared.studentCount}${
+                          prepared.overwriteCount > 0 ? ` · Overwriting: ${prepared.overwriteCount}` : ''
+                        }${
+                          prepared.skippedCount > 0 ? ` · Skipped: ${prepared.skippedCount}` : ''
+                        }. Click confirm again to save.`}
+                  </p>
                 </div>
               )}
 
@@ -1008,6 +1141,7 @@ export function SmartListMarksModal({
                   disabled={saving}
                   onClick={() => {
                     setConfirmOverwrite(false);
+                    setConfirmSaveStep(false);
                     setStep('paste');
                   }}
                   className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-100 cursor-pointer disabled:opacity-50"
@@ -1024,8 +1158,10 @@ export function SmartListMarksModal({
                   }
                   onClick={handleSaveAll}
                   className={`inline-flex items-center gap-1.5 px-5 py-2.5 text-xs sm:text-sm font-bold text-white rounded-xl cursor-pointer disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed ${
-                    confirmOverwrite
-                      ? 'bg-amber-600 hover:bg-amber-700'
+                    confirmSaveStep
+                      ? confirmOverwrite
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-[#136F46] hover:bg-[#0f5838]'
                       : 'bg-[#092C44] hover:bg-[#0E3D5E]'
                   }`}
                 >
@@ -1039,7 +1175,7 @@ export function SmartListMarksModal({
                       ? bn
                         ? 'সেভ হচ্ছে...'
                         : 'Saving...'
-                      : confirmOverwrite
+                      : confirmSaveStep
                         ? bn
                           ? 'নিশ্চিত করে সব সেভ করুন'
                           : 'Confirm & Save All'

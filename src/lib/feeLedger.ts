@@ -1,4 +1,5 @@
 import type { FeePayment, FeeType, LangMode, PaymentMethod } from '../types/madrasa';
+import { timestampToMillis } from './calendar';
 
 export type CollectFeeKind = 'monthly' | 'exam' | 'admission' | 'session' | 'development';
 
@@ -132,8 +133,8 @@ export function summarizeFeeLedger(
   currentExpectedAmount: number,
 ): FeeLedgerSummary {
   const ordered = [...entries].sort((a, b) => {
-    const at = a.createdAt?.toMillis?.() ?? 0;
-    const bt = b.createdAt?.toMillis?.() ?? 0;
+    const at = timestampToMillis(a.createdAt);
+    const bt = timestampToMillis(b.createdAt);
     return at - bt;
   });
   const snapshot = ordered.find((e) => amount(e.expectedAmount) > 0);
@@ -201,8 +202,7 @@ export function cappedWaiverAmount(waiverAmount: number, expectedAmount: number)
 type FeeEntryTime = Pick<FeePayment, 'createdAt' | 'dateKey' | 'receiptNumber'>;
 
 function feeEntryMillis(entry: FeeEntryTime): number {
-  const ts = entry.createdAt as { toMillis?: () => number } | null | undefined;
-  return typeof ts?.toMillis === 'function' ? ts.toMillis() : 0;
+  return timestampToMillis(entry.createdAt);
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBackLayer } from '../lib/backNavigation';
+import { todayLocalDateKey } from '../lib/calendar';
 import { ConfirmActionModal } from './v2/ConfirmActionModal';
 import {
   BLOOD_GROUP_OPTIONS,
@@ -229,7 +230,7 @@ export function StudentModal({
       setSiblingFeeRole('auto');
       setSiblingSearch('');
       setAddress('');
-      setAdmissionDate(new Date().toISOString().slice(0, 10));
+      setAdmissionDate(todayLocalDateKey());
       setSubmittedDocIds([]);
       setNotes('');
       setGuardianSyncSource('father');
@@ -340,7 +341,7 @@ export function StudentModal({
       guardianPhone2,
       siblingGroupId,
       siblingFeeRole,
-      admissionDate: admissionDate || new Date().toISOString().slice(0, 10),
+      admissionDate: admissionDate || todayLocalDateKey(),
       submittedDocIds,
       docStatus: 'pending',
       notes,
@@ -470,7 +471,12 @@ export function StudentModal({
 
   const isExistingType = studentType === 'existing';
   const digitsOnlyPhone = toLatinDigits(guardianPhone).replace(/\D/g, '');
-  const phoneIsValid = digitsOnlyPhone.length >= 10 && digitsOnlyPhone !== '01700000000';
+  const normalizedBdPhone =
+    digitsOnlyPhone.length === 13 && digitsOnlyPhone.startsWith('88')
+      ? digitsOnlyPhone.slice(2)
+      : digitsOnlyPhone;
+  const phoneIsValid =
+    /^01[3-9]\d{8}$/.test(normalizedBdPhone) && normalizedBdPhone !== '01700000000';
 
   const requiredStatus = {
     name: nameBn.trim().length > 0,
@@ -547,7 +553,7 @@ export function StudentModal({
           siblingGroupId: siblingGroupId.trim(),
           siblingFeeRole,
           address: address.trim(),
-          admissionDate: admissionDate || new Date().toISOString().slice(0, 10),
+          admissionDate: admissionDate || todayLocalDateKey(),
           submittedDocIds,
           notes: notes.trim(),
         },
@@ -659,7 +665,7 @@ export function StudentModal({
               siblingGroupId: '',
               siblingFeeRole: 'auto',
               address: '',
-              admissionDate: admissionDate || new Date().toISOString().slice(0, 10),
+              admissionDate: admissionDate || todayLocalDateKey(),
               submittedDocIds: [],
               notes: '',
             },

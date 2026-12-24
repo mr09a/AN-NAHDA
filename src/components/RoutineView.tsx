@@ -143,6 +143,7 @@ export function RoutineView({
   const [formTeacherEmail, setFormTeacherEmail] = useState<string>('');
   // কক্ষ ডিফল্ট ফাঁকা: নিজে থেকে কক্ষ-১০১ বসালে অকারণে কক্ষ-সংঘর্ষ হয়।
   const [formRoom, setFormRoom] = useState<string>('');
+  const [confirmConflictSave, setConfirmConflictSave] = useState(false);
   const [saving, setSaving] = useState(false);
   const [weeklyMatrixOpen, setWeeklyMatrixOpen] = useState(false);
   const [printMode, setPrintMode] = useState<'class' | 'teacher' | 'all'>('class');
@@ -487,9 +488,33 @@ export function RoutineView({
     setModalOpen(true);
   };
 
+  useEffect(() => {
+    setConfirmConflictSave(false);
+  }, [
+    modalOpen,
+    formDay,
+    formPeriod,
+    formStartTime,
+    formEndTime,
+    formClassId,
+    formTeacherName,
+    formTeacherEmail,
+    formRoom,
+  ]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formSubjectBn.trim() || !formTeacherName.trim()) return;
+    const hasTeacherConflict = draftConflicts.some((c) => c.type === 'teacher');
+    if (hasTeacherConflict && !confirmConflictSave) {
+      setConfirmConflictSave(true);
+      setActionError(
+        lang === 'bn'
+          ? 'শিক্ষকের সময়-সংঘর্ষ পাওয়া গেছে। অন্য ক্লাসের রুটিন বদলানো হয়নি — তবুও সেভ করতে চাইলে আবার “সংঘর্ষ জেনেও সংরক্ষণ করুন” চাপুন।'
+          : 'Teacher time conflict detected. Existing routines were not modified — click confirm again if you still want to save.'
+      );
+      return;
+    }
     setSaving(true);
     setActionError(null);
     try {
@@ -1750,13 +1775,21 @@ export function RoutineView({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="flex-1 min-h-[42px] py-2 text-xs font-semibold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-60 cursor-pointer"
+                  className={`flex-1 min-h-[42px] py-2 text-xs font-semibold text-white rounded-xl disabled:opacity-60 cursor-pointer ${
+                    confirmConflictSave
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-[#092C44] hover:bg-[#0E3D5E]'
+                  }`}
                 >
                   {saving
                     ? '...'
-                    : lang === 'bn'
-                      ? 'রুটিন সংরক্ষণ করুন'
-                      : 'Save Slot'}
+                    : confirmConflictSave
+                      ? lang === 'bn'
+                        ? 'সংঘর্ষ জেনেও সংরক্ষণ করুন'
+                        : 'Save Despite Conflict'
+                      : lang === 'bn'
+                        ? 'রুটিন সংরক্ষণ করুন'
+                        : 'Save Slot'}
                 </button>
               </div>
             </form>

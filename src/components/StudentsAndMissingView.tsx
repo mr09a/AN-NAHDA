@@ -36,6 +36,7 @@ import {
 import { getAssetUrl } from '../lib/appVersion';
 import { trashDaysLeft } from '../lib/trash';
 import { useBackLayer } from '../lib/backNavigation';
+import { todayLocalDateKey } from '../lib/calendar';
 import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import { exportStudentsCsv } from '../lib/workspaceService';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
@@ -1932,7 +1933,7 @@ export function StudentsAndMissingView({
                         student: stu,
                         reason: lang === 'bn' ? 'প্রাতিষ্ঠানিক পড়াশোনা / অভিভাবকের আবেদনে সনদ প্রদান' : 'Certificate issued for further study / on guardian request',
                         conduct: lang === 'bn' ? 'অত্যন্ত ভালো ও ভদ্র (Excellent)' : 'Excellent and well-mannered',
-                        issueDate: new Date().toISOString().slice(0, 10),
+                        issueDate: todayLocalDateKey(),
                       });
                     }}
                     className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
@@ -2392,7 +2393,7 @@ export function StudentsAndMissingView({
                       student: removingStudent,
                       reason: removeReason,
                       conduct: removeConduct,
-                      issueDate: new Date().toISOString().slice(0, 10),
+                      issueDate: todayLocalDateKey(),
                     });
                   }}
                   className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 cursor-pointer"

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Award, CreditCard, Download, IdCard, Printer, QrCode } from 'lucide-react';
 import { getAssetUrl } from '../../lib/appVersion';
+import { todayLocalDateKey } from '../../lib/calendar';
 import { formatNumber } from '../../lib/i18n';
 import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
 import { examTermLabel, normalizeExamYear } from '../../lib/reportCard';
@@ -101,7 +102,7 @@ export function DigitalCardsHub({
   const classExamRows = useMemo(
     () =>
       filterExamSchedules(examSchedules, {
-        examYear: normalizeExamYear(academicYear || '2026'),
+        examYear: normalizeExamYear(academicYear || String(new Date().getFullYear())),
         term: examTerm,
         classId: selectedClassId,
       }),
@@ -128,7 +129,7 @@ export function DigitalCardsHub({
     let active = true;
     const examLabel =
       mode === 'admit_card'
-        ? `${examTermLabel(examTerm, 'en')} ${normalizeExamYear(academicYear || '2026')}`
+        ? `${examTermLabel(examTerm, 'en')} ${normalizeExamYear(academicYear || String(new Date().getFullYear()))}`
         : undefined;
     const clsName = formatClassLabel(classes, selectedClassId, 'en');
 
@@ -161,7 +162,7 @@ export function DigitalCardsHub({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qrSignature]);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocalDateKey();
   const classLabel = formatClassLabel(classes, selectedClassId, lang);
 
   return (

@@ -89,6 +89,7 @@ import {
   writeCachedDashboardSummary,
   type DataScope,
 } from './lib/v2/cachePolicy';
+import { examResultId, normalizeExamYear, resultTerm } from './lib/reportCard';
 import {
   deleteExamScheduleEntry,
   deleteGuardianRequest,
@@ -1072,19 +1073,27 @@ export default function App() {
         ? query(baseQuery, limit(pageSize * maxPages))
         : query(baseQuery, limit(pageSize));
       let cachedRows: T[] = [];
+      let hasKnownCache = false;
       const applyRows = (rows: T[]) => {
         setter(options?.sortRows ? options.sortRows(rows) : rows);
       };
-      const readCacheOnly = async () => {
+      const readCacheOnly = async (allowEmptyUpdate = false) => {
         try {
           const cachedSnap = await getDocsFromCache(cacheQuery);
           if (disposed) return false;
           if (!cachedSnap.empty) {
+            hasKnownCache = true;
             cachedRows = cachedSnap.docs.map(
               (d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T
             );
             if (shouldPaginate && cachedSnap.docs.length > pageSize) setPagedDataNotice(true);
             applyRows(cachedRows);
+            markDataLoaded();
+            return true;
+          }
+          if (allowEmptyUpdate && hasKnownCache) {
+            cachedRows = [];
+            applyRows([]);
             markDataLoaded();
             return true;
           }
@@ -1094,7 +1103,7 @@ export default function App() {
         return false;
       };
       cacheRefreshersRef.current.set(path, () => {
-        void readCacheOnly();
+        void readCacheOnly(true);
       });
       unsubs.push(() => {
         cacheRefreshersRef.current.delete(path);
@@ -1134,6 +1143,7 @@ export default function App() {
                 limit(pageSize)
               )
             );
+            recordUsageReads(Math.max(1, deltaSnap.size));
             if (disposed) return;
             if (deltaSnap.size < pageSize) {
               clearError(path);
@@ -1172,6 +1182,7 @@ export default function App() {
           clearError(path);
           if (shouldPaginate && docs.length > pageSize) setPagedDataNotice(true);
           cachedRows = docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T);
+          hasKnownCache = true;
           applyRows(cachedRows);
           markFullSynced(activeWorkspaceId, path);
           setUsingPhoneCache(false);
@@ -1269,7 +1280,7 @@ export default function App() {
           'examSubjects',
           setExamSubjects,
           {
-            pageSize: 250,
+            pageSize: 350,
             ttlMs: SUBJECTS_SYNC_TTL_MS,
             deltaCollection: 'examSubjects',
             deltaField: 'updatedAt',
@@ -1362,7 +1373,7 @@ export default function App() {
           'dailyLogs',
           setDailyLogs,
           {
-            pageSize: 50,
+            pageSize: 200,
             ttlMs: LOW_CHURN_TTL_MS,
             deltaCollection: 'dailyLogs',
             deltaField: 'createdAt',
@@ -1374,7 +1385,7 @@ export default function App() {
           'activityLogs',
           (rows) => setActivityLogs(sortActivityLogsNewestFirst(rows)),
           {
-            pageSize: 80,
+            pageSize: 250,
             ttlMs: MEDIUM_CHURN_TTL_MS,
             deltaCollection: 'activityLogs',
             deltaField: 'createdAt',
@@ -1382,8 +1393,8 @@ export default function App() {
         );
       }
       if (hasScope('staff_admin')) {
-        loadCachedFirst<GuardianProfile>(query(col('guardians')), 'guardians', setGuardians, { pageSize: 200, ttlMs: LOW_CHURN_TTL_MS });
-        loadCachedFirst<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks, { pageSize: 300, ttlMs: LOW_CHURN_TTL_MS });
+        loadPaged<GuardianProfile>(query(col('guardians')), 'guardians', setGuardians, { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS });
+        loadPaged<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks, { pageSize: 300, ttlMs: LOW_CHURN_TTL_MS });
         if (kind === 'admin') {
           loadCachedFirst<WorkspaceMember>(query(col('members')), 'members', setMembers, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
           loadCachedFirst<MemberInvite>(query(col('memberInvites')), 'memberInvites', setMemberInvites, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
@@ -1474,7 +1485,7 @@ export default function App() {
           'examSubjects',
           setExamSubjects,
           {
-            pageSize: 250,
+            pageSize: 350,
             ttlMs: SUBJECTS_SYNC_TTL_MS,
             deltaCollection: 'examSubjects',
             deltaField: 'updatedAt',
@@ -2609,6 +2620,35 @@ export default function App() {
 
   const handleGuardianPhoneRollSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const throttleKey = 'annahda_guardian_throttle_v1';
+    const maxAttempts = 5;
+    const lockMs = 2 * 60_000;
+    const readThrottle = (): { fails: number; lockUntil: number } => {
+      try {
+        const raw = localStorage.getItem(throttleKey);
+        if (!raw) return { fails: 0, lockUntil: 0 };
+        const parsed = JSON.parse(raw) as { fails?: number; lockUntil?: number };
+        return {
+          fails: Number(parsed.fails) || 0,
+          lockUntil: Number(parsed.lockUntil) || 0,
+        };
+      } catch {
+        return { fails: 0, lockUntil: 0 };
+      }
+    };
+    const now = Date.now();
+    const currentThrottle = readThrottle();
+    if (currentThrottle.lockUntil > now) {
+      const waitSec = Math.max(1, Math.ceil((currentThrottle.lockUntil - now) / 1000));
+      const waitMin = Math.ceil(waitSec / 60);
+      setPinError(
+        lang === 'bn'
+          ? `অনেকবার ভুল চেষ্টা হয়েছে। নিরাপত্তার জন্য ${formatNumber(waitMin, 'bn')} মিনিট (${formatNumber(waitSec, 'bn')} সেকেন্ড) পর আবার চেষ্টা করুন।`
+          : `Too many failed attempts. Please wait ${waitSec}s before trying again.`
+      );
+      return;
+    }
+
     setLoginBusy(true);
     setPinError(null);
     setAccessError(null);
@@ -2620,6 +2660,11 @@ export default function App() {
         guardianRollInput.trim(),
         guardianStudentNameInput.trim()
       );
+      try {
+        localStorage.removeItem(throttleKey);
+      } catch {
+        // ignore storage errors
+      }
       // Immediately hydrate active guardian access before closing the modal so
       // guardians never flash onto the "access not active / ID verification" screen.
       const guardianAccess: AccessProfile = {
@@ -2644,12 +2689,30 @@ export default function App() {
       setAccessError(null);
       finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
     } catch (err) {
+      const prev = readThrottle();
+      const baseFails = prev.lockUntil > 0 && prev.lockUntil <= Date.now() ? 0 : prev.fails;
+      const nextFails = baseFails + 1;
+      try {
+        localStorage.setItem(
+          throttleKey,
+          JSON.stringify({
+            fails: nextFails >= maxAttempts ? 0 : nextFails,
+            lockUntil: nextFails >= maxAttempts ? Date.now() + lockMs : 0,
+          })
+        );
+      } catch {
+        // ignore storage errors
+      }
       setPinError(
-        err instanceof Error
-          ? err.message
-          : lang === 'bn'
-            ? 'এই মোবাইল নম্বরটি অফিসে নিবন্ধিত পাওয়া যায়নি। আবার চেষ্টা করুন।'
-            : 'This mobile number was not found. Please try again.'
+        nextFails >= maxAttempts
+          ? lang === 'bn'
+            ? 'পরপর ৫ বার ভুল তথ্য দেওয়া হয়েছে। নিরাপত্তার জন্য ২ মিনিট পর আবার চেষ্টা করুন।'
+            : '5 consecutive failed attempts. Please try again in 2 minutes.'
+          : err instanceof Error
+            ? err.message
+            : lang === 'bn'
+              ? 'এই মোবাইল নম্বরটি অফিসে নিবন্ধিত পাওয়া যায়নি। আবার চেষ্টা করুন।'
+              : 'This mobile number was not found. Please try again.'
       );
     } finally {
       guardianSignInInFlightRef.current = false;
@@ -2728,6 +2791,10 @@ export default function App() {
     } catch {
       // Auth listener still clears local access state below.
     }
+    clearCachedAccess(workspace.id, authUser?.uid || '');
+    setGuardianPhoneInput('');
+    setGuardianRollInput('');
+    setGuardianStudentNameInput('');
     setAccess(null);
     setPreviewRole(null);
     setActiveTab('overview');
@@ -5020,6 +5087,18 @@ export default function App() {
               }}
               onSaveResult={async (result, studentName) => {
                 if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
+                const rTerm = resultTerm(result);
+                const rYear = normalizeExamYear(result.examYear);
+                const rId = examResultId(rYear, rTerm, result.studentId);
+                const previousResult =
+                  examResults.find(
+                    (ex) =>
+                      examResultId(
+                        normalizeExamYear(ex.examYear),
+                        resultTerm(ex),
+                        ex.studentId
+                      ) === rId
+                  ) || null;
                 await withPendingWriteTracking(
                   `রেজাল্ট: ${studentName}`,
                   `Exam mark: ${studentName}`,
@@ -5029,7 +5108,8 @@ export default function App() {
                       activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
                       hijriOffsetDays,
                       result,
-                      studentName
+                      studentName,
+                      { previousResult, subjects: examSubjects }
                     )
                 );
                 refreshCachedCollections('examResults');
@@ -5050,10 +5130,84 @@ export default function App() {
                       activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
                       hijriOffsetDays,
                       entries,
-                      contextLabel
+                      contextLabel,
+                      { previousResults: examResults, subjects: examSubjects }
                     )
                 );
                 refreshCachedCollections('examResults');
+              }}
+              onQuickAddStudent={async (classId, nameBn) => {
+                if (!verifyUnlockOrPrompt('নতুন ছাত্র যোগ')) return null;
+                const trimmedName = nameBn.trim();
+                if (!trimmedName) return null;
+                const clsObj = classes.find((c) => c.id === classId);
+                const maxRoll = students
+                  .filter(
+                    (s) =>
+                      s.classId === classId &&
+                      (!s.enrollmentStatus || s.enrollmentStatus === 'active')
+                  )
+                  .reduce((m, s) => Math.max(m, Number(s.classRoll) || 0), 0);
+                const nextRoll = maxRoll + 1;
+                const admissionNo = `${workspace.academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(nextRoll).padStart(3, '0')}`;
+                const todayKey = new Intl.DateTimeFormat('en-CA', {
+                  timeZone: 'Asia/Dhaka',
+                }).format(new Date());
+                const payload: StudentFormPayload = {
+                  admissionNo,
+                  classRoll: nextRoll,
+                  studentType: 'existing',
+                  nameBn: trimmedName,
+                  nameEn: '',
+                  fatherName: '',
+                  motherName: '',
+                  birthDate: '',
+                  birthRegNo: '',
+                  bloodGroup: '',
+                  classId,
+                  section: 'ক',
+                  guardianName: '',
+                  guardianRelation: '',
+                  guardianPhone: '',
+                  guardianPhone2: '',
+                  address: '',
+                  admissionDate: todayKey,
+                  submittedDocIds: [],
+                  notes: 'রেজাল্ট লিস্ট থেকে দ্রুত যুক্ত (সম্পূর্ণ তথ্য পরে আপডেট করুন)',
+                };
+                const newId = await saveStudentAdmission(
+                  workspace.id,
+                  activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+                  null,
+                  payload,
+                  docTypes,
+                  hijriOffsetDays,
+                  {
+                    academicYear: workspace.academicYear,
+                    canEditSensitiveFields:
+                      portalRole === 'admin' || portalRole === 'moderator',
+                  }
+                );
+                refreshCachedCollections(
+                  'students',
+                  'studentDirectory',
+                  'enrollmentHistory',
+                  'classes'
+                );
+                showToast(
+                  lang === 'bn'
+                    ? `${trimmedName} (রোল ${formatNumber(nextRoll, 'bn')}) দ্রুত যুক্ত হয়েছে`
+                    : `Quick-added ${trimmedName} (Roll ${nextRoll})`
+                );
+                return {
+                  id: newId,
+                  ...payload,
+                  docStatus: 'complete',
+                  enrollmentStatus: 'active',
+                  createdBy: verifiedEmail || 'office',
+                  createdAt: null,
+                  updatedAt: null,
+                } as StudentAdmission;
               }}
               onOpenSubjectSettings={() => {
                 navigateTo('settings', { settingsSec: 'subjects' });

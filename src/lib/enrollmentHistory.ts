@@ -3,6 +3,7 @@ import type {
   EnrollmentStatus,
   StudentEnrollmentHistory,
 } from '../types/madrasa';
+import { timestampToMillis } from './calendar';
 
 export const ENROLLMENT_STATUSES: EnrollmentStatus[] = [
   'active', 'promoted', 'repeated', 'transferred', 'dropped', 'graduated', 'archived',
@@ -55,8 +56,8 @@ export function enrollmentEventLabel(event: EnrollmentEventType, lang: 'bn' | 'e
 
 export function sortEnrollmentHistory(rows: StudentEnrollmentHistory[]): StudentEnrollmentHistory[] {
   return [...rows].sort((a, b) => {
-    const at = a.createdAt?.toMillis?.() || 0;
-    const bt = b.createdAt?.toMillis?.() || 0;
+    const at = timestampToMillis(a.createdAt);
+    const bt = timestampToMillis(b.createdAt);
     return bt - at || b.academicYear.localeCompare(a.academicYear);
   });
 }

@@ -128,7 +128,7 @@ describe('v2 qrVerify', () => {
     expect(a).not.toBe(c);
   });
 
-  test('builds readable QR payload without exposing guardian phone', () => {
+  test('builds readable QR verification URL without exposing personal PII', () => {
     const payload = buildVerificationPayload({
       kind: 'transfer_cert',
       madrasaName: 'An-Nahda',
@@ -143,9 +143,10 @@ describe('v2 qrVerify', () => {
       },
       className: 'Class 2',
     });
+    expect(payload).toContain('#/verify?');
     expect(payload).toContain('ANH-TC-2026-');
-    expect(payload).toContain('Amina Rahman');
-    expect(payload).toContain('Roll: 4');
+    expect(payload).toContain('doc=transfer_cert');
+    expect(payload).not.toContain('Amina Rahman');
     expect(payload).not.toContain('01711');
   });
 });

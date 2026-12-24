@@ -6,6 +6,7 @@ import type {
   GuardianMessageType,
   StudentAdmission,
 } from '../types/madrasa';
+import { timestampToMillis } from './calendar';
 import { filterPaymentsForAcademicYear, summarizeFeeLedger } from './feeLedger';
 import { averagePercent, isPublishedResult, resultTerm, examTermLabel } from './reportCard';
 
@@ -186,11 +187,7 @@ export function latestPublishedResult(
 ): ExamResult | null {
   const rows = examResults.filter((r) => r.studentId === studentId && isPublishedResult(r));
   if (rows.length === 0) return null;
-  const millis = (r: ExamResult) => {
-    const ts = r.updatedAt as { toMillis?: () => number } | null | undefined;
-    return typeof ts?.toMillis === 'function' ? ts.toMillis() : 0;
-  };
-  return rows.sort((a, b) => millis(b) - millis(a))[0];
+  return rows.sort((a, b) => timestampToMillis(b.updatedAt) - timestampToMillis(a.updatedAt))[0];
 }
 
 export interface GuardianMessageDraft {
@@ -325,8 +322,7 @@ export function resolveGuardianMessageRecipients(input: {
 }
 
 function messageMillis(message: GuardianMessage): number {
-  const ts = message.createdAt as { toMillis?: () => number } | null | undefined;
-  return typeof ts?.toMillis === 'function' ? ts.toMillis() : 0;
+  return timestampToMillis(message.createdAt);
 }
 
 /** Newest first; dateKey breaks ties for pending server timestamps. */

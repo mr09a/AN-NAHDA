@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   averagePercent,
   dedupeExamResults,
+  diffExamMarks,
   effectiveFullMarks,
   effectivePassMarks,
   examResultId,
@@ -314,4 +315,52 @@ describe('effective full/pass marks (marksheet)', () => {
     expect(bundle.items[0]?.displayLetterGrade).toBe('A+');
   });
 });
+
+describe('diffExamMarks audit helper', () => {
+  const subjects = [
+    { id: 'bn', nameBn: 'বাংলা', nameEn: 'Bangla' },
+    { id: 'math', nameBn: 'গণিত', nameEn: 'Math' },
+  ];
+
+  test('flags edits to already-published results with exact old->new values', () => {
+    const prev = {
+      published: true,
+      marksBySubject: {
+        bn: { written: 40, mcq: 20, oral: 0, total: 60 },
+        math: { written: 70, mcq: 20, oral: 0, total: 90 },
+      },
+    };
+    const next = {
+      published: true,
+      marksBySubject: {
+        bn: { written: 52, mcq: 20, oral: 0, total: 72 },
+        math: { written: 70, mcq: 20, oral: 0, total: 90 },
+      },
+    };
+    const diff = diffExamMarks(prev as any, next as any, subjects);
+    expect(diff.wasPublished).toBe(true);
+    expect(diff.isNew).toBe(false);
+    expect(diff.changedCount).toBe(1);
+    expect(diff.items[0]).toEqual({
+      subjectId: 'bn',
+      subjectLabelBn: 'বাংলা',
+      subjectLabelEn: 'Bangla',
+      before: 60,
+      after: 72,
+    });
+    expect(diff.summaryBn).toContain('প্রকাশিত ফল পরিবর্তন');
+    expect(diff.summaryBn).toContain('বাংলা ৬০→৭২');
+    expect(diff.summaryEn).toContain('Bangla 60→72');
+  });
+
+  test('marks brand new entries cleanly', () => {
+    const diff = diffExamMarks(null, { published: false, marksBySubject: { math: 85 } } as any, subjects);
+    expect(diff.isNew).toBe(true);
+    expect(diff.wasPublished).toBe(false);
+    expect(diff.changedCount).toBe(1);
+    expect(diff.summaryBn).toContain('নতুন এন্ট্রি');
+    expect(diff.summaryBn).toContain('গণিত —→৮৫');
+  });
+});
+
 

@@ -1,3 +1,4 @@
+import { timestampToMillis } from './calendar';
 import { sanitizeCsvCell } from './security';
 import type {
   ActivityActionType,
@@ -193,11 +194,8 @@ export function mapDailyLogMeta(actionType: DailyLog['actionType']): {
 }
 
 export function activityTimestampMillis(entry: Pick<ActivityLog, 'createdAt' | 'dateKey' | 'time24'>): number {
-  const ts = entry.createdAt as { toMillis?: () => number } | null | undefined;
-  if (typeof ts?.toMillis === 'function') {
-    const ms = ts.toMillis();
-    if (Number.isFinite(ms) && ms > 0) return ms;
-  }
+  const ms = timestampToMillis(entry.createdAt);
+  if (ms > 0) return ms;
   const dk = entry.dateKey || '1970-01-01';
   const t = (entry.time24 || '00:00:00').slice(0, 8);
   const parsed = Date.parse(`${dk}T${t.length === 5 ? `${t}:00` : t}`);

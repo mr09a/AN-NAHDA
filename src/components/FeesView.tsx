@@ -27,6 +27,7 @@ import { validatePositiveAmount } from '../lib/v2/formValidation';
 import {
   getDualCalendarSnapshot,
   parseDateKeyToLocalNoon,
+  todayLocalDateKey,
   toLocalDateKey,
 } from '../lib/calendar';
 import {
@@ -224,6 +225,7 @@ export function FeesView({
   const [idempotencyKey, setIdempotencyKey] = useState<string>('');
   const [dateDraft, setDateDraft] = useState<string>(() => toLocalDateKey(new Date()));
   const [notesDraft, setNotesDraft] = useState<string>('');
+  const [confirmDuplicatePayment, setConfirmDuplicatePayment] = useState<boolean>(false);
   const [savingPayment, setSavingPayment] = useState<boolean>(false);
   const [deletingPayId, setDeletingPayId] = useState<string | null>(null);
   const [reversalDialog, setReversalDialog] = useState<{
@@ -423,6 +425,7 @@ export function FeesView({
         ? studentMonthlyDueNet(stu.id, feePayments, spec.periodKey, expectedAmount, academicYear)
         : summary.dueAmount;
     setPayAmountDraft(String(dueAmount > 0 ? dueAmount : summary.expectedAmount));
+    setConfirmDuplicatePayment(false);
   };
 
   const openCollectModal = (row: (typeof studentFeeRows)[number]) => {
@@ -445,6 +448,7 @@ export function FeesView({
     );
     setDateDraft(toLocalDateKey(new Date()));
     setNotesDraft('');
+    setConfirmDuplicatePayment(false);
   };
 
   const openReceiptPreview = (
@@ -480,7 +484,7 @@ export function FeesView({
 
   const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!collectingStudent) return;
+    if (!collectingStudent || savingPayment) return;
     const { cls, baseAmount, expectedAmount, siblingBadge } = getStudentExpectedForKind(
       collectingStudent,
       modalCollectKind
@@ -502,10 +506,30 @@ export function FeesView({
         p.periodKey === modalPeriod.periodKey
     );
     const existingSummary = summarizeFeeLedger(existingForStudent, expectedAmount);
+    const currentDueAmount =
+      modalCollectKind === 'monthly'
+        ? studentMonthlyDueNet(
+            collectingStudent.id,
+            feePayments,
+            modalPeriod.periodKey,
+            expectedAmount,
+            academicYear
+          )
+        : existingSummary.dueAmount;
+    const isAlreadyPaid = expectedAmount > 0 && currentDueAmount === 0;
+    if (isAlreadyPaid && !confirmDuplicatePayment) {
+      setActionError(
+        lang === 'bn'
+          ? 'এই মেয়াদের ফি ইতিমধ্যে পরিশোধিত। নিশ্চিত হয়ে অতিরিক্ত আদায় করতে উপরের টিকচিহ্ন বক্সে ক্লিক করুন।'
+          : 'This period is already paid in full. Check the confirmation box above before saving an extra payment.'
+      );
+      return;
+    }
     const waiverAmount = Math.max(0, parseInt(toLatinDigits(waiverDraft), 10) || 0);
 
     setSavingPayment(true);
     setActionError(null);
+    const safeDateKey = dateDraft || todayLocalDateKey();
     try {
       const saved = await onSaveFeePayment(
         {
@@ -522,7 +546,7 @@ export function FeesView({
           paidAmount,
           paymentMethod,
           idempotencyKey,
-          dateKey: dateDraft,
+          dateKey: safeDateKey,
           notes: notesDraft.trim() || (siblingBadge ? siblingBadge : ''),
         },
         collectingStudent.nameBn
@@ -530,8 +554,8 @@ export function FeesView({
       const savedStudent = collectingStudent;
       setCollectingStudent(null);
       setPrintingReceipt({
-        receiptNo: formatReceiptNo({ receiptNo: saved.receiptNo, dateKey: dateDraft }),
-        dateKey: dateDraft,
+        receiptNo: formatReceiptNo({ receiptNo: saved.receiptNo, dateKey: safeDateKey }),
+        dateKey: safeDateKey,
         paidAmount,
         paymentMethod,
         notes: notesDraft.trim() || (siblingBadge ? siblingBadge : ''),
@@ -561,6 +585,7 @@ export function FeesView({
   };
 
   const handleSaveClassStructure = async (cls: AcademicClass) => {
+    if (savingStructure) return;
     setSavingStructure(true);
     setActionError(null);
     try {
@@ -1800,20 +1825,35 @@ export function FeesView({
 
                 {/* Double Payment Guard Banner */}
                 {isAlreadyPaidFull && (
-                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 flex items-start gap-2.5 text-xs text-amber-950">
-                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-bold">
-                        {lang === 'bn'
-                          ? 'সতর্কীকরণ: নির্বাচিত মেয়াদের নির্ধারিত ফি ইতিমধ্যে পরিশোধিত হয়েছে!'
-                          : 'Notice: Fee for the selected period is already paid!'}
-                      </p>
-                      <p className="text-xs text-amber-800 mt-0.5">
-                        {lang === 'bn'
-                          ? `${modalHeadLabel} (${modalPeriod.periodLabelBn}) বাবদ ৳${formatNumber(modalTotalPaid, 'bn')} ইতিমধ্যে আদায় হয়েছে। দ্বৈত এন্ট্রি এড়াতে নিচের রসিদ তালিকা যাচাই করুন।`
-                          : `BDT ${modalTotalPaid} is already recorded for ${modalHeadLabel} (${modalPeriod.periodLabelEn}). Verify receipts below before adding another entry.`}
-                      </p>
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2 text-xs text-amber-950">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold">
+                          {lang === 'bn'
+                            ? 'সতর্কীকরণ: নির্বাচিত মেয়াদের নির্ধারিত ফি ইতিমধ্যে পরিশোধিত হয়েছে!'
+                            : 'Notice: Fee for the selected period is already paid!'}
+                        </p>
+                        <p className="text-xs text-amber-800 mt-0.5">
+                          {lang === 'bn'
+                            ? `${modalHeadLabel} (${modalPeriod.periodLabelBn}) বাবদ ৳${formatNumber(modalTotalPaid, 'bn')} ইতিমধ্যে আদায় হয়েছে। দ্বৈত এন্ট্রি এড়াতে নিচের রসিদ তালিকা যাচাই করুন।`
+                            : `BDT ${modalTotalPaid} is already recorded for ${modalHeadLabel} (${modalPeriod.periodLabelEn}). Verify receipts below before adding another entry.`}
+                        </p>
+                      </div>
                     </div>
+                    <label className="flex items-start gap-2 pt-1 border-t border-amber-200 cursor-pointer font-semibold text-amber-950">
+                      <input
+                        type="checkbox"
+                        checked={confirmDuplicatePayment}
+                        onChange={(e) => setConfirmDuplicatePayment(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-amber-700 shrink-0"
+                      />
+                      <span>
+                        {lang === 'bn'
+                          ? 'আমি যাচাই করেছি — এটি ভুলবশত দ্বিতীয় এন্ট্রি নয়, অতিরিক্ত/পুনরায় আদায় হিসেবে সেভ করছি।'
+                          : 'I verified the existing receipt — save this as an intentional extra payment.'}
+                      </span>
+                    </label>
                   </div>
                 )}
 
@@ -2039,8 +2079,8 @@ export function FeesView({
                   </button>
                   <button
                     type="submit"
-                    disabled={savingPayment}
-                    className={`flex-1 min-h-[48px] py-2 text-xs font-semibold text-white rounded-xl disabled:opacity-60 cursor-pointer ${
+                    disabled={savingPayment || (isAlreadyPaidFull && !confirmDuplicatePayment)}
+                    className={`flex-1 min-h-[48px] py-2 text-xs font-semibold text-white rounded-xl disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                       isAlreadyPaidFull
                         ? 'bg-amber-700 hover:bg-amber-800'
                         : 'bg-[#092C44] hover:bg-[#0E3D5E]'
@@ -2380,9 +2420,17 @@ export function FeesView({
             return;
           }
           const parsedAmt = check.amount;
-          if (reason.trim().length < 2) {
+          if (reason.trim().length < 3) {
             setReversalDialog((prev) =>
-              prev ? { ...prev, error: lang === 'bn' ? `${label}-এর অফিসিয়াল কারণ লিখুন।` : 'Please enter an official reason.' } : null
+              prev
+                ? {
+                    ...prev,
+                    error:
+                      lang === 'bn'
+                        ? `${label}-এর অফিসিয়াল কারণ লিখুন (কমপক্ষে ৩ অক্ষর)।`
+                        : 'Please enter an official reason (at least 3 characters).',
+                  }
+                : null
             );
             return;
           }

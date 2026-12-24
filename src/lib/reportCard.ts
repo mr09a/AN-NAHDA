@@ -1,4 +1,5 @@
 import type { ExamResult, ExamTerm } from '../types/madrasa';
+import { timestampToMillis } from './calendar';
 
 /**
  * Report-card identity and summary helpers.
@@ -127,8 +128,7 @@ export function averagePercent(
 }
 
 function updatedMillis(result: ExamResult): number {
-  const ts = result.updatedAt as { toMillis?: () => number } | null | undefined;
-  return typeof ts?.toMillis === 'function' ? ts.toMillis() : 0;
+  return timestampToMillis(result.updatedAt);
 }
 
 /**
@@ -196,3 +196,107 @@ export function resultsForClassTerm(
     (r) => r.classId === classId && normalizeExamYear(r.examYear) === year && resultTerm(r) === term
   );
 }
+
+export interface ExamMarkDiffItem {
+  subjectId: string;
+  subjectLabelBn: string;
+  subjectLabelEn: string;
+  before: number | null;
+  after: number | null;
+}
+
+export interface ExamMarkDiffSummary {
+  wasPublished: boolean;
+  isNew: boolean;
+  changedCount: number;
+  items: ExamMarkDiffItem[];
+  summaryBn: string;
+  summaryEn: string;
+}
+
+function numericMarkValue(entry: unknown): number | null {
+  if (typeof entry === 'number') return Number.isFinite(entry) ? entry : null;
+  if (entry && typeof entry === 'object') {
+    const obj = entry as {
+      total?: number;
+      written?: number;
+      mcq?: number;
+      oralPractical?: number;
+    };
+    if (typeof obj.total === 'number' && Number.isFinite(obj.total)) return obj.total;
+    const sum =
+      (Number(obj.written) || 0) +
+      (Number(obj.mcq) || 0) +
+      (Number(obj.oralPractical) || 0);
+    if (Number.isFinite(sum) && (obj.written !== undefined || obj.mcq !== undefined || obj.oralPractical !== undefined)) {
+      return sum;
+    }
+  }
+  return null;
+}
+
+/**
+ * Pure zero-read diff of subject marks between a previous and next ExamResult.
+ * Highlights edits to already-published results so admins can audit changes.
+ */
+export function diffExamMarks(
+  previous: Pick<ExamResult, 'marksBySubject' | 'published'> | null | undefined,
+  next: Pick<ExamResult, 'marksBySubject' | 'published'>,
+  subjects: Array<{ id: string; nameBn: string; nameEn?: string }>
+): ExamMarkDiffSummary {
+  const prevMarks = (previous?.marksBySubject || {}) as Record<string, unknown>;
+  const nextMarks = (next?.marksBySubject || {}) as Record<string, unknown>;
+  const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+  const keys = Array.from(new Set([...Object.keys(prevMarks), ...Object.keys(nextMarks)]));
+  const items: ExamMarkDiffItem[] = [];
+
+  for (const subjectId of keys) {
+    const before = numericMarkValue(prevMarks[subjectId]);
+    const after = numericMarkValue(nextMarks[subjectId]);
+    if (before === after) continue;
+    const subj = subjectMap.get(subjectId);
+    items.push({
+      subjectId,
+      subjectLabelBn: subj?.nameBn || subjectId,
+      subjectLabelEn: subj?.nameEn || subj?.nameBn || subjectId,
+      before,
+      after,
+    });
+  }
+
+  const wasPublished = previous?.published === true;
+  const isNew = !previous;
+  const formatValBn = (v: number | null) =>
+    v === null ? '—' : String(v).replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d);
+  const formatValEn = (v: number | null) => (v === null ? '—' : String(v));
+
+  const previewBn = items
+    .slice(0, 4)
+    .map((it) => `${it.subjectLabelBn} ${formatValBn(it.before)}→${formatValBn(it.after)}`)
+    .join(', ');
+  const moreBn = items.length > 4 ? ` (+${formatValBn(items.length - 4)})` : '';
+  const previewEn = items
+    .slice(0, 4)
+    .map((it) => `${it.subjectLabelEn} ${formatValEn(it.before)}→${formatValEn(it.after)}`)
+    .join(', ');
+  const moreEn = items.length > 4 ? ` (+${items.length - 4})` : '';
+
+  const tagBn = wasPublished ? '[প্রকাশিত ফল পরিবর্তন] ' : isNew ? '[নতুন এন্ট্রি] ' : '';
+  const tagEn = wasPublished ? '[Published result edited] ' : isNew ? '[New entry] ' : '';
+
+  return {
+    wasPublished,
+    isNew,
+    changedCount: items.length,
+    items,
+    summaryBn:
+      items.length > 0
+        ? `${tagBn}${previewBn}${moreBn}`
+        : `${tagBn}মোট/স্ট্যাটাস হালনাগাদ হয়েছে`,
+    summaryEn:
+      items.length > 0
+        ? `${tagEn}${previewEn}${moreEn}`
+        : `${tagEn}Result metadata updated`,
+  };
+}
+
