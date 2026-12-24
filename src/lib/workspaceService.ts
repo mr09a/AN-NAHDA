@@ -128,7 +128,13 @@ import {
   normalizeRoll,
   type GuardianAccessSourceStudent,
 } from './guardianAccess';
-import { guardianAccessContentSignature } from './v2/cachePolicy';
+import {
+  guardianAccessContentSignature,
+  LOW_CHURN_TTL_MS,
+  markCollectionSynced,
+  MEDIUM_CHURN_TTL_MS,
+  shouldRefreshFromServer,
+} from './v2/cachePolicy';
 
 /** Fetch every document in pages of 400 (no silent 200/500 truncation). */
 async function getAllDocsPaged(
@@ -301,13 +307,38 @@ export function cacheWorkspace(ws: Workspace): void {
 }
 
 export async function getWorkspaceById(
-  workspaceId: string
+  workspaceId: string,
+  options?: { preferCache?: boolean }
 ): Promise<Workspace | null> {
+  const wsRef = doc(db, 'workspaces', workspaceId);
+  if (options?.preferCache) {
+    try {
+      const cachedSnap = await getDocFromCache(wsRef);
+      if (
+        cachedSnap.exists() &&
+        !shouldRefreshFromServer(workspaceId, 'workspace_doc', LOW_CHURN_TTL_MS, true)
+      ) {
+        const ws = sanitizeWorkspaceRecord(cachedSnap.id, cachedSnap.data());
+        cacheWorkspace(ws);
+        return ws;
+      }
+    } catch {
+      const cached = getCachedWorkspace();
+      if (
+        cached &&
+        cached.id === workspaceId &&
+        !shouldRefreshFromServer(workspaceId, 'workspace_doc', LOW_CHURN_TTL_MS, true)
+      ) {
+        return cached;
+      }
+    }
+  }
   try {
-    const snap = await getDoc(doc(db, 'workspaces', workspaceId));
+    const snap = await getDoc(wsRef);
     if (!snap.exists()) return null;
     const ws = sanitizeWorkspaceRecord(snap.id, snap.data());
     cacheWorkspace(ws);
+    markCollectionSynced(workspaceId, 'workspace_doc');
     return ws;
   } catch (error) {
     if (isQuotaExhaustedError(error)) {
@@ -324,9 +355,11 @@ export async function getWorkspaceById(
  * cannot be read yet (e.g. signed out under UID-based rules); it never
  * creates data and never invents an owner.
  */
-export async function getDefaultWorkspace(): Promise<Workspace | null> {
+export async function getDefaultWorkspace(
+  options?: { preferCache?: boolean }
+): Promise<Workspace | null> {
   try {
-    return await getWorkspaceById(DEFAULT_WORKSPACE_ID);
+    return await getWorkspaceById(DEFAULT_WORKSPACE_ID, options);
   } catch {
     return null;
   }
@@ -597,15 +630,31 @@ export interface SaveMemberPayload {
 export async function getWorkspaceMemberByUid(
   workspaceId: string,
   uid: string,
-  _options?: { preferCache?: boolean }
+  options?: { preferCache?: boolean }
 ): Promise<WorkspaceMember | null> {
   const path = `workspaces/${workspaceId}/members/${uid}`;
+  const syncKey = `member_${uid}`;
   try {
     const ref = doc(db, 'workspaces', workspaceId, 'members', uid);
-    // Use cache-aware getDoc so Firestore persistentLocalCache serves reads
-    // at zero quota cost instead of forcing uncached server hits on every boot.
+    if (options?.preferCache) {
+      try {
+        const cachedSnap = await getDocFromCache(ref);
+        if (
+          cachedSnap.exists() &&
+          !shouldRefreshFromServer(workspaceId, syncKey, LOW_CHURN_TTL_MS, true)
+        ) {
+          return sanitizeMemberRecord(cachedSnap.id, cachedSnap.data());
+        }
+      } catch {
+        // Cache miss — fall back to server read
+      }
+    }
     const snap = await getDoc(ref);
-    return snap.exists() ? sanitizeMemberRecord(snap.id, snap.data()) : null;
+    if (snap.exists()) {
+      markCollectionSynced(workspaceId, syncKey);
+      return sanitizeMemberRecord(snap.id, snap.data());
+    }
+    return null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -2440,7 +2489,16 @@ async function syncGuardianAccessForAffectedStudents(
 
     for (const accessId of targetDocIds) {
       const ref = doc(db, 'workspaces', workspaceId, 'guardianAccess', accessId);
-      const existingSnap = await getDoc(ref);
+      let existingSnap = null;
+      try {
+        const cached = await getDocFromCache(ref);
+        if (cached.exists()) existingSnap = cached;
+      } catch {
+        // Cache miss; fetch once from server below.
+      }
+      if (!existingSnap) {
+        existingSnap = await getDoc(ref);
+      }
       const nextDoc = desired.get(accessId);
 
       if (!nextDoc) {
@@ -2741,12 +2799,38 @@ export async function signInGuardianWithPhoneRoll(
 /** Reads the caller's guardian session studentIds, verified against access doc. */
 export async function getGuardianSessionStudentIds(
   workspaceId: string,
-  uid: string
+  uid: string,
+  options?: { preferCache?: boolean }
 ): Promise<string[]> {
+  const syncKey = `guardianSession_${uid}`;
+  const sessionRef = doc(db, 'workspaces', workspaceId, 'guardianSessions', uid);
   try {
-    const sessionSnap = await getDoc(
-      doc(db, 'workspaces', workspaceId, 'guardianSessions', uid)
-    );
+    if (
+      options?.preferCache &&
+      !shouldRefreshFromServer(workspaceId, syncKey, MEDIUM_CHURN_TTL_MS, true)
+    ) {
+      try {
+        const cachedSession = await getDocFromCache(sessionRef);
+        if (cachedSession.exists()) {
+          const session = cachedSession.data() as { accessId?: string; studentIds?: string[] };
+          if (session.accessId && Array.isArray(session.studentIds)) {
+            const cachedAccess = await getDocFromCache(
+              doc(db, 'workspaces', workspaceId, 'guardianAccess', session.accessId)
+            );
+            if (cachedAccess.exists()) {
+              const access = cachedAccess.data() as { studentIds?: string[]; status?: string };
+              if (access.status === 'active' && Array.isArray(access.studentIds)) {
+                const allowed = new Set(access.studentIds);
+                return session.studentIds.filter((id) => allowed.has(id));
+              }
+            }
+          }
+        }
+      } catch {
+        // Cache miss; fall back to server read
+      }
+    }
+    const sessionSnap = await getDoc(sessionRef);
     if (!sessionSnap.exists()) return [];
     const session = sessionSnap.data() as { accessId?: string; studentIds?: string[] };
     if (!session.accessId || !Array.isArray(session.studentIds)) return [];
@@ -2757,6 +2841,7 @@ export async function getGuardianSessionStudentIds(
     const access = accessSnap.data() as { studentIds?: string[]; status?: string };
     if (access.status !== 'active' || !Array.isArray(access.studentIds)) return [];
     const allowed = new Set(access.studentIds);
+    markCollectionSynced(workspaceId, syncKey);
     return session.studentIds.filter((id) => allowed.has(id));
   } catch {
     return [];
@@ -2800,7 +2885,7 @@ export async function resolveWorkspaceAccess(
   // Fast path for mobile-only anonymous guardians: avoid unnecessary
   // guardians/{uid} and guardianLinks list queries that can time out or fail.
   if (isAnonymous) {
-    const sessionStudentIds = await getGuardianSessionStudentIds(workspaceId, uid);
+    const sessionStudentIds = await getGuardianSessionStudentIds(workspaceId, uid, options);
     if (sessionStudentIds.length > 0) {
       return {
         uid,
@@ -2832,7 +2917,7 @@ export async function resolveWorkspaceAccess(
   const [guardian, guardianLinks, sessionStudentIds] = await Promise.all([
     getGuardianProfile(workspaceId, uid),
     listGuardianLinks(workspaceId, { guardianUid: uid }),
-    getGuardianSessionStudentIds(workspaceId, uid),
+    getGuardianSessionStudentIds(workspaceId, uid, options),
   ]);
   const resolved = resolveAccessFromRecords({
     uid,
@@ -3190,47 +3275,30 @@ export async function writeDailyLog(
     };
   }
 ): Promise<void> {
-  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
-  const logId = generateCleanId('log');
-  const path = `workspaces/${workspaceId}/dailyLogs/${logId}`;
+  // Single authoritative audit log write to activityLogs instead of duplicating
+  // every action into both dailyLogs and activityLogs (cuts log writes by 50%).
   const actorUid = sanitizeText(log.actorUid || auth.currentUser?.uid || '', 128);
-  try {
-    await setDoc(doc(db, 'workspaces', workspaceId, 'dailyLogs', logId), {
-      dateKey: cal.dateKey,
-      time24: cal.time24,
-      hijriDateLabel: cal.hijri.fullBn,
-      weekdayBn: cal.gregorian.weekdayBn,
-      weekdayAr: cal.hijri.weekdayArBn,
-      actionType: log.actionType,
-      classId: sanitizeText(log.classId, 64),
-      studentId: sanitizeText(log.studentId, 128),
-      studentName: sanitizeText(log.studentName, 120),
-      summaryBn: sanitizeText(log.summaryBn, 300),
-      summaryEn: sanitizeText(log.summaryEn, 300),
-      // Rules require actorEmail to match the auth token; callers pass a
-      // display name here in places, so prefer the signed-in email.
-      actorEmail: sanitizeText((auth.currentUser?.email || actorEmail).toLowerCase(), 160),
-      ...(actorUid ? { actorUid } : {}),
-      createdAt: serverTimestamp(),
-    });
-    const mapped = mapDailyLogMeta(log.actionType);
-    void logWorkspaceActivity(workspaceId, {
-      moduleKey: log.activityMeta?.moduleKey || mapped.moduleKey,
-      locationBn: log.activityMeta?.locationBn || mapped.locationBn,
-      locationEn: log.activityMeta?.locationEn || mapped.locationEn,
-      actionType: log.activityMeta?.actionType || mapped.activityAction,
-      classId: log.classId,
-      targetId: log.studentId,
-      targetLabel: log.studentName,
-      summaryBn: log.summaryBn,
-      summaryEn: log.summaryEn,
-      scope: log.activityMeta?.scope || mapped.scope,
-      actorUid,
-      hijriOffsetDays,
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  const actorHint = sanitizeText(actorEmail || '', 160);
+  const mapped = mapDailyLogMeta(log.actionType);
+  await logWorkspaceActivity(workspaceId, {
+    moduleKey: log.activityMeta?.moduleKey || mapped.moduleKey,
+    locationBn: log.activityMeta?.locationBn || mapped.locationBn,
+    locationEn: log.activityMeta?.locationEn || mapped.locationEn,
+    actionType: log.activityMeta?.actionType || mapped.activityAction,
+    classId: log.classId,
+    targetId: log.studentId,
+    targetLabel: log.studentName,
+    summaryBn: log.summaryBn,
+    summaryEn: log.summaryEn,
+    scope: log.activityMeta?.scope || mapped.scope,
+    actorUid,
+    ...(actorHint.includes('@')
+      ? { actorEmail: actorHint.toLowerCase() }
+      : actorHint
+        ? { actorName: actorHint }
+        : {}),
+    hijriOffsetDays,
+  });
 }
 
 async function syncClassExistingCount(
@@ -3608,6 +3676,31 @@ export async function saveStudentAdmission(
     let previousClassId: string | null = null;
     let existingData: Partial<StudentAdmission> | null = null;
     const stuRef = doc(db, 'workspaces', workspaceId, 'students', id);
+    if (studentId && canEditSensitive) {
+      const existingSnap = await getDoc(stuRef);
+      if (existingSnap.exists()) {
+        existingData = existingSnap.data() as Partial<StudentAdmission>;
+        previousClassId = existingData.classId || null;
+      }
+    }
+
+    const enrollmentChanged =
+      !existingData ||
+      !existingData.currentEnrollmentId ||
+      existingData.classId !== baseData.classId ||
+      existingData.section !== baseData.section ||
+      existingData.classRoll !== baseData.classRoll ||
+      existingData.studentType !== baseData.studentType ||
+      normalizeAcademicYear(existingData.academicYear, existingData.admissionDate) !== academicYear;
+    const currentEnrollmentId = enrollmentChanged
+      ? generateCleanId('enroll')
+      : existingData?.currentEnrollmentId || enrollmentBackfillId(id, academicYear);
+    const enrollmentStatus = existingData?.enrollmentStatus || 'active';
+    const currentEnrollment = {
+      academicYear,
+      enrollmentStatus,
+      currentEnrollmentId,
+    };
 
     const batch = writeBatch(db);
     if (studentId) {
@@ -3627,57 +3720,36 @@ export async function saveStudentAdmission(
           submittedDocIds: baseData.submittedDocIds,
           docStatus: baseData.docStatus,
           updatedAt: baseData.updatedAt,
+          ...currentEnrollment,
         });
-      } else {
-        const existingSnap = await getDoc(stuRef);
-        if (existingSnap.exists()) {
-          existingData = existingSnap.data() as Partial<StudentAdmission>;
-          previousClassId = existingData.classId || null;
-          if (existingData.createdAt && existingData.createdBy) {
-            batch.update(stuRef, baseData);
-          } else {
-            batch.set(stuRef, {
-              ...baseData,
-              createdBy: existingData.createdBy || sanitizeText(actorName, 128) || 'office',
-              createdAt: existingData.createdAt || serverTimestamp(),
-            });
-          }
+      } else if (existingData) {
+        if (existingData.createdAt && existingData.createdBy) {
+          batch.update(stuRef, { ...baseData, ...currentEnrollment });
         } else {
           batch.set(stuRef, {
             ...baseData,
-            createdBy: sanitizeText(actorName, 128) || 'office',
-            createdAt: serverTimestamp(),
+            ...currentEnrollment,
+            createdBy: existingData.createdBy || sanitizeText(actorName, 128) || 'office',
+            createdAt: existingData.createdAt || serverTimestamp(),
           });
         }
+      } else {
+        batch.set(stuRef, {
+          ...baseData,
+          ...currentEnrollment,
+          createdBy: sanitizeText(actorName, 128) || 'office',
+          createdAt: serverTimestamp(),
+        });
       }
     } else {
       batch.set(stuRef, {
         ...baseData,
+        ...currentEnrollment,
         createdBy: sanitizeText(actorName, 128) || 'office',
         createdAt: serverTimestamp(),
       });
     }
-    const enrollmentChanged =
-      !existingData ||
-      !existingData.currentEnrollmentId ||
-      existingData.classId !== baseData.classId ||
-      existingData.section !== baseData.section ||
-      existingData.classRoll !== baseData.classRoll ||
-      existingData.studentType !== baseData.studentType ||
-      normalizeAcademicYear(existingData.academicYear, existingData.admissionDate) !== academicYear;
-    const currentEnrollmentId = enrollmentChanged
-      ? generateCleanId('enroll')
-      : existingData?.currentEnrollmentId || enrollmentBackfillId(id, academicYear);
-    const enrollmentStatus = existingData?.enrollmentStatus || 'active';
-    const currentEnrollment = {
-      academicYear,
-      enrollmentStatus,
-      currentEnrollmentId,
-    };
-    // Re-write the current pointers in the same batch. For a brand-new
-    // student this merges into the create above; for an edit it is the
-    // authoritative current segment pointer.
-    batch.set(stuRef, currentEnrollment, { merge: true });
+
     if (enrollmentChanged) {
       batch.set(
         enrollmentHistoryRef(workspaceId, currentEnrollmentId),
@@ -3696,41 +3768,85 @@ export async function saveStudentAdmission(
         })
       );
     }
-    batch.set(
-      studentDirectoryRef(workspaceId, id),
-      studentDirectoryWriteData({ id, ...baseData, ...currentEnrollment, updatedAt: null })
-    );
-    await batch.commit();
-    if (canEditSensitive) {
-      const prevStuForSync: GuardianAccessSourceStudent[] = existingData
-        ? [
-            {
-              id,
-              nameBn: existingData.nameBn,
-              nameEn: existingData.nameEn,
-              classId: existingData.classId,
-              classRoll: existingData.classRoll,
-              guardianPhone: existingData.guardianPhone,
-              guardianPhone2: existingData.guardianPhone2,
-              enrollmentStatus: existingData.enrollmentStatus,
-            },
-          ]
-        : [];
-      await syncGuardianAccessForAffectedStudents(workspaceId, prevStuForSync, [
-        {
+
+    const prevDocsJoined = Array.isArray(existingData?.submittedDocIds)
+      ? existingData.submittedDocIds.join(',')
+      : '';
+    const nextDocsJoined = baseData.submittedDocIds.join(',');
+    const directoryChanged =
+      !existingData ||
+      !canEditSensitive ||
+      enrollmentChanged ||
+      (existingData.admissionNo || '') !== baseData.admissionNo ||
+      (existingData.nameBn || '') !== baseData.nameBn ||
+      (existingData.nameEn || '') !== baseData.nameEn ||
+      (existingData.admissionDate || '') !== baseData.admissionDate ||
+      (existingData.docStatus || '') !== baseData.docStatus ||
+      prevDocsJoined !== nextDocsJoined;
+
+    if (directoryChanged) {
+      batch.set(
+        studentDirectoryRef(workspaceId, id),
+        studentDirectoryWriteData({
           id,
-          nameBn: baseData.nameBn,
-          nameEn: baseData.nameEn,
-          classId: baseData.classId,
-          classRoll: baseData.classRoll,
-          guardianPhone: baseData.guardianPhone,
-          guardianPhone2: baseData.guardianPhone2,
-          enrollmentStatus,
-        },
-      ]);
-      await syncClassExistingCount(workspaceId, payload.classId);
-      if (previousClassId && previousClassId !== payload.classId) {
-        await syncClassExistingCount(workspaceId, previousClassId);
+          ...baseData,
+          ...currentEnrollment,
+          updatedAt: null,
+        })
+      );
+    }
+    await batch.commit();
+
+    if (canEditSensitive) {
+      const guardianAccessChanged =
+        !existingData ||
+        (existingData.nameBn || '') !== baseData.nameBn ||
+        (existingData.nameEn || '') !== baseData.nameEn ||
+        (existingData.classId || '') !== baseData.classId ||
+        (existingData.classRoll ?? 0) !== baseData.classRoll ||
+        (existingData.guardianPhone || '') !== baseData.guardianPhone ||
+        (existingData.guardianPhone2 || '') !== baseData.guardianPhone2 ||
+        (existingData.enrollmentStatus || 'active') !== (existingData?.enrollmentStatus || enrollmentStatus);
+
+      if (guardianAccessChanged) {
+        const prevStuForSync: GuardianAccessSourceStudent[] = existingData
+          ? [
+              {
+                id,
+                nameBn: existingData.nameBn,
+                nameEn: existingData.nameEn,
+                classId: existingData.classId,
+                classRoll: existingData.classRoll,
+                guardianPhone: existingData.guardianPhone,
+                guardianPhone2: existingData.guardianPhone2,
+                enrollmentStatus: existingData.enrollmentStatus,
+              },
+            ]
+          : [];
+        await syncGuardianAccessForAffectedStudents(workspaceId, prevStuForSync, [
+          {
+            id,
+            nameBn: baseData.nameBn,
+            nameEn: baseData.nameEn,
+            classId: baseData.classId,
+            classRoll: baseData.classRoll,
+            guardianPhone: baseData.guardianPhone,
+            guardianPhone2: baseData.guardianPhone2,
+            enrollmentStatus: existingData?.enrollmentStatus || enrollmentStatus,
+          },
+        ]);
+      }
+
+      const existingCountAffected =
+        (baseData.studentType === 'existing' || existingData?.studentType === 'existing') &&
+        (!existingData ||
+          existingData.classId !== baseData.classId ||
+          existingData.studentType !== baseData.studentType);
+      if (existingCountAffected) {
+        await syncClassExistingCount(workspaceId, payload.classId);
+        if (previousClassId && previousClassId !== payload.classId) {
+          await syncClassExistingCount(workspaceId, previousClassId);
+        }
       }
     }
 

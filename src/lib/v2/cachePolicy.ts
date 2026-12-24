@@ -79,13 +79,16 @@ export function mergeActivatedScopes(
 }
 
 const SYNC_TS_PREFIX = 'annahda_sync_ts_v1:';
+const FULL_SYNC_TS_PREFIX = 'annahda_full_sync_ts_v1:';
+const LOGIN_LOG_TS_PREFIX = 'annahda_login_log_ts_v1:';
 
-export const LOW_CHURN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours, manual refresh still forces
-export const MEDIUM_CHURN_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours, manual refresh still forces
-export const PUBLIC_NOTICE_TTL_MS = 60 * 60 * 1000; // 1 hour
+export const LOW_CHURN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const MEDIUM_CHURN_TTL_MS = 60 * 60 * 1000; // 60 minutes
+export const PUBLIC_NOTICE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 export const DEFAULT_SYNC_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const WEEKLY_FULL_SYNC_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MANUAL_SYNC_COOLDOWN_MS = 10 * 1000; // 10 seconds debounce
+export const LOGIN_ACTIVITY_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours per role/session
 
 /** Returns true when a full collection sync is required (first time, forced, or weekly refresh). */
 export function needsFullSync(
@@ -139,12 +142,29 @@ function syncTsKey(workspaceId: string, collectionKey: string): string {
   return `${SYNC_TS_PREFIX}${workspaceId}:${collectionKey}`;
 }
 
+function fullSyncTsKey(workspaceId: string, collectionKey: string): string {
+  return `${FULL_SYNC_TS_PREFIX}${workspaceId}:${collectionKey}`;
+}
+
 export function getLastCollectionSyncMs(
   workspaceId: string,
   collectionKey: string
 ): number {
   try {
     const raw = localStorage.getItem(syncTsKey(workspaceId, collectionKey));
+    const parsed = Number(raw || 0);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function getLastFullSyncMs(
+  workspaceId: string,
+  collectionKey: string
+): number {
+  try {
+    const raw = localStorage.getItem(fullSyncTsKey(workspaceId, collectionKey));
     const parsed = Number(raw || 0);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   } catch {
@@ -164,13 +184,27 @@ export function markCollectionSynced(
   }
 }
 
+export function markFullSynced(
+  workspaceId: string,
+  collectionKey: string,
+  timestampMs = Date.now()
+): void {
+  try {
+    localStorage.setItem(fullSyncTsKey(workspaceId, collectionKey), String(timestampMs));
+    localStorage.setItem(syncTsKey(workspaceId, collectionKey), String(timestampMs));
+  } catch {
+    // ignore storage quota / privacy restrictions
+  }
+}
+
 export function clearCollectionSyncTimestamps(workspaceId?: string): void {
   try {
-    const prefix = workspaceId ? `${SYNC_TS_PREFIX}${workspaceId}:` : SYNC_TS_PREFIX;
+    const syncPrefix = workspaceId ? `${SYNC_TS_PREFIX}${workspaceId}:` : SYNC_TS_PREFIX;
+    const fullPrefix = workspaceId ? `${FULL_SYNC_TS_PREFIX}${workspaceId}:` : FULL_SYNC_TS_PREFIX;
     const toRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(prefix)) toRemove.push(k);
+      if (k && (k.startsWith(syncPrefix) || k.startsWith(fullPrefix))) toRemove.push(k);
     }
     toRemove.forEach((k) => localStorage.removeItem(k));
   } catch {
@@ -189,6 +223,58 @@ export function shouldRefreshFromServer(
   const lastMs = getLastCollectionSyncMs(workspaceId, collectionKey);
   if (!lastMs) return true;
   return nowMs - lastMs >= ttlMs;
+}
+
+/**
+ * Prevents page reloads / PWA restarts from writing a new `login` entry to
+ * Firestore activityLogs every time. Logs at most once per browser tab session
+ * and within the 12-hour per-role cooldown window.
+ */
+export function shouldLogPortalLogin(
+  workspaceId: string,
+  uid: string,
+  role: string,
+  nowMs = Date.now(),
+  cooldownMs = LOGIN_ACTIVITY_COOLDOWN_MS
+): boolean {
+  const key = `${LOGIN_LOG_TS_PREFIX}${workspaceId}:${uid}:${role}`;
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(key)) {
+      return false;
+    }
+  } catch {
+    // ignore sessionStorage error
+  }
+  try {
+    const lastMs = Number(localStorage.getItem(key) || 0);
+    if (Number.isFinite(lastMs) && lastMs > 0 && nowMs - lastMs < cooldownMs) {
+      return false;
+    }
+  } catch {
+    // ignore localStorage error
+  }
+  return true;
+}
+
+export function markPortalLoginLogged(
+  workspaceId: string,
+  uid: string,
+  role: string,
+  nowMs = Date.now()
+): void {
+  const key = `${LOGIN_LOG_TS_PREFIX}${workspaceId}:${uid}:${role}`;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(key, String(nowMs));
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.setItem(key, String(nowMs));
+  } catch {
+    // ignore
+  }
 }
 
 const DASHBOARD_SUMMARY_PREFIX = 'annahda_dash_summary_v1:';

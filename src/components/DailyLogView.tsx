@@ -326,10 +326,67 @@ export function DailyLogView({
       .slice(0, 14);
   }, [dailyLogs, activityLogs, todayKey]);
 
-  const logsForDate = useMemo(
-    () => dailyLogs.filter((l) => l.dateKey === selectedDateKey),
-    [dailyLogs, selectedDateKey]
-  );
+  const logsForDate = useMemo(() => {
+    const mapActionType = (action: ActivityActionType): DailyLog['actionType'] => {
+      switch (action) {
+        case 'admission':
+        case 'student_edit':
+        case 'student_archive':
+        case 'promotion':
+          return 'admission';
+        case 'document':
+          return 'document';
+        case 'exam_marks':
+        case 'exam_publish':
+          return 'exam';
+        case 'fee':
+          return 'fee';
+        case 'accounts':
+          return 'accounts';
+        case 'routine':
+          return 'routine';
+        case 'holiday':
+          return 'holiday';
+        case 'notice':
+          return 'notice';
+        case 'message':
+          return 'message';
+        default:
+          return 'settings';
+      }
+    };
+    const combined: DailyLog[] = [];
+    const seen = new Set<string>();
+    for (const l of dailyLogs) {
+      if (l.dateKey !== selectedDateKey) continue;
+      const sig = `${(l.time24 || '').slice(0, 5)}|${(l.summaryBn || '').trim()}`;
+      seen.add(sig);
+      combined.push(l);
+    }
+    for (const act of activityLogs) {
+      if (act.dateKey !== selectedDateKey || act.actionType === 'login') continue;
+      const sig = `${(act.time24 || '').slice(0, 5)}|${(act.summaryBn || '').trim()}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      combined.push({
+        id: act.id,
+        dateKey: act.dateKey,
+        time24: act.time24,
+        hijriDateLabel: act.hijriDateLabel,
+        weekdayBn: act.weekdayBn,
+        weekdayAr: '',
+        actionType: mapActionType(act.actionType),
+        classId: act.classId || '',
+        studentId: act.targetId || '',
+        studentName: act.targetLabel || '',
+        summaryBn: act.summaryBn,
+        summaryEn: act.summaryEn,
+        actorEmail: act.actorEmail || act.actorName || '',
+        createdAt: act.createdAt,
+      });
+    }
+    return combined.sort((a, b) => (b.time24 || '').localeCompare(a.time24 || ''));
+  }, [dailyLogs, activityLogs, selectedDateKey]);
 
   const admissionsForDate = useMemo(
     () =>

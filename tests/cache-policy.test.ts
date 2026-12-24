@@ -95,8 +95,13 @@ describe('dashboard summary survives refresh', () => {
 
 import {
   estimateDailyReads,
+  getLastFullSyncMs,
+  LOGIN_ACTIVITY_COOLDOWN_MS,
+  markFullSynced,
+  markPortalLoginLogged,
   mergeRowsById,
   needsFullSync,
+  shouldLogPortalLogin,
 } from '../src/lib/v2/cachePolicy';
 
 describe('delta sync policy', () => {
@@ -106,6 +111,25 @@ describe('delta sync policy', () => {
     expect(needsFullSync(now - 60_000, false, now)).toBe(false);
     expect(needsFullSync(now - 60_000, true, now)).toBe(true);
     expect(needsFullSync(now - 8 * 24 * 60 * 60_000, false, now)).toBe(true);
+  });
+
+  test('markFullSynced tracks both collection and weekly full sync timestamps', () => {
+    const now = 1_700_000_000_000;
+    markFullSynced('ws', 'students', now);
+    expect(getLastFullSyncMs('ws', 'students')).toBe(now);
+    clearCollectionSyncTimestamps('ws');
+    expect(getLastFullSyncMs('ws', 'students')).toBe(0);
+  });
+
+  test('login activity cooldown suppresses reload log spam', () => {
+    const now = 1_700_000_000_000;
+    expect(shouldLogPortalLogin('ws', 'u1', 'admin', now)).toBe(true);
+    markPortalLoginLogged('ws', 'u1', 'admin', now);
+    expect(shouldLogPortalLogin('ws', 'u1', 'admin', now + 60_000)).toBe(false);
+    expect(shouldLogPortalLogin('ws', 'u1', 'teacher', now + 60_000)).toBe(true);
+    expect(
+      shouldLogPortalLogin('ws', 'u1', 'admin', now + LOGIN_ACTIVITY_COOLDOWN_MS + 1)
+    ).toBe(true);
   });
 
   test('merge replaces changed rows and appends new ones', () => {
@@ -128,11 +152,19 @@ describe('delta sync policy', () => {
 });
 
 describe('cache-first bounded query shape (Rules listLimitOk)', () => {
-  test('app queries stay bounded with limit(pageSize) / DEFAULT_PAGE_SIZE = 500, never unbounded delta reads', async () => {
+  test('app queries stay bounded with limit(pageSize) / DEFAULT_PAGE_SIZE = 500, including delta queries', async () => {
     const app = await Bun.file(new URL('../src/App.tsx', import.meta.url)).text();
     expect(app).toContain('DEFAULT_PAGE_SIZE = 500');
     expect(app).toContain('limit(pageSize)');
+    expect(app).toContain('canDeltaSync');
+    expect(app).toContain('mergeRowsById(cachedRows, incoming)');
     expect(app).not.toContain("query(colRef, where(deltaField, '>', since))");
+  });
+  test('workspaceService uses cache-first lookups and single-write audit logs', async () => {
+    const svc = await Bun.file(new URL('../src/lib/workspaceService.ts', import.meta.url)).text();
+    expect(svc).toContain('if (options?.preferCache)');
+    expect(svc).toContain('Single authoritative audit log write to activityLogs');
+    expect(svc).toContain('if (directoryChanged)');
   });
   test('refresh shows loading instead of 0 students / general user', async () => {
     const app = await Bun.file(new URL('../src/App.tsx', import.meta.url)).text();

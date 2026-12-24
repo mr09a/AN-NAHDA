@@ -10,6 +10,7 @@ import {
   orderBy,
   query,
   startAfter,
+  Timestamp,
   where,
   type Query,
   type QueryDocumentSnapshot,
@@ -69,13 +70,20 @@ import { withPendingWriteTracking } from './lib/v2/offlineQueue';
 import { flushFeeOutbox } from './lib/v2/feeOutbox';
 import {
   clearCollectionSyncTimestamps,
+  getLastCollectionSyncMs,
+  getLastFullSyncMs,
   getRequiredScopesForTab,
   LOW_CHURN_TTL_MS,
   MANUAL_SYNC_COOLDOWN_MS,
   markCollectionSynced,
+  markFullSynced,
+  markPortalLoginLogged,
   MEDIUM_CHURN_TTL_MS,
   mergeActivatedScopes,
+  mergeRowsById,
+  needsFullSync,
   PUBLIC_NOTICE_TTL_MS,
+  shouldLogPortalLogin,
   shouldRefreshFromServer,
   writeCachedDashboardSummary,
   type DataScope,
@@ -603,7 +611,7 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const ws = await getDefaultWorkspace();
+        const ws = await getDefaultWorkspace({ preferCache: true });
         if (!cancelled && ws) {
           setWorkspace(ws);
         }
@@ -1024,16 +1032,36 @@ export default function App() {
 
     const shouldForceScoped = manualSyncNonce > lastForcedScopedNonceRef.current;
 
-    // Unified cache-first loader with TTL and optional bounded pagination.
-    // Always reads local IndexedDB first (0 server reads) and only hits Firestore
-    // when cache is empty, TTL expired, or user tapped Refresh.
+    // Unified cache-first loader with TTL, incremental delta sync, and optional bounded pagination.
+    // Always reads local IndexedDB first (0 server reads). When TTL expires within the
+    // 7-day window and cache exists, runs a single bounded delta query for modified/created docs.
     const DEFAULT_PAGE_SIZE = 500;
     const DEFAULT_MAX_PAGES = 10;
-    const loadCachedFirst = <T,>(
+    const sortNewestFirst = <T extends { createdAt?: unknown }>(rows: T[]): T[] => {
+      const tsMs = (v: unknown): number => {
+        const obj = v as { toMillis?: () => number; seconds?: number; _seconds?: number } | null | undefined;
+        if (obj && typeof obj.toMillis === 'function') return obj.toMillis();
+        const sec = typeof obj?.seconds === 'number' ? obj.seconds : obj?._seconds;
+        return typeof sec === 'number' ? sec * 1000 : 0;
+      };
+      return rows.slice().sort((a, b) => tsMs(b.createdAt) - tsMs(a.createdAt));
+    };
+    const sortByOrder = <T extends { order?: number }>(rows: T[]): T[] =>
+      rows.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+    const loadCachedFirst = <T extends { id: string }>(
       baseQuery: Query,
       path: string,
       setter: (rows: T[]) => void,
-      options?: { pageSize?: number; ttlMs?: number; paginate?: boolean; maxPages?: number }
+      options?: {
+        pageSize?: number;
+        ttlMs?: number;
+        paginate?: boolean;
+        maxPages?: number;
+        deltaCollection?: string;
+        deltaField?: 'updatedAt' | 'createdAt';
+        sortRows?: (rows: T[]) => T[];
+      }
     ) => {
       const pageSize = options?.pageSize ?? 200;
       const ttlMs = options?.ttlMs ?? LOW_CHURN_TTL_MS;
@@ -1042,13 +1070,20 @@ export default function App() {
       const cacheQuery = shouldPaginate
         ? query(baseQuery, limit(pageSize * maxPages))
         : query(baseQuery, limit(pageSize));
+      let cachedRows: T[] = [];
+      const applyRows = (rows: T[]) => {
+        setter(options?.sortRows ? options.sortRows(rows) : rows);
+      };
       const readCacheOnly = async () => {
         try {
           const cachedSnap = await getDocsFromCache(cacheQuery);
           if (disposed) return false;
           if (!cachedSnap.empty) {
+            cachedRows = cachedSnap.docs.map(
+              (d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T
+            );
             if (shouldPaginate && cachedSnap.docs.length > pageSize) setPagedDataNotice(true);
-            setter(cachedSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
+            applyRows(cachedRows);
             markDataLoaded();
             return true;
           }
@@ -1079,6 +1114,42 @@ export default function App() {
           return;
         }
         try {
+          const lastFullMs = getLastFullSyncMs(activeWorkspaceId, path);
+          const lastSyncMs = getLastCollectionSyncMs(activeWorkspaceId, path);
+          const canDeltaSync =
+            Boolean(options?.deltaCollection && options?.deltaField) &&
+            hasCached &&
+            cachedRows.length > 0 &&
+            !shouldForceScoped &&
+            !needsFullSync(lastFullMs, false) &&
+            lastSyncMs > 0;
+
+          if (canDeltaSync) {
+            const sinceTs = Timestamp.fromMillis(Math.max(0, lastSyncMs - 5_000));
+            const deltaSnap = await getDocs(
+              query(
+                col(options!.deltaCollection!),
+                where(options!.deltaField!, '>', sinceTs),
+                limit(pageSize)
+              )
+            );
+            if (disposed) return;
+            if (deltaSnap.size < pageSize) {
+              clearError(path);
+              if (!deltaSnap.empty) {
+                const incoming = deltaSnap.docs.map(
+                  (d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T
+                );
+                cachedRows = mergeRowsById(cachedRows, incoming);
+                applyRows(cachedRows);
+              }
+              markCollectionSynced(activeWorkspaceId, path);
+              setUsingPhoneCache(false);
+              markDataLoaded();
+              return;
+            }
+          }
+
           const firstSnap = await getDocs(query(baseQuery, limit(pageSize)));
           recordUsageReads(Math.max(1, firstSnap.size));
           if (disposed) return;
@@ -1099,8 +1170,9 @@ export default function App() {
           if (disposed) return;
           clearError(path);
           if (shouldPaginate && docs.length > pageSize) setPagedDataNotice(true);
-          setter(docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T));
-          markCollectionSynced(activeWorkspaceId, path);
+          cachedRows = docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T);
+          applyRows(cachedRows);
+          markFullSynced(activeWorkspaceId, path);
           setUsingPhoneCache(false);
           markDataLoaded();
         } catch (err) {
@@ -1110,17 +1182,27 @@ export default function App() {
       })();
     };
 
-    const loadPaged = <T,>(
+    const loadPaged = <T extends { id: string }>(
       baseQuery: Query,
       path: string,
       setter: (rows: T[]) => void,
-      options?: { pageSize?: number; ttlMs?: number; maxPages?: number }
+      options?: {
+        pageSize?: number;
+        ttlMs?: number;
+        maxPages?: number;
+        deltaCollection?: string;
+        deltaField?: 'updatedAt' | 'createdAt';
+        sortRows?: (rows: T[]) => T[];
+      }
     ) =>
       loadCachedFirst<T>(baseQuery, path, setter, {
         pageSize: options?.pageSize ?? DEFAULT_PAGE_SIZE,
         ttlMs: options?.ttlMs ?? MEDIUM_CHURN_TTL_MS,
         paginate: true,
         maxPages: options?.maxPages ?? DEFAULT_MAX_PAGES,
+        deltaCollection: options?.deltaCollection,
+        deltaField: options?.deltaField,
+        sortRows: options?.sortRows,
       });
 
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
@@ -1164,42 +1246,138 @@ export default function App() {
 
     if (isOffice) {
       if (hasScope('students')) {
-        loadPaged<StudentAdmission>(query(col('students')), 'students', setStudents, { ttlMs: MEDIUM_CHURN_TTL_MS });
-        loadPaged<StudentEnrollmentHistory>(query(col('enrollmentHistory')), 'enrollmentHistory', setEnrollmentHistory, { ttlMs: LOW_CHURN_TTL_MS });
+        loadPaged<StudentAdmission>(query(col('students')), 'students', setStudents, {
+          ttlMs: MEDIUM_CHURN_TTL_MS,
+          deltaCollection: 'students',
+          deltaField: 'updatedAt',
+        });
+        loadPaged<StudentEnrollmentHistory>(
+          query(col('enrollmentHistory')),
+          'enrollmentHistory',
+          setEnrollmentHistory,
+          {
+            ttlMs: LOW_CHURN_TTL_MS,
+            deltaCollection: 'enrollmentHistory',
+            deltaField: 'updatedAt',
+          }
+        );
       }
       if (hasScope('results')) {
         loadCachedFirst<ExamSubject>(
           query(col('examSubjects'), orderBy('order', 'asc')),
           'examSubjects',
           setExamSubjects,
-          { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS }
+          {
+            pageSize: 250,
+            ttlMs: LOW_CHURN_TTL_MS,
+            deltaCollection: 'examSubjects',
+            deltaField: 'updatedAt',
+            sortRows: sortByOrder,
+          }
         );
         // Accountant (moderator) never loads exam results.
         if (kind === 'admin') {
-          loadPaged<ExamResult>(query(col('examResults')), 'examResults', (rows) => setExamResults(dedupeExamResults(rows)), { ttlMs: MEDIUM_CHURN_TTL_MS });
+          loadPaged<ExamResult>(
+            query(col('examResults')),
+            'examResults',
+            (rows) => setExamResults(dedupeExamResults(rows)),
+            {
+              ttlMs: MEDIUM_CHURN_TTL_MS,
+              deltaCollection: 'examResults',
+              deltaField: 'updatedAt',
+            }
+          );
         } else {
           setExamResults([]);
         }
       }
       if (hasScope('messages')) {
-        loadCachedFirst<GuardianMessage>(query(col('guardianMessages'), orderBy('createdAt', 'desc')), 'guardianMessages', setGuardianMessages, { pageSize: 200, ttlMs: MEDIUM_CHURN_TTL_MS });
-        loadCachedFirst<GuardianMessageRead>(query(col('guardianMessageReads')), 'guardianMessageReads', setGuardianMessageReads, { pageSize: 200, ttlMs: MEDIUM_CHURN_TTL_MS });
-        loadCachedFirst<GuardianRequest>(query(col('guardianRequests'), orderBy('createdAt', 'desc')), 'guardianRequests', setGuardianRequests, { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS });
+        loadCachedFirst<GuardianMessage>(
+          query(col('guardianMessages'), orderBy('createdAt', 'desc')),
+          'guardianMessages',
+          setGuardianMessages,
+          {
+            pageSize: 150,
+            ttlMs: MEDIUM_CHURN_TTL_MS,
+            deltaCollection: 'guardianMessages',
+            deltaField: 'createdAt',
+            sortRows: sortNewestFirst,
+          }
+        );
+        loadCachedFirst<GuardianMessageRead>(
+          query(col('guardianMessageReads')),
+          'guardianMessageReads',
+          setGuardianMessageReads,
+          { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS }
+        );
+        loadCachedFirst<GuardianRequest>(
+          query(col('guardianRequests'), orderBy('createdAt', 'desc')),
+          'guardianRequests',
+          setGuardianRequests,
+          {
+            pageSize: 100,
+            ttlMs: MEDIUM_CHURN_TTL_MS,
+            deltaCollection: 'guardianRequests',
+            deltaField: 'updatedAt',
+            sortRows: sortNewestFirst,
+          }
+        );
       }
       if (hasScope('fees')) {
-        loadPaged<FeePayment>(query(col('feePayments'), orderBy('createdAt', 'desc')), 'feePayments', setFeePayments, { ttlMs: MEDIUM_CHURN_TTL_MS });
+        loadPaged<FeePayment>(
+          query(col('feePayments'), orderBy('createdAt', 'desc')),
+          'feePayments',
+          setFeePayments,
+          {
+            ttlMs: MEDIUM_CHURN_TTL_MS,
+            deltaCollection: 'feePayments',
+            deltaField: 'createdAt',
+            sortRows: sortNewestFirst,
+          }
+        );
       }
       if (hasScope('accounts')) {
-        loadPaged<AccountEntry>(query(col('accountEntries'), orderBy('createdAt', 'desc')), 'accountEntries', setAccountEntries, { ttlMs: MEDIUM_CHURN_TTL_MS });
-        loadCachedFirst<AccountCustomCategory>(query(col('accountCategories')), 'accountCategories', setAccountCategories, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
+        loadPaged<AccountEntry>(
+          query(col('accountEntries'), orderBy('createdAt', 'desc')),
+          'accountEntries',
+          setAccountEntries,
+          {
+            ttlMs: MEDIUM_CHURN_TTL_MS,
+            deltaCollection: 'accountEntries',
+            deltaField: 'createdAt',
+            sortRows: sortNewestFirst,
+          }
+        );
+        loadCachedFirst<AccountCustomCategory>(
+          query(col('accountCategories')),
+          'accountCategories',
+          setAccountCategories,
+          { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS }
+        );
       }
       if (hasScope('logs')) {
-        loadCachedFirst<DailyLog>(query(col('dailyLogs'), orderBy('createdAt', 'desc')), 'dailyLogs', setDailyLogs, { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS });
+        loadCachedFirst<DailyLog>(
+          query(col('dailyLogs'), orderBy('createdAt', 'desc')),
+          'dailyLogs',
+          setDailyLogs,
+          {
+            pageSize: 50,
+            ttlMs: LOW_CHURN_TTL_MS,
+            deltaCollection: 'dailyLogs',
+            deltaField: 'createdAt',
+            sortRows: sortNewestFirst,
+          }
+        );
         loadCachedFirst<ActivityLog>(
           query(col('activityLogs'), orderBy('createdAt', 'desc')),
           'activityLogs',
           (rows) => setActivityLogs(sortActivityLogsNewestFirst(rows)),
-          { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
+          {
+            pageSize: 80,
+            ttlMs: MEDIUM_CHURN_TTL_MS,
+            deltaCollection: 'activityLogs',
+            deltaField: 'createdAt',
+          }
         );
       }
       if (hasScope('staff_admin')) {
@@ -1237,7 +1415,7 @@ export default function App() {
             rows.forEach((r) => teacherActivityScopeRows.set(r.id, r));
             syncTeacherActivityLogs();
           },
-          { pageSize: 120, ttlMs: MEDIUM_CHURN_TTL_MS }
+          { pageSize: 60, ttlMs: MEDIUM_CHURN_TTL_MS }
         );
         if (authUser) {
           loadCachedFirst<ActivityLog>(
@@ -1248,7 +1426,7 @@ export default function App() {
               rows.forEach((r) => teacherActivityOwnRows.set(r.id, r));
               syncTeacherActivityLogs();
             },
-            { pageSize: 120, ttlMs: MEDIUM_CHURN_TTL_MS }
+            { pageSize: 60, ttlMs: MEDIUM_CHURN_TTL_MS }
           );
         }
       }
@@ -1257,7 +1435,7 @@ export default function App() {
           query(col('guardianMessages'), where('senderUid', '==', authUser.uid)),
           'guardianMessages',
           setGuardianMessages,
-          { pageSize: 150, ttlMs: MEDIUM_CHURN_TTL_MS }
+          { pageSize: 100, ttlMs: MEDIUM_CHURN_TTL_MS }
         );
       }
       if (hasScope('students')) {
@@ -1272,13 +1450,21 @@ export default function App() {
                 )
               )
             ),
-          { ttlMs: MEDIUM_CHURN_TTL_MS }
+          {
+            ttlMs: MEDIUM_CHURN_TTL_MS,
+            deltaCollection: 'studentDirectory',
+            deltaField: 'updatedAt',
+          }
         );
         loadPaged<StudentEnrollmentHistory>(
           query(col('enrollmentHistory')),
           'enrollmentHistory',
           setEnrollmentHistory,
-          { ttlMs: LOW_CHURN_TTL_MS }
+          {
+            ttlMs: LOW_CHURN_TTL_MS,
+            deltaCollection: 'enrollmentHistory',
+            deltaField: 'updatedAt',
+          }
         );
       }
       if (hasScope('results')) {
@@ -1286,13 +1472,23 @@ export default function App() {
           query(col('examSubjects'), orderBy('order', 'asc')),
           'examSubjects',
           setExamSubjects,
-          { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS }
+          {
+            pageSize: 250,
+            ttlMs: LOW_CHURN_TTL_MS,
+            deltaCollection: 'examSubjects',
+            deltaField: 'updatedAt',
+            sortRows: sortByOrder,
+          }
         );
         loadPaged<ExamResult>(
           query(col('examResults')),
           'examResults',
           (rows) => setExamResults(dedupeExamResults(rows)),
-          { ttlMs: MEDIUM_CHURN_TTL_MS }
+          {
+            ttlMs: MEDIUM_CHURN_TTL_MS,
+            deltaCollection: 'examResults',
+            deltaField: 'updatedAt',
+          }
         );
       }
     } else if (kind === 'guardian') {
@@ -1773,8 +1969,12 @@ export default function App() {
     });
 
     const sessionKey = `${workspace.id}:${authUser.uid}:${actorRole}`;
-    if (loggedSessionKeyRef.current !== sessionKey) {
+    if (
+      loggedSessionKeyRef.current !== sessionKey &&
+      shouldLogPortalLogin(workspace.id, authUser.uid, actorRole)
+    ) {
       loggedSessionKeyRef.current = sessionKey;
+      markPortalLoginLogged(workspace.id, authUser.uid, actorRole);
       const providerId = authUser.providerData?.[0]?.providerId || '';
       const authMethod =
         actorRole === 'guardian' && authUser.isAnonymous
