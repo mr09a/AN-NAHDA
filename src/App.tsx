@@ -57,6 +57,7 @@ import { dedupeExamResults } from './lib/reportCard';
 import { unreadGuardianMessageCount } from './lib/guardianMessages';
 import { buildV2BackupCompanionJson } from './lib/v2/backupV2';
 import { downloadTextFile } from './lib/printDocument';
+import { toLocalDateKey, todayLocalDateKey } from './lib/calendar';
 import {
   clearCachedAccess,
   formatFirestoreLoadError,
@@ -2287,8 +2288,8 @@ export default function App() {
       });
     }
 
-    const todayStr = now.toISOString().slice(0, 10);
-    const tomorrowStr = new Date(now.getTime() + 86400_000).toISOString().slice(0, 10);
+    const todayStr = todayLocalDateKey(now);
+    const tomorrowStr = toLocalDateKey(new Date(now.getTime() + 86400_000));
     for (const h of holidays) {
       if (h.endDate >= todayStr && h.startDate <= tomorrowStr) {
         items.push({
@@ -2418,8 +2419,8 @@ export default function App() {
     }
 
     if (notificationPrefs.noticesAndHolidays) {
-      const todayStr = now.toISOString().slice(0, 10);
-      const tomorrowStr = new Date(now.getTime() + 86400_000).toISOString().slice(0, 10);
+      const todayStr = todayLocalDateKey(now);
+      const tomorrowStr = toLocalDateKey(new Date(now.getTime() + 86400_000));
       const upcoming = holidays.find(
         (h) => h.endDate >= todayStr && h.startDate <= tomorrowStr
       );
@@ -3394,7 +3395,7 @@ export default function App() {
       guardianRequests,
       activityLogs,
     });
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = todayLocalDateKey();
     downloadTextFile({
       content: json,
       filename: `annahda-v2-backup-logs-${stamp}.json`,

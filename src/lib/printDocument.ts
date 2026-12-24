@@ -1,6 +1,7 @@
 // Universal Print + Mobile WebView / APK Printable HTML & PDF Export Helper
 import type { LangMode } from '../types/madrasa';
 import { getAssetUrl, isNativeAndroidApp } from './appVersion';
+import { todayLocalDateKey } from './calendar';
 import { escapeHtml, sanitizeStylesheetUrl, stripUnsafeDomNodes } from './security';
 
 export interface SmartPrintOptions {
@@ -919,7 +920,7 @@ export function exportPrintableHtmlFile(
       includeToolbar: true,
       autoPrint: true,
     });
-    const filename = `${sanitizeFilename(title)}_${new Date().toISOString().slice(0, 10)}.html`;
+    const filename = `${sanitizeFilename(title)}_${todayLocalDateKey()}.html`;
     return downloadTextFile({
       content: html,
       filename,

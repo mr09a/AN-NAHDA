@@ -18,6 +18,7 @@ import type {
   StudentType,
   WeekdayKey,
 } from '../types/madrasa';
+import { todayLocalDateKey } from './calendar';
 
 // Compact RFC 6234 SHA-256 fallback for environments where WebCrypto SubtleCrypto is unavailable
 function sha256Fallback(ascii: string): string {
@@ -299,7 +300,7 @@ export function sanitizeBackupStudent(raw: unknown, fallbackActor: string) {
     siblingGroupId: str(r.siblingGroupId, 64),
     siblingFeeRole,
     address: str(r.address, 300),
-    admissionDate: str(r.admissionDate, 30, new Date().toISOString().slice(0, 10)),
+    admissionDate: str(r.admissionDate, 30, todayLocalDateKey()),
     hijriDateLabel: str(r.hijriDateLabel, 100),
     entryTime24: str(r.entryTime24, 20),
     submittedDocIds: strArr(r.submittedDocIds, 40, 64),
@@ -365,7 +366,7 @@ export function sanitizeBackupResult(raw: unknown, fallbackActor: string) {
           ? 'second'
           : 'annual';
   return {
-    examYear: str(r.examYear, 20, '2026').replace(/[০-৯]/g, (ch) =>
+    examYear: str(r.examYear, 20, String(new Date().getFullYear())).replace(/[০-৯]/g, (ch) =>
       String('০১২৩৪৫৬৭৮৯'.indexOf(ch))
     ),
     term,
@@ -412,7 +413,7 @@ export function sanitizeBackupFeePayment(raw: unknown, fallbackActor: string) {
     studentId: str(r.studentId, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
     classId: str(r.classId, 64).replace(/[^a-zA-Z0-9_-]/g, ''),
     feeType,
-    periodKey: str(r.periodKey, 64, new Date().toISOString().slice(0, 7)),
+    periodKey: str(r.periodKey, 64, todayLocalDateKey().slice(0, 7)),
     periodLabelBn: str(r.periodLabelBn, 120, 'বেতন'),
     periodLabelEn: str(r.periodLabelEn, 120, 'Tuition'),
     expectedAmount: num(r.expectedAmount, 0, 200000, 0),
@@ -427,7 +428,7 @@ export function sanitizeBackupFeePayment(raw: unknown, fallbackActor: string) {
     idempotencyKey: str(r.idempotencyKey, 80).replace(/[^a-zA-Z0-9_-]/g, ''),
     originalPaymentId: str(r.originalPaymentId, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
     reason: str(r.reason, 300),
-    dateKey: str(r.dateKey, 20, new Date().toISOString().slice(0, 10)),
+    dateKey: str(r.dateKey, 20, todayLocalDateKey()),
     hijriDateLabel: str(r.hijriDateLabel, 100),
     collectedBy: str(r.collectedBy, 160, fallbackActor) || fallbackActor,
     notes: str(r.notes, 300),
@@ -462,8 +463,8 @@ export function sanitizeBackupHoliday(raw: unknown, fallbackActor: string) {
   return {
     titleBn: str(r.titleBn, 160, 'ছুটি'),
     titleEn: str(r.titleEn, 160),
-    startDate: str(r.startDate, 20, new Date().toISOString().slice(0, 10)),
-    endDate: str(r.endDate, 20, new Date().toISOString().slice(0, 10)),
+    startDate: str(r.startDate, 20, todayLocalDateKey()),
+    endDate: str(r.endDate, 20, todayLocalDateKey()),
     category,
     notes: str(r.notes, 300),
     updatedBy: str(r.updatedBy, 160, fallbackActor) || fallbackActor,
@@ -481,7 +482,7 @@ export function sanitizeBackupNotice(raw: unknown, fallbackActor: string) {
     titleEn: str(r.titleEn, 160),
     bodyBn: str(r.bodyBn, 1000, 'বিস্তারিত'),
     audience,
-    dateKey: str(r.dateKey, 20, new Date().toISOString().slice(0, 10)),
+    dateKey: str(r.dateKey, 20, todayLocalDateKey()),
     isPinned: Boolean(r.isPinned),
     postedBy: str(r.postedBy, 160, fallbackActor) || fallbackActor,
   };
@@ -503,7 +504,7 @@ export function sanitizeBackupDailyLog(raw: unknown, fallbackActor: string) {
     ? (r.actionType as (typeof allowedActions)[number])
     : 'settings';
   return {
-    dateKey: str(r.dateKey, 20, new Date().toISOString().slice(0, 10)),
+    dateKey: str(r.dateKey, 20, todayLocalDateKey()),
     time24: str(r.time24, 20, '09:00'),
     hijriDateLabel: str(r.hijriDateLabel, 100, 'হিজরি'),
     weekdayBn: str(r.weekdayBn, 40, 'শনিবার'),
