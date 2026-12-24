@@ -577,7 +577,7 @@ export function SettingsView({
     },
     {
       id: 'usage',
-      label: lang === 'bn' ? 'রিড-রাইট লগবুক' : 'Read/Write Logbook',
+      label: lang === 'bn' ? 'আরও সেটিংস' : 'More Settings',
       icon: Database,
       visible: canAdmin,
     },
@@ -4436,7 +4436,20 @@ export function SettingsView({
 
       {/* SECTION 5: Board Exam Subjects & Mark Distribution */}
       {section === 'usage' && canAdmin && (
-        <UsageLogPanel workspaceId={workspace.id} lang={lang} />
+        <section className="bg-white border border-slate-200 rounded-xl p-6">
+          <details>
+            <summary className="cursor-pointer text-sm font-semibold">{lang === 'bn' ? 'উন্নত সেটিংস' : 'Advanced settings'}</summary>
+            <details className="mt-4 pl-4">
+              <summary className="cursor-pointer text-sm font-semibold">{lang === 'bn' ? 'আরও ভিতরে' : 'Deeper'}</summary>
+              <details className="mt-4 pl-4">
+                <summary className="cursor-pointer text-sm font-semibold">{lang === 'bn' ? 'তারও ভিতরে — রিড-রাইট লগবুক' : 'Even deeper — Read/Write Logbook'}</summary>
+                <div className="mt-4">
+                  <UsageLogPanel workspaceId={workspace.id} lang={lang} />
+                </div>
+              </details>
+            </details>
+          </details>
+        </section>
       )}
 
       {section === 'subjects' && canManageSubjects && (

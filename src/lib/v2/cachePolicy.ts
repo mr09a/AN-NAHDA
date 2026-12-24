@@ -80,10 +80,10 @@ export function mergeActivatedScopes(
 
 const SYNC_TS_PREFIX = 'annahda_sync_ts_v1:';
 
-export const LOW_CHURN_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-export const MEDIUM_CHURN_TTL_MS = 30 * 60 * 1000; // 30 minutes
-export const PUBLIC_NOTICE_TTL_MS = 15 * 60 * 1000; // 15 minutes
-export const DEFAULT_SYNC_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+export const LOW_CHURN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours, manual refresh still forces
+export const MEDIUM_CHURN_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours, manual refresh still forces
+export const PUBLIC_NOTICE_TTL_MS = 60 * 60 * 1000; // 1 hour
+export const DEFAULT_SYNC_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const WEEKLY_FULL_SYNC_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MANUAL_SYNC_COOLDOWN_MS = 10 * 1000; // 10 seconds debounce
 

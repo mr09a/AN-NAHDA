@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { summarizeUsage, usageDateKey, usageDocId, usageRangeStart } from '../src/lib/usageLog';
+import { FLUSH_INTERVAL_MS, summarizeUsage, usageDateKey, usageDocId, usageRangeStart } from '../src/lib/usageLog';
 
 describe('usage logbook', () => {
   test('date key is Asia/Dhaka calendar day', () => {
@@ -41,5 +41,9 @@ describe('usage logbook', () => {
     ];
     expect(summarizeUsage(mk(35000), 'today', '2026-12-23').warning).toBe(true);
     expect(summarizeUsage(mk(45000), 'today', '2026-12-23').danger).toBe(true);
+  });
+
+  test('logbook flushes at most once an hour', () => {
+    expect(FLUSH_INTERVAL_MS).toBe(60 * 60_000);
   });
 });

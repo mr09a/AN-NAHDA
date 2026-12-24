@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { db } from '../lib/firebase';
@@ -36,7 +36,7 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
     setLoading(true);
     setError(null);
     try {
-      await flushUsageLog();
+      await flushUsageLog(); setLoaded(true);
       const start = usageRangeStart('month', todayKey);
       const snap = await getDocs(
         query(
@@ -72,10 +72,7 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
     }
   };
 
-  useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId]);
+  const [loaded, setLoaded] = useState(false);
 
   const summary = useMemo(() => summarizeUsage(rows, range, todayKey), [rows, range, todayKey]);
   const num = (n: number) => n.toLocaleString(bn ? 'bn-BD' : 'en-US');
@@ -97,7 +94,7 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
           className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          {bn ? 'হালনাগাদ' : 'Refresh'}
+          {bn ? (loaded ? 'হালনাগাদ' : 'লগবুক লোড করুন') : (loaded ? 'Refresh' : 'Load logbook')}
         </button>
       </div>
 
@@ -153,7 +150,7 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
 
       {error && <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{error}</div>}
       {loading && <div className="text-sm opacity-70">{bn ? 'লোড হচ্ছে…' : 'Loading…'}</div>}
-      {!loading && !error && summary.users.length === 0 && (
+      {loaded && !loading && !error && summary.users.length === 0 && (
         <div className="rounded-xl border p-4 text-sm opacity-80">
           {bn ? 'এখনো কোনো হিসাব জমা হয়নি। ব্যবহারকারীরা অ্যাপ খুললে এখানে নাম অনুযায়ী হিসাব আসবে।' : 'No usage recorded yet. It will appear here per user as people use the app.'}
         </div>

@@ -3,10 +3,9 @@
  *
  * Counting happens on the phone only. Totals are accumulated in
  * localStorage and flushed as ONE summary document per user per day
- * (workspaces/{id}/usageLogs/{dateKey}_{uid}) at most once every
- * FLUSH_INTERVAL_MS, when the tab hides, or when a large batch builds
- * up — so the logbook itself costs ~1 write per active user per few
- * minutes and never a read. Counts are approximate: cache reads are
+ * (workspaces/{id}/usageLogs/{dateKey}_{uid}) at most once an hour
+ * (FLUSH_INTERVAL_MS) — so the logbook itself costs ~1 write per
+ * active user per hour and never a read. Counts are approximate: cache reads are
  * free and are not counted; server document reads/writes are.
  */
 import { doc, increment, serverTimestamp, setDoc } from 'firebase/firestore';
@@ -14,8 +13,7 @@ import { db } from './firebase';
 
 export const DAILY_FREE_READ_LIMIT = 50000;
 export const DAILY_FREE_WRITE_LIMIT = 20000;
-const FLUSH_INTERVAL_MS = 5 * 60_000;
-const FLUSH_THRESHOLD = 300;
+export const FLUSH_INTERVAL_MS = 60 * 60_000; // ঘণ্টায় একবার
 const QUEUE_KEY = 'annahda-usage-queue-v1';
 
 export interface UsageIdentity {
@@ -116,9 +114,7 @@ function record(reads: number, writes: number): void {
     });
   }
   writeQueue(queue);
-  const pending = queue.reduce((sum, r) => sum + r.reads + r.writes, 0);
-  if (pending >= FLUSH_THRESHOLD) void flushUsageLog();
-  else scheduleFlush();
+  scheduleFlush();
 }
 
 export function recordUsageReads(count: number): void {
@@ -175,11 +171,6 @@ export async function flushUsageLog(): Promise<void> {
   }
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') void flushUsageLog();
-  });
-}
 
 /* ---------- pure aggregation for the admin panel (unit-tested) ---------- */
 
