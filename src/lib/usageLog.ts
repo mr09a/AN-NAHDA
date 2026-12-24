@@ -15,6 +15,10 @@ export const DAILY_FREE_READ_LIMIT = 50000;
 export const DAILY_FREE_WRITE_LIMIT = 20000;
 export const FLUSH_INTERVAL_MS = 60 * 60_000; // ঘণ্টায় একবার
 const QUEUE_KEY = 'annahda-usage-queue-v1';
+const CACHE_KEY = 'annahda-usage-cache-v1';
+const listeners = new Set<() => void>();
+function notifyUsage(){ listeners.forEach(f=>{try{f()}catch{}}); }
+export function subscribeUsage(fn:()=>void){ listeners.add(fn); return ()=>{listeners.delete(fn)}; }
 
 export interface UsageIdentity {
   workspaceId: string;
@@ -114,6 +118,7 @@ function record(reads: number, writes: number): void {
     });
   }
   writeQueue(queue);
+  notifyUsage();
   scheduleFlush();
 }
 
@@ -164,6 +169,9 @@ export async function flushUsageLog(): Promise<void> {
         return reads > 0 || writes > 0 ? [{ ...r, reads: Math.max(0, reads), writes: Math.max(0, writes) }] : [];
       });
       writeQueue(adjusted);
+      for(const row of sent){ const c=getCachedUsageRows(row.workspaceId);
+        if(c.rows.length) setCachedUsageRows(row.workspaceId, mergeUsageRows(c.rows,[row])); }
+      notifyUsage();
       // The flush itself was one write per summary; count it honestly
       // into the next batch instead of recursing.
       if (identity) record(0, sent.length);
@@ -171,6 +179,32 @@ export async function flushUsageLog(): Promise<void> {
   }
 }
 
+
+
+/* ---------- phone-side live view: cached server rows + unsent queue ---------- */
+export function pendingUsageRows(workspaceId: string): UsageDayRow[] {
+  return readQueue().filter(r=>r.workspaceId===workspaceId).map(({workspaceId:_w,...r})=>r);
+}
+export function getCachedUsageRows(workspaceId: string): {rows: UsageDayRow[]; at: number} {
+  try{ const v=JSON.parse(localStorage.getItem(CACHE_KEY)||'null');
+    if(v && v.workspaceId===workspaceId && Array.isArray(v.rows)) return {rows:v.rows, at:Number(v.at)||0};
+  }catch{}
+  return {rows:[], at:0};
+}
+export function setCachedUsageRows(workspaceId: string, rows: UsageDayRow[]): void {
+  try{ localStorage.setItem(CACHE_KEY, JSON.stringify({workspaceId, rows, at:Date.now()})); }catch{}
+  notifyUsage();
+}
+/** Server rows + this phone's unsent counts = exact live total, no double count. */
+export function mergeUsageRows(server: UsageDayRow[], pending: UsageDayRow[]): UsageDayRow[] {
+  const map=new Map<string,UsageDayRow>();
+  for(const r of [...server,...pending]){
+    const k=`${r.dateKey}_${r.uid}`; const cur=map.get(k);
+    if(cur){ cur.reads+=Number(r.reads)||0; cur.writes+=Number(r.writes)||0; if(r.name)cur.name=r.name; if(r.studentName)cur.studentName=r.studentName; }
+    else map.set(k,{...r, reads:Number(r.reads)||0, writes:Number(r.writes)||0});
+  }
+  return [...map.values()];
+}
 
 /* ---------- pure aggregation for the admin panel (unit-tested) ---------- */
 

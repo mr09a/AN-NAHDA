@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FLUSH_INTERVAL_MS, summarizeUsage, usageDateKey, usageDocId, usageRangeStart } from '../src/lib/usageLog';
+import { FLUSH_INTERVAL_MS, mergeUsageRows, summarizeUsage, usageDateKey, usageDocId, usageRangeStart } from '../src/lib/usageLog';
 
 describe('usage logbook', () => {
   test('date key is Asia/Dhaka calendar day', () => {
@@ -41,6 +41,14 @@ describe('usage logbook', () => {
     ];
     expect(summarizeUsage(mk(35000), 'today', '2026-12-23').warning).toBe(true);
     expect(summarizeUsage(mk(45000), 'today', '2026-12-23').danger).toBe(true);
+  });
+
+  test('live total = server + unsent phone counts, no double count', () => {
+    const server=[{dateKey:'2026-12-24',uid:'a',name:'Admin',role:'admin',reads:2908,writes:76}];
+    const pending=[{dateKey:'2026-12-24',uid:'a',name:'Admin',role:'admin',reads:10,writes:2}];
+    const m=mergeUsageRows(server,pending);
+    expect(m[0].reads).toBe(2918); expect(m[0].writes).toBe(78);
+    expect(server[0].reads).toBe(2908);
   });
 
   test('logbook flushes at most once an hour', () => {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { db } from '../lib/firebase';
@@ -6,7 +6,12 @@ import {
   DAILY_FREE_READ_LIMIT,
   DAILY_FREE_WRITE_LIMIT,
   flushUsageLog,
+  getCachedUsageRows,
+  mergeUsageRows,
+  pendingUsageRows,
   recordUsageReads,
+  setCachedUsageRows,
+  subscribeUsage,
   summarizeUsage,
   usageDateKey,
   usageRangeStart,
@@ -27,16 +32,19 @@ const ROLE_BN: Record<string, string> = {
 export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang: LangMode }) {
   const bn = lang === 'bn';
   const [range, setRange] = useState<UsageRange>('today');
-  const [rows, setRows] = useState<UsageDayRow[]>([]);
+  const [rows, setRows] = useState<UsageDayRow[]>(() => getCachedUsageRows(workspaceId).rows);
+  const [pending, setPending] = useState<UsageDayRow[]>(() => pendingUsageRows(workspaceId));
+  const loadingRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const todayKey = usageDateKey();
 
-  const load = async () => {
+  const load = useCallback(async () => {
+    if (loadingRef.current) return; loadingRef.current = true;
     setLoading(true);
     setError(null);
     try {
-      await flushUsageLog(); setLoaded(true);
+      setLoaded(true);
       const start = usageRangeStart('month', todayKey);
       const snap = await getDocs(
         query(
@@ -47,8 +55,7 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
         )
       );
       recordUsageReads(Math.max(1, snap.size));
-      setRows(
-        snap.docs.map((d) => {
+      const fresh = snap.docs.map((d) => {
           const v = d.data() as Record<string, unknown>;
           return {
             dateKey: String(v.dateKey || ''),
@@ -59,8 +66,8 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
             reads: Number(v.reads) || 0,
             writes: Number(v.writes) || 0,
           };
-        })
-      );
+        });
+      setRows(fresh); setCachedUsageRows(workspaceId, fresh);
     } catch {
       setError(
         bn
@@ -68,13 +75,27 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
           : 'Could not load the logbook. If the new permission rules are not published yet, data stays queued on phones and will send itself later.'
       );
     } finally {
+      loadingRef.current = false;
       setLoading(false);
     }
-  };
+  }, [workspaceId, todayKey, bn]);
 
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(() => getCachedUsageRows(workspaceId).rows.length > 0);
+  // Number always visible: cached server total + this phone's unsent counts,
+  // increasing instantly on every read/write; server refresh hourly, no button needed.
+  useEffect(() => subscribeUsage(() => {
+    setPending(pendingUsageRows(workspaceId));
+    const c = getCachedUsageRows(workspaceId);
+    if (c.rows.length) setRows(c.rows);
+  }), [workspaceId]);
+  useEffect(() => {
+    const c = getCachedUsageRows(workspaceId);
+    if (!c.rows.length || Date.now() - c.at > 60 * 60_000) void load();
+    const t = setInterval(() => { void flushUsageLog().then(() => load()); }, 60 * 60_000);
+    return () => clearInterval(t);
+  }, [workspaceId, load]);
 
-  const summary = useMemo(() => summarizeUsage(rows, range, todayKey), [rows, range, todayKey]);
+  const summary = useMemo(() => summarizeUsage(mergeUsageRows(rows, pending), range, todayKey), [rows, pending, range, todayKey]);
   const num = (n: number) => n.toLocaleString(bn ? 'bn-BD' : 'en-US');
 
   return (
@@ -84,7 +105,7 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
           <h3 className="text-base font-bold">{bn ? 'রিড-রাইট লগবুক' : 'Read/Write Logbook'}</h3>
           <p className="text-xs opacity-70">
             {bn
-              ? 'কে কত রিড-রাইট করছে তার আনুমানিক হিসাব। ফোনে গুনে জমিয়ে অল্পবারে পাঠায়, তাই লগবুক নিজে খরচ বাড়ায় না।'
+              ? 'সংখ্যা সঙ্গে সঙ্গে বাড়ে, সার্ভারে পাঠায় ঘণ্টায় একবার, তখন প্রকৃত মোট মিলে যায়।'
               : 'Approximate per-user read/write counts, batched from phones so the logbook itself stays cheap.'}
           </p>
         </div>
