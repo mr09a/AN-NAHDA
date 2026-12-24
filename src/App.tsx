@@ -49,7 +49,9 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal
 import { OfflineSyncNotice } from './components/v2/OfflineSyncNotice';
 import { GlobalSearch } from './components/GlobalSearch';
 import { LiveHeaderClock } from './components/LiveHeaderClock';
+import { MadrasaBackdrop } from './components/MadrasaBackdrop';
 import { MadrasaLoader } from './components/MadrasaLoader';
+import { MadrasaWisdomBanner } from './components/MadrasaWisdomBanner';
 import { NotificationsSheet } from './components/NotificationsSheet';
 import { tabFromHash } from './lib/globalSearch';
 import { sortActivityLogsNewestFirst } from './lib/activityLog';
@@ -152,7 +154,12 @@ import {
   type GithubReleaseInfo,
   type LiveWebUpdateInfo,
 } from './lib/appVersion';
-import { getSolarAmbience } from './lib/solarTheme';
+import {
+  getSolarAmbience,
+  loadMadrasaAmbiencePrefs,
+  saveMadrasaAmbiencePrefs,
+  type MadrasaAmbiencePrefs,
+} from './lib/solarTheme';
 import {
   ensureBackHistoryGuard,
   getBackStackDepth,
@@ -317,6 +324,13 @@ export default function App() {
   });
 
   const [now, setNow] = useState<Date>(() => new Date());
+  const [ambiencePrefs, setAmbiencePrefs] = useState<MadrasaAmbiencePrefs>(() =>
+    loadMadrasaAmbiencePrefs()
+  );
+  const handleUpdateAmbiencePrefs = (next: MadrasaAmbiencePrefs) => {
+    setAmbiencePrefs(next);
+    saveMadrasaAmbiencePrefs(next);
+  };
   const [workspace, setWorkspace] = useState<Workspace | null>(
     () =>
       getCachedWorkspace() || {
@@ -3469,11 +3483,8 @@ export default function App() {
   };
 
   return (
-    <div className={`relative min-h-[100dvh] flex flex-col lg:flex-row transition-colors duration-700 ${solar.shellBgClass} ${solar.surfaceClass}`}>
-      <div
-        className={`pointer-events-none fixed inset-0 transition-opacity duration-700 solar-glow-${solar.phase}`}
-        aria-hidden="true"
-      />
+    <div className={`relative min-h-[100dvh] w-full max-w-full overflow-x-clip flex flex-col lg:flex-row transition-colors duration-700 ${solar.shellBgClass} ${solar.surfaceClass}`}>
+      <MadrasaBackdrop solar={solar} mode={ambiencePrefs.backdropMode} />
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
@@ -3848,8 +3859,11 @@ export default function App() {
               ) : null}
             </div>
           </div>
+        </header>
 
-          <div className={`md:hidden px-3 py-1.5 border-t flex items-center justify-between gap-2 ${solar.headerDarkSurface ? 'border-white/10 bg-[#0D2134]' : 'border-slate-100 bg-slate-50/90'}`}>
+        {/* Scrollable page title (mobile) & live clock/date/dua strip — does NOT stay pinned while scrolling */}
+        <div className={`no-print border-b transition-colors duration-500 ${solar.headerBarClass}`}>
+          <div className={`md:hidden px-3 py-1 flex items-center justify-between gap-2 ${solar.headerDarkSurface ? 'bg-[#0D2134]' : 'bg-slate-50/90'}`}>
             <h1 className={`font-display text-sm font-bold whitespace-nowrap truncate ${solar.headerDarkSurface ? 'text-white' : 'text-[#092C44]'}`}>
               {activeNavTitle}
             </h1>
@@ -3857,7 +3871,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleOpenAddModal()}
-                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer active:scale-95 transition-all"
+                className="min-h-[28px] inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] shrink-0 cursor-pointer active:scale-95 transition-all"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>{lang === 'bn' ? 'নতুন ভর্তি' : 'Admit'}</span>
@@ -3871,20 +3885,20 @@ export default function App() {
             )}
           </div>
 
-          {/* Unified Official Madrasa Date, Solar Illumination, Center Clock, Seconds+Time & Far-Right Day/Night Strip */}
-          <div className={`px-3 sm:px-8 py-2 transition-colors duration-700 ${solar.solarStripClass}`}>
+          {/* Unified Official Madrasa Date, Solar Illumination, Clock & Arabic Dua Strip */}
+          <div className={`px-3 sm:px-6 lg:px-8 py-1.5 transition-colors duration-700 ${solar.solarStripClass}`}>
             <LiveHeaderClock
               hijriOffsetDays={hijriOffsetDays}
               lang={lang}
               onClick={() => navigateTo('daily_log')}
             />
           </div>
-        </header>
+        </div>
 
         <OfflineSyncNotice lang={lang} onRetrySync={handleManualSync} />
 
         {/* Active View Viewport */}
-        <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 min-w-0 w-full max-w-7xl mx-auto p-3 sm:p-6 lg:p-8 pb-24 lg:pb-8 overflow-x-clip">
           {(usingPhoneCache || loadErrors.some((e) => e.code === 'resource-exhausted')) && (
             <div
               role="status"
@@ -4345,6 +4359,9 @@ export default function App() {
             />
           ) : activeTab === 'overview' || activeTab === 'classes' ? (
             <>
+              {activeTab === 'overview' && ambiencePrefs.showWisdomBanner && (
+                <MadrasaWisdomBanner solar={solar} lang={lang} />
+              )}
               <OverviewAndClassesView
                 mode={activeTab}
                 portalRole={displayRole}
@@ -5412,6 +5429,8 @@ export default function App() {
               onOpenAdminLogin={() => openUnlockModal('staff')}
               onManualSync={handleManualSync}
               onNotify={showToast}
+              ambiencePrefs={ambiencePrefs}
+              onUpdateAmbiencePrefs={handleUpdateAmbiencePrefs}
               backupHealth={backupHealth}
               backupCounts={{
                 classes: classes.length,

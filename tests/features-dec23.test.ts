@@ -12,10 +12,10 @@ import { trashDaysLeft } from '../src/lib/trash';
 
 describe('password backup', () => {
   test('encrypt/decrypt roundtrip, wrong password fails, plain untouched', async () => {
-    const plain = JSON.stringify({ students: [{ id: 's1' }] });
+    const plain = JSON.stringify({ students: [{ id: 'student-secret-991' }] });
     const locked = await encryptBackupText(plain, 'secret123');
     expect(isEncryptedBackupText(locked)).toBe(true);
-    expect(locked).not.toContain('s1');
+    expect(locked).not.toContain('student-secret-991');
     expect(await decryptBackupText(locked, 'secret123')).toBe(plain);
     await expect(decryptBackupText(locked, 'wrong-pass')).rejects.toThrow();
     expect(isEncryptedBackupText(plain)).toBe(false);

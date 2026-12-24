@@ -216,104 +216,185 @@ export function LiveHeaderClock({
         aria-hidden="true"
       />
 
-      {/* 4. Day / Night Indicator at Far Right */}
+      {/* 4. Arabic Watch + Day / Night Indicator at Far Right */}
       <span
-        className={`inline-flex items-center gap-1 text-xs font-bold transition-colors duration-500 ${clock.phaseTextClass}`}
+        className={`inline-flex items-center gap-1.5 text-xs font-bold transition-colors duration-500 ${clock.phaseTextClass}`}
+        title={
+          lang === 'bn'
+            ? `${solar.watchBn} (${solar.watchAr}) · ${solar.greetingBn}`
+            : `${solar.watchAr} · ${solar.greetingEn}`
+        }
       >
         <PhaseIcon
           className="w-3.5 h-3.5 shrink-0"
           style={{ color: clock.phaseIconColor }}
           aria-hidden="true"
         />
+        <span
+          dir="rtl"
+          lang="ar"
+          className="hidden sm:inline font-arabic text-[13px] font-bold leading-none"
+        >
+          {solar.watchAr}
+        </span>
+        <span className="hidden sm:inline opacity-55" aria-hidden="true">
+          ·
+        </span>
         <span>{dayNightLabel}</span>
       </span>
     </button>
   );
 
   return (
-    <div className="w-full text-xs">
-      {/* Desktop & Tablet (md+): Single unified rectangle bar: Left = Date/Arabic/Hijri/Light | Right = 20:55 Clock Sec Day/Night */}
-      <div className="hidden md:flex items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-          <span className={`font-bold whitespace-nowrap ${isDarkStrip ? 'text-white' : 'text-[#092C44]'}`}>
-            {lang === 'bn' ? snap.gregorian.fullBn : snap.gregorian.fullEn}
-          </span>
-          <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
-            ·
-          </span>
-          <span className={`font-semibold whitespace-nowrap ${isDarkStrip ? 'text-[#F5DA8B]' : 'text-[#7A4E0B]'}`}>
-            {lang === 'bn'
-              ? `${snap.hijri.weekdayArBn} (${snap.hijri.weekdayArScript})`
-              : snap.hijri.weekdayArScript}
-          </span>
-          <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
-            ·
-          </span>
-          <span className={`font-semibold whitespace-nowrap ${isDarkStrip ? 'text-[#7CE5BA]' : 'text-[#0F5A38]'}`}>
-            {lang === 'bn'
-              ? `${formatNumber(snap.hijri.day, 'bn')} ${snap.hijri.monthBn} ${formatNumber(snap.hijri.year, 'bn')} হিজরি`
-              : `${snap.hijri.day} ${snap.hijri.monthEn} ${snap.hijri.year} AH`}
-          </span>
-          <span
-            className={`hidden xl:inline font-bold ${isDarkStrip ? 'text-[#E8C97A]' : 'text-[#9A6B16]'}`}
-            aria-hidden="true"
-          >
-            ·
-          </span>
-          <span
-            className={`hidden xl:inline font-medium whitespace-nowrap ${
-              isDarkStrip ? 'text-slate-200' : 'text-slate-600'
-            }`}
-          >
-            {lang === 'bn' ? solar.lightLevelBn : solar.lightLevelEn}
-          </span>
+    <div className="w-full min-w-0 text-xs">
+      {/* Desktop & Tablet (md+): Compact 2-row strip with clear harakat clearance */}
+      <div className="hidden md:block space-y-0.5">
+        <div className="flex items-center justify-between gap-4 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+            <span className={`font-bold whitespace-nowrap ${isDarkStrip ? 'text-white' : 'text-[#092C44]'}`}>
+              {lang === 'bn' ? snap.gregorian.fullBn : snap.gregorian.fullEn}
+            </span>
+            <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
+              ·
+            </span>
+            <span className={`font-semibold whitespace-nowrap ${isDarkStrip ? 'text-[#7CE5BA]' : 'text-[#0F5A38]'}`}>
+              {lang === 'bn'
+                ? `${formatNumber(snap.hijri.day, 'bn')} ${snap.hijri.monthBn} ${formatNumber(snap.hijri.year, 'bn')} হিজরি`
+                : `${snap.hijri.day} ${snap.hijri.monthEn} ${snap.hijri.year} AH`}
+            </span>
+            <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
+              ·
+            </span>
+            <span
+              dir="rtl"
+              lang="ar"
+              className={`font-arabic text-[13px] font-bold whitespace-nowrap ${
+                isDarkStrip ? 'text-[#F5DA8B]' : 'text-[#7A4E0B]'
+              }`}
+              title={snap.hijri.fullBn}
+            >
+              {snap.hijri.fullArScript}
+            </span>
+            <span
+              className={`hidden xl:inline font-bold ${isDarkStrip ? 'text-[#E8C97A]' : 'text-[#9A6B16]'}`}
+              aria-hidden="true"
+            >
+              ·
+            </span>
+            <span
+              className={`hidden xl:inline font-medium whitespace-nowrap ${
+                isDarkStrip ? 'text-slate-200' : 'text-slate-600'
+              }`}
+            >
+              {lang === 'bn' ? solar.lightLevelBn : solar.lightLevelEn}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <span
+              className={`w-px h-4 shrink-0 ${isDarkStrip ? 'bg-white/20' : 'bg-slate-300'}`}
+              aria-hidden="true"
+            />
+            {renderOrderedTimeGroup(true)}
+          </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span
-            className={`w-px h-5 shrink-0 ${isDarkStrip ? 'bg-white/20' : 'bg-slate-300'}`}
-            aria-hidden="true"
-          />
-          {renderOrderedTimeGroup(false)}
-        </div>
-      </div>
-
-      {/* Mobile (< md): Same single unified bar with clean 2-row interior */}
-      <div className="md:hidden space-y-1">
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
-          <span className={`font-bold ${isDarkStrip ? 'text-white' : 'text-[#092C44]'}`}>
-            {lang === 'bn' ? snap.gregorian.fullBn : snap.gregorian.fullEn}
-          </span>
-          <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
-            ·
-          </span>
-          <span className={`font-semibold ${isDarkStrip ? 'text-[#F5DA8B]' : 'text-[#7A4E0B]'}`}>
-            {lang === 'bn' ? snap.hijri.weekdayArBn : snap.hijri.weekdayArScript}
-          </span>
-          <span className={isDarkStrip ? 'text-[#E8C97A] font-bold' : 'text-[#9A6B16] font-bold'} aria-hidden="true">
-            ·
-          </span>
-          <span className={`font-semibold ${isDarkStrip ? 'text-[#7CE5BA]' : 'text-[#0F5A38]'}`}>
-            {lang === 'bn'
-              ? `${formatNumber(snap.hijri.day, 'bn')} ${snap.hijri.monthBn} ${formatNumber(snap.hijri.year, 'bn')}`
-              : `${snap.hijri.day} ${snap.hijri.monthEn} ${snap.hijri.year} AH`}
-          </span>
-        </div>
-
+        {/* Row 2 (Desktop): Visible Arabic greeting/dua + Bengali meaning */}
         <div
-          className={`flex items-center justify-between gap-2 pt-1 border-t ${
-            isDarkStrip ? 'border-white/15' : 'border-slate-200/80'
+          className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 pt-1 border-t ${
+            isDarkStrip ? 'border-white/12' : 'border-slate-300/60'
           }`}
         >
           <span
-            className={`text-xs font-medium truncate min-w-0 ${
-              isDarkStrip ? 'text-slate-200' : 'text-slate-600'
+            className={`text-[11.5px] font-medium min-w-0 ${
+              isDarkStrip ? 'text-slate-200' : 'text-slate-700'
+            }`}
+          >
+            <span className={`font-semibold ${isDarkStrip ? 'text-[#7CE5BA]' : 'text-[#0F5A38]'}`}>
+              {lang === 'bn' ? solar.watchBn : solar.dayNightEn}
+            </span>
+            <span className={isDarkStrip ? 'mx-1.5 text-[#E8C97A]' : 'mx-1.5 text-[#9A6B16]'} aria-hidden="true">
+              ·
+            </span>
+            <span>{lang === 'bn' ? solar.greetingBn : solar.greetingEn}</span>
+          </span>
+          <span
+            dir="rtl"
+            lang="ar"
+            className={`font-arabic text-[14px] font-bold tracking-normal ${
+              isDarkStrip ? 'text-[#F8E7B2]' : 'text-[#092C44]'
+            }`}
+          >
+            {solar.greetingAr}
+          </span>
+        </div>
+      </div>
+
+      {/* Mobile (< md): Ultra-compact wrap-safe layout */}
+      <div className="md:hidden space-y-1 min-w-0">
+        {/* Row 1: Dates */}
+        <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[11px] min-w-0">
+          <span className={`font-bold ${isDarkStrip ? 'text-white' : 'text-[#092C44]'}`}>
+            {lang === 'bn' ? snap.gregorian.fullBn : snap.gregorian.fullEn}
+            <span className={`mx-1 ${isDarkStrip ? 'text-[#E8C97A]' : 'text-[#9A6B16]'}`} aria-hidden="true">
+              ·
+            </span>
+            <span className={`font-semibold ${isDarkStrip ? 'text-[#7CE5BA]' : 'text-[#0F5A38]'}`}>
+              {lang === 'bn'
+                ? `${formatNumber(snap.hijri.day, 'bn')} ${snap.hijri.monthBn}`
+                : `${snap.hijri.day} ${snap.hijri.monthEn}`}
+            </span>
+          </span>
+          <span
+            dir="rtl"
+            lang="ar"
+            className={`font-arabic text-[12px] font-bold ${
+              isDarkStrip ? 'text-[#F5DA8B]' : 'text-[#7A4E0B]'
+            }`}
+          >
+            {snap.hijri.dayAr} {snap.hijri.monthAr}
+          </span>
+        </div>
+
+        {/* Row 2: Poetic light + live 24h clock */}
+        <div
+          className={`flex items-center justify-between gap-2 pt-0.5 border-t min-w-0 ${
+            isDarkStrip ? 'border-white/12' : 'border-slate-300/60'
+          }`}
+        >
+          <span
+            className={`text-[11px] font-medium truncate min-w-0 flex-1 ${
+              isDarkStrip ? 'text-slate-200' : 'text-slate-700'
             }`}
           >
             {lang === 'bn' ? solar.lightLevelBn : solar.lightLevelEn}
           </span>
 
           {renderOrderedTimeGroup(true)}
+        </div>
+
+        {/* Row 3: Compact visible Arabic dua/greeting + Bengali meaning */}
+        <div
+          className={`pt-1 border-t min-w-0 ${
+            isDarkStrip ? 'border-white/12' : 'border-slate-300/60'
+          }`}
+        >
+          <p
+            dir="rtl"
+            lang="ar"
+            className={`font-arabic text-[14px] font-bold text-right break-words ${
+              isDarkStrip ? 'text-[#F8E7B2]' : 'text-[#092C44]'
+            }`}
+          >
+            {solar.greetingAr}
+          </p>
+          <p
+            className={`text-[11px] leading-snug break-words ${
+              isDarkStrip ? 'text-slate-200' : 'text-slate-700'
+            }`}
+          >
+            {lang === 'bn' ? solar.greetingBn : solar.greetingEn}
+          </p>
         </div>
       </div>
     </div>

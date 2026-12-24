@@ -2366,6 +2366,41 @@ export function ExamResultsView({
                       </section>
                     )}
 
+                  {/* No-print diagnostic notice for blank parent names (#6) */}
+                  {(() => {
+                    const missingParents = marksheetBundle.items.filter(
+                      (it) =>
+                        !(it.student.fatherName || '').trim() ||
+                        !(it.student.motherName || '').trim()
+                    );
+                    if (missingParents.length === 0) return null;
+                    if (!readOnlyGuardian && !showPrivateContact) {
+                      return (
+                        <div className="no-print rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-xs text-slate-800 font-medium">
+                          {lang === 'bn'
+                            ? 'দ্রষ্টব্য: শিক্ষকের অ্যাকাউন্ট থেকে নিরাপত্তার কারণে শিক্ষার্থীর পিতা-মাতার নাম প্রদর্শিত হয় না। পিতা-মাতার নামসহ পূর্ণাঙ্গ মার্কশীট প্রিন্ট করতে অ্যাডমিন বা অফিস অ্যাকাউন্ট ব্যবহার করুন।'
+                            : 'Notice: Parent names are omitted in teacher accounts for student privacy. Sign in as Admin/Office to print full marksheets with parent names.'}
+                        </div>
+                      );
+                    }
+                    const sampleNames = missingParents
+                      .slice(0, 4)
+                      .map((it) =>
+                        lang === 'bn'
+                          ? it.student.nameBn
+                          : it.student.nameEn || it.student.nameBn
+                      )
+                      .join(', ');
+                    const moreCount = missingParents.length - 4;
+                    return (
+                      <div className="no-print rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 font-medium">
+                        {lang === 'bn'
+                          ? `সতর্কতা: ${formatNumber(missingParents.length, 'bn')} জন শিক্ষার্থীর ভর্তি ফর্মে পিতা বা মাতার নাম পূরণ করা নেই (${sampleNames}${moreCount > 0 ? ` ও আরও ${formatNumber(moreCount, 'bn')} জন` : ''})। শিক্ষার্থী তালিকা থেকে তথ্য পূরণ করলে মার্কশীটে সাথে সাথে যুক্ত হবে।`
+                          : `Notice: ${missingParents.length} student(s) are missing father's or mother's name in admission records (${sampleNames}${moreCount > 0 ? ` and ${moreCount} more` : ''}). Update the student profile to display them on the marksheet.`}
+                      </div>
+                    );
+                  })()}
+
                   {/* Per-Student Standard English A4 Mark Sheet Pages */}
                   {marksheetBundle.items.map((item) => {
                     const qrSrc = marksheetQrMap[item.verificationCode];

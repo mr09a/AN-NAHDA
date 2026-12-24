@@ -21,6 +21,8 @@
     font-family: var(--font-sans);
     background-color: #F6F8FA;
     color: #0F172A;
+    overflow-x: clip;
+    max-width: 100%;
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
@@ -52,6 +54,13 @@
 
 .font-display {
   font-family: var(--font-display);
+}
+
+.font-arabic {
+  font-family: "Amiri", "Traditional Arabic", "Scheherazade New", serif;
+  line-height: 1.55;
+  padding-top: 0.06em;
+  padding-bottom: 0.04em;
 }
 
 .text-balance {
@@ -259,7 +268,9 @@
     background-color: #ffffff !important;
   }
 
-  .no-print {
+  .no-print,
+  .madrasa-backdrop,
+  .madrasa-wisdom-banner {
     display: none !important;
   }
 
@@ -629,65 +640,155 @@
   .text-slate-500 { color: #526173 !important; }
 }
 
-/* Solar time-of-day ambient illumination & eye-balanced card luminance */
+/* Solar time-of-day ambient illumination & distinct official luminance steps */
 .solar-glow-dawn {
-  background-image: radial-gradient(900px circle at 12% 16%, rgba(251, 191, 36, 0.14), rgba(20, 83, 45, 0.05) 68%, transparent 100%);
+  background-image: radial-gradient(960px circle at 12% 14%, rgba(217, 119, 6, 0.22), rgba(15, 23, 42, 0.14) 68%, transparent 100%);
 }
 
 .solar-glow-morning {
-  background-image: radial-gradient(1020px circle at 24% 8%, rgba(245, 198, 66, 0.13), rgba(19, 111, 70, 0.06) 46%, transparent 78%);
+  background-image: radial-gradient(1080px circle at 24% 6%, rgba(245, 198, 66, 0.20), rgba(19, 111, 70, 0.08) 48%, transparent 80%);
 }
 
 .solar-glow-noon {
-  background-image: radial-gradient(1080px circle at 52% 2%, rgba(234, 179, 8, 0.09), rgba(14, 116, 144, 0.05) 48%, transparent 80%);
+  background-image: radial-gradient(1140px circle at 52% 2%, rgba(234, 179, 8, 0.16), rgba(14, 116, 144, 0.07) 50%, transparent 82%);
 }
 
 .solar-glow-afternoon {
-  background-image: radial-gradient(960px circle at 78% 10%, rgba(217, 119, 6, 0.11), rgba(245, 158, 11, 0.05) 44%, transparent 78%);
+  background-image: radial-gradient(1040px circle at 78% 8%, rgba(217, 119, 6, 0.22), rgba(180, 83, 9, 0.08) 48%, transparent 82%);
 }
 
 .solar-glow-dusk {
-  background-image: radial-gradient(900px circle at 88% 16%, rgba(217, 119, 6, 0.14), rgba(99, 102, 241, 0.08) 45%, rgba(15, 23, 42, 0.12) 80%);
+  background-image: radial-gradient(940px circle at 88% 14%, rgba(217, 119, 6, 0.22), rgba(67, 56, 202, 0.14) 45%, rgba(6, 15, 28, 0.34) 85%);
 }
 
 .solar-glow-night {
-  background-image: radial-gradient(880px circle at 84% 10%, rgba(203, 213, 225, 0.09), rgba(19, 111, 70, 0.07) 44%, rgba(5, 16, 28, 0.3) 85%);
+  background-image: radial-gradient(920px circle at 84% 8%, rgba(148, 163, 184, 0.14), rgba(15, 76, 58, 0.10) 44%, rgba(2, 8, 18, 0.56) 86%);
 }
 
-/* Soften pure #fff cards at noon/afternoon against glare, and soften evening/night white surfaces so they never blind against dark night canvas */
+/* Clear luminance contrast & crisp dashboard ink across time-of-day phases (print stays pure white) */
+.solar-surface-morning main section.bg-white,
+.solar-surface-morning main .bg-white {
+  background-color: #ffffff;
+  border-color: #cfe0d6;
+}
+
 .solar-surface-noon main section.bg-white,
 .solar-surface-noon main .bg-white {
-  background-color: #fafcfe;
+  background-color: #ffffff;
+  border-color: #d3e0ec;
 }
 
 .solar-surface-afternoon main section.bg-white,
 .solar-surface-afternoon main .bg-white {
-  background-color: #fcfaf4;
+  background-color: #fcf8ee;
+  border-color: #dccaa6;
+  box-shadow: 0 2px 10px -6px rgba(120, 53, 15, 0.14);
+}
+
+.solar-surface-afternoon main .bg-white .text-slate-400 {
+  color: #57534e !important;
+}
+
+.solar-surface-afternoon main .bg-white .text-slate-500 {
+  color: #44403c !important;
+}
+
+.solar-surface-dawn main section.bg-white,
+.solar-surface-dawn main .bg-white {
+  background-color: #ebf1f7;
+  border-color: #c2d1e0;
+  box-shadow: 0 2px 10px -6px rgba(15, 23, 42, 0.14);
 }
 
 .solar-surface-dusk main section.bg-white,
-.solar-surface-dusk main .bg-white,
-.solar-surface-dawn main section.bg-white,
-.solar-surface-dawn main .bg-white {
-  background-color: #f3f6fa;
+.solar-surface-dusk main .bg-white {
+  background-color: #e4ebf2;
+  border-color: #b4c3d3;
+  box-shadow: 0 6px 20px -12px rgba(2, 6, 23, 0.45);
 }
 
 .solar-surface-night main section.bg-white,
 .solar-surface-night main .bg-white {
-  background-color: #eaf0f6;
-  border-color: #cbd5e1;
+  background-color: #dce4ed;
+  border-color: #9fb0c4;
+  box-shadow: 0 8px 24px -14px rgba(2, 6, 23, 0.62);
 }
 
-/* Ensure crisp dark ink inside softened cards regardless of outer night canvas */
+/* Harmonized subtle sub-surfaces inside dusk/night cards so contrast stays razor-sharp */
+.solar-surface-dusk main .bg-white .bg-slate-50,
+.solar-surface-night main .bg-white .bg-slate-50 {
+  background-color: #d0dae6;
+}
+
+/* Ensure crisp dark ink inside softened cards regardless of outer dusk/night canvas */
 .solar-surface-night main .bg-white .text-slate-400,
-.solar-surface-dusk main .bg-white .text-slate-400 {
-  color: #475569 !important;
+.solar-surface-dusk main .bg-white .text-slate-400,
+.solar-surface-dawn main .bg-white .text-slate-400 {
+  color: #334155 !important;
 }
 
 .solar-surface-night main .bg-white .text-slate-500,
-.solar-surface-dusk main .bg-white .text-slate-500 {
-  color: #334155 !important;
+.solar-surface-dusk main .bg-white .text-slate-500,
+.solar-surface-dawn main .bg-white .text-slate-500 {
+  color: #1e293b !important;
 }
+
+.solar-surface-night main .bg-white .text-slate-600,
+.solar-surface-dusk main .bg-white .text-slate-600 {
+  color: #0f172a !important;
+}
+
+/* 24 distinct hourly ambient glows (00:00 – 23:00) synchronized with HOURLY_CLOCK_PALETTES */
+.solar-glow-hour-0 { background-image: radial-gradient(900px circle at 50% 8%, rgba(148,163,184,0.16), rgba(30,58,138,0.14) 48%, rgba(2,6,14,0.62) 86%); }
+.solar-glow-hour-1 { background-image: radial-gradient(900px circle at 62% 10%, rgba(129,140,248,0.18), rgba(49,46,129,0.16) 46%, rgba(4,6,18,0.60) 86%); }
+.solar-glow-hour-2 { background-image: radial-gradient(920px circle at 70% 10%, rgba(96,165,250,0.18), rgba(45,212,191,0.10) 48%, rgba(3,10,22,0.58) 86%); }
+.solar-glow-hour-3 { background-image: radial-gradient(920px circle at 40% 12%, rgba(45,212,191,0.18), rgba(16,185,129,0.12) 48%, rgba(2,14,15,0.56) 86%); }
+.solar-glow-hour-4 { background-image: radial-gradient(940px circle at 24% 16%, rgba(167,139,250,0.20), rgba(251,146,60,0.12) 48%, rgba(10,12,24,0.50) 86%); }
+.solar-glow-hour-5 { background-image: radial-gradient(960px circle at 16% 18%, rgba(251,146,60,0.26), rgba(244,114,182,0.14) 48%, rgba(18,14,26,0.44) 86%); }
+.solar-glow-hour-6 { background-image: radial-gradient(980px circle at 12% 16%, rgba(245,158,11,0.28), rgba(251,191,36,0.12) 48%, rgba(15,23,42,0.10) 86%); }
+.solar-glow-hour-7 { background-image: radial-gradient(1040px circle at 18% 8%, rgba(16,185,129,0.18), rgba(250,204,21,0.14) 48%, transparent 80%); }
+.solar-glow-hour-8 { background-image: radial-gradient(1060px circle at 24% 8%, rgba(13,148,136,0.16), rgba(234,179,8,0.14) 48%, transparent 80%); }
+.solar-glow-hour-9 { background-image: radial-gradient(1080px circle at 32% 6%, rgba(2,132,199,0.16), rgba(245,158,11,0.12) 48%, transparent 80%); }
+.solar-glow-hour-10 { background-image: radial-gradient(1100px circle at 38% 5%, rgba(202,138,4,0.16), rgba(19,111,70,0.10) 48%, transparent 80%); }
+.solar-glow-hour-11 { background-image: radial-gradient(1120px circle at 45% 3%, rgba(234,179,8,0.18), rgba(14,165,233,0.08) 50%, transparent 82%); }
+.solar-glow-hour-12 { background-image: radial-gradient(1160px circle at 50% 2%, rgba(250,204,21,0.18), rgba(56,189,248,0.08) 52%, transparent 84%); }
+.solar-glow-hour-13 { background-image: radial-gradient(1100px circle at 58% 4%, rgba(14,165,233,0.16), rgba(250,204,21,0.12) 50%, transparent 82%); }
+.solar-glow-hour-14 { background-image: radial-gradient(1060px circle at 64% 6%, rgba(20,184,166,0.16), rgba(245,158,11,0.14) 48%, transparent 82%); }
+.solar-glow-hour-15 { background-image: radial-gradient(1020px circle at 72% 8%, rgba(202,138,4,0.22), rgba(245,158,11,0.12) 48%, transparent 82%); }
+.solar-glow-hour-16 { background-image: radial-gradient(1000px circle at 80% 10%, rgba(217,119,6,0.26), rgba(245,158,11,0.14) 48%, transparent 82%); }
+.solar-glow-hour-17 { background-image: radial-gradient(960px circle at 88% 12%, rgba(234,88,12,0.26), rgba(244,63,94,0.14) 48%, transparent 82%); }
+.solar-glow-hour-18 { background-image: radial-gradient(940px circle at 90% 14%, rgba(244,63,94,0.24), rgba(251,146,60,0.16) 46%, rgba(16,10,22,0.48) 86%); }
+.solar-glow-hour-19 { background-image: radial-gradient(920px circle at 84% 12%, rgba(139,92,246,0.24), rgba(99,102,241,0.14) 46%, rgba(8,8,20,0.52) 86%); }
+.solar-glow-hour-20 { background-image: radial-gradient(920px circle at 82% 10%, rgba(56,189,248,0.18), rgba(45,212,191,0.10) 48%, rgba(4,12,24,0.54) 86%); }
+.solar-glow-hour-21 { background-image: radial-gradient(920px circle at 80% 10%, rgba(16,185,129,0.18), rgba(56,189,248,0.10) 48%, rgba(3,12,16,0.56) 86%); }
+.solar-glow-hour-22 { background-image: radial-gradient(900px circle at 76% 9%, rgba(34,211,238,0.17), rgba(129,140,248,0.11) 48%, rgba(2,10,20,0.58) 86%); }
+.solar-glow-hour-23 { background-image: radial-gradient(900px circle at 74% 8%, rgba(147,197,253,0.17), rgba(45,212,191,0.10) 48%, rgba(2,7,18,0.60) 86%); }
+
+/* Hourly harmonized dashboard card tints (24 distinct subtle tones, crisp ink always preserved) */
+.solar-hour-0 main .bg-white { background-color: #d6dde6; border-color: #96a5b8; }
+.solar-hour-1 main .bg-white { background-color: #dadcef; border-color: #9ca1c7; }
+.solar-hour-2 main .bg-white { background-color: #d6e1ee; border-color: #93acc8; }
+.solar-hour-3 main .bg-white { background-color: #d3e5e4; border-color: #8cb3b0; }
+.solar-hour-4 main .bg-white { background-color: #e2e0ee; border-color: #aba6c4; }
+.solar-hour-5 main .bg-white { background-color: #eee4e9; border-color: #c7aeb9; }
+.solar-hour-6 main .bg-white { background-color: #f3eee8; border-color: #d2c1b0; }
+.solar-hour-7 main .bg-white { background-color: #f9fdfb; border-color: #c3e4d4; }
+.solar-hour-8 main .bg-white { background-color: #f9fdfd; border-color: #bddbdb; }
+.solar-hour-9 main .bg-white { background-color: #f8fcff; border-color: #bdd8ec; }
+.solar-hour-10 main .bg-white { background-color: #fafdf9; border-color: #c1dec9; }
+.solar-hour-11 main .bg-white { background-color: #fcfdfe; border-color: #d4e0eb; }
+.solar-hour-12 main .bg-white { background-color: #ffffff; border-color: #d0dfec; }
+.solar-hour-13 main .bg-white { background-color: #f9fcfd; border-color: #c1dcec; }
+.solar-hour-14 main .bg-white { background-color: #f8fbfa; border-color: #bed9d1; }
+.solar-hour-15 main .bg-white { background-color: #fcf9ef; border-color: #dfd0ae; }
+.solar-hour-16 main .bg-white { background-color: #fbf5e7; border-color: #dbc297; }
+.solar-hour-17 main .bg-white { background-color: #f7ece4; border-color: #d4b099; }
+.solar-hour-18 main .bg-white { background-color: #e8dfe7; border-color: #bd9eb5; }
+.solar-hour-19 main .bg-white { background-color: #e1dfee; border-color: #aba6c9; }
+.solar-hour-20 main .bg-white { background-color: #d7e2ec; border-color: #93afc7; }
+.solar-hour-21 main .bg-white { background-color: #d5e4e2; border-color: #8eb3ad; }
+.solar-hour-22 main .bg-white { background-color: #d4e2ea; border-color: #8caebf; }
+.solar-hour-23 main .bg-white { background-color: #d7dfe9; border-color: #96a8bf; }
 
 /* Madrasa branded loading animations */
 @keyframes loaderPulseRing {

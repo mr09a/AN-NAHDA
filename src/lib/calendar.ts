@@ -17,16 +17,25 @@ export interface DualCalendarSnapshot {
   };
   hijri: {
     day: number;
+    dayAr: string;
     monthIndex: number; // 0-11
     monthBn: string;
     monthAr: string;
     monthEn: string;
     year: number;
+    yearAr: string;
     weekdayArBn: string;
     weekdayArScript: string;
     fullBn: string;
     fullEn: string;
+    fullArScript: string;
   };
+}
+
+const AR_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+
+function toArabicIndicDigits(value: number | string): string {
+  return String(value).replace(/\d/g, (d) => AR_INDIC_DIGITS[Number(d)] ?? d);
 }
 
 const GREGORIAN_MONTHS_BN = [
@@ -233,8 +242,11 @@ export function getDualCalendarSnapshot(
   const fullGregorianBn = `${gWeekdayBn}, ${formatNumber(gDay, 'bn')} ${gMonthBn} ${formatNumber(gYear, 'bn')}`;
   const fullGregorianEn = `${gWeekdayEn}, ${gDay} ${gMonthEn} ${gYear}`;
 
+  const dayAr = toArabicIndicDigits(hParts.day);
+  const yearAr = toArabicIndicDigits(hParts.year);
   const fullHijriBn = `${weekdayArBn} (${weekdayArScript}), ${formatNumber(hParts.day, 'bn')} ${hMonthInfo.bn} ${formatNumber(hParts.year, 'bn')} হিজরি`;
   const fullHijriEn = `${weekdayArScript}, ${hParts.day} ${hMonthInfo.en} ${hParts.year} AH`;
+  const fullHijriArScript = `${weekdayArScript}، ${dayAr} ${hMonthInfo.ar} ${yearAr} هـ`;
 
   return {
     dateKey,
@@ -253,15 +265,18 @@ export function getDualCalendarSnapshot(
     },
     hijri: {
       day: hParts.day,
+      dayAr,
       monthIndex: hParts.month - 1,
       monthBn: hMonthInfo.bn,
       monthAr: hMonthInfo.ar,
       monthEn: hMonthInfo.en,
       year: hParts.year,
+      yearAr,
       weekdayArBn,
       weekdayArScript,
       fullBn: fullHijriBn,
       fullEn: fullHijriEn,
+      fullArScript: fullHijriArScript,
     },
   };
 }

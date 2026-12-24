@@ -81,6 +81,8 @@ import {
   parseFullWorkspaceBackup,
   type FullWorkspaceBackup,
 } from '../lib/workspaceService';
+import type { MadrasaAmbiencePrefs } from '../lib/solarTheme';
+import { MadrasaAppearanceCard } from './MadrasaAppearanceCard';
 import {
   FIELD_LIMITS,
   type AcademicClass,
@@ -186,6 +188,8 @@ interface SettingsViewProps {
   onEnableNotificationsAndStorage?: () => Promise<void>;
   onUpdateNotificationPrefs?: (next: NotificationPrefs) => void;
   onTestNotification?: () => Promise<void>;
+  ambiencePrefs?: MadrasaAmbiencePrefs;
+  onUpdateAmbiencePrefs?: (next: MadrasaAmbiencePrefs) => void;
   /**
    * Profile only. Login credentials and the official update repository are
    * NOT editable from Settings: staff sign in with their own Google /
@@ -311,6 +315,8 @@ export function SettingsView({
   onEnableNotificationsAndStorage,
   onUpdateNotificationPrefs,
   onTestNotification,
+  ambiencePrefs,
+  onUpdateAmbiencePrefs,
   onUpdateProfile,
   onSaveMember,
   onCreateDirectMember,
@@ -1364,32 +1370,41 @@ export function SettingsView({
 
   if (!canManageSubjects) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center max-w-xl mx-auto space-y-4">
-        <Shield className="w-8 h-8 text-slate-400 mx-auto" />
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">
-            {lang === 'bn'
-              ? 'সেটিংস শুধুমাত্র অ্যাডমিনের জন্য'
-              : 'Settings Are Restricted to Admins'}
-          </h2>
-          <p className="text-sm sm:text-base text-slate-600 mt-2 leading-relaxed">
-            {lang === 'bn'
-              ? 'নতুন অ্যাডমিন বা শিক্ষক যোগ করা এবং মাদ্রাসার তথ্য বদলাতে নিজের অনুমোদিত Google / ইমেইল-পাসওয়ার্ড অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করুন। পাসওয়ার্ড কাউকে দেবেন না।'
-              : 'Sign in with your own authorized Google / email-password admin account to add staff or edit madrasa settings. Never share your password.'}
-          </p>
+      <div className="max-w-3xl mx-auto space-y-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
+          <Shield className="w-8 h-8 text-slate-400 mx-auto" />
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              {lang === 'bn'
+                ? 'সেটিংস শুধুমাত্র অ্যাডমিনের জন্য'
+                : 'Settings Are Restricted to Admins'}
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600 mt-2 leading-relaxed">
+              {lang === 'bn'
+                ? 'নতুন অ্যাডমিন বা শিক্ষক যোগ করা এবং মাদ্রাসার তথ্য বদলাতে নিজের অনুমোদিত Google / ইমেইল-পাসওয়ার্ড অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করুন। পাসওয়ার্ড কাউকে দেবেন না।'
+                : 'Sign in with your own authorized Google / email-password admin account to add staff or edit madrasa settings. Never share your password.'}
+            </p>
+          </div>
+          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2.5">
+            {onOpenAdminLogin && (
+              <button
+                type="button"
+                onClick={onOpenAdminLogin}
+                className="min-h-[48px] px-5 py-2.5 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                {lang === 'bn' ? 'অ্যাডমিন অ্যাকাউন্টে লগইন' : 'Admin Account Sign In'}
+              </button>
+            )}
+            <PWAInstallButton lang={lang} onNotify={onNotify} />
+          </div>
         </div>
-        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2.5">
-          {onOpenAdminLogin && (
-            <button
-              type="button"
-              onClick={onOpenAdminLogin}
-              className="min-h-[48px] px-5 py-2.5 text-sm font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-            >
-              {lang === 'bn' ? 'অ্যাডমিন অ্যাকাউন্টে লগইন' : 'Admin Account Sign In'}
-            </button>
-          )}
-          <PWAInstallButton lang={lang} onNotify={onNotify} />
-        </div>
+        {ambiencePrefs && onUpdateAmbiencePrefs && (
+          <MadrasaAppearanceCard
+            prefs={ambiencePrefs}
+            onChange={onUpdateAmbiencePrefs}
+            lang={lang}
+          />
+        )}
       </div>
     );
   }
@@ -1610,6 +1625,13 @@ export function SettingsView({
                 <p className="mt-1">
                   {previewCal.gregorian.fullBn} · {previewCal.hijri.fullBn} (২৪ ঘ.:{' '}
                   {previewCal.time24})
+                </p>
+                <p
+                  dir="rtl"
+                  lang="ar"
+                  className="mt-1 font-arabic text-sm font-bold text-[#0F5A38] text-right"
+                >
+                  {previewCal.hijri.fullArScript}
                 </p>
               </div>
 
@@ -2665,6 +2687,14 @@ export function SettingsView({
                 )}
               </div>
             </section>
+          )}
+
+          {ambiencePrefs && onUpdateAmbiencePrefs && (
+            <MadrasaAppearanceCard
+              prefs={ambiencePrefs}
+              onChange={onUpdateAmbiencePrefs}
+              lang={lang}
+            />
           )}
 
         </div>
