@@ -1546,12 +1546,12 @@ export function RoleDashboards({
           id: `marks-${row.cls.id}`,
           title:
             lang === 'bn'
-              ? `${row.cls.nameBn} — ${formatNumber(remaining, 'bn')} জনের নম্বর এন্ট্রি বাকি`
-              : `${row.cls.nameEn} — ${remaining} students awaiting marks`,
+              ? `${row.cls.nameBn} — ${formatNumber(remaining, 'bn')} জনের সম্পূর্ণ নম্বর বাকি`
+              : `${row.cls.nameEn} — ${remaining} students incomplete`,
           desc:
             lang === 'bn'
-              ? `${formatNumber(row.evaluatedCount, 'bn')}/${formatNumber(row.studentCount, 'bn')} জন মূল্যায়িত (${formatNumber(row.completionPct, 'bn')}%)`
-              : `${row.evaluatedCount}/${row.studentCount} evaluated (${row.completionPct}%)`,
+              ? `সম্পূর্ণ: ${formatNumber(row.evaluatedCount, 'bn')}/${formatNumber(row.studentCount, 'bn')} জন · আংশিক: ${formatNumber(row.partialCount, 'bn')} জন · বিষয়: ${formatNumber(row.completedSubjectsCount, 'bn')}/${formatNumber(row.subjectCount, 'bn')} (বাকি ${formatNumber(row.remainingSubjectsCount, 'bn')}টি)`
+              : `Complete: ${row.evaluatedCount}/${row.studentCount} · Partial: ${row.partialCount} · Subj: ${row.completedSubjectsCount}/${row.subjectCount} (${row.remainingSubjectsCount} left)`,
           actionLabel: lang === 'bn' ? 'নম্বর দিন' : 'Enter Marks',
           tone: 'indigo',
           onAction: () => onOpenResultsTab(row.cls.id),
@@ -1834,8 +1834,13 @@ export function RoleDashboards({
               />
             </div>
             <p className="mt-1 text-[11px] sm:text-xs text-[#136F46] font-semibold font-mono-tabular break-words">
-              {formatNumber(totalEvaluatedPct, lang)}%{' '}
-              {lang === 'bn' ? 'মূল্যায়ন সম্পন্ন' : 'evaluated'}
+              {lang === 'bn'
+                ? metrics.partialEvaluatedCount > 0
+                  ? `${formatNumber(totalEvaluatedPct, 'bn')}% · আংশিক ${formatNumber(metrics.partialEvaluatedCount, 'bn')} জন`
+                  : `${formatNumber(totalEvaluatedPct, 'bn')}% মূল্যায়ন সম্পন্ন`
+                : metrics.partialEvaluatedCount > 0
+                  ? `${totalEvaluatedPct}% · Partial ${metrics.partialEvaluatedCount}`
+                  : `${totalEvaluatedPct}% evaluated`}
             </p>
           </button>
 
@@ -2054,31 +2059,43 @@ export function RoleDashboards({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-indigo-100 text-xs">
-                  <div className="rounded-lg bg-white border border-slate-200/80 p-2.5">
+                  <div className="rounded-lg bg-white border border-slate-200/80 p-2.5 min-w-0">
                     <p className="text-slate-500 font-medium">
-                      {lang === 'bn' ? 'মূল্যায়িত শিক্ষার্থী' : 'Evaluated'}
+                      {lang === 'bn' ? 'সম্পূর্ণ শিক্ষার্থী' : 'Complete'}
                     </p>
                     <p className="mt-1 font-mono-tabular text-base font-bold text-[#15205C]">
                       {formatNumber(activeClassRow.evaluatedCount, lang)}/{formatNumber(activeClassRow.studentCount, lang)}
                     </p>
+                    {activeClassRow.partialCount > 0 && (
+                      <p className="text-[10.5px] font-mono-tabular text-[#B45309] mt-0.5">
+                        {lang === 'bn'
+                          ? `আংশিক: ${formatNumber(activeClassRow.partialCount, 'bn')} জন`
+                          : `Partial: ${activeClassRow.partialCount}`}
+                      </p>
+                    )}
                   </div>
-                  <div className="rounded-lg bg-white border border-slate-200/80 p-2.5">
+                  <div className="rounded-lg bg-white border border-slate-200/80 p-2.5 min-w-0">
                     <p className="text-slate-500 font-medium">
-                      {lang === 'bn' ? 'প্রকাশিত ফলাফল' : 'Published'}
+                      {lang === 'bn' ? 'বিষয় সম্পন্ন / বাকি' : 'Subjects Done / Left'}
+                    </p>
+                    <p className="mt-1 font-mono-tabular text-base font-bold text-[#092C44]">
+                      {formatNumber(activeClassRow.completedSubjectsCount, lang)}/{formatNumber(activeClassRow.subjectCount, lang)}
+                    </p>
+                    <p className="text-[10.5px] font-mono-tabular text-slate-600 mt-0.5">
+                      {lang === 'bn'
+                        ? `বাকি: ${formatNumber(activeClassRow.remainingSubjectsCount, 'bn')}টি`
+                        : `${activeClassRow.remainingSubjectsCount} left`}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-white border border-slate-200/80 p-2.5 min-w-0">
+                    <p className="text-slate-500 font-medium">
+                      {lang === 'bn' ? 'প্রকাশিত / ড্রাফট' : 'Published / Draft'}
                     </p>
                     <p className="mt-1 font-mono-tabular text-base font-bold text-[#136F46]">
-                      {formatNumber(activeClassRow.publishedCount, lang)}
+                      {formatNumber(activeClassRow.publishedCount, lang)} / {formatNumber(activeClassRow.draftCount, lang)}
                     </p>
                   </div>
-                  <div className="rounded-lg bg-white border border-slate-200/80 p-2.5">
-                    <p className="text-slate-500 font-medium">
-                      {lang === 'bn' ? 'প্রকাশ বাকি (ড্রাফট)' : 'Draft Pending'}
-                    </p>
-                    <p className="mt-1 font-mono-tabular text-base font-bold text-[#B45309]">
-                      {formatNumber(activeClassRow.draftCount, lang)}
-                    </p>
-                  </div>
-                  <div className="rounded-lg bg-white border border-slate-200/80 p-2.5">
+                  <div className="rounded-lg bg-white border border-slate-200/80 p-2.5 min-w-0">
                     <p className="text-slate-500 font-medium">
                       {lang === 'bn' ? 'পাসের হার' : 'Pass Rate'}
                     </p>
@@ -2681,8 +2698,8 @@ export function RoleDashboards({
             </div>
             <p className="mt-1 text-[11px] sm:text-xs text-teal-800 font-semibold font-mono-tabular break-words">
               {lang === 'bn'
-                ? `নম্বর এন্ট্রি: ${formatNumber(metrics.evaluatedCount, 'bn')} · ড্রাফট: ${formatNumber(totalDraftHomeroom, 'bn')}`
-                : `Marked: ${metrics.evaluatedCount} · Draft: ${totalDraftHomeroom}`}
+                ? `সম্পূর্ণ: ${formatNumber(metrics.evaluatedCount, 'bn')} · আংশিক: ${formatNumber(metrics.partialEvaluatedCount, 'bn')} · ড্রাফট: ${formatNumber(totalDraftHomeroom, 'bn')}`
+                : `Complete: ${metrics.evaluatedCount} · Partial: ${metrics.partialEvaluatedCount} · Draft: ${totalDraftHomeroom}`}
             </p>
           </button>
 
@@ -3300,8 +3317,53 @@ export function RoleDashboards({
               ? `নতুন শিক্ষার্থী ভর্তির জন্য মাদ্রাসা অফিসে যোগাযোগ করুন। ভর্তির তারিখ ও আসন সম্পর্কে অফিস থেকেই নিশ্চিত তথ্য পাবেন। নিচে শ্রেণিভিত্তিক ফি তালিকা দেওয়া হলো (শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')})। সহোদর থাকলে প্রথমজন পূর্ণ ফি, অন্যরা ৫০% ছাড়ে অর্ধেক মাসিক বেতন দেবেন।`
               : `For new admissions, please contact the madrasa office for confirmed dates and seats. Class-wise fees are listed below (${academicYear}). For siblings, the first child pays full fee and others get 50% off monthly tuition.`}
           </p>
-          <div className="overflow-x-auto -mx-2 px-2">
-            <table className="w-full min-w-[560px] text-xs sm:text-sm">
+          {/* Mobile card layout for public admission fees (zero clipping) */}
+          <div className="md:hidden space-y-2">
+            {sortedClasses.map((cls) => {
+              const rates = getClassFeeRates(cls);
+              return (
+                <div
+                  key={cls.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2 min-w-0"
+                >
+                  <p className="text-sm font-bold text-[#092C44]">
+                    {lang === 'bn' ? cls.nameBn : cls.nameEn || cls.nameBn}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 text-xs font-mono-tabular">
+                    <div className="min-w-0">
+                      <span className="block text-slate-500 font-sans">
+                        {lang === 'bn' ? 'মাসিক বেতন' : 'Monthly'}
+                      </span>
+                      <span className="font-semibold text-slate-900">৳{formatNumber(rates.monthlyFee, lang)}</span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-slate-500 font-sans">
+                        {lang === 'bn' ? 'ভর্তি ফি' : 'Admission'}
+                      </span>
+                      <span className="font-semibold text-slate-900">৳{formatNumber(rates.admissionFee, lang)}</span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-slate-500 font-sans">
+                        {lang === 'bn' ? 'সেশন + উন্নয়ন' : 'Session + Dev.'}
+                      </span>
+                      <span className="font-semibold text-slate-900">
+                        ৳{formatNumber(rates.sessionFee + rates.developmentFee, lang)}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block text-slate-500 font-sans">
+                        {lang === 'bn' ? 'পরীক্ষা ফি' : 'Exam Fee'}
+                      </span>
+                      <span className="font-semibold text-slate-900">৳{formatNumber(rates.examFee, lang)}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-xs sm:text-sm">
               <thead>
                 <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
                   <th className="py-2 pr-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>

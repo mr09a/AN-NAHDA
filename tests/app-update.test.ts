@@ -22,8 +22,8 @@ describe('deterministic monotonic Android version', () => {
     expect(computeAndroidVersion(27)).toEqual({
       buildNumber: 27,
       versionCode: 200000027,
-      versionName: '1.0.27',
-      tag: 'v1.0.27',
+      versionName: '2.0.27',
+      tag: 'v2.0.27',
     });
   });
 
@@ -38,6 +38,7 @@ describe('deterministic monotonic Android version', () => {
     // Legacy scheme was epoch-seconds/10 (~179.7M in Dec 2026).
     expect(computeAndroidVersion(13).versionCode).toBeGreaterThan(179_999_999);
     expect(compareVersions(computeAndroidVersion(25).versionName, '1.0.12')).toBe(1);
+    expect(compareVersions(computeAndroidVersion(25).versionName, '1.0.99')).toBe(1);
   });
 
   test('rejects invalid counts', () => {

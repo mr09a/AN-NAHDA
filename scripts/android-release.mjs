@@ -6,7 +6,7 @@
 //
 // Version scheme (deterministic + monotonic along `main` history):
 //   buildNumber  = git commit count of HEAD (fetch-depth: 0 in CI)
-//   versionName  = 1.0.<buildNumber>          e.g. 1.0.27
+//   versionName  = 2.0.<buildNumber>          e.g. 2.0.27
 //   versionCode  = 200_000_000 + buildNumber  e.g. 200000027
 // The 200,000,000 base is safely above every legacy time-based versionCode
 // (epoch-seconds/10 was ~179,700,000 in Dec 2026) and far below Android's
@@ -28,7 +28,7 @@ export function computeAndroidVersion(commitCount) {
   if (versionCode > VERSION_CODE_MAX) {
     throw new Error(`versionCode ${versionCode} exceeds Android limit ${VERSION_CODE_MAX}`);
   }
-  const versionName = `1.0.${count}`;
+  const versionName = `2.0.${count}`;
   return { buildNumber: count, versionCode, versionName, tag: `v${versionName}` };
 }
 

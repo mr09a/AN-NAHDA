@@ -178,33 +178,69 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
       )}
 
       {summary.users.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border">
-          <table className="w-full min-w-[520px] text-sm">
-            <thead>
-              <tr className="border-b text-left text-xs opacity-70">
-                <th className="p-2">{bn ? 'ব্যবহারকারী' : 'User'}</th>
-                <th className="p-2">{bn ? 'রোল' : 'Role'}</th>
-                <th className="p-2 text-right">{bn ? 'রিড' : 'Reads'}</th>
-                <th className="p-2 text-right">{bn ? 'রাইট' : 'Writes'}</th>
-                <th className="p-2 text-right">{bn ? 'মোট' : 'Total'}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.users.map((u) => (
-                <tr key={u.uid} className="border-b last:border-0">
-                  <td className="p-2 font-semibold">
-                    {u.name}
-                    {u.studentName ? <span className="block text-xs font-normal opacity-70">{bn ? `শিক্ষার্থী: ${u.studentName}` : `Student: ${u.studentName}`}</span> : null}
-                  </td>
-                  <td className="p-2">{bn ? ROLE_BN[u.role] || u.role : u.role}</td>
-                  <td className="p-2 text-right">{num(u.reads)}</td>
-                  <td className="p-2 text-right">{num(u.writes)}</td>
-                  <td className="p-2 text-right font-bold">{num(u.total)}</td>
+        <>
+          <div className="md:hidden space-y-2">
+            {summary.users.map((u) => (
+              <div key={u.uid} className="rounded-xl border border-slate-200 p-3 space-y-1.5 min-w-0">
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{u.name}</p>
+                    {u.studentName ? (
+                      <p className="text-xs opacity-70 truncate">
+                        {bn ? `শিক্ষার্থী: ${u.studentName}` : `Student: ${u.studentName}`}
+                      </p>
+                    ) : null}
+                  </div>
+                  <span className="text-xs font-medium opacity-75 shrink-0">
+                    {bn ? ROLE_BN[u.role] || u.role : u.role}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-slate-100 text-xs font-mono-tabular">
+                  <div>
+                    <span className="block opacity-60 font-sans">{bn ? 'রিড' : 'Reads'}</span>
+                    <span className="font-semibold">{num(u.reads)}</span>
+                  </div>
+                  <div className="text-center">
+                    <span className="block opacity-60 font-sans">{bn ? 'রাইট' : 'Writes'}</span>
+                    <span className="font-semibold">{num(u.writes)}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="block opacity-60 font-sans">{bn ? 'মোট' : 'Total'}</span>
+                    <span className="font-bold">{num(u.total)}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto rounded-xl border">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-left text-xs opacity-70">
+                  <th className="p-2">{bn ? 'ব্যবহারকারী' : 'User'}</th>
+                  <th className="p-2">{bn ? 'রোল' : 'Role'}</th>
+                  <th className="p-2 text-right">{bn ? 'রিড' : 'Reads'}</th>
+                  <th className="p-2 text-right">{bn ? 'রাইট' : 'Writes'}</th>
+                  <th className="p-2 text-right">{bn ? 'মোট' : 'Total'}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {summary.users.map((u) => (
+                  <tr key={u.uid} className="border-b last:border-0">
+                    <td className="p-2 font-semibold">
+                      {u.name}
+                      {u.studentName ? <span className="block text-xs font-normal opacity-70">{bn ? `শিক্ষার্থী: ${u.studentName}` : `Student: ${u.studentName}`}</span> : null}
+                    </td>
+                    <td className="p-2">{bn ? ROLE_BN[u.role] || u.role : u.role}</td>
+                    <td className="p-2 text-right">{num(u.reads)}</td>
+                    <td className="p-2 text-right">{num(u.writes)}</td>
+                    <td className="p-2 text-right font-bold">{num(u.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );

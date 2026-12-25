@@ -35,7 +35,11 @@ import {
 } from '../lib/i18n';
 import { getAssetUrl } from '../lib/appVersion';
 import { trashDaysLeft } from '../lib/trash';
-import { useBackLayer } from '../lib/backNavigation';
+import {
+  getLastInteractionElement,
+  restoreScrollAndOrigin,
+  useBackLayer,
+} from '../lib/backNavigation';
 import { todayLocalDateKey } from '../lib/calendar';
 import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
 import { exportStudentsCsv } from '../lib/workspaceService';
@@ -163,13 +167,27 @@ export function StudentsAndMissingView({
     issueDate: string;
   } | null>(null);
 
+  const [enteredClassFromAll, setEnteredClassFromAll] = useState(false);
+
   const profileSheetRef = useRef<HTMLDivElement | null>(null);
   const profileScrollRef = useRef<HTMLDivElement | null>(null);
   const tcReturnStudentRef = useRef<StudentAdmission | null>(null);
   const lastFocusedStudentIdRef = useRef<string | null>(null);
+  const allClassesScrollYRef = useRef<number>(0);
+  const lastClassTriggerRef = useRef<HTMLElement | null>(null);
   const tcSheetRef = useRef<HTMLDivElement | null>(null);
   const rosterPrintRef = useRef<HTMLDivElement | null>(null);
   const classSummaryPrintRef = useRef<HTMLDivElement | null>(null);
+
+  const returnToAllClasses = () => {
+    setEnteredClassFromAll(false);
+    onClassFilterChange('all');
+    setSearchQuery('');
+    setRosterFilter('all');
+    setStatusFilter('all');
+    onMissingDocFilterChange('all');
+    restoreScrollAndOrigin(allClassesScrollYRef.current, lastClassTriggerRef.current);
+  };
 
   const closeTcModal = () => {
     setTcModal(null);
@@ -186,6 +204,11 @@ export function StudentsAndMissingView({
     if (stu) setProfileStudent(stu);
   };
 
+  useBackLayer(
+    mode === 'students' && selectedClassId !== 'all' && enteredClassFromAll,
+    'students-class-drilldown',
+    returnToAllClasses
+  );
   useBackLayer(Boolean(profileStudent), 'student-profile-modal', () => {
     setShowDangerActions(false);
     setProfileStudent(null);
@@ -539,6 +562,15 @@ export function StudentsAndMissingView({
   };
 
   const handleClassChange = (classId: string) => {
+    if (mode === 'students' && classId === 'all') {
+      returnToAllClasses();
+      return;
+    }
+    if (mode === 'students' && !isInsideClassMode && classId !== 'all') {
+      allClassesScrollYRef.current = typeof window !== 'undefined' ? window.scrollY || 0 : 0;
+      lastClassTriggerRef.current = getLastInteractionElement();
+      setEnteredClassFromAll(true);
+    }
     onClassFilterChange(classId);
     if (mode === 'students') {
       // Choosing a class must open that class list immediately, even if a
@@ -548,7 +580,7 @@ export function StudentsAndMissingView({
       setStatusFilter('all');
       onMissingDocFilterChange('all');
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleMissingDocChange = (docId: string) => {
@@ -596,14 +628,7 @@ export function StudentsAndMissingView({
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={() => {
-                  onClassFilterChange('all');
-                  setSearchQuery('');
-                  setRosterFilter('all');
-                  setStatusFilter('all');
-                  onMissingDocFilterChange('all');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onClick={returnToAllClasses}
                 className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />

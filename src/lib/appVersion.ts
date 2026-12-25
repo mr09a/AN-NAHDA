@@ -3,7 +3,7 @@ const env: Record<string, string | undefined> =
 
 // Permanent Android package ID — must never change (see docs/ANDROID_APK_RELEASE.md).
 export const APP_ID = env.VITE_APP_ID || 'com.annahda.madrasa.portal';
-export const APP_VERSION = env.VITE_APP_VERSION || '1.0.0';
+export const APP_VERSION = env.VITE_APP_VERSION || '2.0.0';
 export const BUILD_NUMBER = Number(env.VITE_BUILD_NUMBER || '0') || 0;
 // Android versionCode baked into this build (0 for web/PWA builds).
 export const VERSION_CODE = Number(env.VITE_VERSION_CODE || '0') || 0;
@@ -361,7 +361,7 @@ export function evaluateGithubReleaseNewer(
 
   // 2) Fallback (older releases without a published versionCode, or builds
   //    without baked metadata): numeric version comparison. versionName is
-  //    1.0.<commit-count>, so this is monotonic with versionCode.
+  //    2.0.<commit-count>, so this is monotonic with versionCode.
   const cmp = compareVersions(remote.version, local.localVersion);
   if (cmp !== 0) return cmp > 0;
 
@@ -396,7 +396,7 @@ export async function checkGithubPagesLiveVersion(
     };
     const remoteEpoch = Number(data.buildEpoch || 0);
     const remoteBuild = Number(data.buildNumber || 0);
-    const version = (data.version || '1.0.0').trim();
+    const version = (data.version || '2.0.0').trim();
     const gitSha = (data.gitSha || '').trim();
     const isGithubPagesHost =
       typeof window !== 'undefined' &&

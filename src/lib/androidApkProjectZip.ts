@@ -177,7 +177,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = (System.getenv("APK_VERSION_CODE")?.toIntOrNull() ?: ${200000000 + Math.floor(Date.now() / 100000)})
-        versionName = "1.0.\${System.getenv("GITHUB_RUN_NUMBER") ?: "1"}"
+        versionName = "2.0.\${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
     signingConfigs {
@@ -376,12 +376,25 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack();
-                } else {
-                    setEnabled(false);
-                    getOnBackPressedDispatcher().onBackPressed();
-                }
+                webView.evaluateJavascript(
+                    "(function(){if(typeof window.__annahdaHandleBack==='function'){return window.__annahdaHandleBack()?'handled':'exit';}return 'missing';})()",
+                    value -> {
+                        if ("\"handled\"".equals(value)) {
+                            return;
+                        }
+                        if ("\"exit\"".equals(value)) {
+                            setEnabled(false);
+                            getOnBackPressedDispatcher().onBackPressed();
+                            return;
+                        }
+                        if (webView.canGoBack()) {
+                            webView.goBack();
+                        } else {
+                            setEnabled(false);
+                            getOnBackPressedDispatcher().onBackPressed();
+                        }
+                    }
+                );
             }
         });
     }

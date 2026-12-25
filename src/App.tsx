@@ -163,8 +163,14 @@ import {
 import {
   ensureBackHistoryGuard,
   getBackStackDepth,
+  getLastInteractionElement,
+  installGestureHistoryGuard,
+  markBackGuardConsumed,
   popTopBackLayer,
+  restoreScrollAndOrigin,
+  subscribeBackStack,
   useBackLayer,
+  type NavHistoryEntry,
 } from './lib/backNavigation';
 import {
   getBrowserNotificationPermission,
@@ -422,6 +428,7 @@ export default function App() {
       }
     };
     const updateTab = () => {
+      if (suppressHashChangeRef.current) return;
       const tab = tabFromHash(window.location.hash);
       if (tab) setActiveTab(tab);
     };
@@ -436,8 +443,9 @@ export default function App() {
   }, []);
 
   const [navHistory, setNavHistory] = useState<
-    Array<{ tab: ActiveTab; filterClassId: string; filterMissingDocId: string }>
+    Array<NavHistoryEntry<ActiveTab, SettingsSection>>
   >([]);
+  const [backStackDepth, setBackStackDepth] = useState<number>(() => getBackStackDepth());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [filterClassId, setFilterClassId] = useState<string>('all');
   const [routineDay, setRoutineDay] = useState<string | undefined>(undefined);
@@ -511,10 +519,16 @@ export default function App() {
   const guardianSignInInFlightRef = useRef(false);
   const workspaceIdRef = useRef<string>(workspace?.id || 'madrasa-annahda-global');
   workspaceIdRef.current = workspace?.id || 'madrasa-annahda-global';
-  const handleBackRef = useRef<(fromSystemBack?: boolean) => void>(() => {});
+  const handleBackRef = useRef<
+    (fromSystemBack?: boolean, source?: 'ui' | 'popstate' | 'capacitor' | 'native') => boolean
+  >(() => false);
   const exitConfirmUntilRef = useRef<number>(0);
   const lastBackHandledAtRef = useRef<number>(0);
   const programmaticExitRef = useRef<boolean>(false);
+  const suppressHashChangeRef = useRef<boolean>(false);
+  const navHistorySeqRef = useRef<number>(1);
+  const originElMapRef = useRef<Map<number, HTMLElement>>(new Map());
+  const lastTabScrollRef = useRef<Map<ActiveTab, number>>(new Map());
   const loggedSessionKeyRef = useRef<string>('');
   const quotaExhaustedUntilRef = useRef<number>(0);
   const lastForcedPublicNonceRef = useRef<number>(0);
@@ -1792,24 +1806,33 @@ export default function App() {
     };
   }, [lang, students.length, feePayments.length, backupHealthTick]);
 
-  // Global Back Button listener (Browser popstate + Capacitor Android hardware Back)
-  // Always closes open documents/modals -> drawers -> visited history -> overview BEFORE exiting.
+  // Global Back Button listener (Browser popstate + Capacitor Android + WebView MainActivity bridge)
+  // Always closes open documents/modals -> drill-downs -> drawers -> visited history (restoring exact scroll & button) -> overview BEFORE exiting.
   useEffect(() => {
     try {
-      window.history.replaceState({ annahdaRoot: true }, '');
+      const currentState = window.history.state as { annahdaRoot?: boolean } | null;
+      if (!currentState?.annahdaRoot) {
+        window.history.replaceState({ annahdaRoot: true }, '');
+      }
       ensureBackHistoryGuard('rootGuard');
     } catch {
       // ignore restricted history environments
     }
 
+    const cleanupGestureGuard = installGestureHistoryGuard(() => 'gestureRootGuard');
+    const unsubscribeStack = subscribeBackStack(() => {
+      setBackStackDepth(getBackStackDepth());
+    });
+
     const onPopState = () => {
       if (programmaticExitRef.current) return;
-      handleBackRef.current(true);
+      markBackGuardConsumed();
+      handleBackRef.current(true, 'popstate');
     };
     window.addEventListener('popstate', onPopState);
 
-    let capRemove: (() => void) | null = null;
-    const capAppPlugin = (window as unknown as {
+    const win = window as unknown as {
+      __annahdaHandleBack?: () => boolean;
       Capacitor?: {
         Plugins?: {
           App?: {
@@ -1821,24 +1844,65 @@ export default function App() {
           };
         };
       };
-    }).Capacitor?.Plugins?.App;
+    };
 
-    if (capAppPlugin?.addListener) {
+    win.__annahdaHandleBack = () => handleBackRef.current(true, 'native');
+
+    let disposed = false;
+    let capRemove: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let retryCount = 0;
+
+    const attachCapacitorBack = () => {
+      if (disposed || capRemove) return true;
+      const capAppPlugin = win.Capacitor?.Plugins?.App;
+      if (!capAppPlugin?.addListener) return false;
+
       const maybePromise = capAppPlugin.addListener('backButton', () => {
-        handleBackRef.current(true);
+        handleBackRef.current(true, 'capacitor');
       });
-      if (maybePromise && typeof (maybePromise as Promise<{ remove: () => void }>).then === 'function') {
+      if (
+        maybePromise &&
+        typeof (maybePromise as Promise<{ remove: () => void }>).then === 'function'
+      ) {
         void (maybePromise as Promise<{ remove: () => void }>).then((handle) => {
-          capRemove = () => handle.remove();
+          if (disposed) {
+            handle.remove();
+          } else {
+            capRemove = () => handle.remove();
+          }
         });
-      } else if (maybePromise && typeof (maybePromise as { remove: () => void }).remove === 'function') {
+      } else if (
+        maybePromise &&
+        typeof (maybePromise as { remove: () => void }).remove === 'function'
+      ) {
         capRemove = () => (maybePromise as { remove: () => void }).remove();
       }
+      return true;
+    };
+
+    if (!attachCapacitorBack()) {
+      retryTimer = window.setInterval(() => {
+        retryCount += 1;
+        if (attachCapacitorBack() || retryCount >= 8) {
+          if (retryTimer !== null) {
+            window.clearInterval(retryTimer);
+            retryTimer = null;
+          }
+        }
+      }, 400);
     }
 
     return () => {
+      disposed = true;
+      if (retryTimer !== null) {
+        window.clearInterval(retryTimer);
+      }
       window.removeEventListener('popstate', onPopState);
+      cleanupGestureGuard();
+      unsubscribeStack();
       capRemove?.();
+      delete win.__annahdaHandleBack;
     };
   }, []);
 
@@ -3016,17 +3080,39 @@ export default function App() {
       (opts?.classId === undefined || opts.classId === filterClassId) &&
       (opts?.missingDocId === undefined || opts.missingDocId === filterMissingDocId);
 
+    const currentScrollY = typeof window !== 'undefined' ? window.scrollY || 0 : 0;
+    lastTabScrollRef.current.set(activeTab, currentScrollY);
+
     if (!sameSpot) {
-      setNavHistory((prev) => [
-        ...prev.slice(-19),
-        {
-          tab: activeTab,
-          filterClassId,
-          filterMissingDocId,
-        },
-      ]);
+      const entryId = navHistorySeqRef.current++;
+      const originEl = getLastInteractionElement();
+      if (originEl) {
+        originElMapRef.current.set(entryId, originEl);
+      }
+      setNavHistory((prev) => {
+        const nextList: Array<NavHistoryEntry<ActiveTab, SettingsSection>> = [
+          ...prev.slice(-19),
+          {
+            id: entryId,
+            tab: activeTab,
+            filterClassId,
+            filterMissingDocId,
+            settingsSection,
+            scrollY: currentScrollY,
+            ts: Date.now(),
+          },
+        ];
+        const keptIds = new Set(nextList.map((item) => item.id));
+        originElMapRef.current.forEach((_el, key) => {
+          if (!keptIds.has(key)) originElMapRef.current.delete(key);
+        });
+        return nextList;
+      });
       try {
-        window.history.pushState({ annahdaNav: true }, '');
+        window.history.pushState(
+          { annahdaGuard: true, annahdaNav: true, tag: nextTab, ts: Date.now() },
+          ''
+        );
       } catch {
         // ignore history error
       }
@@ -3040,9 +3126,17 @@ export default function App() {
       setSettingsSectionNonce((n) => n + 1);
     }
     setActiveTab(nextTab);
-    try { window.history.replaceState(window.history.state, '', `#/${nextTab}`); } catch { /* ignore */ }
+    suppressHashChangeRef.current = true;
+    try {
+      window.history.replaceState(window.history.state, '', `#/${nextTab}`);
+    } catch {
+      /* ignore */
+    }
+    window.setTimeout(() => {
+      suppressHashChangeRef.current = false;
+    }, 0);
     setMobileMenuOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleEnableNotificationsAndStorage = async () => {
@@ -3130,66 +3224,88 @@ export default function App() {
     );
   };
 
-  const handleGlobalBack = (fromSystemBack = false) => {
+  const handleGlobalBack = (
+    fromSystemBack = false,
+    source: 'ui' | 'popstate' | 'capacitor' | 'native' = fromSystemBack ? 'popstate' : 'ui'
+  ): boolean => {
     const ts = Date.now();
     if (fromSystemBack && ts - lastBackHandledAtRef.current < 120) {
-      return;
+      return true;
     }
     lastBackHandledAtRef.current = ts;
+    const needsGuardRearm = source === 'popstate';
 
-    // 1. Always close the topmost open modal / printable document / drawer first
+    const replaceHashSilently = (tab: ActiveTab) => {
+      suppressHashChangeRef.current = true;
+      try {
+        window.history.replaceState(window.history.state, '', `#/${tab}`);
+      } catch {
+        /* ignore */
+      }
+      window.setTimeout(() => {
+        suppressHashChangeRef.current = false;
+      }, 0);
+    };
+
+    // 1. Always close the topmost open modal / printable document / drill-down / drawer first
     if (popTopBackLayer()) {
-      if (fromSystemBack) ensureBackHistoryGuard('layerUnwind');
-      return;
+      if (needsGuardRearm) ensureBackHistoryGuard('layerUnwind');
+      return true;
     }
     if (modalOpen) {
       setModalOpen(false);
-      if (fromSystemBack) ensureBackHistoryGuard('modalUnwind');
-      return;
+      if (needsGuardRearm) ensureBackHistoryGuard('modalUnwind');
+      return true;
     }
     if (notificationsOpen) {
       setNotificationsOpen(false);
-      if (fromSystemBack) ensureBackHistoryGuard('notifyUnwind');
-      return;
+      if (needsGuardRearm) ensureBackHistoryGuard('notifyUnwind');
+      return true;
     }
     if (pinModalOpen) {
       setPinModalOpen(false);
-      if (fromSystemBack) ensureBackHistoryGuard('pinUnwind');
-      return;
+      if (needsGuardRearm) ensureBackHistoryGuard('pinUnwind');
+      return true;
     }
     if (androidGuideOpen) {
       setAndroidGuideOpen(false);
-      if (fromSystemBack) ensureBackHistoryGuard('guideUnwind');
-      return;
+      if (needsGuardRearm) ensureBackHistoryGuard('guideUnwind');
+      return true;
     }
     if (mobileMenuOpen) {
       setMobileMenuOpen(false);
-      if (fromSystemBack) ensureBackHistoryGuard('drawerUnwind');
-      return;
+      if (needsGuardRearm) ensureBackHistoryGuard('drawerUnwind');
+      return true;
     }
 
-    // 2. Step backward through visited sub-dashboards / tabs
+    // 2. Step backward through visited sub-dashboards / tabs, restoring exact scroll position & trigger button
     if (navHistory.length > 0) {
       const prev = navHistory[navHistory.length - 1];
+      const originEl = originElMapRef.current.get(prev.id) || null;
+      originElMapRef.current.delete(prev.id);
       setNavHistory((list) => list.slice(0, -1));
       setActiveTab(prev.tab);
       setFilterClassId(prev.filterClassId);
       setFilterMissingDocId(prev.filterMissingDocId);
-      try { window.history.replaceState(window.history.state, '', `#/${prev.tab}`); } catch { /* ignore */ }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      if (fromSystemBack) ensureBackHistoryGuard('tabStepBack');
-      return;
+      if (prev.settingsSection !== undefined) {
+        setSettingsSection(prev.settingsSection);
+      }
+      replaceHashSilently(prev.tab);
+      restoreScrollAndOrigin(prev.scrollY, originEl);
+      if (needsGuardRearm) ensureBackHistoryGuard('tabStepBack');
+      return true;
     }
 
-    // 3. Always return to Main Dashboard ('overview') before ever exiting the app
+    // 3. Always return to Main Dashboard ('overview') at its last remembered scroll position before ever exiting
     if (activeTab !== 'overview') {
+      const overviewScrollY = lastTabScrollRef.current.get('overview') ?? 0;
       setActiveTab('overview');
       setFilterClassId('all');
       setFilterMissingDocId('all');
-      try { window.history.replaceState(window.history.state, '', '#/overview'); } catch { /* ignore */ }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      if (fromSystemBack) ensureBackHistoryGuard('returnToOverview');
-      return;
+      replaceHashSilently('overview');
+      restoreScrollAndOrigin(overviewScrollY, null);
+      if (needsGuardRearm) ensureBackHistoryGuard('returnToOverview');
+      return true;
     }
 
     // 4. Only on Main Dashboard ('overview') with no open modals/history: require 2nd Back press within 2.5s
@@ -3200,27 +3316,32 @@ export default function App() {
         }).Capacitor?.Plugins?.App;
         if (capAppPlugin?.exitApp) {
           capAppPlugin.exitApp();
-          return;
+          return false;
+        }
+        if (source === 'native') {
+          return false;
         }
         programmaticExitRef.current = true;
         window.history.go(-2);
-        return;
+        return false;
       }
 
       exitConfirmUntilRef.current = ts + 2500;
-      ensureBackHistoryGuard('overviewExitConfirm');
+      if (needsGuardRearm) ensureBackHistoryGuard('overviewExitConfirm');
       showToast(
         lang === 'bn'
           ? 'অ্যাপ থেকে বের হতে আবার ব্যাক চাপুন'
           : 'Press Back again to exit app'
       );
+      return true;
     }
+    return false;
   };
 
   handleBackRef.current = handleGlobalBack;
 
   const showGlobalBackButton =
-    activeTab !== 'overview' || navHistory.length > 0 || getBackStackDepth() > 0;
+    activeTab !== 'overview' || navHistory.length > 0 || backStackDepth > 0;
 
   const handleOpenAddModal = (classId?: string) => {
     if (!verifyUnlockOrPrompt('নতুন ভর্তি')) return;

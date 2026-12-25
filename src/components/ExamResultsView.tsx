@@ -408,15 +408,18 @@ export function ExamResultsView({
   );
   const allPublished =
     resultsByStudentId.size > 0 && publishedCount === resultsByStudentId.size;
-  // Publish completeness: active students of the class with no result yet.
+  // Publish completeness: active students with no result yet, plus students
+  // whose saved result is missing one or more subjects (e.g. 2/7 entered).
   const missingResultCount = classStudents.filter(
     (stu) =>
       (!stu.enrollmentStatus || stu.enrollmentStatus === 'active') &&
       !resultsByStudentId.has(stu.id)
   ).length;
-  const publishKey = `${selectedClassId}|${examYear}|${selectedTerm}|${missingResultCount}|${resultsByStudentId.size}`;
+  const incompleteResultCount = selectedClassProgress.partialCount;
+  const hasPublishGap = missingResultCount > 0 || incompleteResultCount > 0;
+  const publishKey = `${selectedClassId}|${examYear}|${selectedTerm}|${missingResultCount}|${incompleteResultCount}|${resultsByStudentId.size}`;
   const publishConfirmPending =
-    missingResultCount > 0 && publishConfirmKey === publishKey;
+    hasPublishGap && publishConfirmKey === publishKey;
 
   // The publish button is always visible on the results page (staff);
   // when it cannot be used, the reason is shown instead of hiding it.
@@ -1057,15 +1060,33 @@ export function ExamResultsView({
                 : lang === 'bn'
                   ? `প্রকাশিত ${formatNumber(publishedCount, 'bn')}/${formatNumber(resultsByStudentId.size, 'bn')} জন। প্রকাশ করলে অভিভাবকরা নিজের সন্তানের রিপোর্ট কার্ড ও মেধাক্রম দেখতে পাবেন।`
                   : `Published ${publishedCount}/${resultsByStudentId.size}. Publishing lets guardians see their own child report card and merit.`}
-              {!publishBlockedReason && missingResultCount > 0 && (
+              {!publishBlockedReason && hasPublishGap && (
                 <span className="block mt-1 font-bold text-amber-800">
                   {lang === 'bn'
-                    ? `⚠️ এই শ্রেণির ${formatNumber(missingResultCount, 'bn')} জন শিক্ষার্থীর ফলাফল এখনো এন্ট্রি হয়নি।`
-                    : `⚠️ ${missingResultCount} student(s) in this class have no result entered yet.`}
+                    ? `⚠️ ${[
+                        incompleteResultCount > 0
+                          ? `${formatNumber(incompleteResultCount, 'bn')} জন শিক্ষার্থীর বিষয় অসম্পূর্ণ (মোট বাকি বিষয়: ${formatNumber(selectedClassProgress.remainingSubjectsCount, 'bn')}টি)`
+                          : '',
+                        missingResultCount > 0
+                          ? `${formatNumber(missingResultCount, 'bn')} জন শিক্ষার্থীর কোনো নম্বরই এন্ট্রি হয়নি`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' এবং ')}।`
+                    : `⚠️ ${[
+                        incompleteResultCount > 0
+                          ? `${incompleteResultCount} student(s) have incomplete subjects (${selectedClassProgress.remainingSubjectsCount} subject(s) left)`
+                          : '',
+                        missingResultCount > 0
+                          ? `${missingResultCount} student(s) have no result entered yet`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' and ')}.`}
                   {publishConfirmPending &&
                     (lang === 'bn'
                       ? ' তবু প্রকাশ করতে আবার “তবু প্রকাশ করুন” চাপুন।'
-                      : ' Press “Publish anyway” again to publish without them.')}
+                      : ' Press “Publish anyway” again to confirm.')}
                 </span>
               )}
             </p>
@@ -1076,9 +1097,9 @@ export function ExamResultsView({
                 title={publishBlockedReason || undefined}
                 onClick={async () => {
                   if (!onPublishResults || publishBlockedReason) return;
-                  // Incomplete class: first press only warns (how many are
-                  // missing); publishing anyway needs a second press.
-                  if (missingResultCount > 0 && !publishConfirmPending) {
+                  // Incomplete or missing class results: first press only warns;
+                  // publishing anyway needs a deliberate second press.
+                  if (hasPublishGap && !publishConfirmPending) {
                     setPublishConfirmKey(publishKey);
                     return;
                   }
@@ -1712,29 +1733,19 @@ export function ExamResultsView({
               </button>
             </div>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
-                  <th className="py-3 pl-5 pr-3">{lang === 'bn' ? 'মেধাক্রম' : 'Merit'}</th>
-                  <th className="py-3 px-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
-                  <th className="py-3 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student'}</th>
-                  <th className="py-3 px-3 text-right">{lang === 'bn' ? 'মোট নম্বর' : 'Total'}</th>
-                  <th className="py-3 px-3 text-right">{lang === 'bn' ? 'গড়' : 'Average'}</th>
-                  <th className="py-3 px-3 text-right">GPA</th>
-                  <th className="py-3 px-3 pr-5 text-center">{lang === 'bn' ? 'গ্রেড' : 'Grade'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {classStudents
-                  .map((stu) => ({ stu, res: resultsByStudentId.get(stu.id) }))
-                  .filter((row) => meritFor(row.stu.id, row.res) !== undefined)
-                  .sort(
-                    (a, b) =>
-                      (meritFor(a.stu.id, a.res) ?? 9999) -
-                      (meritFor(b.stu.id, b.res) ?? 9999)
-                  )
-                  .map(({ stu, res }) => {
+          {(() => {
+            const meritRows = classStudents
+              .map((stu) => ({ stu, res: resultsByStudentId.get(stu.id) }))
+              .filter((row) => meritFor(row.stu.id, row.res) !== undefined)
+              .sort(
+                (a, b) =>
+                  (meritFor(a.stu.id, a.res) ?? 9999) -
+                  (meritFor(b.stu.id, b.res) ?? 9999)
+              );
+            return (
+              <>
+                <div className="md:hidden print:hidden divide-y divide-slate-100">
+                  {meritRows.map(({ stu, res }) => {
                     const live = liveResultByStudentId.get(stu.id);
                     const totalObt = live ? live.totalObtained : res!.totalObtained;
                     const totalFull = live ? live.totalFullMarks : res!.totalFullMarks;
@@ -1742,35 +1753,99 @@ export function ExamResultsView({
                     const gpaVal = live ? live.gpa : res!.gpa;
                     const gradeVal = live ? live.letterGrade : res!.letterGrade;
                     return (
-                    <tr key={stu.id} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 pl-5 pr-3 font-mono-tabular font-bold text-[#092C44]">
-                        #{formatNumber(meritFor(stu.id, res) ?? '-', lang)}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono-tabular">
-                        {formatNumber(stu.classRoll ?? '-', lang)}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-slate-900">
-                        {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono-tabular font-semibold">
-                        {formatNumber(totalObt, lang)} /{' '}
-                        {formatNumber(totalFull, lang)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono-tabular">
-                        {formatNumber(avgPct, lang)}%
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono-tabular font-bold">
-                        {gpaVal.toFixed(2)}
-                      </td>
-                      <td className="py-2.5 px-3 pr-5 text-center font-mono-tabular font-bold text-emerald-700">
-                        {gradeVal}
-                      </td>
-                    </tr>
+                      <div key={stu.id} className="p-3.5 space-y-2 min-w-0">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono-tabular text-xs font-bold text-[#092C44] bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">
+                              #{formatNumber(meritFor(stu.id, res) ?? '-', lang)}
+                            </span>
+                            <span className="text-sm font-semibold text-slate-900 truncate">
+                              {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                            </span>
+                          </div>
+                          <span className="font-mono-tabular text-xs font-bold text-emerald-700 shrink-0">
+                            {gradeVal}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 rounded-lg px-2.5 py-1.5 font-mono-tabular">
+                          <div>
+                            <span className="block text-slate-500 font-sans">
+                              {lang === 'bn' ? 'রোল / মোট' : 'Roll / Total'}
+                            </span>
+                            <span className="font-semibold text-slate-900">
+                              {formatNumber(stu.classRoll ?? '-', lang)} · {formatNumber(totalObt, lang)}/{formatNumber(totalFull, lang)}
+                            </span>
+                          </div>
+                          <div className="text-center">
+                            <span className="block text-slate-500 font-sans">
+                              {lang === 'bn' ? 'গড়' : 'Average'}
+                            </span>
+                            <span className="font-semibold text-slate-900">{formatNumber(avgPct, lang)}%</span>
+                          </div>
+                          <div className="text-right">
+                            <span className="block text-slate-500 font-sans">GPA</span>
+                            <span className="font-bold text-slate-900">{gpaVal.toFixed(2)}</span>
+                          </div>
+                        </div>
+                      </div>
                     );
                   })}
-              </tbody>
-            </table>
-          </div>
+                </div>
+
+                <div className="hidden md:block print:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
+                        <th className="py-3 pl-5 pr-3">{lang === 'bn' ? 'মেধাক্রম' : 'Merit'}</th>
+                        <th className="py-3 px-3">{lang === 'bn' ? 'রোল' : 'Roll'}</th>
+                        <th className="py-3 px-3">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student'}</th>
+                        <th className="py-3 px-3 text-right">{lang === 'bn' ? 'মোট নম্বর' : 'Total'}</th>
+                        <th className="py-3 px-3 text-right">{lang === 'bn' ? 'গড়' : 'Average'}</th>
+                        <th className="py-3 px-3 text-right">GPA</th>
+                        <th className="py-3 px-3 pr-5 text-center">{lang === 'bn' ? 'গ্রেড' : 'Grade'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {meritRows.map(({ stu, res }) => {
+                        const live = liveResultByStudentId.get(stu.id);
+                        const totalObt = live ? live.totalObtained : res!.totalObtained;
+                        const totalFull = live ? live.totalFullMarks : res!.totalFullMarks;
+                        const avgPct = live ? live.averagePercent : averagePercent(res!);
+                        const gpaVal = live ? live.gpa : res!.gpa;
+                        const gradeVal = live ? live.letterGrade : res!.letterGrade;
+                        return (
+                          <tr key={stu.id} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 pl-5 pr-3 font-mono-tabular font-bold text-[#092C44]">
+                              #{formatNumber(meritFor(stu.id, res) ?? '-', lang)}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono-tabular">
+                              {formatNumber(stu.classRoll ?? '-', lang)}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-900">
+                              {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono-tabular font-semibold">
+                              {formatNumber(totalObt, lang)} /{' '}
+                              {formatNumber(totalFull, lang)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono-tabular">
+                              {formatNumber(avgPct, lang)}%
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono-tabular font-bold">
+                              {gpaVal.toFixed(2)}
+                            </td>
+                            <td className="py-2.5 px-3 pr-5 text-center font-mono-tabular font-bold text-emerald-700">
+                              {gradeVal}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
           {classSummary.failed > 0 && (
             <p className="px-6 py-3 text-xs text-red-700 border-t border-slate-100">
               {lang === 'bn'
