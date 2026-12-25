@@ -48,6 +48,10 @@ import {
   summarizeOutstandingDues,
 } from '../lib/dues';
 import { isAssignedTeacherName } from '../lib/v2/teacherTools';
+import {
+  aggregateClassResultProgress,
+  computeClassResultProgress,
+} from '../lib/resultProgress';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../lib/calendar';
 import {
@@ -357,7 +361,6 @@ export function RoleDashboards({
 
   // Financial & Academic Metrics (respects Class Teacher scoping)
   const metrics = useMemo(() => {
-    const studentIdSet = new Set(scopedStudents.map((s) => s.id));
     let docsMissingCount = 0;
     const missingList: Array<{ student: StudentAdmission; missingCount: number }> = [];
 
@@ -390,11 +393,21 @@ export function RoleDashboards({
     const monthTotalAllFees = monthReceipts.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
 
     const currentYearStr = academicYear || String(todayDate.getFullYear());
-    const scopedResults = examResults.filter(
-      (r) => studentIdSet.has(r.studentId) && r.examYear === currentYearStr
+    const classProgressRows = scopedClasses.map((cls) =>
+      computeClassResultProgress({
+        classId: cls.id,
+        students: scopedStudents.filter((s) => s.classId === cls.id),
+        configuredSubjects: examSubjects.filter((sub) => sub.classId === cls.id),
+        examResults,
+        examYear: currentYearStr,
+        term: 'annual',
+      })
     );
-    const evaluatedCount = scopedResults.length;
-    const passedCount = scopedResults.filter((r) => r.passed).length;
+    const resultAgg = aggregateClassResultProgress(classProgressRows);
+    const evaluatedCount = resultAgg.totalComplete;
+    const partialEvaluatedCount = resultAgg.totalPartial;
+    const passedCount = resultAgg.totalPassed;
+    const overallResultPct = resultAgg.overallCompletionPct;
     const todayLogs = dailyLogs.filter((l) => l.dateKey === todayCal.dateKey);
 
     return {
@@ -411,7 +424,9 @@ export function RoleDashboards({
       monthReceiptsCount: monthReceipts.length,
       monthTotalAllFees,
       evaluatedCount,
+      partialEvaluatedCount,
       passedCount,
+      overallResultPct,
       todayLogs,
     };
   }, [
@@ -420,6 +435,8 @@ export function RoleDashboards({
     feePayments,
     currentMonthPeriodKey,
     sortedClasses,
+    scopedClasses,
+    examSubjects,
     todayKey,
     currentMonthPrefix,
     academicYear,
@@ -605,43 +622,38 @@ export function RoleDashboards({
       .map((cls) => {
         const clsStudents = studentsByClass.get(cls.id) || [];
         const clsSubjects = subjectsByClass.get(cls.id) || [];
-        const clsResults = examResults.filter(
-          (r) => r.classId === cls.id && (!r.examYear || r.examYear === yearKey)
-        );
-        const evaluatedIds = new Set(clsResults.map((r) => r.studentId));
-        const passedIds = new Set(clsResults.filter((r) => r.passed).map((r) => r.studentId));
-        const publishedIds = new Set(clsResults.filter((r) => r.published).map((r) => r.studentId));
-        const studentCount = clsStudents.length;
-        const evaluatedCount = evaluatedIds.size;
-        const publishedCount = publishedIds.size;
-        const draftCount = Math.max(0, evaluatedCount - publishedCount);
-        const remainingCount = Math.max(0, studentCount - evaluatedCount);
-        const completionPct =
-          studentCount > 0 ? Math.min(100, Math.round((evaluatedCount / studentCount) * 100)) : 0;
-        const publishPct =
-          studentCount > 0 ? Math.min(100, Math.round((publishedCount / studentCount) * 100)) : 0;
+        const progress = computeClassResultProgress({
+          classId: cls.id,
+          students: clsStudents,
+          configuredSubjects: clsSubjects,
+          examResults,
+          examYear: yearKey,
+          term: 'annual',
+        });
         return {
           classObj: cls,
-          studentCount,
-          subjectCount: clsSubjects.length,
-          evaluatedCount,
-          passedCount: passedIds.size,
-          publishedCount,
-          draftCount,
-          remainingCount,
-          completionPct,
-          publishPct,
+          progress,
+          studentCount: progress.studentCount,
+          subjectCount: progress.totalSubjects,
+          completedSubjectsCount: progress.completedSubjectsCount,
+          partialSubjectsCount: progress.partialSubjectsCount,
+          remainingSubjectsCount: progress.remainingSubjectsCount,
+          evaluatedCount: progress.completeCount,
+          partialCount: progress.partialCount,
+          passedCount: progress.passedCount,
+          publishedCount: progress.publishedCount,
+          draftCount: progress.draftCompleteCount,
+          remainingCount: progress.remainingCount,
+          completionPct: progress.completionPct,
+          publishPct:
+            progress.studentCount > 0
+              ? Math.min(100, Math.round((progress.publishedCount / progress.studentCount) * 100))
+              : 0,
         };
       })
-      .filter((r) => r.studentCount > 0 || r.evaluatedCount > 0);
+      .filter((r) => r.studentCount > 0 || r.evaluatedCount > 0 || r.partialCount > 0);
 
-    const totalStudents = rows.reduce((s, r) => s + r.studentCount, 0);
-    const totalEvaluated = rows.reduce((s, r) => s + r.evaluatedCount, 0);
-    const totalPublished = rows.reduce((s, r) => s + r.publishedCount, 0);
-    const totalDraft = rows.reduce((s, r) => s + r.draftCount, 0);
-    const totalRemaining = rows.reduce((s, r) => s + r.remainingCount, 0);
-    const overallEvalPct =
-      totalStudents > 0 ? Math.min(100, Math.round((totalEvaluated / totalStudents) * 100)) : 0;
+    const agg = aggregateClassResultProgress(rows.map((r) => r.progress));
     const firstIncompleteClassId =
       rows.find((r) => r.remainingCount > 0 || r.draftCount > 0)?.classObj.id ||
       rows[0]?.classObj.id ||
@@ -649,12 +661,16 @@ export function RoleDashboards({
 
     return {
       rows,
-      totalStudents,
-      totalEvaluated,
-      totalPublished,
-      totalDraft,
-      totalRemaining,
-      overallEvalPct,
+      totalStudents: agg.totalStudents,
+      totalEvaluated: agg.totalComplete,
+      totalPartial: agg.totalPartial,
+      totalPublished: agg.totalPublished,
+      totalDraft: agg.totalDraftComplete,
+      totalRemaining: agg.totalRemaining,
+      overallEvalPct: agg.overallCompletionPct,
+      totalCompletedSubjects: agg.totalCompletedSubjects,
+      totalSubjects: agg.totalSubjects,
+      totalRemainingSubjects: agg.totalRemainingSubjects,
       firstIncompleteClassId,
     };
   }, [scopedClasses, studentsByClass, subjectsByClass, examResults, academicYear, todayDate]);
@@ -700,15 +716,15 @@ export function RoleDashboards({
                   : 'December Priority · Annual Exam & Result Command'}
               </span>
             </p>
-            <h2 className={`font-display text-base sm:text-lg font-bold mt-0.5 ${palette.heading}`}>
+            <h2 className={`font-display text-base sm:text-lg font-bold mt-0.5 break-words ${palette.heading}`}>
               {lang === 'bn'
-                ? `মূল্যায়ন ${formatNumber(annualResultBoard.totalEvaluated, 'bn')}/${formatNumber(annualResultBoard.totalStudents, 'bn')} জন (${formatNumber(annualResultBoard.overallEvalPct, 'bn')}%) · বাকি ${formatNumber(annualResultBoard.totalRemaining, 'bn')} জন`
-                : `Evaluated ${annualResultBoard.totalEvaluated}/${annualResultBoard.totalStudents} (${annualResultBoard.overallEvalPct}%) · Pending ${annualResultBoard.totalRemaining}`}
+                ? `সম্পূর্ণ ${formatNumber(annualResultBoard.totalEvaluated, 'bn')}/${formatNumber(annualResultBoard.totalStudents, 'bn')} জন (${formatNumber(annualResultBoard.overallEvalPct, 'bn')}%) · আংশিক ${formatNumber(annualResultBoard.totalPartial, 'bn')} · বাকি ${formatNumber(annualResultBoard.totalRemaining, 'bn')} জন`
+                : `Complete ${annualResultBoard.totalEvaluated}/${annualResultBoard.totalStudents} (${annualResultBoard.overallEvalPct}%) · Partial ${annualResultBoard.totalPartial} · Incomplete ${annualResultBoard.totalRemaining}`}
             </h2>
-            <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+            <p className="text-xs text-slate-600 mt-0.5 tabular-nums break-words">
               {lang === 'bn'
-                ? `প্রকাশিত: ${formatNumber(annualResultBoard.totalPublished, 'bn')} জন · প্রকাশ অপেক্ষমাণ (ড্রাফট): ${formatNumber(annualResultBoard.totalDraft, 'bn')} জন — নিচের যেকোনো শ্রেণিতে চাপ দিয়ে নম্বর ও একক/শ্রেণি মার্কশীট দেখুন।`
-                : `Published: ${annualResultBoard.totalPublished} · Draft waiting publish: ${annualResultBoard.totalDraft} — tap any class below to enter marks or download marksheets.`}
+                ? `বিষয় সম্পন্ন: ${formatNumber(annualResultBoard.totalCompletedSubjects, 'bn')}/${formatNumber(annualResultBoard.totalSubjects, 'bn')}টি (বাকি ${formatNumber(annualResultBoard.totalRemainingSubjects, 'bn')}টি) · প্রকাশিত: ${formatNumber(annualResultBoard.totalPublished, 'bn')} জন · ড্রাফট: ${formatNumber(annualResultBoard.totalDraft, 'bn')} জন`
+                : `Subjects complete: ${annualResultBoard.totalCompletedSubjects}/${annualResultBoard.totalSubjects} (${annualResultBoard.totalRemainingSubjects} remaining) · Published: ${annualResultBoard.totalPublished} · Draft: ${annualResultBoard.totalDraft}`}
             </p>
           </div>
 
@@ -734,48 +750,65 @@ export function RoleDashboards({
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
           {annualResultBoard.rows.map((row) => {
-            const complete = row.remainingCount === 0 && row.draftCount === 0 && row.evaluatedCount > 0;
+            const complete = row.progress.allCompleteAndPublished;
+            const allMarksDone = row.remainingCount === 0 && row.studentCount > 0 && row.subjectCount > 0;
             return (
               <button
                 key={row.classObj.id}
                 type="button"
                 onClick={() => onOpenResultsTab(row.classObj.id)}
-                className={`text-left rounded-xl p-3 border transition-all cursor-pointer crest-card-hover ${
+                className={`min-w-0 text-left rounded-xl p-3 border transition-all cursor-pointer crest-card-hover ${
                   complete
                     ? 'bg-emerald-50/70 border-emerald-200 hover:border-[#136F46]'
-                    : row.remainingCount > 0
-                      ? 'bg-white border-amber-300/80 hover:border-[#B45309]'
-                      : 'bg-white border-slate-200 hover:border-[#092C44]'
+                    : allMarksDone
+                      ? 'bg-white border-emerald-300/80 hover:border-[#136F46]'
+                      : row.partialCount > 0
+                        ? 'bg-amber-50/40 border-amber-300/90 hover:border-[#B45309]'
+                        : 'bg-white border-slate-200 hover:border-[#092C44]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
                   <span className="text-xs font-bold text-slate-900 truncate">
                     {lang === 'bn' ? row.classObj.nameBn : row.classObj.nameEn}
                   </span>
                   <span
                     className={`font-mono-tabular text-[11px] font-bold shrink-0 ${
-                      complete ? 'text-[#136F46]' : 'text-[#8A5E10]'
+                      allMarksDone ? 'text-[#136F46]' : row.completionPct > 0 ? 'text-[#B45309]' : 'text-slate-500'
                     }`}
                   >
                     {formatNumber(row.completionPct, lang)}%
                   </span>
                 </div>
-                <p className="mt-1 font-mono-tabular text-xs font-semibold text-slate-700">
-                  {formatNumber(row.evaluatedCount, lang)}/{formatNumber(row.studentCount, lang)}{' '}
-                  {lang === 'bn' ? 'জন' : 'done'}
+                <p className="mt-1 font-mono-tabular text-xs font-semibold text-slate-800 break-words">
+                  {lang === 'bn'
+                    ? `সম্পূর্ণ: ${formatNumber(row.evaluatedCount, 'bn')}/${formatNumber(row.studentCount, 'bn')} জন`
+                    : `Complete: ${row.evaluatedCount}/${row.studentCount}`}
                 </p>
-                <p className="mt-0.5 text-[11px] text-slate-500 truncate font-mono-tabular">
-                  {row.remainingCount > 0
+                <p className="mt-0.5 text-[11px] font-semibold font-mono-tabular break-words text-[#092C44]">
+                  {lang === 'bn'
+                    ? row.remainingSubjectsCount > 0
+                      ? `বিষয়: ${formatNumber(row.completedSubjectsCount, 'bn')}/${formatNumber(row.subjectCount, 'bn')} · বাকি: ${formatNumber(row.remainingSubjectsCount, 'bn')}টি`
+                      : `বিষয়: ${formatNumber(row.subjectCount, 'bn')}/${formatNumber(row.subjectCount, 'bn')}টি সম্পন্ন`
+                    : row.remainingSubjectsCount > 0
+                      ? `Subj: ${row.completedSubjectsCount}/${row.subjectCount} · Left: ${row.remainingSubjectsCount}`
+                      : `Subj: ${row.subjectCount}/${row.subjectCount} done`}
+                </p>
+                <p className="mt-0.5 text-[10.5px] text-slate-600 break-words font-mono-tabular">
+                  {row.partialCount > 0
                     ? lang === 'bn'
-                      ? `নম্বর বাকি: ${formatNumber(row.remainingCount, 'bn')}`
-                      : `${row.remainingCount} remaining`
-                    : row.draftCount > 0
+                      ? `আংশিক: ${formatNumber(row.partialCount, 'bn')} জন`
+                      : `Partial: ${row.partialCount}`
+                    : row.remainingCount > 0
                       ? lang === 'bn'
-                        ? `প্রকাশ বাকি: ${formatNumber(row.draftCount, 'bn')}`
-                        : `${row.draftCount} to publish`
-                      : lang === 'bn'
-                        ? 'প্রকাশিত · মার্কশীট প্রস্তুত →'
-                        : 'Published · Ready →'}
+                        ? `নম্বর বাকি: ${formatNumber(row.remainingCount, 'bn')} জন`
+                        : `${row.remainingCount} remaining`
+                      : row.draftCount > 0
+                        ? lang === 'bn'
+                          ? `প্রকাশ বাকি: ${formatNumber(row.draftCount, 'bn')} জন`
+                          : `${row.draftCount} to publish`
+                        : lang === 'bn'
+                          ? 'প্রকাশিত · মার্কশীট প্রস্তুত →'
+                          : 'Published · Ready →'}
                 </p>
               </button>
             );
@@ -1441,27 +1474,29 @@ export function RoleDashboards({
     const classAnalytics = assignedCards.map((cls) => {
       const clsStudents = studentsByClass.get(cls.id) || [];
       const clsSubjects = subjectsByClass.get(cls.id) || [];
-      const clsResults = examResults.filter(
-        (r) => r.classId === cls.id && (!r.examYear || r.examYear === currentYearStr)
-      );
-      const evaluatedIds = new Set(clsResults.map((r) => r.studentId));
-      const passedIds = new Set(clsResults.filter((r) => r.passed).map((r) => r.studentId));
-      const publishedIds = new Set(clsResults.filter((r) => r.published).map((r) => r.studentId));
-      const draftCount = Math.max(0, evaluatedIds.size - publishedIds.size);
-      const completionPct =
-        clsStudents.length > 0 ? Math.round((evaluatedIds.size / clsStudents.length) * 100) : 0;
+      const progress = computeClassResultProgress({
+        classId: cls.id,
+        students: clsStudents,
+        configuredSubjects: clsSubjects,
+        examResults,
+        examYear: currentYearStr,
+        term: 'annual',
+      });
       const passRatePct =
-        evaluatedIds.size > 0 ? Math.round((passedIds.size / evaluatedIds.size) * 100) : 0;
+        progress.completeCount > 0 ? Math.round((progress.passedCount / progress.completeCount) * 100) : 0;
       const weeklyPeriods = routines.filter((r) => r.classId === cls.id).length;
       return {
         cls,
-        studentCount: clsStudents.length,
-        subjectCount: clsSubjects.length,
-        evaluatedCount: evaluatedIds.size,
-        passedCount: passedIds.size,
-        publishedCount: publishedIds.size,
-        draftCount,
-        completionPct,
+        studentCount: progress.studentCount,
+        subjectCount: progress.totalSubjects,
+        completedSubjectsCount: progress.completedSubjectsCount,
+        remainingSubjectsCount: progress.remainingSubjectsCount,
+        evaluatedCount: progress.completeCount,
+        partialCount: progress.partialCount,
+        passedCount: progress.passedCount,
+        publishedCount: progress.publishedCount,
+        draftCount: progress.draftCompleteCount,
+        completionPct: progress.completionPct,
         passRatePct,
         weeklyPeriods,
       };
@@ -1474,10 +1509,7 @@ export function RoleDashboards({
 
     const totalPublishedCount = classAnalytics.reduce((s, r) => s + r.publishedCount, 0);
     const totalPassedCount = classAnalytics.reduce((s, r) => s + r.passedCount, 0);
-    const totalEvaluatedPct =
-      metrics.totalStudents > 0
-        ? Math.min(100, Math.round((metrics.evaluatedCount / metrics.totalStudents) * 100))
-        : 0;
+    const totalEvaluatedPct = metrics.overallResultPct;
     const overallPassPct =
       metrics.evaluatedCount > 0
         ? Math.round((totalPassedCount / metrics.evaluatedCount) * 100)
@@ -2363,27 +2395,33 @@ export function RoleDashboards({
     const homeroomStats = scopedClasses.map((cls) => {
       const clsStudents = studentsByClass.get(cls.id) || [];
       const clsSubjects = subjectsByClass.get(cls.id) || [];
-      const clsResults = examResults.filter(
-        (r) => r.classId === cls.id && (!r.examYear || r.examYear === currentYearStr)
-      );
-      const evaluatedIds = new Set(clsResults.map((r) => r.studentId));
-      const passedIds = new Set(clsResults.filter((r) => r.passed).map((r) => r.studentId));
-      const publishedIds = new Set(clsResults.filter((r) => r.published).map((r) => r.studentId));
+      const progress = computeClassResultProgress({
+        classId: cls.id,
+        students: clsStudents,
+        configuredSubjects: clsSubjects,
+        examResults,
+        examYear: currentYearStr,
+        term: 'annual',
+      });
       const missingDocsInClass = clsStudents.filter(
         (s) => s.studentType !== 'existing' && getMissingDocs(s, sortedDocs).missingRequired.length > 0
       ).length;
-      const evalPct =
-        clsStudents.length > 0 ? Math.round((evaluatedIds.size / clsStudents.length) * 100) : 0;
+      const evalPct = progress.completionPct;
       const pubPct =
-        evaluatedIds.size > 0 ? Math.round((publishedIds.size / evaluatedIds.size) * 100) : 0;
+        progress.studentCount > 0
+          ? Math.round((progress.publishedCount / progress.studentCount) * 100)
+          : 0;
       return {
         cls,
-        studentCount: clsStudents.length,
-        subjectCount: clsSubjects.length,
-        evaluatedCount: evaluatedIds.size,
-        passedCount: passedIds.size,
-        publishedCount: publishedIds.size,
-        draftCount: Math.max(0, evaluatedIds.size - publishedIds.size),
+        studentCount: progress.studentCount,
+        subjectCount: progress.totalSubjects,
+        completedSubjectsCount: progress.completedSubjectsCount,
+        remainingSubjectsCount: progress.remainingSubjectsCount,
+        evaluatedCount: progress.completeCount,
+        partialCount: progress.partialCount,
+        passedCount: progress.passedCount,
+        publishedCount: progress.publishedCount,
+        draftCount: progress.draftCompleteCount,
         missingDocsInClass,
         evalPct,
         pubPct,
@@ -2395,10 +2433,7 @@ export function RoleDashboards({
 
     const totalPublishedHomeroom = homeroomStats.reduce((s, r) => s + r.publishedCount, 0);
     const totalDraftHomeroom = homeroomStats.reduce((s, r) => s + r.draftCount, 0);
-    const totalEvalPct =
-      metrics.totalStudents > 0
-        ? Math.min(100, Math.round((metrics.evaluatedCount / metrics.totalStudents) * 100))
-        : 0;
+    const totalEvalPct = metrics.overallResultPct;
     const weekdayTabs = WEEKDAY_OPTIONS.filter((w) => !w.isWeekend);
 
     return (
@@ -2809,10 +2844,19 @@ export function RoleDashboards({
                       style={{ width: `${row.evalPct}%` }}
                     />
                   </div>
-                  <p className="text-[11px] text-slate-600 font-mono-tabular">
+                  <p className="text-[11px] text-slate-700 font-semibold font-mono-tabular break-words">
                     {lang === 'bn'
-                      ? `নম্বর এন্ট্রি: ${formatNumber(row.evaluatedCount, 'bn')} · প্রকাশিত: ${formatNumber(row.publishedCount, 'bn')} · ড্রাফট: ${formatNumber(row.draftCount, 'bn')}`
-                      : `Marked: ${row.evaluatedCount} · Published: ${row.publishedCount} · Draft: ${row.draftCount}`}
+                      ? row.remainingSubjectsCount > 0
+                        ? `বিষয়: ${formatNumber(row.completedSubjectsCount, 'bn')}/${formatNumber(row.subjectCount, 'bn')}টি · বাকি: ${formatNumber(row.remainingSubjectsCount, 'bn')}টি`
+                        : `বিষয়: ${formatNumber(row.subjectCount, 'bn')}/${formatNumber(row.subjectCount, 'bn')}টি সম্পন্ন`
+                      : row.remainingSubjectsCount > 0
+                        ? `Subjects: ${row.completedSubjectsCount}/${row.subjectCount} · Left: ${row.remainingSubjectsCount}`
+                        : `Subjects: ${row.subjectCount}/${row.subjectCount} done`}
+                  </p>
+                  <p className="text-[11px] text-slate-600 font-mono-tabular break-words">
+                    {lang === 'bn'
+                      ? `সম্পূর্ণ: ${formatNumber(row.evaluatedCount, 'bn')} · আংশিক: ${formatNumber(row.partialCount, 'bn')} · প্রকাশিত: ${formatNumber(row.publishedCount, 'bn')} · ড্রাফট: ${formatNumber(row.draftCount, 'bn')}`
+                      : `Complete: ${row.evaluatedCount} · Partial: ${row.partialCount} · Published: ${row.publishedCount} · Draft: ${row.draftCount}`}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     <button
@@ -3758,10 +3802,7 @@ export function RoleDashboards({
     metrics.monthlyExpected > 0
       ? Math.min(100, Math.round((metrics.monthlyCollected / metrics.monthlyExpected) * 100))
       : 0;
-  const resultPct =
-    metrics.totalStudents > 0
-      ? Math.min(100, Math.round((metrics.evaluatedCount / metrics.totalStudents) * 100))
-      : 0;
+  const resultPct = metrics.overallResultPct;
 
   return (
     <div className="space-y-6 animate-crest-fade-up">
@@ -3898,10 +3939,14 @@ export function RoleDashboards({
             </span>
           </p>
           <p className="mt-1 text-[11px] sm:text-xs text-[#8A5E10] font-semibold tabular-nums break-words">
-            {metrics.evaluatedCount > 0
+            {metrics.evaluatedCount > 0 || metrics.partialEvaluatedCount > 0
               ? lang === 'bn'
-                ? `উত্তীর্ণ ${formatNumber(metrics.passedCount, 'bn')} জন`
-                : `${metrics.passedCount} passed`
+                ? metrics.partialEvaluatedCount > 0
+                  ? `সম্পূর্ণ ${formatNumber(metrics.evaluatedCount, 'bn')} · আংশিক ${formatNumber(metrics.partialEvaluatedCount, 'bn')} · উত্তীর্ণ ${formatNumber(metrics.passedCount, 'bn')}`
+                  : `উত্তীর্ণ ${formatNumber(metrics.passedCount, 'bn')} জন`
+                : metrics.partialEvaluatedCount > 0
+                  ? `Complete ${metrics.evaluatedCount} · Partial ${metrics.partialEvaluatedCount} · Passed ${metrics.passedCount}`
+                  : `${metrics.passedCount} passed`
               : lang === 'bn'
                 ? 'নম্বর এন্ট্রি শুরু করুন →'
                 : 'Start marks entry →'}
@@ -4143,10 +4188,10 @@ export function RoleDashboards({
             <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
               <div className="h-full bg-[#092C44] rounded-full transition-all" style={{ width: `${resultPct}%` }} />
             </div>
-            <p className="text-xs text-slate-600 font-mono-tabular">
+            <p className="text-xs text-slate-600 font-mono-tabular break-words">
               {lang === 'bn'
-                ? `মূল্যায়ন সম্পন্ন: ${formatNumber(metrics.evaluatedCount, 'bn')} / ${formatNumber(metrics.totalStudents, 'bn')} জন`
-                : `Evaluated: ${metrics.evaluatedCount} / ${metrics.totalStudents} students`}
+                ? `সম্পূর্ণ: ${formatNumber(metrics.evaluatedCount, 'bn')} / ${formatNumber(metrics.totalStudents, 'bn')} জন · আংশিক: ${formatNumber(metrics.partialEvaluatedCount, 'bn')} জন`
+                : `Complete: ${metrics.evaluatedCount} / ${metrics.totalStudents} · Partial: ${metrics.partialEvaluatedCount}`}
             </p>
           </div>
         </div>
