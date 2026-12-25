@@ -65,8 +65,38 @@ export function PosterFeeStructureSection({
             : 'Admission, session and development fees and monthly tuition by class'}
         </p>
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-sm min-w-[520px]">
+      {/* Mobile card layout: all fees visible at once with zero horizontal clipping */}
+      <div className="md:hidden divide-y divide-slate-100">
+        {rows.map(({ posterRow, rates }) => (
+          <div key={posterRow.classId} className="p-3.5 space-y-2">
+            <p className="text-sm font-bold text-[#092C44]">
+              {lang === 'bn' ? posterRow.nameBn : posterRow.nameEn}
+            </p>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span className="text-slate-500 truncate">{lang === 'bn' ? 'ভর্তি ফি' : 'Admission'}</span>
+                <span className="font-mono-tabular font-semibold text-slate-800 shrink-0">{money(rates.admissionFee)}</span>
+              </div>
+              <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span className="text-slate-500 truncate">{lang === 'bn' ? 'সেশন ফি' : 'Session'}</span>
+                <span className="font-mono-tabular font-semibold text-slate-800 shrink-0">{money(rates.sessionFee)}</span>
+              </div>
+              <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span className="text-slate-500 truncate">{lang === 'bn' ? 'উন্নয়ন ফি' : 'Development'}</span>
+                <span className="font-mono-tabular font-semibold text-slate-800 shrink-0">{money(rates.developmentFee)}</span>
+              </div>
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <span className="text-[#0F5A38] font-medium truncate">{lang === 'bn' ? 'মাসিক বেতন' : 'Monthly'}</span>
+                <span className="font-mono-tabular font-bold text-[#092C44] shrink-0">{money(rates.monthlyFee)}</span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop table layout */}
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
           <thead>
             <tr className="bg-[#092C44] text-white text-xs font-semibold">
               <th className="py-2.5 pl-4 sm:pl-6 pr-3">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>

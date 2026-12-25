@@ -431,30 +431,54 @@ export function ReportsView({
               )}
 
               {report.byClass.length > 0 && (
-                <div className="overflow-x-auto -mx-2 px-2">
-                  <table className="w-full min-w-[560px] text-xs sm:text-base">
-                    <thead>
-                      <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
-                        <th className="py-2 pr-3">{bn ? 'শ্রেণি' : 'Class'}</th>
-                        <th className="py-2 pr-3 text-right">{bn ? 'শিক্ষার্থী' : 'Students'}</th>
-                        <th className="py-2 pr-3 text-right">{bn ? 'নতুন ভর্তি' : 'New'}</th>
-                        <th className="py-2 pr-3 text-right">{bn ? 'আদায়' : 'Collected'}</th>
-                        <th className="py-2 text-right">{bn ? 'বকেয়া' : 'Dues'}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="font-mono-tabular">
-                      {report.byClass.map((row) => (
-                        <tr key={row.classId} className="border-b border-slate-100 hover:bg-slate-50/70">
-                          <td className="py-2 pr-3 font-sans font-semibold text-slate-900">{classLabel(row.classId)}</td>
-                          <td className="py-2 pr-3 text-right">{num(row.students)}</td>
-                          <td className="py-2 pr-3 text-right">{num(row.newAdmissions)}</td>
-                          <td className="py-2 pr-3 text-right text-[#136F46] font-semibold">{money(row.feeCollected)}</td>
-                          <td className="py-2 text-right text-amber-700 font-semibold">{money(row.dues)}</td>
+                <>
+                  <div className="md:hidden print:hidden divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                    {report.byClass.map((row) => (
+                      <div key={row.classId} className="p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-slate-900">{classLabel(row.classId)}</span>
+                          <span className="text-xs font-mono-tabular text-slate-500">
+                            {num(row.students)} {bn ? 'জন' : 'stu'} · {bn ? 'নতুন' : 'new'} {num(row.newAdmissions)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-xs font-mono-tabular">
+                          <div className="rounded bg-emerald-50 border border-emerald-200 px-2 py-1 flex items-center justify-between gap-1">
+                            <span className="font-sans text-[#0F5A38]">{bn ? 'আদায়' : 'Collected'}</span>
+                            <span className="font-bold text-[#136F46]">{money(row.feeCollected)}</span>
+                          </div>
+                          <div className="rounded bg-amber-50 border border-amber-200 px-2 py-1 flex items-center justify-between gap-1">
+                            <span className="font-sans text-amber-900">{bn ? 'বকেয়া' : 'Dues'}</span>
+                            <span className="font-bold text-amber-800">{money(row.dues)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden md:block print:block overflow-x-auto">
+                    <table className="w-full text-xs sm:text-base">
+                      <thead>
+                        <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
+                          <th className="py-2 pr-3">{bn ? 'শ্রেণি' : 'Class'}</th>
+                          <th className="py-2 pr-3 text-right">{bn ? 'শিক্ষার্থী' : 'Students'}</th>
+                          <th className="py-2 pr-3 text-right">{bn ? 'নতুন ভর্তি' : 'New'}</th>
+                          <th className="py-2 pr-3 text-right">{bn ? 'আদায়' : 'Collected'}</th>
+                          <th className="py-2 text-right">{bn ? 'বকেয়া' : 'Dues'}</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="font-mono-tabular">
+                        {report.byClass.map((row) => (
+                          <tr key={row.classId} className="border-b border-slate-100 hover:bg-slate-50/70">
+                            <td className="py-2 pr-3 font-sans font-semibold text-slate-900">{classLabel(row.classId)}</td>
+                            <td className="py-2 pr-3 text-right">{num(row.students)}</td>
+                            <td className="py-2 pr-3 text-right">{num(row.newAdmissions)}</td>
+                            <td className="py-2 pr-3 text-right text-[#136F46] font-semibold">{money(row.feeCollected)}</td>
+                            <td className="py-2 text-right text-amber-700 font-semibold">{money(row.dues)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
 
@@ -581,8 +605,8 @@ export function ReportsView({
                   {bn ? 'নির্বাচিত শ্রেণিতে কোনো শিক্ষার্থীর বকেয়া নেই।' : 'No students with outstanding dues.'}
                 </p>
               ) : (
-                <div className="overflow-x-auto -mx-2 px-2">
-                  <table className="w-full min-w-[560px] text-xs sm:text-base">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-base">
                     <thead>
                       <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
                         <th className="py-2 pr-3">{bn ? 'নাম' : 'Name'}</th>
@@ -742,8 +766,8 @@ export function ReportsView({
                   {bn ? 'নির্বাচিত সময়ে কোনো রসিদ পাওয়া যায়নি।' : 'No receipts found for the selected period.'}
                 </p>
               ) : (
-                <div className="overflow-x-auto -mx-2 px-2">
-                  <table className="w-full min-w-[680px] text-xs sm:text-base">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-base">
                     <thead>
                       <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
                         <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt No.'}</th>

@@ -3609,29 +3609,39 @@ export default function App() {
           <div className={`min-w-0 p-3 rounded-xl border ${solar.headerDarkSurface ? 'bg-[#102235] border-[#213F5C]' : 'bg-white border-slate-200'}`}>
             <div className="flex items-center justify-between gap-1.5 mb-0.5">
               <div className="flex items-center gap-1.5 min-w-0">
-                {displayRole !== 'viewer' ? (
+                {bootResolving ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-slate-400 animate-spin shrink-0" />
+                ) : displayRole !== 'viewer' ? (
                   <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${solar.headerDarkSurface ? 'text-[#7CE5BA]' : 'text-[#136F46]'}`} />
                 ) : (
                   <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 )}
                 <span className={`text-xs font-bold truncate ${solar.headerDarkSurface ? 'text-white' : 'text-slate-900'}`}>
-                  {displayRoleMeta.label}
+                  {bootResolving
+                    ? lang === 'bn'
+                      ? 'লগইন যাচাই হচ্ছে...'
+                      : 'Checking session...'
+                    : displayRoleMeta.label}
                 </span>
               </div>
-              {isPreviewingOtherRole && (
+              {!bootResolving && isPreviewingOtherRole && (
                 <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 shrink-0">
                   {lang === 'bn' ? 'প্রিভিউ' : 'Preview'}
                 </span>
               )}
             </div>
             <p className={`text-xs leading-tight truncate ${solar.headerDarkSurface ? 'text-slate-300' : 'text-slate-500'}`}>
-              {isPreviewingOtherRole
-                ? displayRoleMeta.description
-                : activeMember?.displayName ||
-                  verifiedEmail ||
-                  (portalRole === 'guardian'
-                    ? guardianStudents[0]?.guardianName || access?.guardian?.displayName || access?.guardian?.phone || ''
-                    : roleMeta.description)}
+              {bootResolving
+                ? lang === 'bn'
+                  ? 'অনুগ্রহ করে একটু অপেক্ষা করুন'
+                  : 'Please wait a moment'
+                : isPreviewingOtherRole
+                  ? displayRoleMeta.description
+                  : activeMember?.displayName ||
+                    verifiedEmail ||
+                    (portalRole === 'guardian'
+                      ? guardianStudents[0]?.guardianName || access?.guardian?.displayName || access?.guardian?.phone || ''
+                      : roleMeta.description)}
             </p>
           </div>
 
@@ -3639,7 +3649,18 @@ export default function App() {
             <PWAInstallButton lang={lang} darkSurface={solar.headerDarkSurface} onNotify={showToast} />
           </div>
 
-          {portalRole !== 'viewer' ? (
+          {bootResolving ? (
+            <div
+              className={`w-full min-h-[38px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium rounded-lg border ${
+                solar.headerDarkSurface
+                  ? 'text-slate-300 bg-[#102235] border-[#213F5C]'
+                  : 'text-slate-500 bg-white border-slate-200'
+              }`}
+            >
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              <span>{lang === 'bn' ? 'যাচাই হচ্ছে...' : 'Checking...'}</span>
+            </div>
+          ) : portalRole !== 'viewer' ? (
             <div className="space-y-1.5">
               {portalRole !== 'admin' && portalRole !== 'guardian' && (
                 <button
@@ -3774,7 +3795,19 @@ export default function App() {
 
             {/* Right Zone */}
             <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 md:justify-self-end">
-              {portalRole !== 'viewer' ? (
+              {bootResolving ? (
+                <span
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-xl border whitespace-nowrap shrink-0 ${
+                    solar.headerDarkSurface
+                      ? 'text-slate-200 bg-white/10 border-white/15'
+                      : 'text-slate-600 bg-slate-100 border-slate-200'
+                  }`}
+                  aria-live="polite"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span className="hidden sm:inline">{lang === 'bn' ? 'যাচাই হচ্ছে...' : 'Checking...'}</span>
+                </span>
+              ) : portalRole !== 'viewer' ? (
                 <button
                   type="button"
                   onClick={() => void handleLockSession()}

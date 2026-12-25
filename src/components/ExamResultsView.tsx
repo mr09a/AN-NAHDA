@@ -23,6 +23,7 @@ import {
 } from '../lib/printDocument';
 import { getDualCalendarSnapshot } from '../lib/calendar';
 import {
+  buildCanonicalExamSubjectsForClass,
   calculateStudentExamSummary,
   getBoardSubjectsForClass,
   getGradeFromPercentage,
@@ -234,6 +235,7 @@ export function ExamResultsView({
   const meritRef = useRef<HTMLElement | null>(null);
   const marksheetSheetRef = useRef<HTMLDivElement | null>(null);
   const admitSheetRef = useRef<HTMLDivElement | null>(null);
+  const autoSeedTriedRef = useRef<Set<string>>(new Set());
 
   useBackLayer(Boolean(editingStudent), 'exam-marks-modal', () => setEditingStudent(null));
   useBackLayer(Boolean(marksheetModal), 'exam-marksheet-modal', () =>
@@ -270,27 +272,42 @@ export function ExamResultsView({
     [examSubjects, selectedClassId]
   );
 
-  // Board subjects not loaded yet (e.g. Play): CSV must not be blocked.
-  // Fall back to the standard subject list for this class, using the same
-  // canonical ids the seeder writes (`<classId>-subj-<n>`), so any marks
-  // already entered still line up. The reason is shown to the user.
+  // Auto-load official BMEB board subjects once per unseeded class (e.g. Class 3 or Class 5)
+  // when an Admin opens the class, so marks entry and marksheets work cleanly without manual steps.
+  useEffect(() => {
+    if (
+      !canManageSubjects ||
+      readOnlyGuardian ||
+      !selectedClassId ||
+      classSubjects.length > 0 ||
+      seeding ||
+      autoSeedTriedRef.current.has(selectedClassId)
+    ) {
+      return;
+    }
+    autoSeedTriedRef.current.add(selectedClassId);
+    setSeeding(true);
+    setActionError(null);
+    void onSeedBoardSubjects(selectedClassId)
+      .catch((err) => {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : lang === 'bn'
+              ? 'বোর্ড বিষয় স্বয়ংক্রিয়ভাবে লোড করা যায়নি — নিচের বাটনে চাপুন।'
+              : 'Could not auto-load board subjects — press the button below.'
+        );
+      })
+      .finally(() => {
+        setSeeding(false);
+      });
+  }, [canManageSubjects, readOnlyGuardian, selectedClassId, classSubjects.length, seeding, onSeedBoardSubjects, lang]);
+
+  // Board subjects not loaded yet (e.g. offline or pending auto-seed): use the
+  // canonical BMEB subject list so CSV export and marksheets always stay accurate.
   const csvSubjects = useMemo<ExamSubject[]>(() => {
     if (classSubjects.length > 0) return classSubjects;
-    return getBoardSubjectsForClass(selectedClassId).map((tpl, idx) => ({
-      id: `${selectedClassId}-subj-${idx + 1}`.replace(/[^a-zA-Z0-9_-]/g, ''),
-      classId: selectedClassId,
-      code: tpl.code,
-      nameBn: tpl.nameBn,
-      nameEn: tpl.nameEn,
-      fullMarks: tpl.fullMarks,
-      writtenMarks: tpl.writtenMarks,
-      mcqMarks: tpl.mcqMarks,
-      oralPracticalMarks: tpl.oralPracticalMarks,
-      passMarks: tpl.passMarks,
-      order: idx + 1,
-      isOptional: tpl.isOptional,
-      updatedAt: null,
-    }));
+    return buildCanonicalExamSubjectsForClass(selectedClassId);
   }, [classSubjects, selectedClassId]);
   const usingFallbackCsvSubjects = classSubjects.length === 0;
 
@@ -1003,10 +1020,14 @@ export function ExamResultsView({
         </div>
 
         {!readOnlyGuardian && usingFallbackCsvSubjects && classStudents.length > 0 && (
-          <p className="text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3">
-            {lang === 'bn'
-              ? `⚠️ ${classObj?.nameBn || selectedClassId}-এর বোর্ড বিষয় এখনো লোড হয়নি। তাই CSV এক্সপোর্ট বন্ধ না করে আদর্শ ফলব্যাক বিষয় (${formatNumber(csvSubjects.length, 'bn')}টি) দিয়ে তৈরি করা হবে। নম্বর এন্ট্রির জন্য নিচ থেকে বিষয় লোড করুন।`
-              : `⚠️ Board subjects are not loaded for ${classObj?.nameEn || selectedClassId} yet. CSV export stays available using standard fallback subjects (${csvSubjects.length}). Load subjects below for marks entry.`}
+          <p className={`text-xs font-medium rounded-lg p-3 border ${seeding ? 'text-[#092C44] bg-sky-50 border-sky-200' : 'text-amber-900 bg-amber-50 border-amber-200'}`}>
+            {seeding
+              ? lang === 'bn'
+                ? `${classObj?.nameBn || selectedClassId}-এর বোর্ড অনুমোদিত বিষয়সমূহ স্বয়ংক্রিয়ভাবে লোড হচ্ছে...`
+                : `Automatically loading board subjects for ${classObj?.nameEn || selectedClassId}...`
+              : lang === 'bn'
+                ? `⚠️ ${classObj?.nameBn || selectedClassId}-এর বোর্ড বিষয় এখনো ডাটাবেসে সংরক্ষিত হয়নি। মার্কশীট ও CSV আদর্শ বোর্ড বিষয় (${formatNumber(csvSubjects.length, 'bn')}টি) ব্যবহার করছে। স্থায়ীভাবে সংরক্ষণের জন্য নিচের বাটনে চাপুন।`
+                : `⚠️ Board subjects are not saved yet for ${classObj?.nameEn || selectedClassId}. Marksheets and CSV are using standard board subjects (${csvSubjects.length}). Press the button below to save permanently.`}
           </p>
         )}
 

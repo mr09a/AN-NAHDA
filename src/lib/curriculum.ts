@@ -152,6 +152,30 @@ export function getBoardSubjectsForClass(classId: string): SubjectTemplate[] {
   return EBTEDAYEE_LOWER_SUBJECTS;
 }
 
+/**
+ * Returns the canonical ExamSubject list for a class using the exact same IDs
+ * written by `seedBoardSubjectsForClass` (`<classId>-subj-<n>`), so unseeded
+ * classes (e.g. Class 3 or Class 5 before first Firestore seed) still resolve
+ * official BMEB subjects, codes, and marks distribution seamlessly.
+ */
+export function buildCanonicalExamSubjectsForClass(classId: string): ExamSubject[] {
+  return getBoardSubjectsForClass(classId).map((tpl, idx) => ({
+    id: `${classId}-subj-${idx + 1}`.replace(/[^a-zA-Z0-9_-]/g, ''),
+    classId,
+    code: tpl.code,
+    nameBn: tpl.nameBn,
+    nameEn: tpl.nameEn,
+    fullMarks: tpl.fullMarks,
+    writtenMarks: tpl.writtenMarks,
+    mcqMarks: tpl.mcqMarks,
+    oralPracticalMarks: tpl.oralPracticalMarks,
+    passMarks: tpl.passMarks,
+    order: idx + 1,
+    isOptional: tpl.isOptional,
+    updatedAt: null,
+  }));
+}
+
 export function getCurriculumMetaForClass(classId: string): CurriculumMeta {
   const subjects = getBoardSubjectsForClass(classId);
   const totalFullMarks = subjects.reduce((sum, s) => sum + s.fullMarks, 0);

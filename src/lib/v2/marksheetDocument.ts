@@ -1,4 +1,5 @@
 import {
+  buildCanonicalExamSubjectsForClass,
   getCurriculumMetaForClass,
   getGradeFromGpa,
   getGradeFromPercentage,
@@ -467,14 +468,23 @@ export function buildMarksheetBatchBundle(input: {
     // so the class summary, merit and topper cannot drift from the sheets.
     const classStudents = students.filter((st) => st.classId === cls.id);
     const evaluationByStudentId = new Map<string, SubjectEvaluation>();
+    const defaultClassSubjects =
+      configuredSubjects.length > 0
+        ? configuredSubjects
+        : buildCanonicalExamSubjectsForClass(cls.id);
+    const defaultSubjectIds = new Set(defaultClassSubjects.map((s) => s.id));
+
     for (const stu of classStudents) {
       const res = resultByStudentId.get(stu.id);
+      const hasLegacyUnknownKeys =
+        configuredSubjects.length === 0 &&
+        res &&
+        Object.keys(res.marksBySubject || {}).length > 0 &&
+        Object.keys(res.marksBySubject || {}).every((k) => !defaultSubjectIds.has(k));
       const subjectsForSheet =
-        configuredSubjects.length > 0
-          ? configuredSubjects
-          : res
-            ? buildFallbackSubjectsForResult(res)
-            : [];
+        hasLegacyUnknownKeys && res
+          ? buildFallbackSubjectsForResult(res)
+          : defaultClassSubjects;
       const placeholder: ExamResult = res ?? {
         id: `unentered_${year}_${term}_${stu.id}`,
         examYear: year,
@@ -657,13 +667,7 @@ export function buildMarksheetBatchBundle(input: {
 
       const evaluation =
         evaluationByStudentId.get(stu.id) ??
-        evaluateSubjects(
-          configuredSubjects.length > 0
-            ? configuredSubjects
-            : buildFallbackSubjectsForResult(res),
-          res,
-          highestForSheet
-        );
+        evaluateSubjects(defaultClassSubjects, res, highestForSheet);
       const subjectRows = evaluation.rows;
       const enteredSubjects = subjectRows.filter((r) => r.entered);
       const {

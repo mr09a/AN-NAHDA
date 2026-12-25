@@ -205,28 +205,28 @@ export function AccountsView({ lang, entries, feePayments = [], customCategories
             className={inputClass}
           />
         </label>
-        <div className="grid sm:grid-cols-3 gap-3 mt-4">
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4 min-w-0">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 sm:p-4">
             <p className="text-sm font-semibold text-emerald-800 flex items-center gap-1.5">
-              <TrendingUp className="w-4 h-4" /> {bn ? 'মোট আয়' : 'Total income'}
+              <TrendingUp className="w-4 h-4 shrink-0" /> {bn ? 'মোট আয়' : 'Total income'}
             </p>
-            <p className="font-mono-tabular text-2xl font-bold text-emerald-900 mt-1">{money(combinedIncome)}</p>
-            <p className="text-xs sm:text-sm text-emerald-800 mt-1 font-mono-tabular">
+            <p className="font-mono-tabular text-xl sm:text-2xl font-bold text-emerald-900 mt-1 break-words">{money(combinedIncome)}</p>
+            <p className="text-xs sm:text-sm text-emerald-800 mt-1 font-mono-tabular break-words">
               {bn ? 'ফি আদায়' : 'Fees'} {money(monthFeeSummary.total)} ({formatNumber(monthFeeSummary.count, lang)}{bn ? ' রসিদ' : ' rcpts'}) ·{' '}
               {bn ? 'খাতার আয় (ফি ছাড়া)' : 'Ledger income (excl. fees)'} {money(summary.income)}
             </p>
           </div>
-          <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-red-200 bg-red-50 p-3.5 sm:p-4">
             <p className="text-sm font-semibold text-red-800 flex items-center gap-1.5">
-              <TrendingDown className="w-4 h-4" /> {bn ? 'মোট ব্যয়' : 'Total expense'}
+              <TrendingDown className="w-4 h-4 shrink-0" /> {bn ? 'মোট ব্যয়' : 'Total expense'}
             </p>
-            <p className="font-mono-tabular text-2xl font-bold text-red-900 mt-1">{money(summary.expense)}</p>
+            <p className="font-mono-tabular text-xl sm:text-2xl font-bold text-red-900 mt-1 break-words">{money(summary.expense)}</p>
           </div>
-          <div className="rounded-xl border border-slate-300 bg-slate-50 p-4">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-slate-50 p-3.5 sm:p-4">
             <p className="text-sm font-semibold text-slate-700 flex items-center gap-1.5">
-              <Wallet className="w-4 h-4" /> {bn ? 'নিট স্থিতি (আয় − ব্যয়)' : 'Net Balance'}
+              <Wallet className="w-4 h-4 shrink-0" /> {bn ? 'নিট স্থিতি (আয় − ব্যয়)' : 'Net Balance'}
             </p>
-            <p className={`font-mono-tabular text-2xl font-bold mt-1 ${combinedBalance >= 0 ? 'text-[#092C44]' : 'text-red-700'}`}>
+            <p className={`font-mono-tabular text-xl sm:text-2xl font-bold mt-1 break-words ${combinedBalance >= 0 ? 'text-[#092C44]' : 'text-red-700'}`}>
               {money(combinedBalance)}
             </p>
           </div>
@@ -459,37 +459,64 @@ export function AccountsView({ lang, entries, feePayments = [], customCategories
             {bn ? 'নির্বাচিত মাসে কোনো ফি রসিদ নেই।' : 'No fee receipts this month.'}
           </p>
         ) : (
-          <div className="overflow-x-auto -mx-2 px-2 mt-2">
-            <table className="w-full min-w-[520px] text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
-                  <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt No.'}</th>
-                  <th className="py-2 pr-3">{bn ? 'তারিখ' : 'Date'}</th>
-                  <th className="py-2 pr-3">{bn ? 'খাত / সময়কাল' : 'Head / Period'}</th>
-                  <th className="py-2 text-right">{bn ? 'আয় (৳)' : 'Income (৳)'}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {monthFeeReceipts.map((p) => (
-                  <tr key={p.id} className="border-b border-slate-100">
-                    <td className="py-2 pr-3 font-mono-tabular font-semibold text-[#092C44] whitespace-nowrap">
-                      {formatReceiptNo(p)}
-                    </td>
-                    <td className="py-2 pr-3 font-mono-tabular text-slate-600 whitespace-nowrap">{p.dateKey || '—'}</td>
-                    <td className="py-2 pr-3 text-slate-700">
+          <>
+            {/* Mobile card layout: zero horizontal clipping */}
+            <ul className="md:hidden divide-y divide-slate-100 mt-2">
+              {monthFeeReceipts.map((p) => (
+                <li key={p.id} className="py-2.5 flex items-start justify-between gap-2.5 min-w-0">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-slate-900 break-words">
                       {(bn ? p.periodLabelBn : p.periodLabelEn) || p.feeType}
-                      {p.entryType && p.entryType !== 'payment'
-                        ? ` · ${p.entryType}`
-                        : ''}
-                    </td>
-                    <td className={`py-2 text-right font-mono-tabular font-bold whitespace-nowrap ${p.paidAmount >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                      {p.paidAmount >= 0 ? '+' : '−'}{money(Math.abs(p.paidAmount))}
-                    </td>
+                      {p.entryType && p.entryType !== 'payment' ? ` · ${p.entryType}` : ''}
+                    </p>
+                    <p className="text-xs font-mono-tabular text-slate-500 mt-0.5 break-words">
+                      {formatReceiptNo(p)} · {p.dateKey || '—'}
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mono-tabular text-sm font-bold whitespace-nowrap shrink-0 ${
+                      p.paidAmount >= 0 ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    {p.paidAmount >= 0 ? '+' : '−'}{money(Math.abs(p.paidAmount))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            {/* Desktop table layout */}
+            <div className="hidden md:block overflow-x-auto mt-2">
+              <table className="w-full text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b-2 border-slate-300 text-left text-[#092C44]">
+                    <th className="py-2 pr-3">{bn ? 'রসিদ নং' : 'Receipt No.'}</th>
+                    <th className="py-2 pr-3">{bn ? 'তারিখ' : 'Date'}</th>
+                    <th className="py-2 pr-3">{bn ? 'খাত / সময়কাল' : 'Head / Period'}</th>
+                    <th className="py-2 text-right">{bn ? 'আয় (৳)' : 'Income (৳)'}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {monthFeeReceipts.map((p) => (
+                    <tr key={p.id} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-mono-tabular font-semibold text-[#092C44] whitespace-nowrap">
+                        {formatReceiptNo(p)}
+                      </td>
+                      <td className="py-2 pr-3 font-mono-tabular text-slate-600 whitespace-nowrap">{p.dateKey || '—'}</td>
+                      <td className="py-2 pr-3 text-slate-700">
+                        {(bn ? p.periodLabelBn : p.periodLabelEn) || p.feeType}
+                        {p.entryType && p.entryType !== 'payment'
+                          ? ` · ${p.entryType}`
+                          : ''}
+                      </td>
+                      <td className={`py-2 text-right font-mono-tabular font-bold whitespace-nowrap ${p.paidAmount >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                        {p.paidAmount >= 0 ? '+' : '−'}{money(Math.abs(p.paidAmount))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 

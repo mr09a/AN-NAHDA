@@ -1446,44 +1446,44 @@ export function FeesView({
                               </div>
                             </div>
                           ) : (
-                            <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-center font-mono-tabular text-xs">
-                              <div>
-                                <p className="text-xs font-sans text-slate-500">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-center font-mono-tabular text-xs min-w-0">
+                              <div className="min-w-0 rounded bg-white/80 px-1.5 py-1 border border-slate-100">
+                                <p className="text-[11px] font-sans text-slate-500 break-words">
                                   {lang === 'bn' ? 'মাসিক বেতন' : 'Monthly'}
                                 </p>
-                                <p className="font-bold text-[#092C44] mt-0.5">
+                                <p className="font-bold text-[#092C44] mt-0.5 break-words">
                                   ৳{formatNumber(rates.monthlyFee, lang)}
                                 </p>
                               </div>
-                              <div>
-                                <p className="text-xs font-sans text-slate-500">
+                              <div className="min-w-0 rounded bg-white/80 px-1.5 py-1 border border-slate-100">
+                                <p className="text-[11px] font-sans text-slate-500 break-words">
                                   {lang === 'bn' ? 'ভর্তি ফি' : 'Admission'}
                                 </p>
-                                <p className="font-bold text-slate-900 mt-0.5">
+                                <p className="font-bold text-slate-900 mt-0.5 break-words">
                                   ৳{formatNumber(rates.admissionFee, lang)}
                                 </p>
                               </div>
-                              <div>
-                                <p className="text-xs font-sans text-slate-500">
+                              <div className="min-w-0 rounded bg-white/80 px-1.5 py-1 border border-slate-100">
+                                <p className="text-[11px] font-sans text-slate-500 break-words">
                                   {lang === 'bn' ? 'সেশন ফি' : 'Session Fee'}
                                 </p>
-                                <p className="font-bold text-slate-900 mt-0.5">
+                                <p className="font-bold text-slate-900 mt-0.5 break-words">
                                   ৳{formatNumber(rates.sessionFee, lang)}
                                 </p>
                               </div>
-                              <div>
-                                <p className="text-xs font-sans text-slate-500">
+                              <div className="min-w-0 rounded bg-white/80 px-1.5 py-1 border border-slate-100">
+                                <p className="text-[11px] font-sans text-slate-500 break-words">
                                   {lang === 'bn' ? 'উন্নয়ন ফি' : 'Development Fee'}
                                 </p>
-                                <p className="font-bold text-slate-900 mt-0.5">
+                                <p className="font-bold text-slate-900 mt-0.5 break-words">
                                   ৳{formatNumber(rates.developmentFee, lang)}
                                 </p>
                               </div>
-                              <div>
-                                <p className="text-xs font-sans text-slate-500">
+                              <div className="col-span-2 sm:col-span-1 min-w-0 rounded bg-emerald-50/70 px-1.5 py-1 border border-emerald-100">
+                                <p className="text-[11px] font-sans text-slate-600 break-words">
                                   {lang === 'bn' ? 'পরীক্ষা ফি' : 'Exam Fee'}
                                 </p>
-                                <p className="font-bold text-emerald-700 mt-0.5">
+                                <p className="font-bold text-emerald-700 mt-0.5 break-words">
                                   ৳{formatNumber(rates.examFee, lang)}
                                 </p>
                               </div>
@@ -2288,8 +2288,8 @@ export function FeesView({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto -mx-2 px-2">
-                <table className="w-full min-w-[480px] text-[11px] sm:text-xs text-left border-collapse border border-slate-200">
+                <div className="overflow-x-auto">
+                <table className="w-full text-[11px] sm:text-xs text-left border-collapse border border-slate-200 table-fixed">
                   <thead>
                     <tr className="bg-slate-100 border-b border-slate-200 text-xs font-semibold text-slate-700">
                       <th className="py-2.5 px-3 border-r border-slate-200">
