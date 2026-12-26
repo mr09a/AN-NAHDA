@@ -7,6 +7,7 @@ import {
   getDocs,
   getDocsFromCache,
   limit,
+  onSnapshot,
   orderBy,
   query,
   startAfter,
@@ -86,12 +87,17 @@ import {
   mergeRowsById,
   needsFullSync,
   PUBLIC_NOTICE_TTL_MS,
+  RESULTS_SYNC_TTL_MS,
   shouldLogPortalLogin,
   shouldRefreshFromServer,
   SUBJECTS_SYNC_TTL_MS,
   writeCachedDashboardSummary,
   type DataScope,
 } from './lib/v2/cachePolicy';
+import {
+  computeDeltaCursorSinceMs,
+  computeMaxServerTimestampMs,
+} from './lib/examSync';
 import { examResultId, normalizeExamYear, resultTerm } from './lib/reportCard';
 import {
   deleteExamScheduleEntry,
@@ -418,6 +424,21 @@ export default function App() {
     () => new Set(getRequiredScopesForTab(tabFromHash(window.location.hash) || 'overview', null))
   );
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+  const [isPageVisible, setIsPageVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+  );
+  const [examResultsReadyNonce, setExamResultsReadyNonce] = useState(0);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibility = () => {
+      setIsPageVisible(document.visibilityState !== 'hidden');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     const updateOnline = () => {
@@ -1148,7 +1169,19 @@ export default function App() {
           markDataLoaded();
           return;
         }
+        const useServerCursor = options?.deltaCollection === 'examResults';
+        const nextCursorFrom = (rows: Array<{ updatedAt?: unknown }>) => {
+          if (!useServerCursor) return Date.now();
+          const maxServer = computeMaxServerTimestampMs(rows);
+          return maxServer > 0 ? maxServer : 0;
+        };
+        const markResultsReadyIfApplicable = () => {
+          if (useServerCursor && !disposed) {
+            setExamResultsReadyNonce((n) => n + 1);
+          }
+        };
         if (!shouldForceScoped && !shouldRefreshFromServer(activeWorkspaceId, path, ttlMs, hasCached)) {
+          markResultsReadyIfApplicable();
           markDataLoaded();
           return;
         }
@@ -1164,7 +1197,10 @@ export default function App() {
             lastSyncMs > 0;
 
           if (canDeltaSync) {
-            const sinceTs = Timestamp.fromMillis(Math.max(0, lastSyncMs - 120_000));
+            const sinceMs = useServerCursor
+              ? computeDeltaCursorSinceMs(lastSyncMs)
+              : Math.max(0, lastSyncMs - 120_000);
+            const sinceTs = Timestamp.fromMillis(sinceMs);
             const deltaSnap = await getDocs(
               query(
                 col(options!.deltaCollection!),
@@ -1182,8 +1218,16 @@ export default function App() {
                 );
                 cachedRows = mergeRowsById(cachedRows, incoming);
                 applyRows(cachedRows);
+                const serverMs = nextCursorFrom(incoming as Array<{ updatedAt?: unknown }>);
+                if (serverMs > lastSyncMs) {
+                  markCollectionSynced(activeWorkspaceId, path, serverMs);
+                } else if (!useServerCursor) {
+                  markCollectionSynced(activeWorkspaceId, path);
+                }
+              } else if (!useServerCursor) {
+                markCollectionSynced(activeWorkspaceId, path);
               }
-              markCollectionSynced(activeWorkspaceId, path);
+              markResultsReadyIfApplicable();
               setUsingPhoneCache(false);
               markDataLoaded();
               return;
@@ -1213,7 +1257,11 @@ export default function App() {
           cachedRows = docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T);
           hasKnownCache = true;
           applyRows(cachedRows);
-          markFullSynced(activeWorkspaceId, path);
+          const fullCursorMs = useServerCursor
+            ? nextCursorFrom(cachedRows as Array<{ updatedAt?: unknown }>) || Date.now()
+            : Date.now();
+          markFullSynced(activeWorkspaceId, path, fullCursorMs);
+          markResultsReadyIfApplicable();
           setUsingPhoneCache(false);
           markDataLoaded();
         } catch (err) {
@@ -1249,7 +1297,11 @@ export default function App() {
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
     const kind = access?.kind || 'none';
     const isStaff =
-      kind === 'admin' || kind === 'moderator' || kind === 'teacher' || kind === 'class_teacher';
+      kind === 'admin' ||
+      kind === 'head_teacher' ||
+      kind === 'moderator' ||
+      kind === 'teacher' ||
+      kind === 'class_teacher';
     const isOffice = kind === 'admin' || kind === 'moderator';
     const approvedStudentIds = access?.studentIds || [];
 
@@ -1323,7 +1375,7 @@ export default function App() {
             'examResults',
             (rows) => setExamResults(dedupeExamResults(rows)),
             {
-              ttlMs: MEDIUM_CHURN_TTL_MS,
+              ttlMs: RESULTS_SYNC_TTL_MS,
               deltaCollection: 'examResults',
               deltaField: 'updatedAt',
             }
@@ -1434,12 +1486,29 @@ export default function App() {
           setAccessRequests([]);
         }
       }
-    } else if (kind === 'teacher' || kind === 'class_teacher') {
-      setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setDailyLogs([]); setGuardians([]); setGuardianLinks([]); setMemberInvites([]); setAccessRequests([]);
+    } else if (kind === 'head_teacher' || kind === 'teacher' || kind === 'class_teacher') {
+      setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setGuardians([]); setGuardianLinks([]); setMemberInvites([]); setAccessRequests([]);
       setGuardianMessageReads([]); setGuardianRequests([]);
       setMembers(access?.member ? [access.member] : []);
+      if (kind !== 'head_teacher') {
+        setDailyLogs([]);
+      }
 
       if (hasScope('logs')) {
+        if (kind === 'head_teacher') {
+          loadCachedFirst<DailyLog>(
+            query(col('dailyLogs'), orderBy('createdAt', 'desc')),
+            'dailyLogs',
+            setDailyLogs,
+            {
+              pageSize: 150,
+              ttlMs: MEDIUM_CHURN_TTL_MS,
+              deltaCollection: 'dailyLogs',
+              deltaField: 'createdAt',
+              sortRows: sortNewestFirst,
+            }
+          );
+        }
         const teacherActivityScopeRows = new Map<string, ActivityLog>();
         const teacherActivityOwnRows = new Map<string, ActivityLog>();
         const syncTeacherActivityLogs = () => {
@@ -1526,7 +1595,7 @@ export default function App() {
           'examResults',
           (rows) => setExamResults(dedupeExamResults(rows)),
           {
-            ttlMs: MEDIUM_CHURN_TTL_MS,
+            ttlMs: RESULTS_SYNC_TTL_MS,
             deltaCollection: 'examResults',
             deltaField: 'updatedAt',
           }
@@ -1718,6 +1787,86 @@ export default function App() {
     activatedScopes.has('messages'),
     activatedScopes.has('logs'),
     activatedScopes.has('staff_admin'),
+  ]);
+
+  // 2d. Ultra-low-read real-time delta listener for examResults.
+  // Watches ONLY documents updated after the last confirmed SERVER timestamp
+  // (minus a 5-min safety overlap so skewed phone clocks never miss marks).
+  // Automatically pauses while offline or when the phone/tab is in background.
+  useEffect(() => {
+    if (!workspace || !authUser || !isOnline || !isPageVisible) return;
+    if (!activatedScopes.has('results')) return;
+    const kind = access?.kind || 'none';
+    if (kind !== 'admin' && kind !== 'head_teacher' && kind !== 'teacher' && kind !== 'class_teacher') return;
+    if (Date.now() < quotaExhaustedUntilRef.current) return;
+
+    const activeWorkspaceId = workspace.id;
+    const lastSyncMs = getLastCollectionSyncMs(activeWorkspaceId, 'examResults');
+    const lastFullMs = getLastFullSyncMs(activeWorkspaceId, 'examResults');
+    // Wait for initial full/cached load to establish a server cursor first.
+    if (examResultsReadyNonce === 0 || lastSyncMs <= 0 || needsFullSync(lastFullMs, false)) {
+      return;
+    }
+
+    const sinceTs = Timestamp.fromMillis(computeDeltaCursorSinceMs(lastSyncMs));
+    const deltaQuery = query(
+      collection(db, `workspaces/${activeWorkspaceId}/examResults`),
+      where('updatedAt', '>', sinceTs),
+      limit(250)
+    );
+    let isFirstPush = true;
+    let highestConfirmedCursorMs = lastSyncMs;
+
+    const unsub = onSnapshot(
+      deltaQuery,
+      (snap) => {
+        if (isFirstPush) {
+          isFirstPush = false;
+          recordUsageReads(Math.max(1, snap.size));
+        } else {
+          const changeCount = snap.docChanges().length;
+          if (changeCount > 0) recordUsageReads(changeCount);
+        }
+        if (snap.empty) return;
+
+        const incoming: ExamResult[] = [];
+        const confirmedServerRows: Array<{ updatedAt?: unknown }> = [];
+        for (const docSnap of snap.docs) {
+          const data = {
+            id: docSnap.id,
+            ...(docSnap.data() as Omit<ExamResult, 'id'>),
+          } as ExamResult;
+          incoming.push(data);
+          if (!docSnap.metadata.hasPendingWrites && data.updatedAt) {
+            confirmedServerRows.push(data);
+          }
+        }
+        if (incoming.length > 0) {
+          setExamResults((prev) => dedupeExamResults(mergeRowsById(prev, incoming)));
+        }
+        const serverMax = computeMaxServerTimestampMs(confirmedServerRows);
+        if (serverMax > highestConfirmedCursorMs) {
+          highestConfirmedCursorMs = serverMax;
+          markCollectionSynced(activeWorkspaceId, 'examResults', serverMax);
+        }
+      },
+      (err) => {
+        console.warn('Live examResults delta listener paused', err);
+      }
+    );
+
+    return () => {
+      unsub();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    workspace?.id,
+    authUser?.uid,
+    access?.kind,
+    isOnline,
+    isPageVisible,
+    examResultsReadyNonce,
+    activatedScopes.has('results'),
   ]);
 
   const effectiveGithubRepo = useMemo(
@@ -1929,6 +2078,9 @@ export default function App() {
     if (kind === 'admin') {
       return { ...base, portalRole: 'admin' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'admin' as StaffRole, canAdmin: true, canManageSubjects: true };
     }
+    if (kind === 'head_teacher') {
+      return { ...base, portalRole: 'head_teacher' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'head_teacher' as StaffRole, editableClassIds: null, canAdmin: false, canManageSubjects: false };
+    }
     if (kind === 'moderator') {
       // অর্থনৈতিক ব্যবস্থাপক (অ্যাকাউন্ট্যান্ট): accounts only, no subjects/results.
       return { ...base, portalRole: 'moderator' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'moderator' as StaffRole, canAdmin: false, canManageSubjects: false };
@@ -1973,6 +2125,7 @@ export default function App() {
     (displayRole === 'admin' || displayRole === 'moderator') && isOfficeManagerRaw(portalRole);
   const effectiveCanManageStudents =
     (displayRole === 'admin' ||
+      displayRole === 'head_teacher' ||
       displayRole === 'moderator' ||
       displayRole === 'subject_teacher' ||
       displayRole === 'class_teacher') &&
@@ -1997,6 +2150,7 @@ export default function App() {
   function canManageStudentsRaw(role: ActivePortalRole): boolean {
     return (
       role === 'admin' ||
+      role === 'head_teacher' ||
       role === 'moderator' ||
       role === 'subject_teacher' ||
       role === 'class_teacher'
@@ -2599,6 +2753,7 @@ export default function App() {
           'holidays',
           'messages',
         ];
+      case 'head_teacher':
       case 'class_teacher':
       case 'subject_teacher':
         // Teachers can view every class/student roster/result/routine and
@@ -4215,8 +4370,9 @@ export default function App() {
                   aria-label={lang === 'bn' ? 'কাঙ্ক্ষিত দায়িত্ব' : 'Requested role'}
                   className="min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg"
                 >
-                  <option value="teacher">{lang === 'bn' ? 'শিক্ষক হিসেবে অনুরোধ' : 'Request Teacher'}</option>
+                  <option value="teacher">{lang === 'bn' ? 'বিষয় শিক্ষক হিসেবে অনুরোধ' : 'Request Subject Teacher'}</option>
                   <option value="class_teacher">{lang === 'bn' ? 'শ্রেণি শিক্ষক হিসেবে অনুরোধ' : 'Request Class Teacher'}</option>
+                  <option value="head_teacher">{lang === 'bn' ? 'প্রধান শিক্ষক হিসেবে অনুরোধ' : 'Request Head Teacher'}</option>
                   <option value="moderator">{lang === 'bn' ? 'অ্যাকাউন্ট্যান্ট হিসেবে অনুরোধ' : 'Request Accountant'}</option>
                   <option value="admin">{lang === 'bn' ? 'অ্যাডমিন হিসেবে অনুরোধ' : 'Request Admin'}</option>
                 </select>
@@ -4608,8 +4764,10 @@ export default function App() {
                         {lang === 'bn' ? 'আজকের কাজ' : 'Quick actions'}
                       </h2>
                       <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        {(displayRole === 'subject_teacher' || displayRole === 'class_teacher'
-                          ? (['routine', 'results', 'students', 'messages'] as ActiveTab[])
+                        {(displayRole === 'head_teacher' || displayRole === 'subject_teacher' || displayRole === 'class_teacher'
+                          ? (displayRole === 'head_teacher'
+                              ? (['results', 'students', 'missing_docs', 'routine'] as ActiveTab[])
+                              : (['routine', 'results', 'students', 'messages'] as ActiveTab[]))
                               .map((id) => navItems.find((item) => item.id === id))
                               .filter((item): item is NonNullable<typeof item> => Boolean(item))
                           : navItems.filter((item) => item.id !== 'overview').slice(0, 4)
@@ -4668,6 +4826,20 @@ export default function App() {
                                 descClass: 'text-slate-200',
                               },
                               {
+                                id: 'head_teacher',
+                                bn: 'প্রধান শিক্ষক ড্যাশবোর্ড',
+                                en: 'Head Teacher Dashboard',
+                                descBn: 'সকল শ্রেণির ফলাফল তদারকি, পরীক্ষা সূচি ও নথি',
+                                descEn: 'All-class academic, results & doc supervision',
+                                icon: GraduationCap,
+                                cardClass:
+                                  'bg-gradient-to-br from-[#062438] via-[#0B3B49] to-[#0E5945] text-white border-[#D4AF37]/70',
+                                activeRing: 'ring-2 ring-[#D4AF37]',
+                                badgeClass: 'bg-[#F1D583] text-[#051F30]',
+                                iconWrap: 'bg-[#041D2D] border border-[#D4AF37]/50 text-[#F1D583]',
+                                descClass: 'text-emerald-100',
+                              },
+                              {
                                 id: 'moderator',
                                 bn: 'হিসাব ব্যবস্থাপক ড্যাশবোর্ড',
                                 en: 'Accounts Manager Dashboard',
@@ -4697,10 +4869,10 @@ export default function App() {
                               },
                               {
                                 id: 'subject_teacher',
-                                bn: 'প্রধান ও বিষয় শিক্ষক ড্যাশবোর্ড',
-                                en: 'Head & Subject Teacher',
+                                bn: 'বিষয় শিক্ষক ড্যাশবোর্ড',
+                                en: 'Subject Teacher Dashboard',
                                 descBn: 'ক্লাস রুটিন, পরীক্ষা মূল্যায়ন ও নম্বর এন্ট্রি',
-                                descEn: 'Academic routine, exams & marks entry',
+                                descEn: 'Class routine, exams & marks entry',
                                 icon: Award,
                                 cardClass:
                                   'bg-gradient-to-br from-[#161542] to-[#2E2D7A] text-white border-indigo-400/40',
@@ -5230,7 +5402,9 @@ export default function App() {
               editableClassIds={
                 displayRole === 'guardian' || displayRole === 'viewer'
                   ? []
-                  : displayRole === 'class_teacher' || displayRole === 'subject_teacher'
+                  : displayRole === 'head_teacher' ||
+                      displayRole === 'class_teacher' ||
+                      displayRole === 'subject_teacher'
                     ? null
                     : editableClassIds
               }
@@ -5238,10 +5412,15 @@ export default function App() {
               canManageSubjects={effectiveCanAdmin}
               canPublish={
                 displayRole === 'admin' ||
+                displayRole === 'head_teacher' ||
                 displayRole === 'class_teacher' ||
                 displayRole === 'subject_teacher'
               }
-              canManageSchedules={displayRole === 'admin' || displayRole === 'class_teacher'}
+              canManageSchedules={
+                displayRole === 'admin' ||
+                displayRole === 'head_teacher' ||
+                displayRole === 'class_teacher'
+              }
               readOnlyGuardian={displayRole === 'guardian'}
               lang={lang}
               onSeedBoardSubjects={async (classId) => {
@@ -5257,7 +5436,7 @@ export default function App() {
                     : 'Standard board subjects synced'
                 );
               }}
-              onSaveResult={async (result, studentName) => {
+              onSaveResult={async (result, studentName, meta) => {
                 if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
                 const rTerm = resultTerm(result);
                 const rYear = normalizeExamYear(result.examYear);
@@ -5271,7 +5450,7 @@ export default function App() {
                         ex.studentId
                       ) === rId
                   ) || null;
-                await withPendingWriteTracking(
+                const saved = await withPendingWriteTracking(
                   `রেজাল্ট: ${studentName}`,
                   `Exam mark: ${studentName}`,
                   () =>
@@ -5281,10 +5460,19 @@ export default function App() {
                       hijriOffsetDays,
                       result,
                       studentName,
-                      { previousResult, subjects: examSubjects }
+                      {
+                        previousResult,
+                        subjects: examSubjects,
+                        changedSubjectIds: meta?.changedSubjectIds,
+                        removedSubjectIds: meta?.removedSubjectIds,
+                      }
                     )
                 );
-                refreshCachedCollections('examResults');
+                if (saved) {
+                  setExamResults((prev) => dedupeExamResults(mergeRowsById(prev, [saved])));
+                } else {
+                  refreshCachedCollections('examResults');
+                }
                 showToast(
                   lang === 'bn'
                     ? `${studentName}-এর রেজাল্ট সংরক্ষণ হয়েছে`
@@ -5293,7 +5481,7 @@ export default function App() {
               }}
               onSaveResultsBatch={async (entries, contextLabel) => {
                 if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
-                await withPendingWriteTracking(
+                const outcome = await withPendingWriteTracking(
                   `একসাথে নম্বর (${entries.length} জন)`,
                   `Batch marks (${entries.length} students)`,
                   () =>
@@ -5306,7 +5494,13 @@ export default function App() {
                       { previousResults: examResults, subjects: examSubjects }
                     )
                 );
-                refreshCachedCollections('examResults');
+                if (outcome?.mergedResults?.length) {
+                  setExamResults((prev) =>
+                    dedupeExamResults(mergeRowsById(prev, outcome.mergedResults))
+                  );
+                } else {
+                  refreshCachedCollections('examResults');
+                }
               }}
               onQuickAddStudent={async (classId, nameBn) => {
                 if (!verifyUnlockOrPrompt('নতুন ছাত্র যোগ')) return null;
@@ -5386,13 +5580,19 @@ export default function App() {
               }}
               onPublishResults={async (input) => {
                 if (!verifyUnlockOrPrompt('ফলাফল প্রকাশ')) return;
-                await publishExamResults(
+                const outcome = await publishExamResults(
                   workspace.id,
                   activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
                   hijriOffsetDays,
-                  input
+                  { ...input, subjects: input.subjects ?? examSubjects }
                 );
-                refreshCachedCollections('examResults');
+                if (outcome?.mergedResults?.length) {
+                  setExamResults((prev) =>
+                    dedupeExamResults(mergeRowsById(prev, outcome.mergedResults))
+                  );
+                } else {
+                  refreshCachedCollections('examResults');
+                }
               }}
               canBackfillLegacy={effectiveCanAdmin}
               onBackfillLegacy={async () => {
@@ -5454,13 +5654,15 @@ export default function App() {
               senderRole={
                 displayRole === 'admin'
                   ? 'admin'
-                  : displayRole === 'moderator'
-                    ? 'moderator'
-                    : displayRole === 'class_teacher'
-                      ? 'class_teacher'
-                      : displayRole === 'subject_teacher'
-                        ? 'teacher'
-                        : null
+                  : displayRole === 'head_teacher'
+                    ? 'head_teacher'
+                    : displayRole === 'moderator'
+                      ? 'moderator'
+                      : displayRole === 'class_teacher'
+                        ? 'class_teacher'
+                        : displayRole === 'subject_teacher'
+                          ? 'teacher'
+                          : null
               }
               assignedClassIds={
                 displayRole === 'class_teacher' || displayRole === 'subject_teacher'
@@ -5474,11 +5676,13 @@ export default function App() {
                 const role: StaffRole =
                   portalRole === 'admin'
                     ? 'admin'
-                    : portalRole === 'moderator'
-                      ? 'moderator'
-                      : portalRole === 'class_teacher'
-                        ? 'class_teacher'
-                        : 'teacher';
+                    : portalRole === 'head_teacher'
+                      ? 'head_teacher'
+                      : portalRole === 'moderator'
+                        ? 'moderator'
+                        : portalRole === 'class_teacher'
+                          ? 'class_teacher'
+                          : 'teacher';
                 await sendGuardianMessages(
                   workspace.id,
                   {
@@ -5897,8 +6101,9 @@ export default function App() {
                         onChange={(e) => setRequestRoleChoice(e.target.value as StaffRole)}
                         className="w-full min-h-[48px] px-3 py-2 text-base bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#136F46] focus:outline-none"
                       >
-                        <option value="teacher">{lang === 'bn' ? 'শিক্ষক' : 'Teacher'}</option>
+                        <option value="teacher">{lang === 'bn' ? 'বিষয় শিক্ষক' : 'Subject Teacher'}</option>
                         <option value="class_teacher">{lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher'}</option>
+                        <option value="head_teacher">{lang === 'bn' ? 'প্রধান শিক্ষক' : 'Head Teacher'}</option>
                         <option value="moderator">{lang === 'bn' ? 'অ্যাকাউন্ট্যান্ট' : 'Accountant'}</option>
                         <option value="admin">{lang === 'bn' ? 'অ্যাডমিন' : 'Admin'}</option>
                       </select>
@@ -5973,17 +6178,21 @@ export default function App() {
                 ? isResultSeason
                   ? ['overview', 'results', 'fees', 'routine']
                   : ['overview', 'fees', 'results', 'routine']
-                : portalRole === 'subject_teacher' || portalRole === 'class_teacher'
+                : portalRole === 'head_teacher'
                   ? isResultSeason
-                    ? ['overview', 'results', 'routine', 'messages']
-                    : ['overview', 'routine', 'results', 'messages']
-                  : portalRole === 'viewer'
+                    ? ['overview', 'results', 'students', 'missing_docs']
+                    : ['overview', 'students', 'results', 'routine']
+                  : portalRole === 'subject_teacher' || portalRole === 'class_teacher'
                     ? isResultSeason
-                      ? ['overview', 'results', 'routine', 'holidays']
-                      : ['overview', 'routine', 'holidays', 'results']
-                    : isResultSeason
-                      ? ['overview', 'results', 'students', 'fees']
-                      : ['overview', 'students', 'fees', 'routine'];
+                      ? ['overview', 'results', 'routine', 'messages']
+                      : ['overview', 'routine', 'results', 'messages']
+                    : portalRole === 'viewer'
+                      ? isResultSeason
+                        ? ['overview', 'results', 'routine', 'holidays']
+                        : ['overview', 'routine', 'holidays', 'results']
+                      : isResultSeason
+                        ? ['overview', 'results', 'students', 'fees']
+                        : ['overview', 'students', 'fees', 'routine'];
             const shortLabel = (tabId: ActiveTab): string => {
               if (tabId === 'overview') return lang === 'bn' ? 'হোম' : 'Home';
               if (tabId === 'students') return lang === 'bn' ? 'শিক্ষার্থী' : 'Students';

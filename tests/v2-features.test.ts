@@ -1484,7 +1484,11 @@ describe('local-first Firestore cachePolicy, diff guardian sync & batch marks', 
     expect(wsSrc).toContain('getDocFromCache');
 
     const appSrc = readFileSync('src/App.tsx', 'utf8');
-    expect(appSrc).not.toContain('onSnapshot(');
+    // Only ONE bounded delta-only onSnapshot is allowed (for live examResults marks sync).
+    const snapshotCalls = appSrc.match(/\bonSnapshot\(/g) || [];
+    expect(snapshotCalls.length).toBeLessThanOrEqual(1);
+    expect(appSrc).toContain("where('updatedAt', '>', sinceTs)");
+    expect(appSrc).toContain('isPageVisible');
     expect(appSrc).not.toContain('void rebuildGuardianAccess(workspace.id)');
     expect(appSrc).not.toContain('forceServerSyncRef');
     expect(appSrc).toContain('handleManualSync');

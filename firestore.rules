@@ -140,7 +140,7 @@ service cloud.firestore {
         && data.get('uid', authUid()) == authUid()
         && (status == 'active'
           || (status is string && status.lower() != 'suspended'))
-        ? (role in ['admin', 'moderator', 'class_teacher', 'teacher']
+        ? (role in ['admin', 'head_teacher', 'moderator', 'class_teacher', 'teacher']
             ? role
             : (role is string ? role.lower() : ''))
         : '';
@@ -200,6 +200,12 @@ service cloud.firestore {
       return memberRole(workspaceId) == 'moderator';
     }
 
+    // Head teacher (principal): supervises all classes academically,
+    // no financial/fee/PII/security-root mutation rights.
+    function isHeadTeacher(workspaceId) {
+      return memberRole(workspaceId) == 'head_teacher';
+    }
+
     // Subject teacher (marks entry) — stored role 'teacher'.
     function isSubjectTeacher(workspaceId) {
       return memberRole(workspaceId) == 'teacher';
@@ -210,9 +216,9 @@ service cloud.firestore {
       return memberRole(workspaceId) == 'class_teacher';
     }
 
-    // Either kind of teacher: broad academic read, no money access.
+    // Any teaching role: broad academic read, no money access.
     function isTeacher(workspaceId) {
-      return memberRole(workspaceId) in ['teacher', 'class_teacher'];
+      return memberRole(workspaceId) in ['head_teacher', 'teacher', 'class_teacher'];
     }
 
     // Operational staff: admin or moderator. Single memberRole call:
@@ -222,26 +228,26 @@ service cloud.firestore {
       return role in ['admin', 'moderator'] || isWorkspaceOwner(workspaceId);
     }
 
-    // Student name entry (user rule 2026-12-20): admin, accountant
-    // (moderator), subject teacher and class teacher may enter new students
-    // in any class; guardian/general never.
+    // Student name entry (user rule 2026-12-20): admin, head teacher,
+    // accountant (moderator), subject teacher and class teacher may enter
+    // new students in any class; guardian/general never.
     function canEnterStudentClass(workspaceId, classId) {
       let role = memberRole(workspaceId);
-      return role in ['admin', 'moderator', 'teacher', 'class_teacher']
+      return role in ['admin', 'head_teacher', 'moderator', 'teacher', 'class_teacher']
         || isWorkspaceOwner(workspaceId);
     }
 
     // Student update scope: office (admin/moderator) may edit every field;
-    // a subject/class teacher may change only basic academic fields, never
-    // guardian phone/address/birth-registration/parents/notes/sibling-fee
-    // hints (so a teacher cannot take over guardian mobile+roll access).
-    // Class teacher additionally stays inside assigned classes both ways.
+    // a head/subject/class teacher may change only basic academic fields,
+    // never guardian phone/address/birth-registration/parents/notes/
+    // sibling-fee hints (so a teacher cannot take over guardian mobile+roll
+    // access). Class teacher additionally stays inside assigned classes.
     function canUpdateStudent(workspaceId) {
       let role = memberRole(workspaceId);
       return role in ['admin', 'moderator']
         || isWorkspaceOwner(workspaceId)
-        || (role in ['teacher', 'class_teacher']
-            && (role == 'teacher'
+        || (role in ['head_teacher', 'teacher', 'class_teacher']
+            && (role in ['head_teacher', 'teacher']
                 || (existing().get('classId', '') in memberData(workspaceId).get('assignedClassIds', [])
                     && incoming().get('classId', '') in memberData(workspaceId).get('assignedClassIds', [])))
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -254,7 +260,7 @@ service cloud.firestore {
 
     function isAnyMember(workspaceId) {
       let role = memberRole(workspaceId);
-      return role in ['admin', 'moderator', 'teacher', 'class_teacher']
+      return role in ['admin', 'head_teacher', 'moderator', 'teacher', 'class_teacher']
         || isWorkspaceOwner(workspaceId);
     }
 
@@ -517,7 +523,7 @@ service cloud.firestore {
         && (!('claimedFromWorkspaceId' in data) || isValidId(data.claimedFromWorkspaceId))
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() <= 120
-        && data.role in ['admin', 'moderator', 'class_teacher', 'teacher']
+        && data.role in ['admin', 'head_teacher', 'moderator', 'class_teacher', 'teacher']
         && data.assignedClassIds is list && data.assignedClassIds.size() <= 20
         && (data.assignedClassIds.size() == 0 || data.assignedClassIds[0] is string)
         && data.status in ['active', 'suspended'];
@@ -598,7 +604,7 @@ service cloud.firestore {
         && isValidId(data.batchId)
         && isValidId(data.senderUid)
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
-        && data.senderRole in ['admin', 'moderator', 'class_teacher', 'teacher']
+        && data.senderRole in ['admin', 'head_teacher', 'moderator', 'class_teacher', 'teacher']
         && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20;
     }
 
@@ -736,7 +742,7 @@ service cloud.firestore {
         && isValidId(data.actorUid)
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
         && data.actorEmail is string && data.actorEmail.size() <= 160
-        && data.actorRole in ['admin', 'moderator', 'class_teacher', 'teacher', 'guardian', 'viewer']
+        && data.actorRole in ['admin', 'head_teacher', 'moderator', 'class_teacher', 'teacher', 'guardian', 'viewer']
         && (!('authMethod' in data) || (data.authMethod is string && data.authMethod.size() <= 40))
         && data.moduleKey in [
           'auth', 'overview', 'classes', 'students', 'missing_docs',
@@ -767,7 +773,7 @@ service cloud.firestore {
         && data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && data.role in ['admin', 'moderator', 'class_teacher', 'teacher', 'guardian', 'viewer']
+        && data.role in ['admin', 'head_teacher', 'moderator', 'class_teacher', 'teacher', 'guardian', 'viewer']
         && data.studentName is string && data.studentName.size() <= 120
         && data.reads is number && data.reads >= 0 && data.reads <= 1000000
         && data.writes is number && data.writes >= 0 && data.writes <= 1000000
@@ -929,7 +935,7 @@ service cloud.firestore {
         ])
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() <= 120
-        && data.role in ['admin', 'moderator', 'class_teacher', 'teacher']
+        && data.role in ['admin', 'head_teacher', 'moderator', 'class_teacher', 'teacher']
         && data.assignedClassIds is list && data.assignedClassIds.size() <= 20
         && data.status in ['pending', 'claimed', 'revoked']
         && isValidId(data.invitedByUid)
@@ -1268,7 +1274,7 @@ service cloud.firestore {
           && incoming().email is string && incoming().email.size() >= 3 && incoming().email.size() <= 160
           && incoming().email == authEmail()
           && incoming().displayName is string && incoming().displayName.size() <= 120
-          && incoming().requestedRole in ['admin', 'moderator', 'class_teacher', 'teacher']
+          && incoming().requestedRole in ['admin', 'head_teacher', 'moderator', 'class_teacher', 'teacher']
           && (!('note' in incoming()) || (incoming().note is string && incoming().note.size() <= 200))
           && incoming().status == 'pending'
           && !('reviewedByUid' in incoming())
@@ -1287,7 +1293,7 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().email == existing().email
           && incoming().displayName is string && incoming().displayName.size() <= 120
-          && incoming().requestedRole in ['admin', 'moderator', 'class_teacher', 'teacher']
+          && incoming().requestedRole in ['admin', 'head_teacher', 'moderator', 'class_teacher', 'teacher']
           && (!('note' in incoming()) || (incoming().note is string && incoming().note.size() <= 200))
           && incoming().status in ['pending', 'approved', 'rejected']
           && (!('reviewedByUid' in incoming()) || incoming().reviewedByUid == null || isValidId(incoming().reviewedByUid))
@@ -1551,12 +1557,13 @@ service cloud.firestore {
         allow create: if isValidId(workspaceId) && isValidId(subjectId)
           && isValidExamSubject(incoming())
           && incoming().updatedAt == request.time
-          && (isAdmin(workspaceId) || teacherAssignedTo(workspaceId, incoming().classId));
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId) || teacherAssignedTo(workspaceId, incoming().classId));
         allow update: if isValidId(workspaceId) && isValidId(subjectId)
           && isValidExamSubject(incoming())
           && incoming().updatedAt == request.time
           && (
             isAdmin(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (teacherAssignedTo(workspaceId, existing().get('classId', ''))
                 && teacherAssignedTo(workspaceId, incoming().classId))
           );
@@ -1717,8 +1724,8 @@ service cloud.firestore {
 
       // ---- daily logs (append-only audit) -------------------------------------
       match /dailyLogs/{logId} {
-        allow get: if isValidId(workspaceId) && isValidId(logId) && isStaff(workspaceId);
-        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
+        allow get: if isValidId(workspaceId) && isValidId(logId) && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk() && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
         // Any active member logs as themselves only: actorUid must be the
         // caller and actorEmail must match the token email when present.
         allow create: if isValidId(workspaceId) && isValidId(logId)
@@ -1763,6 +1770,7 @@ service cloud.firestore {
           && (incoming().scope != 'office' || isStaff(workspaceId))
           && (
             (incoming().actorRole == 'admin' && isAdmin(workspaceId))
+            || (incoming().actorRole == 'head_teacher' && isHeadTeacher(workspaceId))
             || (incoming().actorRole == 'moderator' && isModerator(workspaceId))
             || (incoming().actorRole == 'class_teacher' && isClassTeacher(workspaceId))
             || (incoming().actorRole == 'teacher' && isSubjectTeacher(workspaceId))
@@ -1877,6 +1885,7 @@ service cloud.firestore {
           && studentInClass(workspaceId, incoming().studentId, incoming().classId)
           && (
             (isAdmin(workspaceId) && incoming().senderRole == 'admin')
+            || (isHeadTeacher(workspaceId) && incoming().senderRole == 'head_teacher' && incoming().type != 'dues')
             || (isModerator(workspaceId) && incoming().senderRole == 'moderator')
             || (((isSubjectTeacher(workspaceId) && incoming().senderRole == 'teacher')
                  || (isClassTeacher(workspaceId) && incoming().senderRole == 'class_teacher'))
@@ -1925,11 +1934,13 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             isAdmin(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (isClassTeacher(workspaceId) && teacherAssignedTo(workspaceId, incoming().classId))
           );
         allow delete: if isValidId(workspaceId) && isValidId(scheduleId)
           && (
             isAdmin(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (isClassTeacher(workspaceId) && teacherAssignedTo(workspaceId, existing().get('classId', '')))
           );
       }

@@ -34,6 +34,7 @@ import {
   subjectEntryToTotal,
 } from '../lib/curriculum';
 import { formatNumber, toLatinDigits } from '../lib/i18n';
+import { diffEditedSubjectIds } from '../lib/examSync';
 import { computeClassResultProgress } from '../lib/resultProgress';
 import {
   EXAM_TERMS,
@@ -97,12 +98,15 @@ interface ExamResultsViewProps {
   onSeedBoardSubjects: (classId: string) => Promise<void>;
   onSaveResult: (
     result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
-    studentName: string
+    studentName: string,
+    meta?: { changedSubjectIds?: string[]; removedSubjectIds?: string[] }
   ) => Promise<void>;
   onSaveResultsBatch?: (
     entries: Array<{
       result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
       studentName: string;
+      changedSubjectIds?: string[];
+      removedSubjectIds?: string[];
     }>,
     contextLabel?: string
   ) => Promise<void>;
@@ -117,6 +121,7 @@ interface ExamResultsViewProps {
     term: ExamTerm;
     results: ExamResult[];
     published: boolean;
+    subjects?: ExamSubject[];
   }) => Promise<void>;
   /** Office-only one-tap migration of pre-term (legacy) results. */
   canBackfillLegacy?: boolean;
@@ -216,6 +221,7 @@ export function ExamResultsView({
   // Marks Entry Modal State
   const [editingStudent, setEditingStudent] = useState<StudentAdmission | null>(null);
   const [marksDraft, setMarksDraft] = useState<Record<string, SubjectMarkEntry>>({});
+  const initialMarksSnapshotRef = useRef<Record<string, SubjectMarkEntry>>({});
   const [marksEntryMode, setMarksEntryMode] = useState<'total' | 'parts'>('total');
   const [marksWarning, setMarksWarning] = useState<string | null>(null);
   const [unlockedSubjectIds, setUnlockedSubjectIds] = useState<Set<string>>(() => new Set());
@@ -496,6 +502,9 @@ export function ExamResultsView({
         ? { ...saved }
         : { written: 0, mcq: 0, oral: 0, total: 0 };
     }
+    initialMarksSnapshotRef.current = Object.fromEntries(
+      Object.entries(initial).map(([k, v]) => [k, { ...v }])
+    );
     setMarksDraft(initial);
     // Saved part-based marks open in parts mode; otherwise direct total.
     const hasParts = Object.values(initial).some(
@@ -595,6 +604,10 @@ export function ExamResultsView({
         : false;
       // Preserve published state when the actor has publish permission.
       const published = canPublish && wasPublished;
+      const { changedIds, removedIds } = diffEditedSubjectIds(
+        initialMarksSnapshotRef.current,
+        marksDraft
+      );
       await onSaveResult(
         {
           examYear,
@@ -607,7 +620,11 @@ export function ExamResultsView({
           marksBySubject: marksDraft,
           ...draftSummary,
         },
-        editingStudent.nameBn
+        editingStudent.nameBn,
+        {
+          changedSubjectIds: changedIds,
+          removedSubjectIds: removedIds,
+        }
       );
       setEditingStudent(null);
     } catch (err) {
@@ -3357,7 +3374,10 @@ export function ExamResultsView({
               await onSaveResultsBatch(entries, contextLabel);
             } else {
               for (const item of entries) {
-                await onSaveResult(item.result, item.studentName);
+                await onSaveResult(item.result, item.studentName, {
+                  changedSubjectIds: item.changedSubjectIds,
+                  removedSubjectIds: item.removedSubjectIds,
+                });
               }
             }
           }}

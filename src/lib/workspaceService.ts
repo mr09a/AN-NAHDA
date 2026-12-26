@@ -84,6 +84,11 @@ import {
   resultTerm,
 } from './reportCard';
 import {
+  areExamResultsEffectivelyEqual,
+  mergeSubjectMarksMap,
+  recalculateMergedExamSummary,
+} from './examSync';
+import {
   auth,
   createEmailPasswordAccount,
   db,
@@ -226,6 +231,7 @@ import {
   type StudentDirectoryEntry,
   type StudentEnrollmentHistory,
   type StudentFormPayload,
+  type SubjectMarkEntry,
   type Workspace,
   type WorkspaceMember,
 } from '../types/madrasa';
@@ -1240,7 +1246,7 @@ export async function claimWorkspaceMemberInvite(
       // Already active with an equal/higher role: keep it (never let a
       // stale lesser invite downgrade an Admin) and close the invite.
       const rank: Record<StaffRole, number> = {
-        admin: 4, moderator: 3, class_teacher: 2, teacher: 1,
+        admin: 5, head_teacher: 4, moderator: 3, class_teacher: 2, teacher: 1,
       };
       if (
         existingMember?.status === 'active' &&
@@ -1557,7 +1563,7 @@ export async function repairOwnMemberRecord(
       uid: user.uid, email, displayName: user.displayName, recordId: user.uid,
     });
     const rank: Record<StaffRole, number> = {
-      admin: 4, moderator: 3, class_teacher: 2, teacher: 1,
+      admin: 5, head_teacher: 4, moderator: 3, class_teacher: 2, teacher: 1,
     };
     if (
       ownPlan && ownPlan.status === 'active' && !ownPlan.needsWrite &&
@@ -4564,45 +4570,269 @@ export async function removeExamSubject(
   }
 }
 
+function buildExamResultPayload(input: {
+  examYear: string;
+  term: ExamTerm;
+  examTitle: string;
+  studentId: string;
+  classId: string;
+  marksBySubject: Record<string, SubjectMarkEntry>;
+  totalObtained: number;
+  totalFullMarks: number;
+  averagePercent: number;
+  gpa: number;
+  letterGrade: ExamResult['letterGrade'];
+  passed: boolean;
+  published: boolean;
+  publishedAt: unknown;
+  meritPosition: number | null;
+  actorName: string;
+}) {
+  return {
+    examYear: input.examYear,
+    term: input.term,
+    examTitle: sanitizeText(input.examTitle || examTitleFor(input.term, input.examYear), 120),
+    studentId: input.studentId,
+    classId: input.classId,
+    marksBySubject: input.marksBySubject,
+    totalObtained: input.totalObtained,
+    totalFullMarks: input.totalFullMarks,
+    averagePercent: input.averagePercent,
+    gpa: input.gpa,
+    letterGrade: input.letterGrade,
+    passed: input.passed,
+    published: input.published,
+    publishedAt: input.published ? (input.publishedAt ?? serverTimestamp()) : null,
+    meritPosition: input.meritPosition,
+    updatedBy: sanitizeText(input.actorName, 128),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildOfflineMergedMarks(
+  incomingMarks: Record<string, SubjectMarkEntry>,
+  opts?: {
+    changedSubjectIds?: string[];
+    removedSubjectIds?: string[];
+    previousResult?: ExamResult | null;
+  }
+): Record<string, SubjectMarkEntry> {
+  if (!opts?.previousResult) return incomingMarks;
+  const changed = opts.changedSubjectIds;
+  if (!changed || changed.length === 0) return incomingMarks;
+  const subset: Record<string, SubjectMarkEntry> = {};
+  for (const subjId of changed) {
+    if (incomingMarks[subjId]) {
+      subset[subjId] = incomingMarks[subjId];
+    }
+  }
+  return Object.keys(subset).length > 0 ? subset : incomingMarks;
+}
+
 export async function saveExamResult(
   workspaceId: string,
   actorName: string,
   hijriOffsetDays: number,
   result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
   studentName: string,
-  audit?: { previousResult?: ExamResult | null; subjects?: ExamSubject[] }
-): Promise<void> {
+  audit?: {
+    previousResult?: ExamResult | null;
+    subjects?: ExamSubject[];
+    changedSubjectIds?: string[];
+    removedSubjectIds?: string[];
+  }
+): Promise<ExamResult | null> {
   // Term-scoped id: first/second/annual results in one year no longer
   // overwrite each other (the old id was only `${year}_${studentId}`).
   const term = resultTerm(result);
   const examYear = normalizeExamYear(result.examYear);
   const resultId = examResultId(examYear, term, result.studentId);
   const path = `workspaces/${workspaceId}/examResults/${resultId}`;
-  const published = result.published === true;
+  const docRef = doc(db, 'workspaces', workspaceId, 'examResults', resultId);
+  const cleanActor = sanitizeText(actorName, 128);
+  const classSubjects = (audit?.subjects || []).filter((s) => s.classId === result.classId);
+  const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
   try {
-    const writePromise = setDoc(doc(db, 'workspaces', workspaceId, 'examResults', resultId), {
-      examYear,
-      term,
-      examTitle: sanitizeText(result.examTitle || examTitleFor(term, examYear), 120),
-      studentId: result.studentId,
-      classId: result.classId,
-      marksBySubject: result.marksBySubject,
-      totalObtained: result.totalObtained,
-      totalFullMarks: result.totalFullMarks,
-      averagePercent: averagePercent(result),
-      gpa: result.gpa,
-      letterGrade: result.letterGrade,
-      passed: result.passed,
-      published,
-      publishedAt: published ? serverTimestamp() : null,
-      meritPosition:
-        typeof result.meritPosition === 'number' ? result.meritPosition : null,
-      updatedBy: sanitizeText(actorName, 128),
-      updatedAt: serverTimestamp(),
-    });
-    const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (offlineNow) void writePromise.catch(() => undefined);
-    else await writePromise;
+    let didWrite = false;
+    let effectivePrev: ExamResult | null = audit?.previousResult || null;
+    let mergedResult: ExamResult | null = null;
+
+    if (offlineNow) {
+      const published = result.published === true;
+      const mergedMarks = mergeSubjectMarksMap(
+        effectivePrev?.marksBySubject,
+        result.marksBySubject,
+        {
+          changedSubjectIds: audit?.changedSubjectIds,
+          removedSubjectIds: audit?.removedSubjectIds,
+          previousLocalMarks: effectivePrev?.marksBySubject || null,
+        }
+      );
+      const summary =
+        classSubjects.length > 0
+          ? recalculateMergedExamSummary(classSubjects, mergedMarks)
+          : {
+              totalObtained: result.totalObtained,
+              totalFullMarks: result.totalFullMarks,
+              gpa: result.gpa,
+              letterGrade: result.letterGrade,
+              passed: result.passed,
+            };
+      const avg = averagePercent({
+        totalObtained: summary.totalObtained,
+        totalFullMarks: summary.totalFullMarks,
+      });
+      const marksForOfflineWrite = buildOfflineMergedMarks(result.marksBySubject, {
+        changedSubjectIds: audit?.changedSubjectIds,
+        removedSubjectIds: audit?.removedSubjectIds,
+        previousResult: effectivePrev,
+      });
+      const payload = buildExamResultPayload({
+        examYear,
+        term,
+        examTitle: result.examTitle || examTitleFor(term, examYear),
+        studentId: result.studentId,
+        classId: result.classId,
+        marksBySubject: marksForOfflineWrite,
+        totalObtained: summary.totalObtained,
+        totalFullMarks: summary.totalFullMarks,
+        averagePercent: avg,
+        gpa: summary.gpa,
+        letterGrade: summary.letterGrade,
+        passed: summary.passed,
+        published,
+        publishedAt: published ? serverTimestamp() : null,
+        meritPosition:
+          typeof result.meritPosition === 'number' ? result.meritPosition : null,
+        actorName: cleanActor,
+      });
+      // Offline queue: merge nested map fields so untouched subjects on server stay intact.
+      const writePromise = fsSetDoc(docRef, payload, { merge: true }).then(() => {
+        recordUsageWrites(1);
+      });
+      void writePromise.catch(() => undefined);
+      didWrite = true;
+      mergedResult = {
+        id: resultId,
+        examYear,
+        term,
+        examTitle: payload.examTitle,
+        studentId: result.studentId,
+        classId: result.classId,
+        marksBySubject: mergedMarks,
+        totalObtained: summary.totalObtained,
+        totalFullMarks: summary.totalFullMarks,
+        averagePercent: avg,
+        gpa: summary.gpa,
+        letterGrade: summary.letterGrade,
+        passed: summary.passed,
+        published,
+        meritPosition: payload.meritPosition,
+        updatedBy: cleanActor,
+        updatedAt: null,
+      };
+    } else {
+      // Online atomic read-modify-write transaction:
+      // NEVER wipes untouched subjects entered concurrently on another phone.
+      const txResult = await fsRunTransaction(db, async (tx) => {
+        const snap = await tx.get(docRef);
+        recordUsageReads(1);
+        const serverData = snap.exists()
+          ? ({ id: snap.id, ...(snap.data() as Omit<ExamResult, 'id'>) } as ExamResult)
+          : null;
+        const mergedMarks = mergeSubjectMarksMap(
+          serverData?.marksBySubject,
+          result.marksBySubject,
+          {
+            changedSubjectIds: audit?.changedSubjectIds,
+            removedSubjectIds: audit?.removedSubjectIds,
+            previousLocalMarks: audit?.previousResult?.marksBySubject || null,
+          }
+        );
+        const summary =
+          classSubjects.length > 0
+            ? recalculateMergedExamSummary(classSubjects, mergedMarks)
+            : {
+                totalObtained: result.totalObtained,
+                totalFullMarks: result.totalFullMarks,
+                gpa: result.gpa,
+                letterGrade: result.letterGrade,
+                passed: result.passed,
+              };
+        const avg = averagePercent({
+          totalObtained: summary.totalObtained,
+          totalFullMarks: summary.totalFullMarks,
+        });
+        const published = result.published === true || serverData?.published === true;
+        const meritPosition =
+          typeof result.meritPosition === 'number'
+            ? result.meritPosition
+            : typeof serverData?.meritPosition === 'number'
+              ? serverData.meritPosition
+              : null;
+        const candidate = {
+          examYear,
+          term,
+          classId: result.classId,
+          marksBySubject: mergedMarks,
+          totalObtained: summary.totalObtained,
+          totalFullMarks: summary.totalFullMarks,
+          averagePercent: avg,
+          gpa: summary.gpa,
+          letterGrade: summary.letterGrade,
+          passed: summary.passed,
+          published,
+          meritPosition,
+        };
+        if (areExamResultsEffectivelyEqual(serverData, candidate)) {
+          return {
+            didWrite: false,
+            serverData,
+            merged: serverData!,
+          };
+        }
+        const payload = buildExamResultPayload({
+          ...candidate,
+          examTitle: result.examTitle || serverData?.examTitle || examTitleFor(term, examYear),
+          studentId: result.studentId,
+          publishedAt: serverData?.publishedAt || null,
+          actorName: cleanActor,
+        });
+        tx.set(docRef, payload);
+        return {
+          didWrite: true,
+          serverData,
+          merged: {
+            id: resultId,
+            examYear,
+            term,
+            examTitle: payload.examTitle,
+            studentId: result.studentId,
+            classId: result.classId,
+            marksBySubject: mergedMarks,
+            totalObtained: summary.totalObtained,
+            totalFullMarks: summary.totalFullMarks,
+            averagePercent: avg,
+            gpa: summary.gpa,
+            letterGrade: summary.letterGrade,
+            passed: summary.passed,
+            published,
+            meritPosition,
+            updatedBy: cleanActor,
+            updatedAt: null,
+          } as ExamResult,
+        };
+      });
+      didWrite = txResult.didWrite;
+      if (txResult.didWrite) recordUsageWrites(1);
+      effectivePrev = txResult.serverData || effectivePrev;
+      mergedResult = txResult.merged;
+    }
+
+    if (!didWrite || !mergedResult) {
+      return mergedResult;
+    }
 
     const logPromise = writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'exam',
@@ -4611,13 +4841,13 @@ export async function saveExamResult(
       studentName,
       // No grade/GPA here: daily logs are office-readable (accountant
       // included) and results are not the accountant's area.
-      summaryBn: `${studentName}-এর ${result.examTitle} রেজাল্ট সেভ হয়েছে`,
-      summaryEn: `Saved ${result.examTitle} result for ${studentName}`,
+      summaryBn: `${studentName}-এর ${mergedResult.examTitle} রেজাল্ট সেভ হয়েছে`,
+      summaryEn: `Saved ${mergedResult.examTitle} result for ${studentName}`,
     });
     if (offlineNow) void logPromise.catch(() => undefined);
     else await logPromise;
 
-    const diff = diffExamMarks(audit?.previousResult, result, audit?.subjects || []);
+    const diff = diffExamMarks(effectivePrev, mergedResult, audit?.subjects || []);
     void logWorkspaceActivity(workspaceId, {
       moduleKey: 'results',
       locationBn: 'পরীক্ষা ও নম্বর এন্ট্রি',
@@ -4627,19 +4857,21 @@ export async function saveExamResult(
       targetId: resultId,
       targetLabel: sanitizeText(studentName, 120),
       summaryBn: sanitizeText(
-        `${studentName} (${result.examTitle}): ${diff.summaryBn}`,
+        `${studentName} (${mergedResult.examTitle}): ${diff.summaryBn}`,
         380
       ),
       summaryEn: sanitizeText(
-        `${studentName} (${result.examTitle}): ${diff.summaryEn}`,
+        `${studentName} (${mergedResult.examTitle}): ${diff.summaryEn}`,
         380
       ),
       scope: 'academic',
       actorName,
       hijriOffsetDays,
     });
+    return mergedResult;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+    return null;
   }
 }
 
@@ -4650,11 +4882,18 @@ export async function saveExamResultsBatch(
   entries: Array<{
     result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
     studentName: string;
+    changedSubjectIds?: string[];
+    removedSubjectIds?: string[];
   }>,
   contextLabel?: string,
-  audit?: { previousResults?: ExamResult[]; subjects?: ExamSubject[] }
-): Promise<number> {
-  if (!entries.length) return 0;
+  audit?: {
+    previousResults?: ExamResult[];
+    subjects?: ExamSubject[];
+    changedSubjectIds?: string[];
+    removedSubjectIds?: string[];
+  }
+): Promise<{ writtenCount: number; skippedCount: number; mergedResults: ExamResult[] }> {
+  if (!entries.length) return { writtenCount: 0, skippedCount: 0, mergedResults: [] };
   const path = `workspaces/${workspaceId}/examResults`;
   const cleanActor = sanitizeText(actorName, 128);
   const prevById = new Map<string, ExamResult>();
@@ -4663,53 +4902,259 @@ export async function saveExamResultsBatch(
     const pYear = normalizeExamYear(prev.examYear);
     prevById.set(examResultId(pYear, pTerm, prev.studentId), prev);
   }
+  const subjectsByClass = new Map<string, ExamSubject[]>();
+  for (const subj of audit?.subjects || []) {
+    const list = subjectsByClass.get(subj.classId) || [];
+    list.push(subj);
+    subjectsByClass.set(subj.classId, list);
+  }
+
   const diffSnippetsBn: string[] = [];
   const diffSnippetsEn: string[] = [];
   let editedPublishedCount = 0;
+  let writtenCount = 0;
+  let skippedCount = 0;
+  const mergedResults: ExamResult[] = [];
+  const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
   try {
-    for (let i = 0; i < entries.length; i += 400) {
-      const batch = writeBatch(db);
-      for (const item of entries.slice(i, i + 400)) {
-        const res = item.result;
-        const term = resultTerm(res);
-        const examYear = normalizeExamYear(res.examYear);
-        const resultId = examResultId(examYear, term, res.studentId);
-        const published = res.published === true;
-        const prev = prevById.get(resultId) || null;
-        const diff = diffExamMarks(prev, res, audit?.subjects || []);
-        if (diff.wasPublished && diff.changedCount > 0) editedPublishedCount += 1;
-        if (diff.changedCount > 0 && diffSnippetsBn.length < 3) {
-          diffSnippetsBn.push(`${item.studentName}: ${diff.summaryBn}`);
-          diffSnippetsEn.push(`${item.studentName}: ${diff.summaryEn}`);
+    if (offlineNow) {
+      for (let i = 0; i < entries.length; i += 400) {
+        const batch = fsWriteBatch(db);
+        const slice = entries.slice(i, i + 400);
+        for (const item of slice) {
+          const res = item.result;
+          const term = resultTerm(res);
+          const examYear = normalizeExamYear(res.examYear);
+          const resultId = examResultId(examYear, term, res.studentId);
+          const published = res.published === true;
+          const prev = prevById.get(resultId) || null;
+          const changedIds = item.changedSubjectIds ?? audit?.changedSubjectIds;
+          const removedIds = item.removedSubjectIds ?? audit?.removedSubjectIds;
+          const mergedMarks = mergeSubjectMarksMap(prev?.marksBySubject, res.marksBySubject, {
+            changedSubjectIds: changedIds,
+            removedSubjectIds: removedIds,
+            previousLocalMarks: prev?.marksBySubject || null,
+          });
+          const classSubjects = subjectsByClass.get(res.classId) || [];
+          const summary =
+            classSubjects.length > 0
+              ? recalculateMergedExamSummary(classSubjects, mergedMarks)
+              : {
+                  totalObtained: res.totalObtained,
+                  totalFullMarks: res.totalFullMarks,
+                  gpa: res.gpa,
+                  letterGrade: res.letterGrade,
+                  passed: res.passed,
+                };
+          const avg = averagePercent({
+            totalObtained: summary.totalObtained,
+            totalFullMarks: summary.totalFullMarks,
+          });
+          const marksForOfflineWrite = buildOfflineMergedMarks(res.marksBySubject, {
+            changedSubjectIds: changedIds,
+            removedSubjectIds: removedIds,
+            previousResult: prev,
+          });
+          const ref = doc(db, 'workspaces', workspaceId, 'examResults', resultId);
+          const payload = buildExamResultPayload({
+            examYear,
+            term,
+            examTitle: res.examTitle || examTitleFor(term, examYear),
+            studentId: res.studentId,
+            classId: res.classId,
+            marksBySubject: marksForOfflineWrite,
+            totalObtained: summary.totalObtained,
+            totalFullMarks: summary.totalFullMarks,
+            averagePercent: avg,
+            gpa: summary.gpa,
+            letterGrade: summary.letterGrade,
+            passed: summary.passed,
+            published,
+            publishedAt: published ? serverTimestamp() : null,
+            meritPosition: typeof res.meritPosition === 'number' ? res.meritPosition : null,
+            actorName: cleanActor,
+          });
+          batch.set(ref, payload, { merge: true });
+          writtenCount += 1;
+          mergedResults.push({
+            id: resultId,
+            examYear,
+            term,
+            examTitle: payload.examTitle,
+            studentId: res.studentId,
+            classId: res.classId,
+            marksBySubject: mergedMarks,
+            totalObtained: summary.totalObtained,
+            totalFullMarks: summary.totalFullMarks,
+            averagePercent: avg,
+            gpa: summary.gpa,
+            letterGrade: summary.letterGrade,
+            passed: summary.passed,
+            published,
+            meritPosition: payload.meritPosition,
+            updatedBy: cleanActor,
+            updatedAt: null,
+          });
         }
-        const ref = doc(db, 'workspaces', workspaceId, 'examResults', resultId);
-        batch.set(ref, {
-          examYear,
-          term,
-          examTitle: sanitizeText(res.examTitle || examTitleFor(term, examYear), 120),
-          studentId: res.studentId,
-          classId: res.classId,
-          marksBySubject: res.marksBySubject,
-          totalObtained: res.totalObtained,
-          totalFullMarks: res.totalFullMarks,
-          averagePercent: averagePercent(res),
-          gpa: res.gpa,
-          letterGrade: res.letterGrade,
-          passed: res.passed,
-          published,
-          publishedAt: published ? serverTimestamp() : null,
-          meritPosition:
-            typeof res.meritPosition === 'number' ? res.meritPosition : null,
-          updatedBy: cleanActor,
-          updatedAt: serverTimestamp(),
+        // Deterministic result ids + persistent cache: queued, merged, no duplicates.
+        void batch.commit().then(() => recordUsageWrites(slice.length)).catch(() => undefined);
+      }
+    } else {
+      // Online atomic chunked transactions (50 docs/chunk):
+      // reads live server state per student, merges ONLY changed subjects,
+      // recomputes totals/GPA from merged marks, and skips no-op writes.
+      const CHUNK_SIZE = 50;
+      for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
+        const chunk = entries.slice(i, i + CHUNK_SIZE).map((item) => {
+          const term = resultTerm(item.result);
+          const examYear = normalizeExamYear(item.result.examYear);
+          const resultId = examResultId(examYear, term, item.result.studentId);
+          return {
+            item,
+            term,
+            examYear,
+            resultId,
+            ref: doc(db, 'workspaces', workspaceId, 'examResults', resultId),
+          };
         });
+
+        const txOut = await fsRunTransaction(db, async (tx) => {
+          const snaps = await Promise.all(chunk.map((c) => tx.get(c.ref)));
+          recordUsageReads(chunk.length);
+
+          let chunkWritten = 0;
+          let chunkSkipped = 0;
+          const chunkMerged: ExamResult[] = [];
+          const chunkDiffs: Array<{
+            studentName: string;
+            wasPublished: boolean;
+            changedCount: number;
+            summaryBn: string;
+            summaryEn: string;
+          }> = [];
+
+          for (let j = 0; j < chunk.length; j += 1) {
+            const c = chunk[j];
+            const res = c.item.result;
+            const snap = snaps[j];
+            const serverData = snap.exists()
+              ? ({ id: snap.id, ...(snap.data() as Omit<ExamResult, 'id'>) } as ExamResult)
+              : null;
+            const prevLocal = prevById.get(c.resultId) || null;
+            const mergedMarks = mergeSubjectMarksMap(
+              serverData?.marksBySubject,
+              res.marksBySubject,
+              {
+                changedSubjectIds: c.item.changedSubjectIds ?? audit?.changedSubjectIds,
+                removedSubjectIds: c.item.removedSubjectIds ?? audit?.removedSubjectIds,
+                previousLocalMarks: prevLocal?.marksBySubject || null,
+              }
+            );
+            const classSubjects = subjectsByClass.get(res.classId) || [];
+            const summary =
+              classSubjects.length > 0
+                ? recalculateMergedExamSummary(classSubjects, mergedMarks)
+                : {
+                    totalObtained: res.totalObtained,
+                    totalFullMarks: res.totalFullMarks,
+                    gpa: res.gpa,
+                    letterGrade: res.letterGrade,
+                    passed: res.passed,
+                  };
+            const avg = averagePercent({
+              totalObtained: summary.totalObtained,
+              totalFullMarks: summary.totalFullMarks,
+            });
+            const published = res.published === true || serverData?.published === true;
+            const meritPosition =
+              typeof res.meritPosition === 'number'
+                ? res.meritPosition
+                : typeof serverData?.meritPosition === 'number'
+                  ? serverData.meritPosition
+                  : null;
+            const candidate = {
+              examYear: c.examYear,
+              term: c.term,
+              classId: res.classId,
+              marksBySubject: mergedMarks,
+              totalObtained: summary.totalObtained,
+              totalFullMarks: summary.totalFullMarks,
+              averagePercent: avg,
+              gpa: summary.gpa,
+              letterGrade: summary.letterGrade,
+              passed: summary.passed,
+              published,
+              meritPosition,
+            };
+
+            if (areExamResultsEffectivelyEqual(serverData, candidate)) {
+              chunkSkipped += 1;
+              if (serverData) chunkMerged.push(serverData);
+              continue;
+            }
+
+            const payload = buildExamResultPayload({
+              ...candidate,
+              examTitle:
+                res.examTitle || serverData?.examTitle || examTitleFor(c.term, c.examYear),
+              studentId: res.studentId,
+              publishedAt: serverData?.publishedAt || null,
+              actorName: cleanActor,
+            });
+            tx.set(c.ref, payload);
+            chunkWritten += 1;
+
+            const mergedRow: ExamResult = {
+              id: c.resultId,
+              examYear: c.examYear,
+              term: c.term,
+              examTitle: payload.examTitle,
+              studentId: res.studentId,
+              classId: res.classId,
+              marksBySubject: mergedMarks,
+              totalObtained: summary.totalObtained,
+              totalFullMarks: summary.totalFullMarks,
+              averagePercent: avg,
+              gpa: summary.gpa,
+              letterGrade: summary.letterGrade,
+              passed: summary.passed,
+              published,
+              meritPosition,
+              updatedBy: cleanActor,
+              updatedAt: null,
+            };
+            chunkMerged.push(mergedRow);
+
+            const diff = diffExamMarks(serverData || prevLocal, mergedRow, audit?.subjects || []);
+            chunkDiffs.push({
+              studentName: c.item.studentName,
+              wasPublished: diff.wasPublished,
+              changedCount: diff.changedCount,
+              summaryBn: diff.summaryBn,
+              summaryEn: diff.summaryEn,
+            });
+          }
+
+          return { chunkWritten, chunkSkipped, chunkMerged, chunkDiffs };
+        });
+
+        if (txOut.chunkWritten > 0) recordUsageWrites(txOut.chunkWritten);
+        writtenCount += txOut.chunkWritten;
+        skippedCount += txOut.chunkSkipped;
+        mergedResults.push(...txOut.chunkMerged);
+        for (const d of txOut.chunkDiffs) {
+          if (d.wasPublished && d.changedCount > 0) editedPublishedCount += 1;
+          if (d.changedCount > 0 && diffSnippetsBn.length < 3) {
+            diffSnippetsBn.push(`${d.studentName}: ${d.summaryBn}`);
+            diffSnippetsEn.push(`${d.studentName}: ${d.summaryEn}`);
+          }
+        }
       }
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        // Deterministic result ids + persistent cache: queued, no duplicates.
-        void batch.commit().catch(() => undefined);
-      } else {
-        await batch.commit();
-      }
+    }
+
+    if (writtenCount === 0) {
+      return { writtenCount: 0, skippedCount, mergedResults };
     }
 
     const first = entries[0]?.result;
@@ -4722,11 +5167,11 @@ export async function saveExamResultsBatch(
       classId: first?.classId || '',
       studentId: first?.studentId || '',
       studentName:
-        entries.length === 1
+        writtenCount === 1
           ? entries[0].studentName
-          : `${entries.length} জন শিক্ষার্থী`,
-      summaryBn: `${label}: মোট ${entries.length} জন শিক্ষার্থীর নম্বর একসাথে সংরক্ষণ হয়েছে`,
-      summaryEn: `Batch saved ${entries.length} student exam results (${label})`,
+          : `${writtenCount} জন শিক্ষার্থী`,
+      summaryBn: `${label}: মোট ${writtenCount} জন শিক্ষার্থীর নম্বর একসাথে সংরক্ষণ হয়েছে`,
+      summaryEn: `Batch saved ${writtenCount} student exam results (${label})`,
     });
     const pubPrefixBn =
       editedPublishedCount > 0 ? `[প্রকাশিত ফল পরিবর্তন: ${editedPublishedCount} জন] ` : '';
@@ -4743,21 +5188,21 @@ export async function saveExamResultsBatch(
       targetId: first?.studentId || label,
       targetLabel: label,
       summaryBn: sanitizeText(
-        `${pubPrefixBn}${label}: ${entries.length} জন শিক্ষার্থীর নম্বর সংরক্ষণ হয়েছে${tailBn}`,
+        `${pubPrefixBn}${label}: ${writtenCount} জন শিক্ষার্থীর নম্বর সংরক্ষণ হয়েছে${tailBn}`,
         380
       ),
       summaryEn: sanitizeText(
-        `${pubPrefixEn}Batch saved ${entries.length} exam results (${label})${tailEn}`,
+        `${pubPrefixEn}Batch saved ${writtenCount} exam results (${label})${tailEn}`,
         380
       ),
       scope: 'academic',
       actorName,
       hijriOffsetDays,
     });
-    return entries.length;
+    return { writtenCount, skippedCount, mergedResults };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
-    return 0;
+    return { writtenCount: 0, skippedCount: entries.length, mergedResults: [] };
   }
 }
 
@@ -4765,7 +5210,8 @@ export async function saveExamResultsBatch(
  * Publish (or unpublish) every result of one class/year/term and stamp the
  * class merit position + average on each record, so a guardian — who may
  * read only their own child's document — still sees the true merit rank.
- * Returns how many records were updated.
+ * Reads live server docs inside transactions so publishing NEVER wipes a
+ * teacher's just-saved marks. Returns updated count and merged records.
  */
 export async function publishExamResults(
   workspaceId: string,
@@ -4778,44 +5224,211 @@ export async function publishExamResults(
     term: ExamTerm;
     results: ExamResult[];
     published: boolean;
+    subjects?: ExamSubject[];
   }
-): Promise<number> {
-  const ranks = meritRanks(input.results);
+): Promise<{ writtenCount: number; mergedResults: ExamResult[] }> {
   const path = `workspaces/${workspaceId}/examResults`;
+  const cleanActor = sanitizeText(actorName, 128);
+  const classSubjects = (input.subjects || []).filter((s) => s.classId === input.classId);
+  const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
   try {
-    for (let i = 0; i < input.results.length; i += 400) {
-      const batch = writeBatch(db);
-      for (const result of input.results.slice(i, i + 400)) {
-        const term = resultTerm(result);
-        const examYear = normalizeExamYear(result.examYear);
-        // Always write the term-scoped id; a legacy document is copied
-        // forward (never deleted) and then shadowed by this record.
-        const ref = doc(
-          db, 'workspaces', workspaceId, 'examResults',
-          examResultId(examYear, term, result.studentId)
-        );
-        batch.set(ref, {
-          examYear,
-          term,
-          examTitle: sanitizeText(result.examTitle || examTitleFor(term, examYear), 120),
-          studentId: result.studentId,
-          classId: result.classId,
-          marksBySubject: result.marksBySubject,
-          totalObtained: result.totalObtained,
-          totalFullMarks: result.totalFullMarks,
-          averagePercent: averagePercent(result),
-          gpa: result.gpa,
-          letterGrade: result.letterGrade,
-          passed: result.passed,
-          published: input.published,
-          publishedAt: input.published ? serverTimestamp() : null,
-          meritPosition: ranks.get(result.studentId) ?? null,
-          updatedBy: sanitizeText(actorName, 128),
-          updatedAt: serverTimestamp(),
-        });
+    let writtenCount = 0;
+    const mergedResults: ExamResult[] = [];
+
+    if (offlineNow) {
+      const ranks = meritRanks(input.results);
+      for (let i = 0; i < input.results.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const result of input.results.slice(i, i + 400)) {
+          const term = resultTerm(result);
+          const examYear = normalizeExamYear(result.examYear);
+          const resultId = examResultId(examYear, term, result.studentId);
+          const ref = doc(db, 'workspaces', workspaceId, 'examResults', resultId);
+          const meritPosition = ranks.get(result.studentId) ?? null;
+          const avg = averagePercent(result);
+          batch.set(
+            ref,
+            buildExamResultPayload({
+              examYear,
+              term,
+              examTitle: result.examTitle || examTitleFor(term, examYear),
+              studentId: result.studentId,
+              classId: result.classId,
+              marksBySubject: result.marksBySubject,
+              totalObtained: result.totalObtained,
+              totalFullMarks: result.totalFullMarks,
+              averagePercent: avg,
+              gpa: result.gpa,
+              letterGrade: result.letterGrade,
+              passed: result.passed,
+              published: input.published,
+              publishedAt: null,
+              meritPosition,
+              actorName: cleanActor,
+            }),
+            { merge: true }
+          );
+          writtenCount += 1;
+          mergedResults.push({
+            ...result,
+            id: resultId,
+            published: input.published,
+            meritPosition,
+            updatedBy: cleanActor,
+            updatedAt: null,
+          });
+        }
+        await batch.commit();
       }
-      await batch.commit();
+    } else {
+      const CHUNK_SIZE = 50;
+      const liveRows: Array<{
+        result: ExamResult;
+        term: ExamTerm;
+        examYear: string;
+        resultId: string;
+        ref: ReturnType<typeof doc>;
+        serverData: ExamResult | null;
+        mergedMarks: Record<string, SubjectMarkEntry>;
+        summary: {
+          totalObtained: number;
+          totalFullMarks: number;
+          gpa: number;
+          letterGrade: ExamResult['letterGrade'];
+          passed: boolean;
+        };
+        avg: number;
+      }> = [];
+
+      // Read all live docs and merge any concurrent teacher marks before computing merit ranks.
+      for (let i = 0; i < input.results.length; i += CHUNK_SIZE) {
+        const chunk = input.results.slice(i, i + CHUNK_SIZE).map((result) => {
+          const term = resultTerm(result);
+          const examYear = normalizeExamYear(result.examYear);
+          const resultId = examResultId(examYear, term, result.studentId);
+          return {
+            result,
+            term,
+            examYear,
+            resultId,
+            ref: doc(db, 'workspaces', workspaceId, 'examResults', resultId),
+          };
+        });
+        const snaps = await Promise.all(chunk.map((c) => fsGetDoc(c.ref)));
+        recordUsageReads(chunk.length);
+        for (let j = 0; j < chunk.length; j += 1) {
+          const c = chunk[j];
+          const snap = snaps[j];
+          const serverData = snap.exists()
+            ? ({ id: snap.id, ...(snap.data() as Omit<ExamResult, 'id'>) } as ExamResult)
+            : null;
+          const mergedMarks = mergeSubjectMarksMap(
+            serverData?.marksBySubject,
+            c.result.marksBySubject,
+            { previousLocalMarks: c.result.marksBySubject }
+          );
+          const summary =
+            classSubjects.length > 0
+              ? recalculateMergedExamSummary(classSubjects, mergedMarks)
+              : {
+                  totalObtained: serverData?.totalObtained ?? c.result.totalObtained,
+                  totalFullMarks: serverData?.totalFullMarks ?? c.result.totalFullMarks,
+                  gpa: serverData?.gpa ?? c.result.gpa,
+                  letterGrade: serverData?.letterGrade ?? c.result.letterGrade,
+                  passed: serverData?.passed ?? c.result.passed,
+                };
+          const avg = averagePercent({
+            totalObtained: summary.totalObtained,
+            totalFullMarks: summary.totalFullMarks,
+          });
+          liveRows.push({
+            ...c,
+            serverData,
+            mergedMarks,
+            summary,
+            avg,
+          });
+        }
+      }
+
+      const ranks = meritRanks(
+        liveRows.map((row) => ({
+          ...row.result,
+          id: row.resultId,
+          marksBySubject: row.mergedMarks,
+          totalObtained: row.summary.totalObtained,
+          totalFullMarks: row.summary.totalFullMarks,
+          averagePercent: row.avg,
+          gpa: row.summary.gpa,
+          letterGrade: row.summary.letterGrade,
+          passed: row.summary.passed,
+        }))
+      );
+
+      for (let i = 0; i < liveRows.length; i += 400) {
+        const batch = fsWriteBatch(db);
+        let batchOps = 0;
+        for (const row of liveRows.slice(i, i + 400)) {
+          const meritPosition = ranks.get(row.result.studentId) ?? null;
+          const candidate = {
+            examYear: row.examYear,
+            term: row.term,
+            classId: row.result.classId,
+            marksBySubject: row.mergedMarks,
+            totalObtained: row.summary.totalObtained,
+            totalFullMarks: row.summary.totalFullMarks,
+            averagePercent: row.avg,
+            gpa: row.summary.gpa,
+            letterGrade: row.summary.letterGrade,
+            passed: row.summary.passed,
+            published: input.published,
+            meritPosition,
+          };
+          if (areExamResultsEffectivelyEqual(row.serverData, candidate)) {
+            if (row.serverData) mergedResults.push(row.serverData);
+            continue;
+          }
+          const payload = buildExamResultPayload({
+            ...candidate,
+            examTitle:
+              row.result.examTitle ||
+              row.serverData?.examTitle ||
+              examTitleFor(row.term, row.examYear),
+            studentId: row.result.studentId,
+            publishedAt: row.serverData?.publishedAt || null,
+            actorName: cleanActor,
+          });
+          batch.set(row.ref, payload);
+          batchOps += 1;
+          mergedResults.push({
+            id: row.resultId,
+            examYear: row.examYear,
+            term: row.term,
+            examTitle: payload.examTitle,
+            studentId: row.result.studentId,
+            classId: row.result.classId,
+            marksBySubject: row.mergedMarks,
+            totalObtained: row.summary.totalObtained,
+            totalFullMarks: row.summary.totalFullMarks,
+            averagePercent: row.avg,
+            gpa: row.summary.gpa,
+            letterGrade: row.summary.letterGrade,
+            passed: row.summary.passed,
+            published: input.published,
+            meritPosition,
+            updatedBy: cleanActor,
+            updatedAt: null,
+          });
+        }
+        if (batchOps > 0) {
+          await batch.commit();
+          recordUsageWrites(batchOps);
+          writtenCount += batchOps;
+        }
+      }
     }
+
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {
       actionType: 'exam',
       classId: input.classId,
@@ -4827,10 +5440,10 @@ export async function publishExamResults(
         actionType: 'exam_publish',
       },
     });
-    return input.results.length;
+    return { writtenCount, mergedResults };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
-    return 0;
+    return { writtenCount: 0, mergedResults: [] };
   }
 }
 

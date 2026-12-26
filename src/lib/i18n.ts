@@ -281,9 +281,10 @@ export const LEVEL_LABELS: Record<ClassLevel, { bn: string; en: string }> = {
 
 export const ROLE_LABELS: Record<StaffRole, { bn: string; en: string }> = {
   admin: { bn: 'অ্যাডমিন', en: 'Admin' },
+  head_teacher: { bn: 'প্রধান শিক্ষক', en: 'Head Teacher' },
   moderator: { bn: 'অর্থনৈতিক ব্যবস্থাপক', en: 'Accountant' },
   class_teacher: { bn: 'শ্রেণী শিক্ষক', en: 'Class Teacher' },
-  teacher: { bn: 'শিক্ষক', en: 'Teacher' },
+  teacher: { bn: 'বিষয় শিক্ষক', en: 'Subject Teacher' },
 };
 
 export function getClassFeeRates(cls: AcademicClass | undefined): {
@@ -566,6 +567,18 @@ export function getPortalRoleMeta(
             shortLabel: 'Admin',
             description: 'Full academic, financial, and staff system control',
           };
+    case 'head_teacher':
+      return lang === 'bn'
+        ? {
+            label: 'প্রধান শিক্ষক প্যানেল',
+            shortLabel: 'প্রধান শিক্ষক',
+            description: 'সকল শ্রেণির ফলাফল তদারকি, পরীক্ষা সূচি, রুটিন, শিক্ষার্থী ও নথি ঘাটতি ব্যবস্থাপনা',
+          }
+        : {
+            label: 'Head Teacher Desk',
+            shortLabel: 'Head Teacher',
+            description: 'Academic supervision across all classes, results, schedules, routine, and documents',
+          };
     case 'moderator':
       return lang === 'bn'
         ? {
@@ -593,14 +606,14 @@ export function getPortalRoleMeta(
     case 'subject_teacher':
       return lang === 'bn'
         ? {
-            label: 'শিক্ষক প্যানেল',
-            shortLabel: 'শিক্ষক',
+            label: 'বিষয় শিক্ষক প্যানেল',
+            shortLabel: 'বিষয় শিক্ষক',
             description: 'সবার রুটিন ও শ্রেণি দেখা, নিজের বিষয়ের নম্বর দেওয়া',
           }
         : {
-            label: 'Teacher Portal',
-            shortLabel: 'Teacher',
-            description: 'Personal teaching periods, exam marks entry, and notices',
+            label: 'Subject Teacher Portal',
+            shortLabel: 'Subject Teacher',
+            description: 'Teaching schedule, exam marks entry, and notices',
           };
     case 'guardian':
       return lang === 'bn'

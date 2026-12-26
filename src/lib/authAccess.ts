@@ -43,6 +43,7 @@ export function canEnterStudentClass(
 ): boolean {
   return (
     role === 'admin' ||
+    role === 'head_teacher' ||
     role === 'moderator' ||
     role === 'teacher' ||
     role === 'class_teacher'
@@ -276,7 +277,10 @@ function asTimestamp(value: unknown): Timestamp | null {
 
 function asStaffRole(value: unknown): StaffRole {
   const role = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return role === 'admin' || role === 'moderator' || role === 'class_teacher'
+  return role === 'admin' ||
+    role === 'head_teacher' ||
+    role === 'moderator' ||
+    role === 'class_teacher'
     ? role
     : 'teacher';
 }
@@ -284,8 +288,11 @@ function asStaffRole(value: unknown): StaffRole {
 /** Stored role if it names a real staff role (any case), else null. */
 export function validStoredRole(value: unknown): StaffRole | null {
   const role = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return role === 'admin' || role === 'moderator' ||
-    role === 'class_teacher' || role === 'teacher'
+  return role === 'admin' ||
+    role === 'head_teacher' ||
+    role === 'moderator' ||
+    role === 'class_teacher' ||
+    role === 'teacher'
     ? role
     : null;
 }
@@ -635,11 +642,13 @@ export function resolveAccessFromRecords(
       portalRole:
         role === 'admin'
           ? 'admin'
-          : role === 'moderator'
-            ? 'moderator'
-            : role === 'class_teacher'
-              ? 'class_teacher'
-              : 'subject_teacher',
+          : role === 'head_teacher'
+            ? 'head_teacher'
+            : role === 'moderator'
+              ? 'moderator'
+              : role === 'class_teacher'
+                ? 'class_teacher'
+                : 'subject_teacher',
       status: 'active',
       assignedClassIds: roleHasAssignedClasses(role) ? [...assignedClassIds] : [],
       isAdmin: role === 'admin',
@@ -813,19 +822,22 @@ export function studentDirectoryToAdmission(
   };
 }
 
-/** Active teachers read academic data for all classes. */
+/** Active teachers (including head teacher) read academic data for all classes. */
 export function teacherCanReadAllAcademicData(access: AccessProfile): boolean {
   return (
-    (access.kind === 'teacher' || access.kind === 'class_teacher') &&
+    (access.kind === 'head_teacher' ||
+      access.kind === 'teacher' ||
+      access.kind === 'class_teacher') &&
     access.status === 'active'
   );
 }
 
-/** Active Admin, class teacher, and subject teacher may publish/unpublish results. */
+/** Active Admin, head teacher, class teacher, and subject teacher may publish/unpublish results. */
 export function canPublishResults(access: AccessProfile): boolean {
   return (
     access.status === 'active' &&
     (access.kind === 'admin' ||
+      access.kind === 'head_teacher' ||
       access.kind === 'class_teacher' ||
       access.kind === 'teacher')
   );

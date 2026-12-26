@@ -22,9 +22,10 @@ import type { LangMode } from '../types/madrasa';
 
 const ROLE_BN: Record<string, string> = {
   admin: 'অ্যাডমিন',
+  head_teacher: 'প্রধান শিক্ষক',
   moderator: 'হিসাবরক্ষক',
   class_teacher: 'শ্রেণি শিক্ষক',
-  teacher: 'শিক্ষক',
+  teacher: 'বিষয় শিক্ষক',
   guardian: 'অভিভাবক',
   viewer: 'সাধারণ',
 };

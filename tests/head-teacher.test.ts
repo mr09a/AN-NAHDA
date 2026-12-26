@@ -1,0 +1,122 @@
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  canEnterStudentClass,
+  canPublishResults,
+  resolveAccessFromRecords,
+  roleHasAssignedClasses,
+  teacherCanReadAllAcademicData,
+  validStoredRole,
+} from '../src/lib/authAccess';
+import { getPortalRoleMeta, ROLE_LABELS } from '../src/lib/i18n';
+import { ACTIVITY_ROLE_LABELS } from '../src/lib/activityLog';
+import { sanitizeBackupMember } from '../src/lib/security';
+import type { WorkspaceMember } from '../src/types/madrasa';
+
+const root = join(import.meta.dir, '..');
+
+function makeHeadTeacherMember(overrides: Partial<WorkspaceMember> = {}): WorkspaceMember {
+  return {
+    id: 'uid-head-1',
+    uid: 'uid-head-1',
+    email: 'head@madrasa.example',
+    displayName: 'মাওলানা প্রধান শিক্ষক',
+    role: 'head_teacher',
+    assignedClassIds: ['class-1'],
+    status: 'active',
+    createdAt: null,
+    updatedAt: null,
+    ...overrides,
+  };
+}
+
+describe('head_teacher role & access resolution', () => {
+  test('recognizes head_teacher as a valid stored role and supervises all classes', () => {
+    expect(validStoredRole('head_teacher')).toBe('head_teacher');
+    expect(validStoredRole('HEAD_TEACHER')).toBe('head_teacher');
+    expect(roleHasAssignedClasses('head_teacher')).toBe(false);
+    expect(canEnterStudentClass('head_teacher', [], 'dakhil-6')).toBe(true);
+  });
+
+  test('resolves active head_teacher with full academic access and zero admin privileges', () => {
+    const access = resolveAccessFromRecords({
+      uid: 'uid-head-1',
+      email: 'head@madrasa.example',
+      displayName: 'প্রধান শিক্ষক',
+      member: makeHeadTeacherMember(),
+      guardian: null,
+      guardianLinks: [],
+    });
+    expect(access.kind).toBe('head_teacher');
+    expect(access.portalRole).toBe('head_teacher');
+    expect(access.status).toBe('active');
+    expect(access.isAdmin).toBe(false);
+    expect(access.isStaff).toBe(true);
+    expect(access.assignedClassIds).toEqual([]);
+    expect(teacherCanReadAllAcademicData(access)).toBe(true);
+    expect(canPublishResults(access)).toBe(true);
+  });
+
+  test('blocks suspended head_teacher member', () => {
+    const access = resolveAccessFromRecords({
+      uid: 'uid-head-1',
+      email: 'head@madrasa.example',
+      displayName: 'প্রধান শিক্ষক',
+      member: makeHeadTeacherMember({ status: 'suspended' }),
+      guardian: null,
+      guardianLinks: [],
+    });
+    expect(access.kind).toBe('none');
+    expect(access.status).toBe('suspended');
+    expect(canPublishResults(access)).toBe(false);
+  });
+
+  test('preserves head_teacher in backup member sanitizer without class restrictions', () => {
+    const clean = sanitizeBackupMember({
+      uid: 'uid-head-1',
+      email: 'HEAD@MADRASA.EXAMPLE',
+      displayName: 'Head',
+      role: 'head_teacher',
+      assignedClassIds: ['class-1'],
+      status: 'active',
+    });
+    expect(clean.role).toBe('head_teacher');
+    expect(clean.assignedClassIds).toEqual([]);
+  });
+
+  test('provides distinct Bengali & English labels for head_teacher vs subject_teacher', () => {
+    expect(ROLE_LABELS.head_teacher.bn).toBe('প্রধান শিক্ষক');
+    expect(ACTIVITY_ROLE_LABELS.head_teacher.bn).toBe('প্রধান শিক্ষক');
+    expect(getPortalRoleMeta('head_teacher', 'bn').shortLabel).toBe('প্রধান শিক্ষক');
+    expect(getPortalRoleMeta('subject_teacher', 'bn').shortLabel).toBe('বিষয় শিক্ষক');
+  });
+});
+
+describe('head_teacher rules, dashboard & live sync wiring', () => {
+  test('firestore.rules defines isHeadTeacher without granting financial or admin rights', () => {
+    const rules = readFileSync(join(root, 'firestore.rules'), 'utf8');
+    expect(rules).toContain('function isHeadTeacher(workspaceId)');
+    expect(rules).toContain("['head_teacher', 'teacher', 'class_teacher']");
+    expect(rules).toContain("incoming().actorRole == 'head_teacher' && isHeadTeacher(workspaceId)");
+    expect(rules).toContain("isHeadTeacher(workspaceId) && incoming().senderRole == 'head_teacher' && incoming().type != 'dues'");
+    expect(rules).not.toMatch(/function isAdmin\([^)]*\)\s*\{[^}]*head_teacher/);
+    expect(rules).not.toMatch(/function isStaff\([^)]*\)\s*\{[^}]*head_teacher/);
+  });
+
+  test('App.tsx wires head_teacher into role switcher, tabs, live exam sync, and non-financial scope', () => {
+    const app = readFileSync(join(root, 'src/App.tsx'), 'utf8');
+    expect(app).toContain("id: 'head_teacher'");
+    expect(app).toContain("case 'head_teacher':");
+    expect(app).toContain("kind !== 'admin' && kind !== 'head_teacher' && kind !== 'teacher' && kind !== 'class_teacher'");
+    expect(app).not.toContain('প্রধান ও বিষয় শিক্ষক ড্যাশবোর্ড');
+  });
+
+  test('RoleDashboards.tsx renders dedicated head_teacher executive dashboard and clean subject_teacher label', () => {
+    const dash = readFileSync(join(root, 'src/components/RoleDashboards.tsx'), 'utf8');
+    expect(dash).toContain("if (portalRole === 'head_teacher')");
+    expect(dash).toContain("renderDecemberResultCommandCard('head_teacher')");
+    expect(dash).toContain('শ্রেণিভিত্তিক ফলাফল তদারকি বোর্ড');
+    expect(dash).toContain('বিষয় শিক্ষক বিভাগ');
+  });
+});

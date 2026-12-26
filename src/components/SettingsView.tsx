@@ -2808,9 +2808,10 @@ export function SettingsView({
                             className="min-h-[42px] px-3 py-1.5 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg"
                           >
                             <option value="admin">{lang === 'bn' ? '👑 অ্যাডমিন (Admin)' : '👑 Admin'}</option>
+                            <option value="head_teacher">{lang === 'bn' ? '🎖️ প্রধান শিক্ষক (Head Teacher)' : '🎖️ Head Teacher'}</option>
                             <option value="moderator">{lang === 'bn' ? '🧮 অ্যাকাউন্ট্যান্ট' : '🧮 Accountant'}</option>
                             <option value="class_teacher">{lang === 'bn' ? '🏫 শ্রেণি শিক্ষক' : '🏫 Class Teacher'}</option>
-                            <option value="teacher">{lang === 'bn' ? '🎓 শিক্ষক' : '🎓 Teacher'}</option>
+                            <option value="teacher">{lang === 'bn' ? '🎓 বিষয় শিক্ষক' : '🎓 Subject Teacher'}</option>
                           </select>
                         </div>
                         {(chosenRole === 'teacher' || chosenRole === 'class_teacher') && (
@@ -3370,13 +3371,14 @@ export function SettingsView({
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                   {lang === 'bn' ? 'তিনি কী হবেন?' : 'What will they be?'}
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {(
                     [
                       { id: 'admin', bn: '👑 Admin', en: '👑 Admin', subBn: 'সবকিছু নিয়ন্ত্রণ', subEn: 'Full control' },
+                      { id: 'head_teacher', bn: '🎖️ প্রধান শিক্ষক', en: '🎖️ Head Teacher', subBn: 'সকল শ্রেণি ও ফলাফল', subEn: 'All classes & results' },
                       { id: 'moderator', bn: '🧮 অর্থনৈতিক ব্যবস্থাপক', en: '🧮 Accountant', subBn: 'সমস্ত হিসাব-নিকাশ', subEn: 'All accounts' },
                       { id: 'class_teacher', bn: '🏫 শ্রেণী শিক্ষক', en: '🏫 Class Teacher', subBn: 'নিজের শ্রেণি, রেজাল্ট প্রকাশ', subEn: 'Own class, publish results' },
-                      { id: 'teacher', bn: '🎓 শিক্ষক', en: '🎓 Teacher', subBn: 'বিষয়ের নম্বর দেবেন', subEn: 'Subject marks' },
+                      { id: 'teacher', bn: '🎓 বিষয় শিক্ষক', en: '🎓 Subject Teacher', subBn: 'বিষয়ের নম্বর দেবেন', subEn: 'Subject marks' },
                     ] as const
                   ).map((r) => (
                     <button

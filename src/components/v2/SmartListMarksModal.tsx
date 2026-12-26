@@ -49,6 +49,8 @@ interface SmartListMarksModalProps {
     entries: Array<{
       result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
       studentName: string;
+      changedSubjectIds?: string[];
+      removedSubjectIds?: string[];
     }>,
     contextLabel?: string
   ) => Promise<void>;

@@ -54,12 +54,15 @@ interface TeacherExamToolsPanelProps {
   canEdit: boolean;
   onSaveResult: (
     result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
-    studentName: string
+    studentName: string,
+    meta?: { changedSubjectIds?: string[]; removedSubjectIds?: string[] }
   ) => Promise<void>;
   onSaveResultsBatch?: (
     entries: Array<{
       result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
       studentName: string;
+      changedSubjectIds?: string[];
+      removedSubjectIds?: string[];
     }>,
     contextLabel?: string
   ) => Promise<void>;
@@ -370,6 +373,7 @@ export function TeacherExamToolsPanel({
     try {
       const prepared = pendingWrites.map(({ stu, entry }) => ({
         stu,
+        isRemoval: entry === null,
         result: mergeSubjectMarkIntoResult({
           student: stu,
           classId: classObj.id,
@@ -386,16 +390,24 @@ export function TeacherExamToolsPanel({
       if (onSaveResultsBatch) {
         failedStu = prepared[0]?.stu || null;
         await onSaveResultsBatch(
-          prepared.map((p) => ({ result: p.result, studentName: p.stu.nameBn })),
+          prepared.map((p) => ({
+            result: p.result,
+            studentName: p.stu.nameBn,
+            changedSubjectIds: p.isRemoval ? [] : [activeSubject.id],
+            removedSubjectIds: p.isRemoval ? [activeSubject.id] : [],
+          })),
           `${activeSubject.nameBn} (${examTitle})`
         );
         prepared.forEach((p) => savedIds.push(p.stu.id));
         setSaveProgress({ done: savedIds.length, total: prepared.length });
       } else {
         for (let i = 0; i < prepared.length; i++) {
-          const { stu, result } = prepared[i];
+          const { stu, result, isRemoval } = prepared[i];
           failedStu = stu;
-          await onSaveResult(result, stu.nameBn);
+          await onSaveResult(result, stu.nameBn, {
+            changedSubjectIds: isRemoval ? [] : [activeSubject.id],
+            removedSubjectIds: isRemoval ? [activeSubject.id] : [],
+          });
           savedIds.push(stu.id);
           setSaveProgress({ done: savedIds.length, total: prepared.length });
         }

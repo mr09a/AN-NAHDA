@@ -15,6 +15,7 @@ export const ACTIVITY_ROLE_LABELS: Record<
   { bn: string; en: string }
 > = {
   admin: { bn: 'প্রধান অ্যাডমিন', en: 'Principal Admin' },
+  head_teacher: { bn: 'প্রধান শিক্ষক', en: 'Head Teacher' },
   moderator: { bn: 'হিসাব ব্যবস্থাপক', en: 'Accounts Manager' },
   class_teacher: { bn: 'শ্রেণি শিক্ষক', en: 'Class Teacher' },
   teacher: { bn: 'বিষয় শিক্ষক', en: 'Subject Teacher' },

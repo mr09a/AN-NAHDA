@@ -632,7 +632,11 @@ export function GuardianMessagesView({
 
           <div className="flex flex-wrap gap-2" role="group" aria-label={bn ? 'বার্তার ধরন' : 'Message type'}>
             {GUARDIAN_MESSAGE_TYPES.filter(
-              (t) => (senderRole !== 'teacher' && senderRole !== 'class_teacher') || t.key !== 'dues'
+              (t) =>
+                (senderRole !== 'head_teacher' &&
+                  senderRole !== 'teacher' &&
+                  senderRole !== 'class_teacher') ||
+                t.key !== 'dues'
             ).map((t) => (
               <button
                 key={t.key}

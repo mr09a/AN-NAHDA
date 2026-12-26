@@ -901,6 +901,7 @@ export interface PreparedBatchPayload {
   entries: Array<{
     result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
     studentName: string;
+    changedSubjectIds?: string[];
   }>;
   studentCount: number;
   skippedCount: number;
@@ -956,6 +957,7 @@ export function buildBatchFromResolvedSections(input: {
       student: StudentAdmission;
       existingResult?: ExamResult;
       nextMarks: Record<string, SubjectMarkEntry>;
+      changedSubjectIds: Set<string>;
       overwroteAny: boolean;
     }
   >();
@@ -1040,6 +1042,7 @@ export function buildBatchFromResolvedSections(input: {
           student: stu,
           existingResult,
           nextMarks: { ...(existingResult?.marksBySubject || {}) },
+          changedSubjectIds: new Set<string>(),
           overwroteAny: false,
         };
         mergedMarksByKey.set(key, bundle);
@@ -1068,6 +1071,7 @@ export function buildBatchFromResolvedSections(input: {
           bundle.overwroteAny = true;
         }
         bundle.nextMarks[subj.id] = subjectEntryFromTotal(subj, parsed.value);
+        bundle.changedSubjectIds.add(subj.id);
       }
     }
   }
@@ -1084,6 +1088,7 @@ export function buildBatchFromResolvedSections(input: {
 
     entries.push({
       studentName: bundle.student.nameBn,
+      changedSubjectIds: Array.from(bundle.changedSubjectIds),
       result: {
         studentId: bundle.student.id,
         classId: bundle.classId,
