@@ -3,14 +3,17 @@ import {
   ArrowLeft,
   Award,
   BookOpen,
+  CalendarDays,
   ClipboardPaste,
   Download,
   Edit3,
+  Eye,
   FileSpreadsheet,
   FileText,
   Lock,
   Plus,
   Printer,
+  QrCode,
   X,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
@@ -52,6 +55,7 @@ import {
 import {
   MADRASAH_GRADING_SCALE,
   buildMarksheetBatchBundle,
+  type DetailedMarksheetItem,
   type MarksheetScope,
   type MarksheetSortMode,
 } from '../lib/v2/marksheetDocument';
@@ -201,9 +205,11 @@ export function ExamResultsView({
   const [selectedYear, setSelectedYear] = useState<string>(() =>
     normalizeExamYear(academicYear || String(new Date().getFullYear()))
   );
-  const [activeSection, setActiveSection] = useState<'marks' | 'transcript' | 'admit'>(() =>
-    readOnlyGuardian ? 'transcript' : 'marks'
-  );
+  const [activeSection, setActiveSection] = useState<
+    'marks' | 'transcript' | 'admit' | 'planner' | 'cards'
+  >(() => (readOnlyGuardian ? 'transcript' : 'marks'));
+  const [transcriptStudentId, setTranscriptStudentId] = useState<string | null>(null);
+  const [transcriptViewAll, setTranscriptViewAll] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [pdfProgressText, setPdfProgressText] = useState('');
   const [teacherToolMode, setTeacherToolMode] = useState<TeacherToolMode | null>(null);
@@ -255,6 +261,7 @@ export function ExamResultsView({
   const tabulationRef = useRef<HTMLElement | null>(null);
   const meritRef = useRef<HTMLElement | null>(null);
   const marksheetSheetRef = useRef<HTMLDivElement | null>(null);
+  const inlineMarksheetRef = useRef<HTMLDivElement | null>(null);
   const admitSheetRef = useRef<HTMLDivElement | null>(null);
   const autoSeedTriedRef = useRef<Set<string>>(new Set());
 
@@ -732,30 +739,96 @@ export function ExamResultsView({
     readOnlyGuardian,
   ]);
 
+  const transcriptCandidateStudents = useMemo(
+    () =>
+      classStudents.filter(
+        (s) => !readOnlyGuardian || resultsByStudentId.has(s.id)
+      ),
+    [classStudents, readOnlyGuardian, resultsByStudentId]
+  );
+
+  // Keep inline preview pointed at a valid student in the active class
+  useEffect(() => {
+    if (transcriptViewAll) return;
+    if (transcriptCandidateStudents.length === 0) {
+      if (transcriptStudentId !== null) setTranscriptStudentId(null);
+      return;
+    }
+    if (
+      !transcriptStudentId ||
+      !transcriptCandidateStudents.some((s) => s.id === transcriptStudentId)
+    ) {
+      setTranscriptStudentId(transcriptCandidateStudents[0].id);
+    }
+  }, [transcriptCandidateStudents, transcriptStudentId, transcriptViewAll]);
+
+  const inlineTranscriptBundle = useMemo(() => {
+    if (activeSection !== 'transcript') return null;
+    if (transcriptCandidateStudents.length === 0) return null;
+    const isSingle = !transcriptViewAll && Boolean(transcriptStudentId);
+    return buildMarksheetBatchBundle({
+      scope: isSingle ? 'student' : 'class',
+      sortMode: marksheetSort,
+      examYear,
+      term: selectedTerm,
+      examTitle,
+      madrasaNameEn,
+      madrasaNameBn,
+      classes: visibleClasses,
+      students,
+      examSubjects,
+      examResults,
+      selectedClassId,
+      selectedStudentId: isSingle ? transcriptStudentId || undefined : undefined,
+      readOnlyGuardian,
+    });
+  }, [
+    activeSection,
+    transcriptCandidateStudents.length,
+    transcriptViewAll,
+    transcriptStudentId,
+    marksheetSort,
+    examYear,
+    selectedTerm,
+    examTitle,
+    madrasaNameEn,
+    madrasaNameBn,
+    visibleClasses,
+    students,
+    examSubjects,
+    examResults,
+    selectedClassId,
+    readOnlyGuardian,
+  ]);
+
+  const activeQrBundle = marksheetBundle || inlineTranscriptBundle;
+
   const marksheetQrSignature = useMemo(() => {
-    if (!marksheetBundle) return '';
-    return marksheetBundle.items
+    if (!activeQrBundle) return '';
+    return activeQrBundle.items
       .map(
         (item) =>
           `${item.verificationCode}:${item.liveTotalObtained}:${item.displayGpa}:${item.totalFullMarks}`
       )
       .join('|');
-  }, [marksheetBundle]);
+  }, [activeQrBundle]);
 
   useEffect(() => {
-    if (!marksheetBundle || marksheetBundle.items.length === 0) return;
+    if (!activeQrBundle || activeQrBundle.items.length === 0) return;
     let active = true;
     Promise.all(
-      marksheetBundle.items.map(async (item) => {
+      activeQrBundle.items.map(async (item) => {
         const url = await generateQrDataUrl(item.qrPayload, 220);
         return [item.verificationCode, url] as const;
       })
     )
       .then((entries) => {
         if (!active) return;
-        const next: Record<string, string> = {};
-        for (const [code, url] of entries) next[code] = url;
-        setMarksheetQrMap(next);
+        setMarksheetQrMap((prev) => {
+          const next = { ...prev };
+          for (const [code, url] of entries) next[code] = url;
+          return next;
+        });
       })
       .catch(() => {
         // Non-fatal: verification code remains printed cleanly
@@ -787,13 +860,390 @@ export function ExamResultsView({
 
   const isBulkEntryFocused = teacherToolMode === 'bulk_entry' && !readOnlyGuardian;
 
+  const renderMarksheetArticle = (item: DetailedMarksheetItem) => {
+    const qrSrc = marksheetQrMap[item.verificationCode];
+    const institutionTitleEn = (
+      madrasaNameEn || 'AN-NAHDA GLOBAL MODEL MADRASA'
+    ).toUpperCase();
+    const studentNameDisplay = item.student.nameEn?.trim() || item.student.nameBn || '—';
+    const studentIdDisplay = item.student.admissionNo?.trim() || item.student.id || '—';
+    const fatherDisplay = item.student.fatherName?.trim() || '—';
+    const motherDisplay = item.student.motherName?.trim() || '—';
+    const classDisplay = `${item.classObj.nameEn?.trim() || item.classObj.nameBn || '—'}${
+      item.student.section ? ` (${item.student.section})` : ''
+    }`;
+    const rollDisplay =
+      item.student.classRoll !== undefined && item.student.classRoll !== null
+        ? String(item.student.classRoll)
+        : '—';
+    const meritDisplay = item.meritPosition !== null ? `#${item.meritPosition}` : '—';
+
+    return (
+      <article
+        key={`${item.classObj.id}-${item.student.id}`}
+        data-high-subject-count={item.subjects.length >= 12 ? 'true' : undefined}
+        className="print-sheet-page marksheet-sheet relative overflow-hidden bg-white border-[2.5px] border-[#092C44] p-[5px] shadow-xs print:shadow-none"
+      >
+        <div className="marksheet-inner-frame relative border border-[#B48327] px-3 sm:px-5 py-3 sm:py-4 space-y-2.5 flex flex-col">
+          {/* Corner Frame Ornaments */}
+          <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 w-3 h-3 border-t-2 border-l-2 border-[#B48327]" />
+          <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 w-3 h-3 border-t-2 border-r-2 border-[#B48327]" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-1 left-1 w-3 h-3 border-b-2 border-l-2 border-[#B48327]" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 w-3 h-3 border-b-2 border-r-2 border-[#B48327]" />
+
+          <div className="relative z-10 h-[3px] bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#B48327]" />
+
+          {/* Top Official Header */}
+          <div className="marksheet-header-row relative z-10 border-b-[1.5px] border-[#092C44] pb-2.5 flex items-start justify-between gap-2.5 sm:gap-3">
+            <div className="marksheet-header-left shrink-0 pt-0.5 sm:min-w-[96px] flex justify-center">
+              <img
+                src={getAssetUrl('assets/madrasa-logo.png')}
+                alt={institutionTitleEn}
+                referrerPolicy="no-referrer"
+                className="marksheet-header-logo w-16 h-16 sm:w-20 sm:h-20 object-contain"
+              />
+            </div>
+
+            <div className="marksheet-header-center flex-1 min-w-0 text-center space-y-1">
+              <h2 className="text-[15px] sm:text-[19px] font-bold text-[#092C44] leading-tight tracking-tight">
+                {institutionTitleEn}
+              </h2>
+              <p className="text-[12px] sm:text-[14px] font-bold text-[#136F46] leading-snug">
+                {madrasaNameBn}
+              </p>
+              <p className="text-[10px] sm:text-[11.5px] text-slate-700 leading-tight">
+                Pakerhat, Khansama, Dinajpur
+              </p>
+              <div className="pt-1">
+                <span className="inline-block px-5 py-0.5 bg-[#092C44] text-white text-[11px] sm:text-[12.5px] font-bold tracking-[0.18em] uppercase border border-[#092C44]">
+                  MARK SHEET
+                </span>
+              </div>
+              <div className="pt-0.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10px] sm:text-[11.5px] text-slate-900">
+                <span>
+                  <strong className="text-[#092C44]">Examination:</strong>{' '}
+                  {marksheetExamTitleEn}
+                </span>
+                <span>
+                  <strong className="text-[#092C44]">Session:</strong> {examYear}
+                </span>
+                <span>
+                  <strong className="text-[#092C44]">Date:</strong>{' '}
+                  {marksheetIssueDateEn}
+                </span>
+              </div>
+            </div>
+
+            <div className="marksheet-header-right shrink-0 sm:min-w-[96px] flex flex-col items-end gap-1">
+              {qrSrc && (
+                <div className="flex flex-col items-center gap-0.5">
+                  <div className="bg-white border border-slate-400 p-[2px]">
+                    <img
+                      src={qrSrc}
+                      alt={`QR ${item.verificationCode}`}
+                      className="marksheet-header-qr w-14 h-14 sm:w-[62px] sm:h-[62px] object-contain block"
+                    />
+                  </div>
+                  <span className="text-[7.5px] sm:text-[8px] font-semibold leading-none tracking-tight text-[#092C44] tabular-nums whitespace-nowrap">
+                    {item.verificationCode}
+                  </span>
+                  <span className="text-[6.5px] sm:text-[7px] leading-none text-slate-600 whitespace-nowrap">
+                    mr09a.github.io/AN-NAHDA
+                  </span>
+                </div>
+              )}
+              <table className="marksheet-grading-table border-collapse border border-slate-500 bg-white text-[8px] sm:text-[8.5px] leading-tight">
+                <thead>
+                  <tr className="bg-slate-100 text-[#092C44]">
+                    <th className="border border-slate-500 px-1 py-[1px] text-center font-bold">
+                      Range
+                    </th>
+                    <th className="border border-slate-500 px-1 py-[1px] text-center font-bold">
+                      Grade
+                    </th>
+                    <th className="border border-slate-500 px-1 py-[1px] text-center font-bold">
+                      GPA
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {MADRASAH_GRADING_SCALE.map((tier) => (
+                    <tr key={tier.grade}>
+                      <td className="border border-slate-400 px-1 py-[1px] text-center text-slate-800 tabular-nums whitespace-nowrap">
+                        {tier.range}
+                      </td>
+                      <td className="border border-slate-400 px-1 py-[1px] text-center font-bold text-[#092C44] whitespace-nowrap">
+                        {tier.grade}
+                      </td>
+                      <td className="border border-slate-400 px-1 py-[1px] text-center text-slate-800 tabular-nums whitespace-nowrap">
+                        {tier.gpa}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Bounded Body Zone: Student Info + Subject Table with Full-Color Watermark (NEVER enters signatures) */}
+          <div className="marksheet-body-zone relative space-y-2.5">
+            <div
+              aria-hidden="true"
+              className="marksheet-watermark-layer pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden"
+            >
+              <img
+                src={getAssetUrl('assets/madrasa-logo.png')}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="marksheet-watermark w-[62%] max-w-[460px] max-h-[98%] aspect-square object-contain opacity-[0.22] select-none pointer-events-none"
+              />
+            </div>
+
+            <div className="marksheet-student-grid relative z-10 grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-5 gap-y-1 border border-slate-500 bg-transparent px-3 py-2 text-[11px] sm:text-[12px] leading-snug">
+              <div className="flex gap-1 min-w-0">
+                <span className="text-slate-700 font-semibold w-[96px] shrink-0">
+                  Name of Student
+                </span>
+                <span className="font-bold text-[#092C44] break-words">
+                  : {studentNameDisplay}
+                </span>
+              </div>
+              <div className="flex gap-1 min-w-0">
+                <span className="text-slate-700 font-semibold w-[86px] shrink-0">
+                  Student ID
+                </span>
+                <span className="font-bold text-slate-900 tabular-nums break-all">
+                  : {studentIdDisplay}
+                </span>
+              </div>
+              <div className="flex gap-1 min-w-0">
+                <span className="text-slate-700 font-semibold w-[96px] shrink-0">
+                  Father&apos;s Name
+                </span>
+                <span className="font-semibold text-slate-900 break-words">
+                  : {fatherDisplay}
+                </span>
+              </div>
+              <div className="flex gap-1 min-w-0">
+                <span className="text-slate-700 font-semibold w-[86px] shrink-0">
+                  Class
+                </span>
+                <span className="font-bold text-[#092C44]">
+                  : {classDisplay}
+                </span>
+              </div>
+              <div className="flex gap-1 min-w-0">
+                <span className="text-slate-700 font-semibold w-[96px] shrink-0">
+                  Mother&apos;s Name
+                </span>
+                <span className="font-semibold text-slate-900 break-words">
+                  : {motherDisplay}
+                </span>
+              </div>
+              <div className="flex gap-1 min-w-0">
+                <span className="text-slate-700 font-semibold w-[86px] shrink-0">
+                  Roll No.
+                </span>
+                <span className="font-bold text-[#092C44] tabular-nums">
+                  : {rollDisplay}
+                </span>
+              </div>
+              <div className="flex gap-1 min-w-0 sm:col-span-2 print:col-span-2 pt-0.5 border-t border-slate-300/80">
+                <span className="text-slate-700 font-semibold w-[96px] shrink-0">
+                  Merit Position
+                </span>
+                <span className="font-bold text-[#092C44] tabular-nums">
+                  : {meritDisplay}
+                </span>
+              </div>
+            </div>
+
+            {item.hasResultTotalMismatch && (
+              <div className="no-print relative z-10 bg-amber-50 border border-amber-300 px-3 py-1.5 text-[11px] font-medium text-amber-900">
+                {lang === 'bn'
+                  ? `সতর্কতা: সংরক্ষিত ফলাফলের মোট পূর্ণমান (${formatNumber(item.result.totalFullMarks, 'bn')}) বর্তমান বিষয়ের যোগফল (${formatNumber(item.totalFullMarks, 'bn')}) থেকে ভিন্ন। সঠিক যোগফল এখানে দেখানো হয়েছে — নম্বরটি পুনরায় সংরক্ষণ করুন।`
+                  : `Notice: Saved result total (${item.result.totalFullMarks}) differs from current subject sum (${item.totalFullMarks}). Showing the accurate subject sum — please re-save this result.`}
+              </div>
+            )}
+
+            <div className="relative z-10">
+              <table className="marksheet-subjects-table w-full text-left border-collapse text-[10px] sm:text-[11.5px] border border-slate-600 bg-transparent">
+                <thead>
+                  <tr className="bg-slate-200/70 text-[#092C44] text-[9.5px] sm:text-[11px] font-bold">
+                    <th className="marksheet-code-col py-1.5 px-1 border border-slate-600 text-center whitespace-nowrap w-[42px] sm:w-[50px]">
+                      Code
+                    </th>
+                    <th className="py-1.5 px-1.5 sm:px-2 border border-slate-600">
+                      Subject
+                    </th>
+                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
+                      Full Marks
+                    </th>
+                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
+                      Highest Marks
+                    </th>
+                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
+                      Marks Obtained
+                    </th>
+                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
+                      Letter Grade
+                    </th>
+                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
+                      Grade Point
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {item.subjects.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="py-4 px-3 border border-slate-500 text-center text-xs font-semibold text-amber-900 bg-amber-50/50"
+                      >
+                        No subjects configured for this class yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    item.subjects.map((subj) => (
+                      <tr
+                        key={subj.subjectId}
+                        className={subj.entered && !subj.passed ? 'bg-red-50/40' : 'bg-transparent'}
+                      >
+                        <td className="py-1 px-1 border border-slate-500 text-center tabular-nums text-slate-700 whitespace-nowrap">
+                          {subj.code?.trim() || '—'}
+                        </td>
+                        <td className="py-1 px-1.5 sm:px-2 border border-slate-500">
+                          <span className="font-semibold text-slate-900">
+                            {subj.nameEn || subj.nameBn}
+                          </span>
+                        </td>
+                        <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums font-medium text-slate-900">
+                          {subj.fullMarks}
+                        </td>
+                        <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums text-slate-800">
+                          {subj.highestInClass !== null ? subj.highestInClass : '—'}
+                        </td>
+                        <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums font-bold text-[#092C44]">
+                          {subj.entered ? subj.total : '—'}
+                        </td>
+                        <td
+                          className={`py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums font-bold ${
+                            !subj.entered
+                              ? 'text-slate-500'
+                              : subj.passed
+                                ? 'text-[#136F46]'
+                                : 'text-red-700'
+                          }`}
+                        >
+                          {subj.entered ? subj.grade : '—'}
+                        </td>
+                        <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums text-slate-900">
+                          {subj.entered ? subj.gpa.toFixed(2) : '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {!item.isComplete && item.missingCount > 0 && (
+            <div className="relative z-10 border border-amber-400 bg-amber-50/90 px-3 py-1.5 text-[10px] sm:text-[11px] text-amber-950">
+              <strong className="font-bold">
+                Pending Marks ({item.enteredCount}/{item.subjects.length} entered):
+              </strong>{' '}
+              {item.subjects
+                .filter((s) => !s.entered)
+                .map((s) => s.nameEn || s.nameBn)
+                .join(', ')}
+            </div>
+          )}
+
+          <div className="marksheet-summary-grid relative z-10 grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-0 border border-slate-600 bg-slate-50/80 text-center text-[11px] sm:text-[12px]">
+            <div className="border-r border-b sm:border-b-0 print:border-b-0 border-slate-500 px-2 py-1.5">
+              <span className="block text-[9.5px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
+                Total Marks
+              </span>
+              <span className="font-bold text-[#092C44] tabular-nums">
+                {item.enteredCount > 0
+                  ? `${item.liveTotalObtained} / ${item.totalFullMarks}`
+                  : '—'}
+              </span>
+            </div>
+            <div className="sm:border-r print:border-r border-b sm:border-b-0 print:border-b-0 border-slate-500 px-2 py-1.5">
+              <span className="block text-[9.5px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
+                GPA
+              </span>
+              <span className="font-bold text-[#092C44] tabular-nums">
+                {item.isComplete
+                  ? `${item.displayGpa.toFixed(2)} (${item.displayLetterGrade})`
+                  : '—'}
+              </span>
+            </div>
+            <div className="border-r border-slate-500 px-2 py-1.5">
+              <span className="block text-[9.5px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
+                Merit Position
+              </span>
+              <span className="font-bold text-[#092C44] tabular-nums">
+                {meritDisplay}
+              </span>
+            </div>
+            <div className="px-2 py-1.5">
+              <span className="block text-[9.5px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
+                Result
+              </span>
+              <span
+                className={`font-bold ${
+                  item.resultStatusEn === 'Incomplete'
+                    ? 'text-amber-800'
+                    : item.resultStatusEn === 'Passed'
+                      ? 'text-[#136F46]'
+                      : 'text-red-700'
+                }`}
+              >
+                {item.resultStatusEn}
+              </span>
+            </div>
+          </div>
+
+          <div className="marksheet-signature-footer relative z-10 mt-auto pt-6 text-[11px] sm:text-[11.5px] text-slate-800">
+            <div className="grid grid-cols-3 gap-6 items-end text-center pt-5">
+              <div className="border-t border-slate-700 pt-1 font-bold text-slate-900">
+                Student
+                <span className="block text-[9px] font-normal text-slate-600">
+                  Signature &amp; Seal
+                </span>
+              </div>
+              <div className="border-t border-slate-700 pt-1 font-bold text-slate-900">
+                Class Teacher
+                <span className="block text-[9px] font-normal text-slate-600">
+                  Signature &amp; Seal
+                </span>
+              </div>
+              <div className="border-t border-slate-700 pt-1 font-bold text-[#092C44]">
+                Principal
+                <span className="block text-[9px] font-normal text-slate-600">
+                  Signature &amp; Seal
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+    );
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Top-Level Separated Result Workspace Buttons: নম্বর এন্ট্রি | ট্রান্সক্রিপ্ট | এডমিট কার্ড */}
+    <div className="space-y-4">
+      {/* Top-Level Separated Result Workspace Buttons — each tool lives in its own tab (no long scrolling!) */}
       {!isBulkEntryFocused && (
         <nav
           aria-label={lang === 'bn' ? 'রেজাল্ট বিভাগসমূহ' : 'Result sections'}
-          className="no-print grid grid-cols-2 sm:grid-cols-3 gap-2 bg-white border border-slate-200 rounded-xl p-2"
+          className={`no-print grid gap-2 bg-white border border-slate-200 rounded-xl p-2 ${
+            readOnlyGuardian ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+          }`}
         >
           {!readOnlyGuardian && (
             <button
@@ -802,7 +1252,7 @@ export function ExamResultsView({
                 setActiveSection('marks');
                 setTeacherToolMode(null);
               }}
-              className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs sm:text-sm font-bold rounded-lg border transition cursor-pointer ${
+              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer ${
                 activeSection === 'marks'
                   ? 'bg-[#092C44] text-white border-[#092C44] shadow-xs'
                   : 'bg-slate-50 text-[#092C44] border-slate-200 hover:bg-slate-100'
@@ -818,7 +1268,7 @@ export function ExamResultsView({
               setActiveSection('transcript');
               setTeacherToolMode(null);
             }}
-            className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs sm:text-sm font-bold rounded-lg border transition cursor-pointer ${
+            className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer ${
               activeSection === 'transcript'
                 ? 'bg-[#136F46] text-white border-[#136F46] shadow-xs'
                 : 'bg-emerald-50/70 text-[#136F46] border-emerald-200 hover:bg-emerald-100'
@@ -833,7 +1283,7 @@ export function ExamResultsView({
               setActiveSection('admit');
               setTeacherToolMode(null);
             }}
-            className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs sm:text-sm font-bold rounded-lg border transition cursor-pointer ${
+            className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer ${
               activeSection === 'admit'
                 ? 'bg-[#B48327] text-white border-[#B48327] shadow-xs'
                 : 'bg-amber-50/70 text-[#092C44] border-amber-200 hover:bg-amber-100'
@@ -842,6 +1292,40 @@ export function ExamResultsView({
             <FileText className="w-4 h-4 shrink-0" />
             <span>{lang === 'bn' ? 'এডমিট কার্ড' : 'Admit Card'}</span>
           </button>
+          {!readOnlyGuardian && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSection('planner');
+                setTeacherToolMode(null);
+              }}
+              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer ${
+                activeSection === 'planner'
+                  ? 'bg-[#092C44] text-white border-[#092C44] shadow-xs'
+                  : 'bg-sky-50/70 text-[#092C44] border-sky-200 hover:bg-sky-100'
+              }`}
+            >
+              <CalendarDays className="w-4 h-4 shrink-0" />
+              <span>{lang === 'bn' ? 'পরীক্ষার রুটিন ও সিট প্ল্যান' : 'Routine & Seat Plan'}</span>
+            </button>
+          )}
+          {!readOnlyGuardian && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSection('cards');
+                setTeacherToolMode(null);
+              }}
+              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer col-span-2 sm:col-span-1 ${
+                activeSection === 'cards'
+                  ? 'bg-[#136F46] text-white border-[#136F46] shadow-xs'
+                  : 'bg-slate-50 text-[#092C44] border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <QrCode className="w-4 h-4 shrink-0" />
+              <span>{lang === 'bn' ? 'QR ও সনদপত্র' : 'QR & Certificates'}</span>
+            </button>
+          )}
         </nav>
       )}
 
@@ -1313,174 +1797,232 @@ export function ExamResultsView({
       </section>
       )}
 
-      {/* Dedicated Transcript Section: ONLY class buttons + selected class/student marksheets */}
+      {/* Dedicated Transcript Section: Select class + student -> SEE FULL MARKSHEET FIRST, then download PDF or print */}
       {!isBulkEntryFocused && activeSection === 'transcript' && (
-        <section className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-            <div>
-              <h2 className="font-display text-base font-bold text-[#092C44] flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-[#136F46]" />
-                <span>{lang === 'bn' ? 'একাডেমিক ট্রান্সক্রিপ্ট / মার্কশীট' : 'Academic Transcripts / Mark Sheets'}</span>
-              </h2>
-              <p className="text-xs text-slate-600 mt-0.5">
-                {lang === 'bn'
-                  ? 'শ্রেণি বাছাই করুন — শুধু ওই শ্রেণির শিক্ষার্থীদের মার্কশীট রোল অনুযায়ী আলাদা পৃষ্ঠায় পাওয়া যাবে'
-                  : 'Select a class to view and download marksheets sorted by roll (one student per A4 page)'}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={examYear}
-                onChange={(e) => setSelectedYear(e.target.value)}
-                aria-label={lang === 'bn' ? 'শিক্ষাবর্ষ' : 'Academic year'}
-                className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
-              >
-                {yearOptions.map((year) => (
-                  <option key={year} value={year}>
-                    {lang === 'bn' ? formatNumber(year, 'bn') : year}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={selectedTerm}
-                onChange={(e) => setSelectedTerm(e.target.value as ExamTerm)}
-                aria-label={lang === 'bn' ? 'পরীক্ষার ধরন' : 'Exam term'}
-                className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
-              >
-                {EXAM_TERMS.map((term) => (
-                  <option key={term.key} value={term.key}>
-                    {lang === 'bn' ? `${term.bn} পরীক্ষা` : `${term.en} Exam`}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Dedicated Per-Class Buttons (Play, Nursery, Class 1, 2, ... — never dumps all classes together) */}
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-[#092C44]">
-              {lang === 'bn' ? 'শ্রেণি নির্বাচন করুন:' : 'Select Class:'}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {visibleClasses.map((cls) => {
-                const count = students.filter((s) => s.classId === cls.id).length;
-                const active = cls.id === selectedClassId;
-                return (
-                  <button
-                    key={cls.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedClassId(cls.id);
-                    }}
-                    className={`min-h-[40px] px-3.5 py-1.5 text-xs font-bold rounded-lg border cursor-pointer transition ${
-                      active
-                        ? 'bg-[#136F46] text-white border-[#136F46] shadow-xs'
-                        : 'bg-slate-50 text-[#092C44] border-slate-200 hover:border-[#136F46] hover:bg-emerald-50/60'
-                    }`}
-                  >
-                    {lang === 'bn' ? cls.nameBn : cls.nameEn}{' '}
-                    <span className={active ? 'text-emerald-100' : 'text-slate-500'}>
-                      ({formatNumber(count, lang)})
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Selected Class Actions & Per-Student Marksheet List */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="space-y-4">
+          <div className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
-                <p className="text-sm font-bold text-[#092C44]">
-                  {lang === 'bn' ? classObj?.nameBn : classObj?.nameEn} — {examTitle}
-                </p>
-                <p className="text-xs text-slate-600">
+                <h2 className="font-display text-base font-bold text-[#092C44] flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-[#136F46]" />
+                  <span>{lang === 'bn' ? 'একাডেমিক ট্রান্সক্রিপ্ট / মার্কশীট' : 'Academic Transcripts / Mark Sheets'}</span>
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
                   {lang === 'bn'
-                    ? `মোট শিক্ষার্থী: ${formatNumber(classStudents.length, 'bn')} জন (রোল অনুযায়ী)`
-                    : `Total students: ${classStudents.length} (sorted by roll)`}
+                    ? 'শ্রেণি ও শিক্ষার্থী বাছাই করে আগে পুরো মার্কশীট দেখে নিন, তারপর PDF ডাউনলোড বা প্রিন্ট করুন'
+                    : 'Select a class and student to preview the full marksheet before downloading PDF or printing'}
                 </p>
               </div>
-              {classStudents.length > 0 && (!readOnlyGuardian || resultsByStudentId.size > 0) && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setMarksheetModal({
-                        scope: readOnlyGuardian && resultsByStudentId.size === 1 ? 'student' : 'class',
-                        studentId:
-                          readOnlyGuardian && resultsByStudentId.size === 1
-                            ? Array.from(resultsByStudentId.keys())[0]
-                            : undefined,
-                      })
-                    }
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0f5838] cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>
-                      {readOnlyGuardian
-                        ? lang === 'bn'
-                          ? 'মার্কশীট খুলুন / PDF'
-                          : 'Open Marksheet / PDF'
-                        : lang === 'bn'
-                          ? `পুরো শ্রেণির PDF ডাউনলোড (${formatNumber(classStudents.length, 'bn')})`
-                          : `Class PDF / Preview (${classStudents.length})`}
-                    </span>
-                  </button>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={examYear}
+                  onChange={(e) => setSelectedYear(e.target.value)}
+                  aria-label={lang === 'bn' ? 'শিক্ষাবর্ষ' : 'Academic year'}
+                  className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  {yearOptions.map((year) => (
+                    <option key={year} value={year}>
+                      {lang === 'bn' ? formatNumber(year, 'bn') : year}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={selectedTerm}
+                  onChange={(e) => setSelectedTerm(e.target.value as ExamTerm)}
+                  aria-label={lang === 'bn' ? 'পরীক্ষার ধরন' : 'Exam term'}
+                  className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+                >
+                  {EXAM_TERMS.map((term) => (
+                    <option key={term.key} value={term.key}>
+                      {lang === 'bn' ? `${term.bn} পরীক্ষা` : `${term.en} Exam`}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            {classStudents.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center">
-                {lang === 'bn' ? 'এই শ্রেণিতে কোনো শিক্ষার্থী নেই।' : 'No students in this class.'}
+            {/* Per-Class Buttons */}
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-[#092C44]">
+                {lang === 'bn' ? '১. শ্রেণি নির্বাচন করুন:' : '1. Select Class:'}
               </p>
-            ) : (
-              <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white overflow-hidden">
-                {classStudents
-                  .filter((s) => !readOnlyGuardian || resultsByStudentId.has(s.id))
-                  .map((stu) => {
-                    const res = resultsByStudentId.get(stu.id);
-                    return (
-                      <div
-                        key={stu.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="inline-block min-w-[44px] font-bold text-[#092C44] tabular-nums">
-                            {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '—', lang)}
-                          </span>
-                          <span className="ml-2 font-semibold text-slate-900">
-                            {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
-                          </span>
-                          {stu.admissionNo && (
-                            <span className="ml-2 text-slate-500 tabular-nums">({stu.admissionNo})</span>
-                          )}
-                          {!res && (
-                            <span className="ml-2 text-[11px] font-semibold text-amber-700">
-                              {lang === 'bn' ? '· নম্বর বাকি' : '· Pending'}
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMarksheetModal({
-                              scope: 'student',
-                              studentId: stu.id,
-                            })
+              <div className="flex flex-wrap gap-2">
+                {visibleClasses.map((cls) => {
+                  const count = students.filter((s) => s.classId === cls.id).length;
+                  const active = cls.id === selectedClassId;
+                  return (
+                    <button
+                      key={cls.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedClassId(cls.id);
+                        setTranscriptViewAll(false);
+                        setTranscriptStudentId(null);
+                      }}
+                      className={`min-h-[38px] px-3 py-1.5 text-xs font-bold rounded-lg border cursor-pointer transition ${
+                        active
+                          ? 'bg-[#136F46] text-white border-[#136F46] shadow-xs'
+                          : 'bg-slate-50 text-[#092C44] border-slate-200 hover:border-[#136F46] hover:bg-emerald-50/60'
+                      }`}
+                    >
+                      {lang === 'bn' ? cls.nameBn : cls.nameEn}{' '}
+                      <span className={active ? 'text-emerald-100' : 'text-slate-500'}>
+                        ({formatNumber(count, lang)})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Student Picker + Preview/Download Bar */}
+            {transcriptCandidateStudents.length > 0 && (
+              <div className="flex flex-wrap items-end justify-between gap-3 pt-2 border-t border-slate-100">
+                <div className="flex-1 min-w-[220px] space-y-1">
+                  <label className="block text-xs font-bold text-[#092C44]">
+                    {lang === 'bn' ? '২. শিক্ষার্থী বাছাই করুন (সাথে সাথে নিচে দেখা যাবে):' : '2. Select Student (live preview below):'}
+                  </label>
+                  <select
+                    value={transcriptViewAll ? '__all__' : (transcriptStudentId || '')}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__all__') {
+                        setTranscriptViewAll(true);
+                      } else {
+                        setTranscriptViewAll(false);
+                        setTranscriptStudentId(val);
+                      }
+                    }}
+                    className="w-full max-w-md min-h-[40px] px-3 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-lg text-[#092C44]"
+                  >
+                    {transcriptCandidateStudents.map((stu) => {
+                      const hasRes = resultsByStudentId.has(stu.id);
+                      return (
+                        <option key={stu.id} value={stu.id}>
+                          {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '—', lang)} —{' '}
+                          {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                          {!hasRes ? (lang === 'bn' ? ' (নম্বর বাকি)' : ' (Pending)') : ''}
+                        </option>
+                      );
+                    })}
+                    {!readOnlyGuardian && transcriptCandidateStudents.length > 1 && (
+                      <option value="__all__">
+                        {lang === 'bn'
+                          ? `পুরো শ্রেণির সব মার্কশীট একসাথে (${formatNumber(transcriptCandidateStudents.length, 'bn')} জন)`
+                          : `All Students in Class (${transcriptCandidateStudents.length})`}
+                      </option>
+                    )}
+                  </select>
+                </div>
+
+                {inlineTranscriptBundle && inlineTranscriptBundle.items.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={generatingPdf}
+                      onClick={() => {
+                        const isSingle = !transcriptViewAll && inlineTranscriptBundle.items.length === 1;
+                        const single = inlineTranscriptBundle.items[0];
+                        const rollTag =
+                          single?.student.classRoll !== undefined && single?.student.classRoll !== null
+                            ? `_Roll_${single.student.classRoll}`
+                            : '';
+                        const title = isSingle
+                          ? `Mark_Sheet${rollTag}_${single.student.nameEn || single.student.nameBn || 'Student'}_${examYear}`
+                          : `${classObj?.nameEn || classObj?.nameBn || selectedClassId}_Mark_Sheet_${examYear}`;
+                        void (async () => {
+                          setGeneratingPdf(true);
+                          setPdfProgressText('');
+                          try {
+                            await exportPrintablePdfFile(
+                              inlineMarksheetRef.current,
+                              title,
+                              lang,
+                              onNotify,
+                              {
+                                onProgress: (cur, tot) => {
+                                  if (tot > 1) setPdfProgressText(`${cur}/${tot}`);
+                                },
+                              }
+                            );
+                          } finally {
+                            setGeneratingPdf(false);
+                            setPdfProgressText('');
                           }
-                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer shrink-0"
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5" />
-                          <span>{lang === 'bn' ? 'একক মার্কশীট / PDF' : 'Marksheet / PDF'}</span>
-                        </button>
-                      </div>
-                    );
-                  })}
+                        })();
+                      }}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0f5838] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>
+                        {generatingPdf
+                          ? lang === 'bn'
+                            ? `PDF তৈরি হচ্ছে${pdfProgressText ? ` (${pdfProgressText})` : '...'}`
+                            : `Creating PDF${pdfProgressText ? ` (${pdfProgressText})` : '...'}`
+                          : transcriptViewAll
+                            ? lang === 'bn'
+                              ? `পুরো শ্রেণির PDF ডাউনলোড (${formatNumber(inlineTranscriptBundle.items.length, 'bn')})`
+                              : `Download Class PDF (${inlineTranscriptBundle.items.length})`
+                            : lang === 'bn'
+                              ? 'PDF ডাউনলোড'
+                              : 'Download PDF'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerSmartPrint({
+                          targetElement: inlineMarksheetRef.current,
+                          title: `${classObj?.nameEn || classObj?.nameBn || selectedClassId}_Mark_Sheet_${examYear}`,
+                          lang,
+                          onNotify,
+                        });
+                      }}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMarksheetModal({
+                          scope: transcriptViewAll ? 'class' : 'student',
+                          studentId: transcriptViewAll ? undefined : (transcriptStudentId || undefined),
+                        })
+                      }
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#092C44] bg-slate-50 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>{lang === 'bn' ? 'বড় করে দেখুন' : 'Fullscreen'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
+
+          {/* LIVE FULL MARKSHEET PREVIEW STAGE (Always shown BEFORE download!) */}
+          {transcriptCandidateStudents.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-600">
+              {readOnlyGuardian
+                ? lang === 'bn'
+                  ? 'এই শ্রেণিতে প্রকাশিত কোনো ফলাফল এখনো নেই।'
+                  : 'No published results found for this class yet.'
+                : lang === 'bn'
+                  ? 'এই শ্রেণিতে কোনো শিক্ষার্থী নেই।'
+                  : 'No students in this class.'}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-300 bg-slate-100 p-2 sm:p-5 overflow-x-auto">
+              <div
+                ref={inlineMarksheetRef}
+                className="mx-auto max-w-[794px] space-y-6"
+              >
+                {inlineTranscriptBundle?.items.map((item) => renderMarksheetArticle(item))}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -3024,393 +3566,7 @@ export function ExamResultsView({
                   })()}
 
                   {/* Per-Student Standard English A4 Mark Sheet Pages */}
-                  {marksheetBundle.items.map((item) => {
-                    const qrSrc = marksheetQrMap[item.verificationCode];
-                    const institutionTitleEn = (
-                      madrasaNameEn || 'AN-NAHDA GLOBAL MODEL MADRASA'
-                    ).toUpperCase();
-                    const studentNameDisplay =
-                      item.student.nameEn?.trim() || item.student.nameBn || '—';
-                    const studentIdDisplay =
-                      item.student.admissionNo?.trim() || item.student.id || '—';
-                    const fatherDisplay = item.student.fatherName?.trim() || '—';
-                    const motherDisplay = item.student.motherName?.trim() || '—';
-                    const classDisplay = `${item.classObj.nameEn?.trim() || item.classObj.nameBn || '—'}${
-                      item.student.section ? ` (${item.student.section})` : ''
-                    }`;
-                    const rollDisplay =
-                      item.student.classRoll !== undefined && item.student.classRoll !== null
-                        ? String(item.student.classRoll)
-                        : '—';
-                    const meritDisplay =
-                      item.meritPosition !== null ? `#${item.meritPosition}` : '—';
-
-                    return (
-                      <article
-                        key={`${item.classObj.id}-${item.student.id}`}
-                        data-high-subject-count={
-                          item.subjects.length >= 12 ? 'true' : undefined
-                        }
-                        className="print-sheet-page marksheet-sheet relative overflow-hidden bg-white border-[2.5px] border-[#092C44] p-[5px] shadow-xs print:shadow-none"
-                      >
-                        <div className="marksheet-inner-frame relative border border-[#B48327]/90 px-3.5 py-3 sm:px-5 sm:py-4 flex flex-col gap-2.5 bg-white">
-                          {/* Ornamental Corner Brackets */}
-                          <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 w-3 h-3 border-t-2 border-l-2 border-[#B48327]" />
-                          <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 w-3 h-3 border-t-2 border-r-2 border-[#B48327]" />
-                          <span aria-hidden="true" className="pointer-events-none absolute bottom-1 left-1 w-3 h-3 border-b-2 border-l-2 border-[#B48327]" />
-                          <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 w-3 h-3 border-b-2 border-r-2 border-[#B48327]" />
-
-                          <div className="relative z-10 h-[3px] bg-gradient-to-r from-[#092C44] via-[#136F46] to-[#B48327]" />
-
-                          {/* Top Official Header: Left Color Logo | Center Title, Banner & Exam | Right QR + Grade Scale */}
-                          <div className="marksheet-header-row relative z-10 border-b-[1.5px] border-[#092C44] pb-2.5 flex items-start justify-between gap-2.5 sm:gap-3">
-                            {/* Left: Original Colored Logo */}
-                            <div className="marksheet-header-left shrink-0 pt-0.5 sm:min-w-[96px] flex justify-center">
-                              <img
-                                src={getAssetUrl('assets/madrasa-logo.png')}
-                                alt={institutionTitleEn}
-                                referrerPolicy="no-referrer"
-                                className="marksheet-header-logo w-16 h-16 sm:w-20 sm:h-20 object-contain"
-                              />
-                            </div>
-
-                            {/* Center: Institution Name (EN + BN), Address, MARK SHEET Banner & Exam Info */}
-                            <div className="marksheet-header-center flex-1 min-w-0 text-center space-y-1">
-                              <h2 className="text-[15px] sm:text-[19px] font-bold text-[#092C44] leading-tight tracking-tight">
-                                {institutionTitleEn}
-                              </h2>
-                              <p className="text-[12px] sm:text-[14px] font-bold text-[#136F46] leading-snug">
-                                {madrasaNameBn}
-                              </p>
-                              <p className="text-[10px] sm:text-[11.5px] text-slate-700 leading-tight">
-                                Pakerhat, Khansama, Dinajpur
-                              </p>
-                              <div className="pt-1">
-                                <span className="inline-block px-5 py-0.5 bg-[#092C44] text-white text-[11px] sm:text-[12.5px] font-bold tracking-[0.18em] uppercase border border-[#092C44]">
-                                  MARK SHEET
-                                </span>
-                              </div>
-                              <div className="pt-0.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10px] sm:text-[11.5px] text-slate-900">
-                                <span>
-                                  <strong className="text-[#092C44]">Examination:</strong>{' '}
-                                  {marksheetExamTitleEn}
-                                </span>
-                                <span>
-                                  <strong className="text-[#092C44]">Session:</strong> {examYear}
-                                </span>
-                                <span>
-                                  <strong className="text-[#092C44]">Date:</strong>{' '}
-                                  {marksheetIssueDateEn}
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Right Top Corner: Clean QR Code + Code Below + Grade Scale Directly Underneath */}
-                            <div className="marksheet-header-right shrink-0 sm:min-w-[96px] flex flex-col items-end gap-1">
-                              {qrSrc && (
-                                <div className="flex flex-col items-center gap-0.5">
-                                  <div className="bg-white border border-slate-400 p-[2px]">
-                                    <img
-                                      src={qrSrc}
-                                      alt={`QR ${item.verificationCode}`}
-                                      className="marksheet-header-qr w-14 h-14 sm:w-[62px] sm:h-[62px] object-contain block"
-                                    />
-                                  </div>
-                                  <span className="text-[7.5px] sm:text-[8px] font-semibold leading-none tracking-tight text-[#092C44] tabular-nums whitespace-nowrap">
-                                    {item.verificationCode}
-                                  </span>
-                                  <span className="text-[6.5px] sm:text-[7px] leading-none text-slate-600 whitespace-nowrap">
-                                    mr09a.github.io/AN-NAHDA
-                                  </span>
-                                </div>
-                              )}
-                              <table className="marksheet-grading-table border-collapse border border-slate-500 bg-white text-[8px] sm:text-[8.5px] leading-tight">
-                                <thead>
-                                  <tr className="bg-slate-100 text-[#092C44]">
-                                    <th className="border border-slate-500 px-1 py-[1px] text-center font-bold">
-                                      Range
-                                    </th>
-                                    <th className="border border-slate-500 px-1 py-[1px] text-center font-bold">
-                                      Grade
-                                    </th>
-                                    <th className="border border-slate-500 px-1 py-[1px] text-center font-bold">
-                                      GPA
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {MADRASAH_GRADING_SCALE.map((tier) => (
-                                    <tr key={tier.grade}>
-                                      <td className="border border-slate-400 px-1 py-[1px] text-center text-slate-800 tabular-nums whitespace-nowrap">
-                                        {tier.range}
-                                      </td>
-                                      <td className="border border-slate-400 px-1 py-[1px] text-center font-bold text-[#092C44] whitespace-nowrap">
-                                        {tier.grade}
-                                      </td>
-                                      <td className="border border-slate-400 px-1 py-[1px] text-center text-slate-800 tabular-nums whitespace-nowrap">
-                                        {tier.gpa}
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-
-                          {/* Bounded Body Zone: Student Info + Subject Table with Centered Grayscale Watermark (NEVER enters signatures) */}
-                          <div className="marksheet-body-zone relative space-y-2.5">
-                            <div
-                              aria-hidden="true"
-                              className="marksheet-watermark-layer pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden"
-                            >
-                              <img
-                                src={getAssetUrl('assets/madrasa-logo.png')}
-                                alt=""
-                                aria-hidden="true"
-                                referrerPolicy="no-referrer"
-                                className="marksheet-watermark w-[62%] max-w-[460px] max-h-[98%] aspect-square object-contain opacity-[0.22] select-none pointer-events-none"
-                              />
-                            </div>
-
-                            {/* Student Details Grid (Merit Position matches surrounding font size, bold only) */}
-                            <div className="marksheet-student-grid relative z-10 grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-5 gap-y-1 border border-slate-500 bg-transparent px-3 py-2 text-[11px] sm:text-[12px] leading-snug">
-                              <div className="flex gap-1 min-w-0">
-                                <span className="text-slate-700 font-semibold w-[96px] shrink-0">
-                                  Name of Student
-                                </span>
-                                <span className="font-bold text-[#092C44] break-words">
-                                  : {studentNameDisplay}
-                                </span>
-                              </div>
-                              <div className="flex gap-1 min-w-0">
-                                <span className="text-slate-700 font-semibold w-[86px] shrink-0">
-                                  Student ID
-                                </span>
-                                <span className="font-bold text-slate-900 tabular-nums break-all">
-                                  : {studentIdDisplay}
-                                </span>
-                              </div>
-                              <div className="flex gap-1 min-w-0">
-                                <span className="text-slate-700 font-semibold w-[96px] shrink-0">
-                                  Father&apos;s Name
-                                </span>
-                                <span className="font-semibold text-slate-900 break-words">
-                                  : {fatherDisplay}
-                                </span>
-                              </div>
-                              <div className="flex gap-1 min-w-0">
-                                <span className="text-slate-700 font-semibold w-[86px] shrink-0">
-                                  Class
-                                </span>
-                                <span className="font-bold text-[#092C44]">
-                                  : {classDisplay}
-                                </span>
-                              </div>
-                              <div className="flex gap-1 min-w-0">
-                                <span className="text-slate-700 font-semibold w-[96px] shrink-0">
-                                  Mother&apos;s Name
-                                </span>
-                                <span className="font-semibold text-slate-900 break-words">
-                                  : {motherDisplay}
-                                </span>
-                              </div>
-                              <div className="flex gap-1 min-w-0">
-                                <span className="text-slate-700 font-semibold w-[86px] shrink-0">
-                                  Roll No.
-                                </span>
-                                <span className="font-bold text-[#092C44] tabular-nums">
-                                  : {rollDisplay}
-                                </span>
-                              </div>
-                              <div className="flex gap-1 min-w-0 sm:col-span-2 print:col-span-2 pt-0.5 border-t border-slate-300/80">
-                                <span className="text-slate-700 font-semibold w-[96px] shrink-0">
-                                  Merit Position
-                                </span>
-                                <span className="font-bold text-[#092C44] tabular-nums">
-                                  : {meritDisplay}
-                                </span>
-                              </div>
-                            </div>
-
-                            {item.hasResultTotalMismatch && (
-                              <div className="no-print relative z-10 bg-amber-50 border border-amber-300 px-3 py-1.5 text-[11px] font-medium text-amber-900">
-                                {lang === 'bn'
-                                  ? `সতর্কতা: সংরক্ষিত ফলাফলের মোট পূর্ণমান (${formatNumber(item.result.totalFullMarks, 'bn')}) বর্তমান বিষয়ের যোগফল (${formatNumber(item.totalFullMarks, 'bn')}) থেকে ভিন্ন। সঠিক যোগফল এখানে দেখানো হয়েছে — নম্বরটি পুনরায় সংরক্ষণ করুন।`
-                                  : `Notice: Saved result total (${item.result.totalFullMarks}) differs from current subject sum (${item.totalFullMarks}). Showing the accurate subject sum — please re-save this result.`}
-                              </div>
-                            )}
-
-                            {/* Subject Marks Table: Far-left Code | Subject | Full Marks | Highest Marks | Marks Obtained | Letter Grade | Grade Point */}
-                            <div className="relative z-10">
-                              <table className="marksheet-subjects-table w-full text-left border-collapse text-[10px] sm:text-[11.5px] border border-slate-600 bg-transparent">
-                                <thead>
-                                  <tr className="bg-slate-200/70 text-[#092C44] text-[9.5px] sm:text-[11px] font-bold">
-                                    <th className="marksheet-code-col py-1.5 px-1 border border-slate-600 text-center whitespace-nowrap w-[42px] sm:w-[50px]">
-                                      Code
-                                    </th>
-                                    <th className="py-1.5 px-1.5 sm:px-2 border border-slate-600">
-                                      Subject
-                                    </th>
-                                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
-                                      Full Marks
-                                    </th>
-                                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
-                                      Highest Marks
-                                    </th>
-                                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
-                                      Marks Obtained
-                                    </th>
-                                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
-                                      Letter Grade
-                                    </th>
-                                    <th className="py-1.5 px-1 sm:px-1.5 border border-slate-600 text-center whitespace-nowrap">
-                                      Grade Point
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {item.subjects.length === 0 ? (
-                                    <tr>
-                                      <td
-                                        colSpan={7}
-                                        className="py-4 px-3 border border-slate-500 text-center text-xs font-semibold text-amber-900 bg-amber-50/50"
-                                      >
-                                        No subjects configured for this class yet.
-                                      </td>
-                                    </tr>
-                                  ) : (
-                                    item.subjects.map((subj) => (
-                                      <tr
-                                        key={subj.subjectId}
-                                        className={subj.entered && !subj.passed ? 'bg-red-50/40' : 'bg-transparent'}
-                                      >
-                                        <td className="py-1 px-1 border border-slate-500 text-center tabular-nums text-slate-700 whitespace-nowrap">
-                                          {subj.code?.trim() || '—'}
-                                        </td>
-                                        <td className="py-1 px-1.5 sm:px-2 border border-slate-500">
-                                          <span className="font-semibold text-slate-900">
-                                            {subj.nameEn || subj.nameBn}
-                                          </span>
-                                        </td>
-                                        <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums font-medium text-slate-900">
-                                          {subj.fullMarks}
-                                        </td>
-                                        <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums text-slate-800">
-                                          {subj.highestInClass !== null ? subj.highestInClass : '—'}
-                                        </td>
-                                        <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums font-bold text-[#092C44]">
-                                          {subj.entered ? subj.total : '—'}
-                                        </td>
-                                        <td
-                                          className={`py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums font-bold ${
-                                            !subj.entered
-                                              ? 'text-slate-500'
-                                              : subj.passed
-                                                ? 'text-[#136F46]'
-                                                : 'text-red-700'
-                                          }`}
-                                        >
-                                          {subj.entered ? subj.grade : '—'}
-                                        </td>
-                                        <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums text-slate-900">
-                                          {subj.entered ? subj.gpa.toFixed(2) : '—'}
-                                        </td>
-                                      </tr>
-                                    ))
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-
-                          {/* Missing-Subjects Notification on Partial/Incomplete Results */}
-                          {!item.isComplete && item.missingCount > 0 && (
-                            <div className="relative z-10 border border-amber-400 bg-amber-50/90 px-3 py-1.5 text-[10px] sm:text-[11px] text-amber-950">
-                              <strong className="font-bold">
-                                Pending Marks ({item.enteredCount}/{item.subjects.length} entered):
-                              </strong>{' '}
-                              {item.subjects
-                                .filter((s) => !s.entered)
-                                .map((s) => s.nameEn || s.nameBn)
-                                .join(', ')}
-                            </div>
-                          )}
-
-                          {/* Bottom Result Summary Box: Total Marks | GPA | Merit Position | Result */}
-                          <div className="marksheet-summary-grid relative z-10 grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-0 border border-slate-600 bg-slate-50/80 text-center text-[11px] sm:text-[12px]">
-                            <div className="border-r border-b sm:border-b-0 print:border-b-0 border-slate-500 px-2 py-1.5">
-                              <span className="block text-[9.5px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
-                                Total Marks
-                              </span>
-                              <span className="font-bold text-[#092C44] tabular-nums">
-                                {item.enteredCount > 0
-                                  ? `${item.liveTotalObtained} / ${item.totalFullMarks}`
-                                  : '—'}
-                              </span>
-                            </div>
-                            <div className="sm:border-r print:border-r border-b sm:border-b-0 print:border-b-0 border-slate-500 px-2 py-1.5">
-                              <span className="block text-[9.5px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
-                                GPA
-                              </span>
-                              <span className="font-bold text-[#092C44] tabular-nums">
-                                {item.isComplete
-                                  ? `${item.displayGpa.toFixed(2)} (${item.displayLetterGrade})`
-                                  : '—'}
-                              </span>
-                            </div>
-                            <div className="border-r border-slate-500 px-2 py-1.5">
-                              <span className="block text-[9.5px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
-                                Merit Position
-                              </span>
-                              <span className="font-bold text-[#092C44] tabular-nums">
-                                {meritDisplay}
-                              </span>
-                            </div>
-                            <div className="px-2 py-1.5">
-                              <span className="block text-[9.5px] sm:text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
-                                Result
-                              </span>
-                              <span
-                                className={`font-bold ${
-                                  item.resultStatusEn === 'Incomplete'
-                                    ? 'text-amber-800'
-                                    : item.resultStatusEn === 'Passed'
-                                      ? 'text-[#136F46]'
-                                      : 'text-red-700'
-                                }`}
-                              >
-                                {item.resultStatusEn}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Signature Footer: Left Student | Center Class Teacher | Right Principal */}
-                          <div className="marksheet-signature-footer relative z-10 mt-auto pt-6 text-[11px] sm:text-[11.5px] text-slate-800">
-                            <div className="grid grid-cols-3 gap-6 items-end text-center pt-5">
-                              <div className="border-t border-slate-700 pt-1 font-bold text-slate-900">
-                                Student
-                                <span className="block text-[9px] font-normal text-slate-600">
-                                  Signature &amp; Seal
-                                </span>
-                              </div>
-                              <div className="border-t border-slate-700 pt-1 font-bold text-slate-900">
-                                Class Teacher
-                                <span className="block text-[9px] font-normal text-slate-600">
-                                  Signature &amp; Seal
-                                </span>
-                              </div>
-                              <div className="border-t border-slate-700 pt-1 font-bold text-[#092C44]">
-                                Principal
-                                <span className="block text-[9px] font-normal text-slate-600">
-                                  Signature &amp; Seal
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
+                  {marksheetBundle.items.map((item) => renderMarksheetArticle(item))}
                 </>
               )}
             </div>
@@ -3685,8 +3841,8 @@ export function ExamResultsView({
           </div>
         </div>
       )}
-      {/* v2.00: Term-wise Progress Comparison Chart */}
-      {!isBulkEntryFocused && (
+      {/* Term-wise Progress Comparison Chart (Marks Entry tab only) */}
+      {!isBulkEntryFocused && activeSection === 'marks' && (
         <StudentProgressChart
           lang={lang}
           classId={selectedClassId}
@@ -3696,8 +3852,8 @@ export function ExamResultsView({
         />
       )}
 
-      {/* v2.00: Exam Routine & Automatic Seat Plan Generator */}
-      {!readOnlyGuardian && !isBulkEntryFocused && (
+      {/* Exam Routine & Automatic Seat Plan Generator (its own dedicated tab!) */}
+      {!readOnlyGuardian && !isBulkEntryFocused && activeSection === 'planner' && (
         <ExamPlannerPanel
           lang={lang}
           madrasaName={lang === 'bn' ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
@@ -3720,8 +3876,8 @@ export function ExamResultsView({
         />
       )}
 
-      {/* v2.00: Printable QR Student ID Cards, Admit Cards & Certificates */}
-      {!readOnlyGuardian && !isBulkEntryFocused && (
+      {/* Printable QR Student ID Cards & Certificates (its own dedicated tab!) */}
+      {!readOnlyGuardian && !isBulkEntryFocused && activeSection === 'cards' && (
         <DigitalCardsHub
           lang={lang}
           madrasaNameBn={madrasaNameBn}

@@ -917,11 +917,15 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
 
   test('standard English A4 marksheet includes logo header, grade scale, MARK SHEET banner, English student & subject fields, Incomplete handling, visible logo watermark, centered QR, and 3 signature/seal slots', () => {
     const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
-    const sheetStart = examSrc.indexOf('{/* Per-Student Standard English A4 Mark Sheet Pages */}');
-    const sheetEnd = examSrc.indexOf('{/* Official Printable Exam Admit Card Modal');
-    expect(sheetStart).toBeGreaterThan(-1);
-    const sheetJsx = examSrc.slice(sheetStart, sheetEnd);
+    const helperStart = examSrc.indexOf('const renderMarksheetArticle =');
+    const helperEnd = examSrc.indexOf('return (\n    <div className="space-y-4">', helperStart);
+    expect(helperStart).toBeGreaterThan(-1);
+    expect(helperEnd).toBeGreaterThan(helperStart);
+    const sheetJsx = examSrc.slice(helperStart, helperEnd);
     expect(sheetJsx).toContain('MARK SHEET');
+    expect(examSrc).toContain('পরীক্ষার রুটিন ও সিট প্ল্যান');
+    expect(examSrc).toContain('QR ও সনদপত্র');
+    expect(examSrc).toContain('inlineMarksheetRef');
     expect(sheetJsx).toContain('Pakerhat, Khansama, Dinajpur');
     expect(sheetJsx).toContain('marksheet-inner-frame');
     expect(sheetJsx).toContain('marksheet-watermark-layer');
