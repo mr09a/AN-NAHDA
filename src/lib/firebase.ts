@@ -102,6 +102,13 @@ async function ensureGoogleEmail(
   user: User,
   credential: { idToken?: string | null; accessToken?: string | null } | null
 ): Promise<User> {
+  // Fast path: most Google logins already carry a verified email.
+  // Skip extra reload() / getIdToken(true) / reauthenticate round-trips
+  // that caused repeated verification flashes on slow mobile networks.
+  if (!googleEmailRepairNeeded(user) && user.emailVerified) {
+    return auth.currentUser || user;
+  }
+
   const settled = async (candidate: User): Promise<boolean> => {
     await candidate.reload().catch(() => null);
     await candidate.getIdToken(true).catch(() => null);

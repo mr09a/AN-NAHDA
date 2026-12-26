@@ -121,7 +121,7 @@
       "properties": {
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "maxLength": 120 },
-        "role": { "type": "string", "enum": ["admin", "moderator", "class_teacher", "teacher"] },
+        "role": { "type": "string", "enum": ["admin", "head_teacher", "moderator", "class_teacher", "teacher"] },
         "assignedClassIds": { "type": "array" },
         "accessPin": { "type": "string", "maxLength": 32 },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -136,7 +136,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "displayName": { "type": "string", "maxLength": 120 },
-        "requestedRole": { "type": "string", "enum": ["admin", "moderator", "class_teacher", "teacher"] },
+        "requestedRole": { "type": "string", "enum": ["admin", "head_teacher", "moderator", "class_teacher", "teacher"] },
         "note": { "type": "string", "maxLength": 200 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "reviewedByUid": { "type": "string", "maxLength": 128 },
@@ -259,7 +259,7 @@
         "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "actorEmail": { "type": "string", "maxLength": 160 },
-        "actorRole": { "type": "string", "enum": ["admin", "moderator", "class_teacher", "teacher", "guardian", "viewer"] },
+        "actorRole": { "type": "string", "enum": ["admin", "head_teacher", "moderator", "class_teacher", "teacher", "guardian", "viewer"] },
         "authMethod": { "type": "string", "maxLength": 40 },
         "moduleKey": {
           "type": "string",

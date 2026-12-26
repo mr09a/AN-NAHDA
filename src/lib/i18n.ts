@@ -572,12 +572,12 @@ export function getPortalRoleMeta(
         ? {
             label: 'প্রধান শিক্ষক প্যানেল',
             shortLabel: 'প্রধান শিক্ষক',
-            description: 'সকল শ্রেণির ফলাফল তদারকি, পরীক্ষা সূচি, রুটিন, শিক্ষার্থী ও নথি ঘাটতি ব্যবস্থাপনা',
+            description: 'একাডেমিক তদারকি, শ্রেণি-বিষয়, শিক্ষার্থী, ফি আদায় ও আয়-ব্যয় পরিচালনা',
           }
         : {
             label: 'Head Teacher Desk',
             shortLabel: 'Head Teacher',
-            description: 'Academic supervision across all classes, results, schedules, routine, and documents',
+            description: 'Academic, students, fees, accounts, results & full school operations',
           };
     case 'moderator':
       return lang === 'bn'

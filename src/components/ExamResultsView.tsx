@@ -108,7 +108,10 @@ interface ExamResultsViewProps {
       changedSubjectIds?: string[];
       removedSubjectIds?: string[];
     }>,
-    contextLabel?: string
+    contextLabel?: string,
+    options?: {
+      onChunkSaved?: (savedStudentIds: string[], chunkMerged: ExamResult[]) => void;
+    }
   ) => Promise<void>;
   onQuickAddStudent?: (classId: string, nameBn: string) => Promise<StudentAdmission | null>;
   onOpenSubjectSettings: () => void;
@@ -197,6 +200,7 @@ export function ExamResultsView({
     normalizeExamYear(academicYear || String(new Date().getFullYear()))
   );
   const [teacherToolMode, setTeacherToolMode] = useState<TeacherToolMode | null>(null);
+  const [bulkEntryStarted, setBulkEntryStarted] = useState(false);
   const [smartListOpen, setSmartListOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
@@ -250,6 +254,15 @@ export function ExamResultsView({
   );
   useBackLayer(Boolean(admitCardStudents), 'exam-admit-modal', () =>
     setAdmitCardStudents(null)
+  );
+  useBackLayer(teacherToolMode !== null && !readOnlyGuardian, 'exam-teacher-tool', () => {
+    setTeacherToolMode(null);
+    setBulkEntryStarted(false);
+  });
+  useBackLayer(
+    teacherToolMode === 'bulk_entry' && bulkEntryStarted && !readOnlyGuardian,
+    'exam-bulk-entry-stage2',
+    () => setBulkEntryStarted(false)
   );
 
   const examYear = selectedYear;
@@ -733,9 +746,12 @@ export function ExamResultsView({
     return `Mark_Sheet${rollTag}_${single?.student.nameEn || single?.student.nameBn || 'Student'}_${examYear}`;
   }, [marksheetModal, marksheetBundle, examYear, madrasaNameBn, madrasaNameEn, classObj, selectedClassId]);
 
+  const isBulkEntryFocused = teacherToolMode === 'bulk_entry' && !readOnlyGuardian;
+
   return (
     <div className="space-y-6">
-      {/* Header & Class Picker */}
+      {/* Header & Class Picker (hidden during distraction-free bulk marks entry) */}
+      {!isBulkEntryFocused && (
       <section className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -889,9 +905,10 @@ export function ExamResultsView({
               <>
                 <button
                   type="button"
-                  onClick={() =>
-                    setTeacherToolMode((prev) => (prev === 'bulk_entry' ? null : 'bulk_entry'))
-                  }
+                  onClick={() => {
+                    setBulkEntryStarted(false);
+                    setTeacherToolMode((prev) => (prev === 'bulk_entry' ? null : 'bulk_entry'));
+                  }}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer whitespace-nowrap shrink-0 ${
                     teacherToolMode === 'bulk_entry'
                       ? 'bg-[#092C44] text-white border-[#092C44]'
@@ -1252,9 +1269,10 @@ export function ExamResultsView({
           </p>
         )}
       </section>
+      )}
 
       {/* If No Board Subjects Seeded for Class Yet */}
-      {classSubjects.length === 0 ? (
+      {classSubjects.length === 0 && !isBulkEntryFocused ? (
         <section className="bg-white border border-slate-200 rounded-xl p-10 text-center">
           <BookOpen className="w-10 h-10 text-[#092C44] mx-auto mb-3" />
           <h3 className="font-display text-base font-bold text-slate-900">
@@ -1321,13 +1339,28 @@ export function ExamResultsView({
       ) : teacherToolMode && !readOnlyGuardian ? (
         <TeacherExamToolsPanel
           mode={teacherToolMode}
-          onModeChange={(next) => setTeacherToolMode(next)}
+          onModeChange={(next) => {
+            setTeacherToolMode(next);
+            if (next !== 'bulk_entry') setBulkEntryStarted(false);
+          }}
           lang={lang}
           madrasaNameBn={madrasaNameBn}
           madrasaNameEn={madrasaNameEn}
           examTitle={examTitle}
           examYear={examYear}
+          yearOptions={yearOptions}
+          onChangeYear={setSelectedYear}
           term={selectedTerm}
+          onChangeTerm={setSelectedTerm}
+          classes={visibleClasses}
+          onChangeClass={setSelectedClassId}
+          editableClassIds={editableClassIds}
+          bulkEntryStarted={bulkEntryStarted}
+          onBulkEntryStartedChange={setBulkEntryStarted}
+          onExitToolMode={() => {
+            setTeacherToolMode(null);
+            setBulkEntryStarted(false);
+          }}
           classObj={classObj}
           classSubjects={classSubjects}
           classStudents={classStudents}
@@ -1694,7 +1727,7 @@ export function ExamResultsView({
       )}
 
       {/* Merit list (staff/teacher; guardians see merit on the report card) */}
-      {!readOnlyGuardian && classSubjects.length > 0 && resultsByStudentId.size > 0 && (
+      {!readOnlyGuardian && !isBulkEntryFocused && classSubjects.length > 0 && resultsByStudentId.size > 0 && (
         <section
           ref={meritRef}
           className={`${marksheetModal || admitCardStudents ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
@@ -3309,16 +3342,18 @@ export function ExamResultsView({
         </div>
       )}
       {/* v2.00: Term-wise Progress Comparison Chart */}
-      <StudentProgressChart
-        lang={lang}
-        classId={selectedClassId}
-        examYear={examYear}
-        students={students}
-        examResults={examResults}
-      />
+      {!isBulkEntryFocused && (
+        <StudentProgressChart
+          lang={lang}
+          classId={selectedClassId}
+          examYear={examYear}
+          students={students}
+          examResults={examResults}
+        />
+      )}
 
       {/* v2.00: Exam Routine & Automatic Seat Plan Generator */}
-      {!readOnlyGuardian && (
+      {!readOnlyGuardian && !isBulkEntryFocused && (
         <ExamPlannerPanel
           lang={lang}
           madrasaName={lang === 'bn' ? madrasaNameBn : madrasaNameEn || madrasaNameBn}
@@ -3342,7 +3377,7 @@ export function ExamResultsView({
       )}
 
       {/* v2.00: Printable QR Student ID Cards, Admit Cards & Certificates */}
-      {!readOnlyGuardian && (
+      {!readOnlyGuardian && !isBulkEntryFocused && (
         <DigitalCardsHub
           lang={lang}
           madrasaNameBn={madrasaNameBn}

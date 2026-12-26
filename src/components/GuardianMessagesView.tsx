@@ -111,7 +111,11 @@ export function GuardianMessagesView({
   const bn = lang === 'bn';
   const [sectionMode, setSectionMode] = useState<'messages' | 'requests'>('messages');
   const pendingReqCount = countPendingGuardianRequests(guardianRequests);
-  const canUseRequestBox = isGuardian || senderRole === 'admin' || senderRole === 'moderator';
+  const canUseRequestBox =
+    isGuardian ||
+    senderRole === 'admin' ||
+    senderRole === 'head_teacher' ||
+    senderRole === 'moderator';
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
     [classes]
@@ -226,7 +230,8 @@ export function GuardianMessagesView({
     const get = (t: string) => parts.find((x) => x.type === t)?.value || '';
     return `${get('year')}-${get('month')}-${get('day')}`;
   }, []);
-  const isOfficeSender = senderRole === 'admin' || senderRole === 'moderator';
+  const isOfficeSender =
+    senderRole === 'admin' || senderRole === 'head_teacher' || senderRole === 'moderator';
   const duesPlan = useMemo(
     () =>
       isOfficeSender
@@ -633,9 +638,7 @@ export function GuardianMessagesView({
           <div className="flex flex-wrap gap-2" role="group" aria-label={bn ? 'বার্তার ধরন' : 'Message type'}>
             {GUARDIAN_MESSAGE_TYPES.filter(
               (t) =>
-                (senderRole !== 'head_teacher' &&
-                  senderRole !== 'teacher' &&
-                  senderRole !== 'class_teacher') ||
+                (senderRole !== 'teacher' && senderRole !== 'class_teacher') ||
                 t.key !== 'dues'
             ).map((t) => (
               <button

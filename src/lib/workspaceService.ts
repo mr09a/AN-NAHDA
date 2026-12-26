@@ -3224,7 +3224,7 @@ export async function logWorkspaceActivity(
   let scope: ActivityScope = input.scope || 'academic';
   if (role === 'guardian') {
     scope = 'self';
-  } else if (scope === 'office' && role !== 'admin' && role !== 'moderator') {
+  } else if (scope === 'office' && role !== 'admin' && role !== 'moderator' && role !== 'head_teacher') {
     scope = 'academic';
   }
 
@@ -4891,6 +4891,7 @@ export async function saveExamResultsBatch(
     subjects?: ExamSubject[];
     changedSubjectIds?: string[];
     removedSubjectIds?: string[];
+    onChunkSaved?: (savedStudentIds: string[], chunkMerged: ExamResult[]) => void;
   }
 ): Promise<{ writtenCount: number; skippedCount: number; mergedResults: ExamResult[] }> {
   if (!entries.length) return { writtenCount: 0, skippedCount: 0, mergedResults: [] };
@@ -4919,9 +4920,9 @@ export async function saveExamResultsBatch(
 
   try {
     if (offlineNow) {
-      for (let i = 0; i < entries.length; i += 400) {
+      for (let i = 0; i < entries.length; i += 10) {
         const batch = fsWriteBatch(db);
-        const slice = entries.slice(i, i + 400);
+        const slice = entries.slice(i, i + 10);
         for (const item of slice) {
           const res = item.result;
           const term = resultTerm(res);
@@ -4999,12 +5000,17 @@ export async function saveExamResultsBatch(
         }
         // Deterministic result ids + persistent cache: queued, merged, no duplicates.
         void batch.commit().then(() => recordUsageWrites(slice.length)).catch(() => undefined);
+        audit?.onChunkSaved?.(
+          slice.map((item) => item.result.studentId),
+          mergedResults.slice(mergedResults.length - slice.length)
+        );
       }
     } else {
-      // Online atomic chunked transactions (50 docs/chunk):
-      // reads live server state per student, merges ONLY changed subjects,
-      // recomputes totals/GPA from merged marks, and skips no-op writes.
-      const CHUNK_SIZE = 50;
+      // Online atomic chunked transactions (10 docs/chunk):
+      // keeps per-transaction studentInClass rule lookups strictly below
+      // Firestore's 20-lookup hard ceiling even if all 10 rows are creates,
+      // merges ONLY changed subjects, and skips no-op writes.
+      const CHUNK_SIZE = 10;
       for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
         const chunk = entries.slice(i, i + CHUNK_SIZE).map((item) => {
           const term = resultTerm(item.result);
@@ -5143,6 +5149,10 @@ export async function saveExamResultsBatch(
         writtenCount += txOut.chunkWritten;
         skippedCount += txOut.chunkSkipped;
         mergedResults.push(...txOut.chunkMerged);
+        audit?.onChunkSaved?.(
+          chunk.map((c) => c.item.result.studentId),
+          txOut.chunkMerged
+        );
         for (const d of txOut.chunkDiffs) {
           if (d.wasPublished && d.changedCount > 0) editedPublishedCount += 1;
           if (d.changedCount > 0 && diffSnippetsBn.length < 3) {
@@ -5366,67 +5376,79 @@ export async function publishExamResults(
         }))
       );
 
-      for (let i = 0; i < liveRows.length; i += 400) {
-        const batch = fsWriteBatch(db);
-        let batchOps = 0;
-        for (const row of liveRows.slice(i, i + 400)) {
-          const meritPosition = ranks.get(row.result.studentId) ?? null;
-          const candidate = {
-            examYear: row.examYear,
-            term: row.term,
-            classId: row.result.classId,
-            marksBySubject: row.mergedMarks,
-            totalObtained: row.summary.totalObtained,
-            totalFullMarks: row.summary.totalFullMarks,
-            averagePercent: row.avg,
-            gpa: row.summary.gpa,
-            letterGrade: row.summary.letterGrade,
-            passed: row.summary.passed,
-            published: input.published,
-            meritPosition,
-          };
-          if (areExamResultsEffectivelyEqual(row.serverData, candidate)) {
-            if (row.serverData) mergedResults.push(row.serverData);
-            continue;
-          }
-          const payload = buildExamResultPayload({
-            ...candidate,
-            examTitle:
-              row.result.examTitle ||
-              row.serverData?.examTitle ||
-              examTitleFor(row.term, row.examYear),
-            studentId: row.result.studentId,
-            publishedAt: row.serverData?.publishedAt || null,
-            actorName: cleanActor,
-          });
-          batch.set(row.ref, payload);
-          batchOps += 1;
-          mergedResults.push({
-            id: row.resultId,
-            examYear: row.examYear,
-            term: row.term,
-            examTitle: payload.examTitle,
-            studentId: row.result.studentId,
-            classId: row.result.classId,
-            marksBySubject: row.mergedMarks,
-            totalObtained: row.summary.totalObtained,
-            totalFullMarks: row.summary.totalFullMarks,
-            averagePercent: row.avg,
-            gpa: row.summary.gpa,
-            letterGrade: row.summary.letterGrade,
-            passed: row.summary.passed,
-            published: input.published,
-            meritPosition,
-            updatedBy: cleanActor,
-            updatedAt: null,
-          });
+      // Split writes safely: same-class updates take 0 studentInClass rule lookups,
+      // while creates or class changes take 1 lookup each (cap at 10 per batch).
+      let batch = fsWriteBatch(db);
+      let batchOps = 0;
+      let batchLookups = 0;
+      const flushPublishBatch = async () => {
+        if (batchOps <= 0) return;
+        await batch.commit();
+        recordUsageWrites(batchOps);
+        writtenCount += batchOps;
+        batch = fsWriteBatch(db);
+        batchOps = 0;
+        batchLookups = 0;
+      };
+
+      for (const row of liveRows) {
+        const meritPosition = ranks.get(row.result.studentId) ?? null;
+        const candidate = {
+          examYear: row.examYear,
+          term: row.term,
+          classId: row.result.classId,
+          marksBySubject: row.mergedMarks,
+          totalObtained: row.summary.totalObtained,
+          totalFullMarks: row.summary.totalFullMarks,
+          averagePercent: row.avg,
+          gpa: row.summary.gpa,
+          letterGrade: row.summary.letterGrade,
+          passed: row.summary.passed,
+          published: input.published,
+          meritPosition,
+        };
+        if (areExamResultsEffectivelyEqual(row.serverData, candidate)) {
+          if (row.serverData) mergedResults.push(row.serverData);
+          continue;
         }
-        if (batchOps > 0) {
-          await batch.commit();
-          recordUsageWrites(batchOps);
-          writtenCount += batchOps;
+        const needsStudentLookup = !row.serverData || row.serverData.classId !== row.result.classId;
+        if (batchOps >= 200 || (needsStudentLookup && batchLookups >= 10)) {
+          await flushPublishBatch();
         }
+        const payload = buildExamResultPayload({
+          ...candidate,
+          examTitle:
+            row.result.examTitle ||
+            row.serverData?.examTitle ||
+            examTitleFor(row.term, row.examYear),
+          studentId: row.result.studentId,
+          publishedAt: row.serverData?.publishedAt || null,
+          actorName: cleanActor,
+        });
+        batch.set(row.ref, payload);
+        batchOps += 1;
+        if (needsStudentLookup) batchLookups += 1;
+        mergedResults.push({
+          id: row.resultId,
+          examYear: row.examYear,
+          term: row.term,
+          examTitle: payload.examTitle,
+          studentId: row.result.studentId,
+          classId: row.result.classId,
+          marksBySubject: row.mergedMarks,
+          totalObtained: row.summary.totalObtained,
+          totalFullMarks: row.summary.totalFullMarks,
+          averagePercent: row.avg,
+          gpa: row.summary.gpa,
+          letterGrade: row.summary.letterGrade,
+          passed: row.summary.passed,
+          published: input.published,
+          meritPosition,
+          updatedBy: cleanActor,
+          updatedAt: null,
+        });
       }
+      await flushPublishBatch();
     }
 
     await writeDailyLog(workspaceId, actorName, hijriOffsetDays, {

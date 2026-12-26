@@ -366,8 +366,13 @@ export default function App() {
   const [authResolved, setAuthResolved] = useState(false);
   const [access, setAccess] = useState<AccessProfile | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
-  const bootResolving = !authResolved || accessLoading || (Boolean(authUser) && !access);
   const [accessError, setAccessError] = useState<string | null>(null);
+  const verifiedAccessKeyRef = useRef<string | null>(null);
+  const verifyInFlightKeyRef = useRef<string | null>(null);
+  const bootResolving =
+    !authResolved ||
+    (accessLoading && !access) ||
+    (Boolean(authUser) && !access && !accessError);
   const [accessRefreshNonce, setAccessRefreshNonce] = useState(0);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [unlockModalTab, setUnlockModalTab] = useState<'guardian' | 'staff'>('guardian');
@@ -694,15 +699,26 @@ export default function App() {
   // Firebase Auth session + instant cached UID-based access hydration.
   useEffect(() => {
     let active = true;
+    let resolvedOnce = false;
     void consumePendingGoogleRedirect().catch(() => null);
+    // Safety net: never leave the app trapped on a boot spinner if IndexedDB
+    // or Auth stalls in a slow Android WebView.
+    const authSafetyTimer = window.setTimeout(() => {
+      if (active && !resolvedOnce) {
+        setAuthResolved(true);
+      }
+    }, 5_000);
     const unsub = subscribeAuthState((user) => {
       if (!active) return;
+      resolvedOnce = true;
+      window.clearTimeout(authSafetyTimer);
       setAuthUser(user);
       setAuthResolved(true);
       if (!user) {
-        if (workspaceIdRef.current) {
-          clearCachedAccess(workspaceIdRef.current, '');
-        }
+        // Never wipe localStorage cached access on a transient null auth tick;
+        // only explicit user logout (handleLockSession) clears persisted cache.
+        verifiedAccessKeyRef.current = null;
+        verifyInFlightKeyRef.current = null;
         setAccess(null);
         setAccessError(null);
         setPreviewRole(null);
@@ -711,10 +727,12 @@ export default function App() {
       const cached = readCachedAccess(workspaceIdRef.current, user.uid);
       if (cached) {
         setAccess((prev) => (isSameAccessProfile(prev, cached) ? prev : cached));
+        setAccessError(null);
       }
     });
     return () => {
       active = false;
+      window.clearTimeout(authSafetyTimer);
       unsub();
     };
   }, []);
@@ -725,14 +743,80 @@ export default function App() {
     // onAuthStateChanged before guardianSessions/{uid} is written. Let
     // handleGuardianPhoneRollSubmit complete the write and set access directly.
     if (authUser.isAnonymous && guardianSignInInFlightRef.current) return;
+
+    const verificationKey = `${workspace.id}:${authUser.uid}:${accessRefreshNonce}`;
+    // Single-flight verify-once guard: never re-verify the same signed-in UID
+    // repeatedly in one session unless the user explicitly triggers a recheck.
+    if (
+      verifiedAccessKeyRef.current === verificationKey ||
+      verifyInFlightKeyRef.current === verificationKey
+    ) {
+      return;
+    }
+
     let active = true;
     const isExplicitRecheck = accessRefreshNonce > 0;
     const cachedRaw = readCachedAccess(workspace.id, authUser.uid);
     // Ignore stale cached 'none' entries for anonymous guardians so a retry
     // always verifies against the live guardianSessions/{uid} document.
     const cached = authUser.isAnonymous && cachedRaw?.kind === 'none' ? null : cachedRaw;
-    // Returning users with a cached access profile never see a blocking loader;
-    // live verification runs quietly in the background with a 10s timeout guard.
+    const recheckKey = `annahda_access_recheck_ts:${workspace.id}:${authUser.uid}`;
+    const RECHECK_INTERVAL_MS = 6 * 60 * 60_000;
+
+    // Returning verified user with cached access: show dashboard IMMEDIATELY,
+    // verify ONCE quietly at most every 6 hours, never block UI or wipe access.
+    if (cached && cached.kind !== 'none' && !isExplicitRecheck) {
+      verifiedAccessKeyRef.current = verificationKey;
+      setAccess((prev) => (isSameAccessProfile(prev, cached) ? prev : cached));
+      setAccessLoading(false);
+      setAccessError(null);
+
+      let needsQuietRefresh = false;
+      if (Date.now() >= quotaExhaustedUntilRef.current) {
+        try {
+          const lastTs = Number(localStorage.getItem(recheckKey) || 0);
+          needsQuietRefresh = !lastTs || Date.now() - lastTs >= RECHECK_INTERVAL_MS;
+        } catch {
+          needsQuietRefresh = false;
+        }
+      }
+      if (!needsQuietRefresh || !isOnline) {
+        return;
+      }
+
+      verifyInFlightKeyRef.current = verificationKey;
+      void resolveWorkspaceAccess(workspace.id, authUser, { preferCache: true })
+        .then((fresh) => {
+          if (!active) return;
+          if (fresh.kind !== 'none' || fresh.status === 'suspended') {
+            writeCachedAccess(workspace.id, authUser.uid, fresh);
+            setAccess((prev) => (isSameAccessProfile(prev, fresh) ? prev : fresh));
+            try {
+              localStorage.setItem(recheckKey, String(Date.now()));
+            } catch {
+              // ignore storage errors
+            }
+          }
+        })
+        .catch((recheckErr) => {
+          const formatted = formatFirestoreLoadError(recheckErr, 'members', lang);
+          if (formatted.code === 'resource-exhausted') {
+            quotaExhaustedUntilRef.current = Date.now() + 5 * 60_000;
+          }
+          // Keep existing cached session untouched on transient network errors.
+        })
+        .finally(() => {
+          if (verifyInFlightKeyRef.current === verificationKey) {
+            verifyInFlightKeyRef.current = null;
+          }
+        });
+      return () => {
+        active = false;
+      };
+    }
+
+    verifyInFlightKeyRef.current = verificationKey;
+    // First-time sign-in or explicit recheck: show verifying indicator once.
     if (!cached || isExplicitRecheck) {
       setAccessLoading(true);
     }
@@ -740,14 +824,13 @@ export default function App() {
     void (async () => {
       try {
         let ws = workspace;
-        const preferCache = !isExplicitRecheck && Boolean(cached);
         const timeoutMsg =
           lang === 'bn'
             ? 'অনুমতি যাচাই হতে বেশি সময় লাগছে — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
             : 'Access verification timed out — check your connection and try again.';
         let resolved = await withTimeout(
-          resolveWorkspaceAccess(ws.id, authUser, { preferCache }),
-          10_000,
+          resolveWorkspaceAccess(ws.id, authUser, { preferCache: !isExplicitRecheck }),
+          15_000,
           timeoutMsg
         );
 
@@ -826,39 +909,14 @@ export default function App() {
         }
 
         if (active) {
+          verifiedAccessKeyRef.current = verificationKey;
           writeCachedAccess(ws.id, authUser.uid, resolved);
-          setAccess((prev) => (isSameAccessProfile(prev, resolved) ? prev : resolved));
-        }
-
-        // Throttle background access rechecks to once per 15 minutes per tab
-        // so repeated reloads never burn extra Firestore reads unnecessarily.
-        if (active && preferCache && resolved.kind !== 'none' && !authUser.isAnonymous && Date.now() >= quotaExhaustedUntilRef.current) {
-          const recheckKey = `annahda_access_recheck_ts:${ws.id}:${authUser.uid}`;
-          let shouldRecheck = true;
           try {
-            const lastTs = Number(sessionStorage.getItem(recheckKey) || 0);
-            if (lastTs && Date.now() - lastTs < 15 * 60_000) {
-              shouldRecheck = false;
-            } else {
-              sessionStorage.setItem(recheckKey, String(Date.now()));
-            }
+            localStorage.setItem(recheckKey, String(Date.now()));
           } catch {
-            shouldRecheck = false;
+            // ignore storage errors
           }
-          if (shouldRecheck) {
-            void resolveWorkspaceAccess(ws.id, authUser, { preferCache: true })
-              .then((fresh) => {
-                if (!active) return;
-                writeCachedAccess(ws.id, authUser.uid, fresh);
-                setAccess((prev) => (isSameAccessProfile(prev, fresh) ? prev : fresh));
-              })
-              .catch((recheckErr) => {
-                const formatted = formatFirestoreLoadError(recheckErr, 'members', lang);
-                if (formatted.code === 'resource-exhausted') {
-                  quotaExhaustedUntilRef.current = Date.now() + 5 * 60_000;
-                }
-              });
-          }
+          setAccess((prev) => (isSameAccessProfile(prev, resolved) ? prev : resolved));
         }
       } catch (err) {
         if (active) {
@@ -872,6 +930,9 @@ export default function App() {
           setAccessError(`${formatted.title} — ${formatted.detail} (${formatted.code})`);
         }
       } finally {
+        if (verifyInFlightKeyRef.current === verificationKey) {
+          verifyInFlightKeyRef.current = null;
+        }
         if (active) setAccessLoading(false);
       }
     })();
@@ -879,7 +940,7 @@ export default function App() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspace?.id, authUser?.uid, authUser?.emailVerified, accessRefreshNonce]);
+  }, [workspace?.id, authUser?.uid, accessRefreshNonce]);
 
   // 2a. Public Firestore loader (cache-first + tab-scoped).
   // Only 'classes' loads on Dashboard/Students; routines, holidays, and
@@ -1302,7 +1363,7 @@ export default function App() {
       kind === 'moderator' ||
       kind === 'teacher' ||
       kind === 'class_teacher';
-    const isOffice = kind === 'admin' || kind === 'moderator';
+    const isOffice = kind === 'admin' || kind === 'head_teacher' || kind === 'moderator';
     const approvedStudentIds = access?.studentIds || [];
 
     if (hasScope('notices')) {
@@ -1369,7 +1430,7 @@ export default function App() {
           }
         );
         // Accountant (moderator) never loads exam results.
-        if (kind === 'admin') {
+        if (kind === 'admin' || kind === 'head_teacher') {
           loadPaged<ExamResult>(
             query(col('examResults')),
             'examResults',
@@ -1474,8 +1535,13 @@ export default function App() {
         );
       }
       if (hasScope('staff_admin')) {
-        loadPaged<GuardianProfile>(query(col('guardians')), 'guardians', setGuardians, { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS });
-        loadPaged<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks, { pageSize: 300, ttlMs: LOW_CHURN_TTL_MS });
+        if (kind === 'admin' || kind === 'moderator') {
+          loadPaged<GuardianProfile>(query(col('guardians')), 'guardians', setGuardians, { pageSize: 250, ttlMs: LOW_CHURN_TTL_MS });
+          loadPaged<GuardianLink>(query(col('guardianLinks')), 'guardianLinks', setGuardianLinks, { pageSize: 300, ttlMs: LOW_CHURN_TTL_MS });
+        } else {
+          setGuardians([]);
+          setGuardianLinks([]);
+        }
         if (kind === 'admin') {
           loadCachedFirst<WorkspaceMember>(query(col('members')), 'members', setMembers, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
           loadCachedFirst<MemberInvite>(query(col('memberInvites')), 'memberInvites', setMemberInvites, { pageSize: 100, ttlMs: LOW_CHURN_TTL_MS });
@@ -1486,29 +1552,12 @@ export default function App() {
           setAccessRequests([]);
         }
       }
-    } else if (kind === 'head_teacher' || kind === 'teacher' || kind === 'class_teacher') {
+    } else if (kind === 'teacher' || kind === 'class_teacher') {
       setFeePayments([]); setAccountEntries([]); setAccountCategories([]); setGuardians([]); setGuardianLinks([]); setMemberInvites([]); setAccessRequests([]);
-      setGuardianMessageReads([]); setGuardianRequests([]);
+      setGuardianMessageReads([]); setGuardianRequests([]); setDailyLogs([]);
       setMembers(access?.member ? [access.member] : []);
-      if (kind !== 'head_teacher') {
-        setDailyLogs([]);
-      }
 
       if (hasScope('logs')) {
-        if (kind === 'head_teacher') {
-          loadCachedFirst<DailyLog>(
-            query(col('dailyLogs'), orderBy('createdAt', 'desc')),
-            'dailyLogs',
-            setDailyLogs,
-            {
-              pageSize: 150,
-              ttlMs: MEDIUM_CHURN_TTL_MS,
-              deltaCollection: 'dailyLogs',
-              deltaField: 'createdAt',
-              sortRows: sortNewestFirst,
-            }
-          );
-        }
         const teacherActivityScopeRows = new Map<string, ActivityLog>();
         const teacherActivityOwnRows = new Map<string, ActivityLog>();
         const syncTeacherActivityLogs = () => {
@@ -2079,7 +2128,7 @@ export default function App() {
       return { ...base, portalRole: 'admin' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'admin' as StaffRole, canAdmin: true, canManageSubjects: true };
     }
     if (kind === 'head_teacher') {
-      return { ...base, portalRole: 'head_teacher' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'head_teacher' as StaffRole, editableClassIds: null, canAdmin: false, canManageSubjects: false };
+      return { ...base, portalRole: 'head_teacher' as ActivePortalRole, isEditorUnlocked: true, currentUserRole: 'head_teacher' as StaffRole, editableClassIds: null, canAdmin: false, canManageSubjects: true };
     }
     if (kind === 'moderator') {
       // অর্থনৈতিক ব্যবস্থাপক (অ্যাকাউন্ট্যান্ট): accounts only, no subjects/results.
@@ -2122,7 +2171,8 @@ export default function App() {
   const isPreviewingOtherRole = canAdmin && previewRole !== null && previewRole !== portalRole;
   const effectiveCanAdmin = displayRole === 'admin' && canAdmin;
   const effectiveIsOfficeManager =
-    (displayRole === 'admin' || displayRole === 'moderator') && isOfficeManagerRaw(portalRole);
+    (displayRole === 'admin' || displayRole === 'head_teacher' || displayRole === 'moderator') &&
+    isOfficeManagerRaw(portalRole);
   const effectiveCanManageStudents =
     (displayRole === 'admin' ||
       displayRole === 'head_teacher' ||
@@ -2131,7 +2181,8 @@ export default function App() {
       displayRole === 'class_teacher') &&
     canManageStudentsRaw(portalRole);
   const effectiveCanAdminOrMod =
-    (displayRole === 'admin' || displayRole === 'moderator') && (canAdmin || canManageSubjects);
+    (displayRole === 'admin' || displayRole === 'head_teacher' || displayRole === 'moderator') &&
+    (canAdmin || canManageSubjects);
   const effectiveGuardianStudents = useMemo(() => {
     if (guardianStudents.length > 0) return guardianStudents;
     if (displayRole === 'guardian' && isPreviewingOtherRole) {
@@ -2145,7 +2196,7 @@ export default function App() {
   );
 
   function isOfficeManagerRaw(role: ActivePortalRole): boolean {
-    return role === 'admin' || role === 'moderator';
+    return role === 'admin' || role === 'head_teacher' || role === 'moderator';
   }
   function canManageStudentsRaw(role: ActivePortalRole): boolean {
     return (
@@ -2754,6 +2805,22 @@ export default function App() {
           'messages',
         ];
       case 'head_teacher':
+        // প্রধান শিক্ষক: প্রাতিষ্ঠানিক সার্বিক পরিচালনা — ফি আদায়, আয়-ব্যয়, রিপোর্ট, শিক্ষার্থী, বিষয়/শ্রেণি/নথি সেটিংস।
+        return [
+          'overview',
+          'routine',
+          'holidays',
+          'fees',
+          'accounts',
+          'reports',
+          'daily_log',
+          'classes',
+          'students',
+          'missing_docs',
+          'results',
+          'messages',
+          'settings',
+        ];
       case 'class_teacher':
       case 'subject_teacher':
         // Teachers can view every class/student roster/result/routine and
@@ -2840,7 +2907,7 @@ export default function App() {
         );
       } else {
         const cred = await signInWithEmailPassword(loginEmail.trim(), loginPassword);
-        if (authUser?.uid === cred.uid) {
+        if (authUser?.uid === cred.uid && (!access || access.kind === 'none')) {
           setAccessRefreshNonce((n) => n + 1);
         }
         finishLogin('সফলভাবে লগইন হয়েছে।', 'Signed in successfully.');
@@ -2961,7 +3028,7 @@ export default function App() {
     try {
       const user = await signInWithGoogle();
       if (!user) return; // redirect flow; auth listener will resolve access
-      if (authUser?.uid === user.uid) {
+      if (authUser?.uid === user.uid && (!access || access.kind === 'none')) {
         setAccessRefreshNonce((n) => n + 1);
       }
       finishLogin('Google দিয়ে সফলভাবে লগইন হয়েছে।', 'Signed in with Google.');
@@ -3025,11 +3092,14 @@ export default function App() {
     } catch {
       // Auth listener still clears local access state below.
     }
+    verifiedAccessKeyRef.current = null;
+    verifyInFlightKeyRef.current = null;
     clearCachedAccess(workspace.id, authUser?.uid || '');
     setGuardianPhoneInput('');
     setGuardianRollInput('');
     setGuardianStudentNameInput('');
     setAccess(null);
+    setAccessError(null);
     setPreviewRole(null);
     setActiveTab('overview');
     setNavHistory([]);
@@ -3155,6 +3225,17 @@ export default function App() {
       lang === 'bn'
         ? `${actionTitleBn} শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট দিয়ে করা যাবে`
         : 'Admin account sign-in required'
+    );
+    return false;
+  };
+
+  const verifyAcademicLeaderOrPrompt = (actionTitleBn: string) => {
+    if (canAdmin || portalRole === 'head_teacher') return true;
+    openUnlockModal('staff');
+    showToast(
+      lang === 'bn'
+        ? `${actionTitleBn} শুধুমাত্র প্রধান শিক্ষক বা অ্যাডমিন অ্যাকাউন্ট দিয়ে করা যাবে`
+        : 'Head Teacher or Admin account sign-in required'
     );
     return false;
   };
@@ -3529,7 +3610,8 @@ export default function App() {
           hijriOffsetDays,
           {
             academicYear: workspace.academicYear,
-            canEditSensitiveFields: portalRole === 'admin' || portalRole === 'moderator',
+            canEditSensitiveFields:
+              portalRole === 'admin' || portalRole === 'head_teacher' || portalRole === 'moderator',
           }
         )
     );
@@ -3617,7 +3699,7 @@ export default function App() {
   };
 
   const handleRestoreStudent = async (student: StudentAdmission) => {
-    if (!verifyAdminOrPrompt('শিক্ষার্থী আবার সক্রিয় করা')) return;
+    if (!verifyAcademicLeaderOrPrompt('শিক্ষার্থী আবার সক্রিয় করা')) return;
     await restoreStudentAdmission(workspace.id, student.id, {
       academicYear: workspace.academicYear,
     });
@@ -4297,7 +4379,9 @@ export default function App() {
                           quotaExhaustedUntilRef.current = 0;
                           setLoadErrors([]);
                           setListenerRetryNonce((n) => n + 1);
-                          if (authUser) setAccessRefreshNonce((n) => n + 1);
+                          if (authUser && (!access || access.kind === 'none')) {
+                            setAccessRefreshNonce((n) => n + 1);
+                          }
                         }}
                         className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-red-700 rounded-lg hover:bg-red-800 cursor-pointer"
                       >
@@ -4357,7 +4441,37 @@ export default function App() {
               </div>
             </div>
           )}
-          {authUser && !accessLoading && (!access || access.kind === 'none') && !authUser.isAnonymous && (
+          {authUser && !accessLoading && !access && accessError && !authUser.isAnonymous && (
+            <div className="no-print mb-4 bg-sky-50 border border-sky-300 rounded-2xl px-4 py-4 text-sm text-sky-950 space-y-2.5">
+              <div>
+                <p className="font-bold text-base">
+                  {lang === 'bn' ? 'সংযোগের কারণে লগইন যাচাই সম্পন্ন হয়নি' : 'Could not verify login due to connection'}
+                </p>
+                <p className="mt-1 leading-relaxed text-xs sm:text-sm">{accessError}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    verifiedAccessKeyRef.current = null;
+                    setAccessError(null);
+                    setAccessRefreshNonce((n) => n + 1);
+                  }}
+                  className="min-h-[40px] px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0D3C5E] cursor-pointer"
+                >
+                  {lang === 'bn' ? 'আবার চেষ্টা করুন' : 'Try again'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLockSession()}
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'লগআউট' : 'Sign out'}
+                </button>
+              </div>
+            </div>
+          )}
+          {authUser && !accessLoading && access?.kind === 'none' && !authUser.isAnonymous && (
             <div className="no-print mb-4 bg-amber-50 border border-amber-300 rounded-2xl px-4 py-4 text-sm text-amber-950 space-y-2.5">
               <div>
                 <p className="font-bold text-base">{lang === 'bn' ? 'আপনার অনুমতি এখনো চালু হয়নি' : 'Your access is not active yet'}</p>
@@ -4697,7 +4811,11 @@ export default function App() {
               holidays={holidays}
               notices={notices}
               hijriOffsetDays={hijriOffsetDays}
-              canEditClasses={displayRole === 'admin' || displayRole === 'moderator'}
+              canEditClasses={
+                displayRole === 'admin' ||
+                displayRole === 'head_teacher' ||
+                displayRole === 'moderator'
+              }
               editableClassIds={studentEntryClassIds}
               lang={lang}
               onSelectClassForStudents={(classId, onlyMissing, missingDocId) => {
@@ -4766,7 +4884,7 @@ export default function App() {
                       <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
                         {(displayRole === 'head_teacher' || displayRole === 'subject_teacher' || displayRole === 'class_teacher'
                           ? (displayRole === 'head_teacher'
-                              ? (['results', 'students', 'missing_docs', 'routine'] as ActiveTab[])
+                              ? (['results', 'students', 'fees', 'accounts'] as ActiveTab[])
                               : (['routine', 'results', 'students', 'messages'] as ActiveTab[]))
                               .map((id) => navItems.find((item) => item.id === id))
                               .filter((item): item is NonNullable<typeof item> => Boolean(item))
@@ -4829,8 +4947,8 @@ export default function App() {
                                 id: 'head_teacher',
                                 bn: 'প্রধান শিক্ষক ড্যাশবোর্ড',
                                 en: 'Head Teacher Dashboard',
-                                descBn: 'সকল শ্রেণির ফলাফল তদারকি, পরীক্ষা সূচি ও নথি',
-                                descEn: 'All-class academic, results & doc supervision',
+                                descBn: 'একাডেমিক, শিক্ষার্থী, ফি আদায়, হিসাব ও সব শ্রেণি তদারকি',
+                                descEn: 'Academic, students, fees & daily accounts',
                                 icon: GraduationCap,
                                 cardClass:
                                   'bg-gradient-to-br from-[#062438] via-[#0B3B49] to-[#0E5945] text-white border-[#D4AF37]/70',
@@ -5238,7 +5356,7 @@ export default function App() {
               docTypes={docTypes}
               students={students}
               enrollmentHistory={enrollmentHistory}
-              canArchive={canAdmin}
+              canArchive={canAdmin || displayRole === 'head_teacher'}
               onRestoreStudent={handleRestoreStudent}
               editableClassIds={studentEntryClassIds}
               readOnly={!canManageStudents}
@@ -5280,7 +5398,7 @@ export default function App() {
                   () =>
                     saveFeePayment(
                       workspace.id,
-                      canAdmin && verifiedEmail ? verifiedEmail : 'স্টাফ (অফিস)',
+                      activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
                       hijriOffsetDays,
                       payload,
                       studentName
@@ -5409,7 +5527,9 @@ export default function App() {
                     : editableClassIds
               }
               defaultClassId={filterClassId !== 'all' ? filterClassId : undefined}
-              canManageSubjects={effectiveCanAdmin}
+              canManageSubjects={
+                effectiveCanAdmin || (displayRole === 'head_teacher' && canManageSubjects)
+              }
               canPublish={
                 displayRole === 'admin' ||
                 displayRole === 'head_teacher' ||
@@ -5479,7 +5599,7 @@ export default function App() {
                     : `Result saved for ${studentName}`
                 );
               }}
-              onSaveResultsBatch={async (entries, contextLabel) => {
+              onSaveResultsBatch={async (entries, contextLabel, options) => {
                 if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
                 const outcome = await withPendingWriteTracking(
                   `একসাথে নম্বর (${entries.length} জন)`,
@@ -5491,7 +5611,18 @@ export default function App() {
                       hijriOffsetDays,
                       entries,
                       contextLabel,
-                      { previousResults: examResults, subjects: examSubjects }
+                      {
+                        previousResults: examResults,
+                        subjects: examSubjects,
+                        onChunkSaved: (savedIds, chunkMerged) => {
+                          if (chunkMerged.length > 0) {
+                            setExamResults((prev) =>
+                              dedupeExamResults(mergeRowsById(prev, chunkMerged))
+                            );
+                          }
+                          options?.onChunkSaved?.(savedIds, chunkMerged);
+                        },
+                      }
                     )
                 );
                 if (outcome?.mergedResults?.length) {
@@ -5551,7 +5682,9 @@ export default function App() {
                   {
                     academicYear: workspace.academicYear,
                     canEditSensitiveFields:
-                      portalRole === 'admin' || portalRole === 'moderator',
+                      portalRole === 'admin' ||
+                      portalRole === 'head_teacher' ||
+                      portalRole === 'moderator',
                   }
                 );
                 refreshCachedCollections(
@@ -5594,7 +5727,9 @@ export default function App() {
                   refreshCachedCollections('examResults');
                 }
               }}
-              canBackfillLegacy={effectiveCanAdmin}
+              canBackfillLegacy={
+                effectiveCanAdmin || (displayRole === 'head_teacher' && canManageSubjects)
+              }
               onBackfillLegacy={async () => {
                 if (!verifyUnlockOrPrompt('পুরনো রেজাল্ট আপডেট')) return;
                 await backfillExamResultTerms(
@@ -5940,7 +6075,7 @@ export default function App() {
                 showToast(lang === 'bn' ? 'স্টাফ অপসারণ হয়েছে' : 'Staff removed');
               }}
               onSaveDocType={async (docId, payload) => {
-                if (!verifyAdminOrPrompt('ডকুমেন্ট এডিট')) return;
+                if (!verifyAcademicLeaderOrPrompt('ডকুমেন্ট এডিট')) return;
                 await saveDocumentType(workspace.id, docId, payload);
                 refreshCachedCollections('documentTypes');
                 showToast(
@@ -5950,19 +6085,19 @@ export default function App() {
                 );
               }}
               onDeleteDocType={async (docId) => {
-                if (!verifyAdminOrPrompt('ডকুমেন্ট মুছে ফেলা')) return;
+                if (!verifyAcademicLeaderOrPrompt('ডকুমেন্ট মুছে ফেলা')) return;
                 await removeDocumentType(workspace.id, docId);
                 refreshCachedCollections('documentTypes');
                 showToast(lang === 'bn' ? 'ডকুমেন্ট মুছে ফেলা হয়েছে' : 'Document removed');
               }}
               onSaveClass={async (classId, payload) => {
-                if (!verifyAdminOrPrompt('শ্রেণি এডিট')) return;
+                if (!verifyAcademicLeaderOrPrompt('শ্রেণি এডিট')) return;
                 await saveAcademicClass(workspace.id, classId, payload);
                 refreshCachedCollections('classes');
                 showToast(lang === 'bn' ? 'শ্রেণি সংরক্ষণ হয়েছে' : 'Class saved');
               }}
               onDeleteClass={async (classId) => {
-                if (!verifyAdminOrPrompt('শ্রেণি মুছে ফেলা')) return;
+                if (!verifyAcademicLeaderOrPrompt('শ্রেণি মুছে ফেলা')) return;
                 await removeAcademicClass(workspace.id, classId);
                 refreshCachedCollections('classes');
                 showToast(lang === 'bn' ? 'শ্রেণি মুছে ফেলা হয়েছে' : 'Class removed');
@@ -5996,7 +6131,7 @@ export default function App() {
                 showToast(lang === 'bn' ? 'বিষয় সংরক্ষণ হয়েছে' : 'Subject saved');
               }}
               onDeleteSubject={async (subjectId) => {
-                if (!verifyAdminOrPrompt('বিষয় মুছে ফেলা')) return;
+                if (!verifyAcademicLeaderOrPrompt('বিষয় মুছে ফেলা')) return;
                 await removeExamSubject(workspace.id, subjectId);
                 setExamSubjects((prev) => prev.filter((s) => s.id !== subjectId));
                 refreshCachedCollections('examSubjects');

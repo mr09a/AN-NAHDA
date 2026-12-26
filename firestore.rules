@@ -200,8 +200,9 @@ service cloud.firestore {
       return memberRole(workspaceId) == 'moderator';
     }
 
-    // Head teacher (principal): supervises all classes academically,
-    // no financial/fee/PII/security-root mutation rights.
+    // Head teacher (principal): full academic, student, guardian communication,
+    // and daily fee/account entry authority; staff roles, reversals/voids,
+    // backups, and workspace ownership stay admin-only.
     function isHeadTeacher(workspaceId) {
       return memberRole(workspaceId) == 'head_teacher';
     }
@@ -237,17 +238,16 @@ service cloud.firestore {
         || isWorkspaceOwner(workspaceId);
     }
 
-    // Student update scope: office (admin/moderator) may edit every field;
-    // a head/subject/class teacher may change only basic academic fields,
-    // never guardian phone/address/birth-registration/parents/notes/
-    // sibling-fee hints (so a teacher cannot take over guardian mobile+roll
-    // access). Class teacher additionally stays inside assigned classes.
+    // Student update scope: office (admin/moderator) and head_teacher may
+    // edit every field; subject/class teacher may change only basic academic
+    // fields, never guardian phone/address/birth-registration/parents/notes/
+    // sibling-fee hints. Class teacher additionally stays inside assigned classes.
     function canUpdateStudent(workspaceId) {
       let role = memberRole(workspaceId);
-      return role in ['admin', 'moderator']
+      return role in ['admin', 'moderator', 'head_teacher']
         || isWorkspaceOwner(workspaceId)
-        || (role in ['head_teacher', 'teacher', 'class_teacher']
-            && (role in ['head_teacher', 'teacher']
+        || (role in ['teacher', 'class_teacher']
+            && (role == 'teacher'
                 || (existing().get('classId', '') in memberData(workspaceId).get('assignedClassIds', [])
                     && incoming().get('classId', '') in memberData(workspaceId).get('assignedClassIds', [])))
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -345,9 +345,11 @@ service cloud.firestore {
 
     // Denormalized classId on a result must match the student's real class,
     // so a teacher cannot write another class's student by spoofing classId.
+    // Single get() lookup (instead of exists()+get()) cuts cross-doc rule
+    // lookups in half so bulk transactions never hit the 20-lookup limit.
     function studentInClass(workspaceId, studentId, classId) {
-      return exists(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(studentId))
-        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(studentId)).data.get('classId', '') == classId;
+      let stu = get(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(studentId));
+      return stu != null && stu.data.get('classId', '') == classId;
     }
 
     // True for single-doc gets; list queries must carry a bounded limit.
@@ -1323,11 +1325,11 @@ service cloud.firestore {
       match /guardians/{guardianId} {
         allow get: if isValidId(workspaceId) && isValidId(guardianId)
           && isSignedIn()
-          && (isStaff(workspaceId) || guardianId == authUid());
-        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId) || guardianId == authUid());
+        allow list: if isValidId(workspaceId) && listLimitOk() && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
 
         // Self-registration (active profile; access still requires an
-        // approved guardianLink) or staff-created.
+        // approved guardianLink) or staff/head_teacher-created.
         allow create: if isValidId(workspaceId) && isValidId(guardianId)
           && workspaceExists(workspaceId)
           && isValidGuardian(incoming())
@@ -1336,6 +1338,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (
               guardianId == authUid()
               && incoming().status == 'active'
@@ -1343,7 +1346,7 @@ service cloud.firestore {
             )
           );
 
-        // Staff manage (incl. suspend); guardian edits only own contact info.
+        // Staff/head_teacher manage (incl. suspend); guardian edits only own contact info.
         allow update: if isValidId(workspaceId) && isValidId(guardianId)
           && isValidGuardian(incoming())
           && incoming().uid == existing().uid
@@ -1352,6 +1355,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (
               guardianId == authUid()
               && isActiveGuardian(workspaceId)
@@ -1368,11 +1372,11 @@ service cloud.firestore {
       match /guardianLinks/{linkId} {
         allow get: if isValidId(workspaceId)
           && isSignedIn()
-          && (isStaff(workspaceId) || existing().get('guardianUid', '') == authUid());
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId) || existing().get('guardianUid', '') == authUid());
         // Guardian list query must constrain where guardianUid == auth.uid.
         allow list: if isValidId(workspaceId) && listLimitOk()
           && isSignedIn()
-          && (isStaff(workspaceId) || existing().get('guardianUid', '') == authUid());
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId) || existing().get('guardianUid', '') == authUid());
 
         // Deterministic id enforced for everyone. Guardians may only request
         // a pending link for themselves to an existing student; staff may
@@ -1461,11 +1465,11 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(classId);
         allow list: if isValidId(workspaceId) && listLimitOk();
         allow create, update: if isValidId(workspaceId) && isValidId(classId)
-          && isAdmin(workspaceId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId))
           && isValidClass(incoming())
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(workspaceId) && isValidId(classId)
-          && isAdmin(workspaceId);
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId));
       }
 
       // ---- document types (private) -----------------------------------------
@@ -1475,20 +1479,20 @@ service cloud.firestore {
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (isAnyMember(workspaceId) || isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId));
         allow create, update: if isValidId(workspaceId) && isValidId(docId)
-          && isAdmin(workspaceId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId))
           && isValidDocumentType(incoming())
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(workspaceId) && isValidId(docId)
-          && isAdmin(workspaceId);
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId));
       }
 
-      // ---- students (full private record; never teacher-readable) -------------
+      // ---- students (full private record; never subject/class teacher-readable)
       match /students/{studentId} {
         // Teachers use studentDirectory below. Guardian access is per linked
         // student (get, or list by doc ids).
         allow get: if isValidId(workspaceId) && isValidId(studentId)
-          && (isStaff(workspaceId) || guardianCanAccess(workspaceId, studentId));
-        allow list: if isValidId(workspaceId) && listLimitOk() && isStaff(workspaceId);
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId) || guardianCanAccess(workspaceId, studentId));
+        allow list: if isValidId(workspaceId) && listLimitOk() && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
         allow create: if isValidId(workspaceId) && isValidId(studentId)
           && canEnterStudentClass(workspaceId, incoming().get('classId', ''))
           && isValidStudent(incoming())
@@ -1542,6 +1546,7 @@ service cloud.firestore {
           && (
             !(incoming().eventType in ['archived', 'restored'])
             || isAdmin(workspaceId)
+            || isHeadTeacher(workspaceId)
           );
         allow update, delete: if false;
       }
@@ -1568,7 +1573,7 @@ service cloud.firestore {
                 && teacherAssignedTo(workspaceId, incoming().classId))
           );
         allow delete: if isValidId(workspaceId) && isValidId(subjectId)
-          && isAdmin(workspaceId);
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId));
       }
 
       // ---- exam results / report cards (private) ---------------------------
@@ -1597,6 +1602,7 @@ service cloud.firestore {
           && examResultIdMatches(resultId, incoming())
           && isValidExamResult(incoming())
           && (isAdmin(workspaceId)
+              || isHeadTeacher(workspaceId)
               || (isTeacher(workspaceId)
                   && studentInClass(workspaceId, incoming().studentId, incoming().classId)));
         allow update: if isValidId(workspaceId) && isValidId(resultId)
@@ -1605,24 +1611,28 @@ service cloud.firestore {
           && examResultIdMatches(resultId, incoming())
           && isValidExamResult(incoming())
           && (isAdmin(workspaceId)
+              || isHeadTeacher(workspaceId)
               || (isTeacher(workspaceId)
-                  && studentInClass(workspaceId, incoming().studentId, incoming().classId)));
+                  && (incoming().classId == existing().get('classId', '')
+                      || studentInClass(workspaceId, incoming().studentId, incoming().classId))));
         allow delete: if isValidId(workspaceId) && isValidId(resultId)
           && isAdmin(workspaceId);
       }
 
-      // ---- fee ledger (immutable; teacher has no access) -------------------
+      // ---- fee ledger (immutable; subject/class teacher has no access) -------
       // Corrections are new void/refund/waiver/adjustment entries with a
-      // reason. Original receipts can never be edited or deleted.
+      // reason (admin only). Original receipts can never be edited or deleted.
       match /feePayments/{paymentId} {
         allow get: if isValidId(workspaceId) && isValidId(paymentId)
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || guardianCanAccess(workspaceId, existing().get('studentId', ''))
           );
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || guardianCanAccess(workspaceId, resource.data.get('studentId', ''))
           );
         allow create: if isValidId(workspaceId) && isValidId(paymentId)
@@ -1633,7 +1643,7 @@ service cloud.firestore {
             // Legacy backup restore: admin only, no new-ledger fields required.
             (isAdmin(workspaceId) && incoming().get('receivedByUid', '') == authUid() && incoming().get('idempotencyKey', '') == 'restore')
             || (
-              isStaff(workspaceId)
+              (isStaff(workspaceId) || isHeadTeacher(workspaceId))
               && incoming().get('receivedByUid', '') == authUid()
               && incoming().get('idempotencyKey', '') is string
               && incoming().idempotencyKey.size() >= 8
@@ -1661,16 +1671,16 @@ service cloud.firestore {
       // ---- receipt counter (unique receipt numbers) -------------------------
       match /counters/{counterId} {
         allow get: if isValidId(workspaceId) && counterId == 'feeReceipt'
-          && isStaff(workspaceId);
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
         allow list: if false;
         allow create: if isValidId(workspaceId) && counterId == 'feeReceipt'
-          && isStaff(workspaceId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
           && incoming().keys().hasOnly(['nextReceiptNumber', 'updatedByUid', 'updatedAt'])
           && incoming().nextReceiptNumber == 1
           && incoming().updatedByUid == authUid()
           && incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && counterId == 'feeReceipt'
-          && isStaff(workspaceId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
           && incoming().keys().hasOnly(['nextReceiptNumber', 'updatedByUid', 'updatedAt'])
           && incoming().nextReceiptNumber == existing().nextReceiptNumber + 1
           && incoming().updatedByUid == authUid()
@@ -1679,18 +1689,18 @@ service cloud.firestore {
       }
 
 
-      // ---- madrasa income & expense (office only, immutable) --------------
+      // ---- madrasa income & expense (office & head_teacher, immutable) ------
       match /accountEntries/{entryId} {
         allow get: if isValidId(workspaceId) && isValidId(entryId)
-          && isStaff(workspaceId);
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
         allow list: if isValidId(workspaceId) && listLimitOk()
-          && isStaff(workspaceId);
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
         allow create: if isValidId(workspaceId) && isValidId(entryId)
           && isValidAccountEntry(incoming())
           && incoming().recordedByUid == authUid()
           && incoming().createdAt == request.time
           && (
-            (isStaff(workspaceId) && incoming().entryType == 'entry'
+            ((isStaff(workspaceId) || isHeadTeacher(workspaceId)) && incoming().entryType == 'entry'
               && incoming().originalEntryId == '')
             || (isAdmin(workspaceId) && incoming().entryType == 'void'
               && incoming().originalEntryId.size() >= 1
@@ -1704,14 +1714,14 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // ---- office-added income/expense heads (office only) ------------------
+      // ---- office-added income/expense heads (office & head_teacher) --------
       match /accountCategories/{categoryId} {
         allow get: if isValidId(workspaceId) && isValidId(categoryId)
-          && isStaff(workspaceId);
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
         allow list: if isValidId(workspaceId) && listLimitOk()
-          && isStaff(workspaceId);
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
         allow create: if isValidId(workspaceId) && isValidId(categoryId)
-          && isStaff(workspaceId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
           && incoming().keys().hasOnly(['kind', 'nameBn', 'createdByUid', 'createdAt'])
           && incoming().kind in ['income', 'expense']
           && incoming().nameBn is string
@@ -1743,6 +1753,7 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(logId)
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (isTeacher(workspaceId) && (
               ('scope' in existing() && existing().scope in ['academic', 'system'])
               || ('actorUid' in existing() && existing().actorUid == authUid())
@@ -1754,6 +1765,7 @@ service cloud.firestore {
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (isTeacher(workspaceId) && (
               resource.data.scope in ['academic', 'system']
               || resource.data.actorUid == authUid()
@@ -1767,7 +1779,7 @@ service cloud.firestore {
           && incoming().actorUid == authUid()
           && (authEmail() == '' || lowerOrEmpty(incoming().actorEmail) == lowerOrEmpty(authEmail()))
           && incoming().createdAt == request.time
-          && (incoming().scope != 'office' || isStaff(workspaceId))
+          && (incoming().scope != 'office' || isStaff(workspaceId) || isHeadTeacher(workspaceId))
           && (
             (incoming().actorRole == 'admin' && isAdmin(workspaceId))
             || (incoming().actorRole == 'head_teacher' && isHeadTeacher(workspaceId))
@@ -1808,11 +1820,11 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(routineId);
         allow list: if isValidId(workspaceId) && listLimitOk();
         allow create, update: if isValidId(workspaceId) && isValidId(routineId)
-          && isAdmin(workspaceId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId))
           && isValidRoutineEntry(incoming())
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(workspaceId) && isValidId(routineId)
-          && isAdmin(workspaceId);
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId));
       }
 
       // ---- holidays (public) ---------------------------------------------------
@@ -1820,11 +1832,11 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(holidayId);
         allow list: if isValidId(workspaceId) && listLimitOk();
         allow create, update: if isValidId(workspaceId) && isValidId(holidayId)
-          && isAdmin(workspaceId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId))
           && isValidHolidayEntry(incoming())
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(workspaceId) && isValidId(holidayId)
-          && isAdmin(workspaceId);
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId));
       }
 
       // ---- notices -------------------------------------------------------------
@@ -1847,34 +1859,35 @@ service cloud.firestore {
             || (resource.data.get('audience', '') == 'guardians' && (isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId)))
           );
         allow create: if isValidId(workspaceId) && isValidId(noticeId)
-          && isAdmin(workspaceId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId))
           && isValidNoticeEntry(incoming())
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isValidId(noticeId)
-          && isAdmin(workspaceId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId))
           && isValidNoticeEntry(incoming())
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(workspaceId) && isValidId(noticeId)
-          && isAdmin(workspaceId);
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId));
       }
 
       // ---- guardian messages (one doc per recipient student) ---------------
-      // Office (admin/moderator) may message any student; a teacher only
-      // students in assigned classes and never with type 'dues' (teachers
-      // have no fee access). A guardian reads only copies addressed to a
-      // linked child. Suspended members/guardians fail the role helpers.
+      // Office (admin/moderator) and head_teacher may message any student
+      // (including dues); teachers only assigned classes and never 'dues'.
+      // A guardian reads only copies addressed to a linked child.
       match /guardianMessages/{messageId} {
         allow get: if isValidId(workspaceId) && isValidId(messageId)
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (isTeacher(workspaceId) && existing().get('senderUid', '') == authUid())
             || guardianCanAccess(workspaceId, existing().get('studentId', ''))
           );
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || (isTeacher(workspaceId) && resource.data.get('senderUid', '') == authUid())
             || guardianCanAccess(workspaceId, resource.data.get('studentId', ''))
           );
@@ -1885,7 +1898,7 @@ service cloud.firestore {
           && studentInClass(workspaceId, incoming().studentId, incoming().classId)
           && (
             (isAdmin(workspaceId) && incoming().senderRole == 'admin')
-            || (isHeadTeacher(workspaceId) && incoming().senderRole == 'head_teacher' && incoming().type != 'dues')
+            || (isHeadTeacher(workspaceId) && incoming().senderRole == 'head_teacher')
             || (isModerator(workspaceId) && incoming().senderRole == 'moderator')
             || (((isSubjectTeacher(workspaceId) && incoming().senderRole == 'teacher')
                  || (isClassTeacher(workspaceId) && incoming().senderRole == 'class_teacher'))
@@ -1903,12 +1916,14 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(receiptId)
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
                 && existing().get('guardianUid', '') == authUid())
           );
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
                 && resource.data.get('guardianUid', '') == authUid())
           );
@@ -1947,18 +1962,20 @@ service cloud.firestore {
 
       // ---- guardian feedback, complaint & document request box -------------
       // Strict privacy: guardians read/create only for their own linked
-      // child; office staff (admin/moderator) review and reply; teachers
-      // have no access to private guardian complaints or requests.
+      // child; office staff (admin/moderator) and head_teacher review and
+      // reply; teachers have no access to private guardian complaints.
       match /guardianRequests/{requestId} {
         allow get: if isValidId(workspaceId) && isValidId(requestId)
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
                 && existing().get('guardianUid', '') == authUid())
           );
         allow list: if isValidId(workspaceId) && listLimitOk()
           && (
             isStaff(workspaceId)
+            || isHeadTeacher(workspaceId)
             || ((isActiveGuardian(workspaceId) || hasGuardianSession(workspaceId))
                 && resource.data.get('guardianUid', '') == authUid())
           );
@@ -1976,7 +1993,7 @@ service cloud.firestore {
           && guardianCanAccess(workspaceId, incoming().studentId)
           && studentInClass(workspaceId, incoming().studentId, incoming().classId);
         allow update: if isValidId(workspaceId) && isValidId(requestId)
-          && isStaff(workspaceId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
           && isValidGuardianRequest(incoming())
           && incoming().guardianUid == existing().guardianUid
           && incoming().studentId == existing().studentId

@@ -342,7 +342,9 @@ export function SettingsView({
 }: SettingsViewProps) {
   const t = UI_TEXT[lang];
   const canAdmin = isOwner || currentUserRole === 'admin';
-  const canManageSubjects = canAdmin || currentUserRole === 'moderator';
+  const canManageAcademicSettings = canAdmin || currentUserRole === 'head_teacher';
+  const canManageSubjects =
+    canAdmin || currentUserRole === 'head_teacher' || currentUserRole === 'moderator';
 
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
@@ -355,25 +357,40 @@ export function SettingsView({
 
   const [section, setSection] = useState<SettingsSection>(() => {
     if (initialSection === 'subjects' && canManageSubjects) return 'subjects';
+    if (
+      (initialSection === 'documents' || initialSection === 'classes') &&
+      canManageAcademicSettings
+    ) {
+      return initialSection;
+    }
     if (initialSection && canAdmin) return initialSection;
-    return canAdmin ? 'general' : 'subjects';
+    return canAdmin ? 'general' : canManageAcademicSettings ? 'classes' : 'subjects';
   });
 
   useEffect(() => {
     if (initialSection) {
       if (initialSection === 'subjects' && canManageSubjects) {
         setSection('subjects');
+      } else if (
+        (initialSection === 'documents' || initialSection === 'classes') &&
+        canManageAcademicSettings
+      ) {
+        setSection(initialSection);
       } else if (canAdmin) {
         setSection(initialSection);
       }
     }
-  }, [initialSection, sectionNonce, canAdmin, canManageSubjects]);
+  }, [initialSection, sectionNonce, canAdmin, canManageAcademicSettings, canManageSubjects]);
 
   useEffect(() => {
-    if (!canAdmin && section !== 'subjects') {
+    if (canAdmin) return;
+    if (canManageAcademicSettings && (section === 'documents' || section === 'classes' || section === 'subjects')) {
+      return;
+    }
+    if (section !== 'subjects') {
       setSection('subjects');
     }
-  }, [canAdmin, section]);
+  }, [canAdmin, canManageAcademicSettings, section]);
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
@@ -578,13 +595,13 @@ export function SettingsView({
       id: 'documents',
       label: lang === 'bn' ? 'ডকুমেন্ট তালিকা' : 'Documents',
       icon: FileCheck2,
-      visible: canAdmin,
+      visible: canManageAcademicSettings,
     },
     {
       id: 'classes',
       label: lang === 'bn' ? 'শ্রেণি ও পূর্ববর্তী সংখ্যা' : 'Classes & Previous',
       icon: GraduationCap,
-      visible: canAdmin,
+      visible: canManageAcademicSettings,
     },
     {
       id: 'usage',
@@ -1443,9 +1460,13 @@ export function SettingsView({
       {!canAdmin && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
           <p className="text-amber-900 font-medium leading-relaxed">
-            {lang === 'bn'
-              ? 'আপনি অর্থনৈতিক ব্যবস্থাপক হিসেবে আছেন। নতুন অ্যাডমিন/শিক্ষক যোগ করা বা দায়িত্ব বদলাতে অ্যাডমিনের নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট লাগবে।'
-              : 'Staff role management requires an admin signed in with their own Google / email-password account.'}
+            {currentUserRole === 'head_teacher'
+              ? lang === 'bn'
+                ? 'প্রধান শিক্ষক হিসেবে আপনি শ্রেণি, বিষয়, ডকুমেন্ট তালিকা, রুটিন, শিক্ষার্থী, ফি আদায় এবং হিসাব সম্পূর্ণ পরিচালনা করতে পারেন। স্টাফ ভূমিকা ও পূর্ণ ব্যাকআপ রিস্টোর কেবল অ্যাডমিনের জন্য।'
+                : 'As Head Teacher you manage classes, subjects, documents, students, fees, and daily accounts. Staff role assignment & system backups remain Admin-only.'
+              : lang === 'bn'
+                ? 'আপনি অর্থনৈতিক ব্যবস্থাপক হিসেবে আছেন। নতুন অ্যাডমিন/শিক্ষক যোগ করা বা দায়িত্ব বদলাতে অ্যাডমিনের নিজের Google / ইমেইল-পাসওয়ার্ড অ্যাকাউন্ট লাগবে।'
+                : 'Staff role management requires an admin signed in with their own Google / email-password account.'}
           </p>
           {onOpenAdminLogin && (
             <button
@@ -4192,7 +4213,7 @@ export function SettingsView({
       )}
 
       {/* SECTION 3: Document Types Manager */}
-      {section === 'documents' && canAdmin && (
+      {section === 'documents' && canManageAcademicSettings && (
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <div className="pb-4 border-b border-slate-200">
             <h2 className="font-display text-base font-bold text-slate-900">
@@ -4391,7 +4412,7 @@ export function SettingsView({
       )}
 
       {/* SECTION 4: Classes (Verified Previous Counts Only) */}
-      {section === 'classes' && canAdmin && (
+      {section === 'classes' && canManageAcademicSettings && (
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <div className="pb-4 border-b border-slate-200">
             <h2 className="font-display text-base font-bold text-slate-900">
@@ -4793,7 +4814,7 @@ export function SettingsView({
                       <Edit3 className="w-3 h-3" />
                       <span>{t.edit}</span>
                     </button>
-                    {canAdmin && (
+                    {canManageAcademicSettings && (
                       isConfirming ? (
                         <div className="inline-flex items-center gap-1">
                           <button

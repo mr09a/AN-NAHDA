@@ -94,29 +94,39 @@ describe('head_teacher role & access resolution', () => {
 });
 
 describe('head_teacher rules, dashboard & live sync wiring', () => {
-  test('firestore.rules defines isHeadTeacher without granting financial or admin rights', () => {
+  test('firestore.rules grants isHeadTeacher full operational & academic authority while keeping admin-only controls restricted', () => {
     const rules = readFileSync(join(root, 'firestore.rules'), 'utf8');
     expect(rules).toContain('function isHeadTeacher(workspaceId)');
     expect(rules).toContain("['head_teacher', 'teacher', 'class_teacher']");
     expect(rules).toContain("incoming().actorRole == 'head_teacher' && isHeadTeacher(workspaceId)");
-    expect(rules).toContain("isHeadTeacher(workspaceId) && incoming().senderRole == 'head_teacher' && incoming().type != 'dues'");
+    expect(rules).toContain("isHeadTeacher(workspaceId) && incoming().senderRole == 'head_teacher'");
+    expect(rules).not.toContain("isHeadTeacher(workspaceId) && incoming().senderRole == 'head_teacher' && incoming().type != 'dues'");
+    expect(rules).toContain("['admin', 'moderator', 'head_teacher']");
     expect(rules).not.toMatch(/function isAdmin\([^)]*\)\s*\{[^}]*head_teacher/);
     expect(rules).not.toMatch(/function isStaff\([^)]*\)\s*\{[^}]*head_teacher/);
   });
 
-  test('App.tsx wires head_teacher into role switcher, tabs, live exam sync, and non-financial scope', () => {
+  test('App.tsx wires head_teacher into role switcher, full operational tabs, office scope, and live exam sync', () => {
     const app = readFileSync(join(root, 'src/App.tsx'), 'utf8');
     expect(app).toContain("id: 'head_teacher'");
     expect(app).toContain("case 'head_teacher':");
+    expect(app).toContain("const isOffice = kind === 'admin' || kind === 'head_teacher' || kind === 'moderator';");
+    expect(app).toContain("if (kind === 'admin' || kind === 'head_teacher')");
     expect(app).toContain("kind !== 'admin' && kind !== 'head_teacher' && kind !== 'teacher' && kind !== 'class_teacher'");
     expect(app).not.toContain('প্রধান ও বিষয় শিক্ষক ড্যাশবোর্ড');
   });
 
-  test('RoleDashboards.tsx renders dedicated head_teacher executive dashboard and clean subject_teacher label', () => {
+  test('SettingsView, GuardianMessagesView, and RoleDashboards grant head_teacher full supervision without admin role edits', () => {
     const dash = readFileSync(join(root, 'src/components/RoleDashboards.tsx'), 'utf8');
+    const settings = readFileSync(join(root, 'src/components/SettingsView.tsx'), 'utf8');
+    const messages = readFileSync(join(root, 'src/components/GuardianMessagesView.tsx'), 'utf8');
     expect(dash).toContain("if (portalRole === 'head_teacher')");
     expect(dash).toContain("renderDecemberResultCommandCard('head_teacher')");
     expect(dash).toContain('শ্রেণিভিত্তিক ফলাফল তদারকি বোর্ড');
     expect(dash).toContain('বিষয় শিক্ষক বিভাগ');
+    expect(dash).toContain("id: 'fees'");
+    expect(dash).toContain("id: 'accounts'");
+    expect(settings).toContain("const canManageAcademicSettings = canAdmin || currentUserRole === 'head_teacher'");
+    expect(messages).toContain("senderRole === 'head_teacher'");
   });
 });

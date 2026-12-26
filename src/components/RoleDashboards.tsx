@@ -1535,11 +1535,41 @@ export function RoleDashboards({
         onClick: onOpenRoutineTab,
       },
       {
+        id: 'fees',
+        bn: 'বেতন ও ফি আদায়',
+        en: 'Fees & Collection',
+        subBn: `বকেয়া ৳${formatNumber(totalRecordedDues, 'bn')}`,
+        subEn: `Dues ৳${totalRecordedDues}`,
+        icon: Banknote,
+        tone: 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100/80',
+        onClick: onOpenFeesTab,
+      },
+      {
+        id: 'accounts',
+        bn: 'আয়-ব্যয় হিসাব',
+        en: 'Accounts Ledger',
+        subBn: 'জমা ও খরচ লিখুন',
+        subEn: 'Income & expense',
+        icon: Scale,
+        tone: 'bg-cyan-50 text-cyan-900 border-cyan-200 hover:bg-cyan-100/80',
+        onClick: () => onOpenAccountsTab?.(),
+      },
+      {
+        id: 'reports',
+        bn: 'রসিদ ও রিপোর্ট',
+        en: 'Receipts & Report',
+        subBn: 'মাসিক ও বার্ষিক হিসাব',
+        subEn: 'Monthly & annual',
+        icon: FileText,
+        tone: 'bg-sky-50 text-[#092C44] border-sky-200 hover:bg-sky-100/80',
+        onClick: () => onOpenReportsTab?.(),
+      },
+      {
         id: 'messages',
         bn: 'অভিভাবক বার্তা',
         en: 'Guardian Notices',
-        subBn: 'বার্তা পাঠান',
-        subEn: 'Send message',
+        subBn: 'তাগাদা ও জবাব',
+        subEn: 'Dues & replies',
         icon: Mail,
         tone: 'bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100/80',
         onClick: () => onOpenMessagesTab?.(),
@@ -1556,7 +1586,7 @@ export function RoleDashboards({
       },
       {
         id: 'daily_log',
-        bn: 'দৈনিক লগ',
+        bn: 'দৈনিক ও অ্যাক্টিভিটি লগ',
         en: 'Daily & Activity Log',
         subBn: `${formatNumber(metrics.todayLogs.length, 'bn')}টি আজ`,
         subEn: `${metrics.todayLogs.length} today`,
@@ -1675,7 +1705,7 @@ export function RoleDashboards({
               <span>{lang === 'bn' ? 'দ্রুত তদারকি কার্যক্রম' : 'Quick Supervision Actions'}</span>
             </h2>
             <span className="text-[11px] text-slate-500">
-              {lang === 'bn' ? 'হিসাব ও অর্থ ব্যতীত পূর্ণ একাডেমিক ক্ষমতা' : 'Full academic supervision'}
+              {lang === 'bn' ? 'একাডেমিক, শিক্ষার্থী, ফি আদায় ও হিসাব পরিচালনা' : 'Academic, students, fees & daily accounts'}
             </span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">

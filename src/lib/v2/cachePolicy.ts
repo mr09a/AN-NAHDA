@@ -60,6 +60,9 @@ export function getRequiredScopesForTab(
     }
     return filtered;
   }
+  if (portalRole && portalRole !== 'admin') {
+    return base.filter((scope) => scope !== 'staff_admin');
+  }
   return [...base];
 }
 

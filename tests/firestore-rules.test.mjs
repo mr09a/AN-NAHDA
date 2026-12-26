@@ -214,7 +214,7 @@ check('activity logs: immutable, role-claimed actorUid create, privacy-scoped & 
   assert.ok(actLogs.includes('resource.data.scope in'));
   assert.ok(actLogs.includes('resource.data.actorUid == authUid()'));
   assert.ok(!actLogs.includes('resource.data.get('));
-  assert.ok(actLogs.includes("(incoming().scope != 'office' || isStaff(workspaceId))"));
+  assert.ok(actLogs.includes("(incoming().scope != 'office' || isStaff(workspaceId) || isHeadTeacher(workspaceId))"));
   assert.ok(/allow update, delete: if false;/.test(actLogs));
   assert.ok(!/allow (get|list|read)[^;]*if isValidId\(workspaceId\) && isValidId\(\w+\);/.test(actLogs));
 });
@@ -416,6 +416,36 @@ check('routine validator: staff email fields optional legacy-only', () => {
 
 check('exam subject pass marks cannot exceed full marks', () => {
   has('data.passMarks <= data.fullMarks');
+});
+
+check('bulk save optimization: studentInClass uses 1 lookup and same-class examResults update skips studentInClass', () => {
+  const fnStart = code.indexOf('function studentInClass(');
+  const fnBlock = code.slice(fnStart, code.indexOf('function getOrListLimitOk', fnStart));
+  assert.ok(!fnBlock.includes('exists('), 'studentInClass must not double-read with exists()');
+  assert.ok(fnBlock.includes('get(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(studentId))'));
+  const results = block('match /examResults/{resultId}');
+  assert.ok(results.includes("incoming().classId == existing().get('classId', '')"));
+});
+
+check('head_teacher full operational powers while preserving admin-only roots', () => {
+  for (const header of [
+    'match /classes/{classId}',
+    'match /documentTypes/{docId}',
+    'match /routines/{routineId}',
+    'match /holidays/{holidayId}',
+    'match /notices/{noticeId}',
+    'match /students/{studentId}',
+    'match /feePayments/{paymentId}',
+    'match /accountEntries/{entryId}',
+    'match /guardianMessages/{messageId}',
+    'match /guardianRequests/{requestId}',
+  ]) {
+    assert.ok(block(header).includes('isHeadTeacher(workspaceId)'), `${header} must support isHeadTeacher`);
+  }
+  const fees = block('match /feePayments/{paymentId}');
+  assert.ok(/isAdmin\(workspaceId\)\s*&&\s*incoming\(\)\.entryType in \['void', 'refund', 'waiver', 'adjustment'\]/.test(fees));
+  const members = block('match /members/{memberId}');
+  assert.ok(!members.includes('isHeadTeacher'), 'members management stays admin-only');
 });
 
 console.log(`\n${passed} static rules checks passed.`);
