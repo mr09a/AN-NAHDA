@@ -696,7 +696,7 @@ describe('v2 marksheetDocument & printDocument', () => {
     expect(item.resultStatusEn).toBe('Incomplete');
     expect(item.subjects[0].entered).toBe(true);
     expect(item.subjects[1].entered).toBe(false);
-    const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
+    const examSrc = readFileSync(new URL('../src/components/exam/MarksheetArticle.tsx', import.meta.url), 'utf8');
     expect(examSrc).toContain('item.subjects.map((subj) => (');
     expect(examSrc).toContain('item.totalFullMarks');
     expect(examSrc).toContain('item.displayGpa.toFixed(2)');
@@ -917,14 +917,11 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
 
   test('standard English A4 marksheet includes logo header, grade scale, MARK SHEET banner, English student & subject fields, Incomplete handling, visible logo watermark, centered QR, and 3 signature/seal slots', () => {
     const examSrc = readFileSync(new URL('../src/components/ExamResultsView.tsx', import.meta.url), 'utf8');
-    const helperStart = examSrc.indexOf('const renderMarksheetArticle =');
-    const helperEnd = examSrc.indexOf('return (\n    <div className="space-y-4">', helperStart);
-    expect(helperStart).toBeGreaterThan(-1);
-    expect(helperEnd).toBeGreaterThan(helperStart);
-    const sheetJsx = examSrc.slice(helperStart, helperEnd);
+    const navSrc = readFileSync(new URL('../src/components/exam/ExamResultTabNav.tsx', import.meta.url), 'utf8');
+    const sheetJsx = readFileSync(new URL('../src/components/exam/MarksheetArticle.tsx', import.meta.url), 'utf8');
     expect(sheetJsx).toContain('MARK SHEET');
-    expect(examSrc).toContain('পরীক্ষার রুটিন ও সিট প্ল্যান');
-    expect(examSrc).toContain('QR ও সনদপত্র');
+    expect(navSrc).toContain('পরীক্ষার রুটিন ও সিট প্ল্যান');
+    expect(navSrc).toContain('QR ও সনদপত্র');
     expect(examSrc).toContain('inlineMarksheetRef');
     expect(sheetJsx).toContain('Pakerhat, Khansama, Dinajpur');
     expect(sheetJsx).toContain('marksheet-inner-frame');
@@ -1281,21 +1278,24 @@ describe('December result focus and native marksheet downloads', () => {
 
   test('ExamResultsView, App shell, and RoleDashboards maintain mobile modal stacking, Mark Sheet header, and December priority', () => {
     const examSrc = readFileSync('src/components/ExamResultsView.tsx', 'utf8');
+    const navSrc = readFileSync('src/components/exam/ExamResultTabNav.tsx', 'utf8');
+    const sheetSrc = readFileSync('src/components/exam/MarksheetArticle.tsx', 'utf8');
+    const combinedExam = `${examSrc}\n${navSrc}\n${sheetSrc}`;
     expect(examSrc).toContain('PDF ডাউনলোড');
-    expect(examSrc).toContain('নম্বর এন্ট্রি');
-    expect(examSrc).toContain('ট্রান্সক্রিপ্ট');
-    expect(examSrc).toContain('এডমিট কার্ড');
+    expect(navSrc).toContain('নম্বর এন্ট্রি');
+    expect(navSrc).toContain('ট্রান্সক্রিপ্ট');
+    expect(navSrc).toContain('এডমিট কার্ড');
     expect(examSrc).toContain('Mark_Sheet${rollTag}');
     expect(examSrc).toContain('downloadTextFile({');
     expect(examSrc).toContain('exportPrintablePdfFile(');
-    expect(examSrc).toContain('Full Marks');
-    expect(examSrc).toContain('Highest Marks');
-    expect(examSrc).not.toContain('Pass Marks');
-    expect(examSrc).toContain('Marks Obtained');
-    expect(examSrc).not.toContain('(Obtaining)');
+    expect(sheetSrc).toContain('Full Marks');
+    expect(sheetSrc).toContain('Highest Marks');
+    expect(combinedExam).not.toContain('Pass Marks');
+    expect(sheetSrc).toContain('Marks Obtained');
+    expect(combinedExam).not.toContain('(Obtaining)');
     expect(examSrc).toContain('onSaveResultsBatch={onSaveResultsBatch}');
-    expect(examSrc).toContain('liveTotalObtained');
-    expect(examSrc).not.toContain('আদর্শ বোর্ড পাঠ্যক্রমের অমিল');
+    expect(combinedExam).toContain('liveTotalObtained');
+    expect(combinedExam).not.toContain('আদর্শ বোর্ড পাঠ্যক্রমের অমিল');
     const settingsSrc = readFileSync('src/components/SettingsView.tsx', 'utf8');
     expect(settingsSrc).toContain('detectCurriculumMismatch');
 

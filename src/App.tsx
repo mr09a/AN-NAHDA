@@ -133,9 +133,9 @@ const ReportsView = lazyWithRetry(() => import('./components/ReportsView').then(
 const FeesView = lazyWithRetry(() => import('./components/FeesView').then((m) => ({ default: m.FeesView })));
 const GuardianMessagesView = lazyWithRetry(() => import('./components/GuardianMessagesView').then((m) => ({ default: m.GuardianMessagesView })));
 const HolidaysAndNoticesView = lazyWithRetry(() => import('./components/HolidaysAndNoticesView').then((m) => ({ default: m.HolidaysAndNoticesView })));
-import { OverviewAndClassesView } from './components/OverviewAndClassesView';
-import { StudentModal } from './components/StudentModal';
-import { StudentsAndMissingView } from './components/StudentsAndMissingView';
+const OverviewAndClassesView = lazyWithRetry(() => import('./components/OverviewAndClassesView').then((m) => ({ default: m.OverviewAndClassesView })));
+const StudentModal = lazyWithRetry(() => import('./components/StudentModal').then((m) => ({ default: m.StudentModal })));
+const StudentsAndMissingView = lazyWithRetry(() => import('./components/StudentsAndMissingView').then((m) => ({ default: m.StudentsAndMissingView })));
 const RoutineView = lazyWithRetry(() => import('./components/RoutineView').then((m) => ({ default: m.RoutineView })));
 const SettingsView = lazyWithRetry(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
 const AndroidAppGuideModal = lazyWithRetry(() => import('./components/AndroidAppGuideModal').then((m) => ({ default: m.AndroidAppGuideModal })));
@@ -6565,6 +6565,7 @@ export default function App() {
 
       {/* Add / Edit Student Modal */}
       <Suspense fallback={null}>
+      {modalOpen && (
       <StudentModal
         isOpen={modalOpen}
         onClose={() => {
@@ -6586,13 +6587,16 @@ export default function App() {
         defaultClassId={modalDefaultClassId}
         lang={lang}
       />
+      )}
 
+      {androidGuideOpen && (
       <AndroidAppGuideModal
         isOpen={androidGuideOpen}
         onClose={() => setAndroidGuideOpen(false)}
         lang={lang}
         onNotify={showToast}
       />
+      )}
       </Suspense>
 
       {/* Offline Status Pill */}
