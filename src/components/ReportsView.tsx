@@ -5,7 +5,7 @@ import { getFeeHeadLabel } from '../lib/feeLedger';
 import { buildPeriodReport, type ReportPeriodMode } from '../lib/monthlyReport';
 import { formatReceiptNo } from '../lib/accounts';
 import { getAssetUrl } from '../lib/appVersion';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintablePdfFile, triggerSmartPrint } from '../lib/printDocument';
 import {
   buildFeeReminderText,
   buildSmsReminderUrl,
@@ -486,7 +486,7 @@ export function ReportsView({
               <button
                 type="button"
                 onClick={() =>
-                  exportPrintableHtmlFile(
+                  exportPrintablePdfFile(
                     reportRef.current,
                     periodTitle,
                     lang,
@@ -695,7 +695,7 @@ export function ReportsView({
               <button
                 type="button"
                 onClick={() =>
-                  exportPrintableHtmlFile(
+                  exportPrintablePdfFile(
                     duesRef.current,
                     bn ? `বকেয়া তালিকা - ${today}` : `Dues List - ${today}`,
                     lang,
@@ -870,7 +870,7 @@ export function ReportsView({
               <button
                 type="button"
                 onClick={() =>
-                  exportPrintableHtmlFile(
+                  exportPrintablePdfFile(
                     receiptsRef.current,
                     bn ? `রসিদ নিবন্ধন - ${periodKey}` : `Receipt Register - ${periodKey}`,
                     lang,
@@ -1041,7 +1041,7 @@ export function ReportsView({
               <button
                 type="button"
                 onClick={() =>
-                  exportPrintableHtmlFile(
+                  exportPrintablePdfFile(
                     docRef.current,
                     `${bn ? DOC_LABELS[docKind].bn : DOC_LABELS[docKind].en} - ${student.nameBn}`,
                     lang,

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
 import { useBackLayer } from '../lib/backNavigation';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintablePdfFile, triggerSmartPrint } from '../lib/printDocument';
 import { validatePositiveAmount } from '../lib/v2/formValidation';
 import {
   getDualCalendarSnapshot,
@@ -2185,7 +2185,7 @@ export function FeesView({
                   <button
                     type="button"
                     onClick={() =>
-                      exportPrintableHtmlFile(
+                      exportPrintablePdfFile(
                         receiptSheetRef.current,
                         `Receipt_${printingReceipt.receiptNo}_${printingReceipt.student.nameBn}`,
                         lang,

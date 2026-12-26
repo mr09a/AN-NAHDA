@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
 import { useBackLayer } from '../lib/backNavigation';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintablePdfFile, triggerSmartPrint } from '../lib/printDocument';
 import {
   buildRoutineConflictMap,
   findRoutineConflictsForEntry,
@@ -1896,7 +1896,7 @@ export function RoutineView({
                 <button
                   type="button"
                   onClick={() =>
-                    exportPrintableHtmlFile(
+                    exportPrintablePdfFile(
                       matrixSheetRef.current,
                       `Weekly_Routine_${classMap.get(selectedClassId)?.nameBn || selectedClassId}`,
                       lang,

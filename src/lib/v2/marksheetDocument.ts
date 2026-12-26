@@ -708,6 +708,12 @@ export function buildMarksheetBatchBundle(input: {
         student: stu,
         className: cls.nameEn || cls.nameBn,
         examLabel: examTitle,
+        studentName: stu.nameEn?.trim() || stu.nameBn,
+        roll: stu.classRoll ?? null,
+        totalMarks: enteredCount > 0 ? `${liveTotalObtained} / ${totalFullMarks}` : '—',
+        gpa: isComplete ? `${displayGpa.toFixed(2)} (${displayLetterGrade})` : '—',
+        merit: meritPosition !== null ? `#${meritPosition}` : '—',
+        result: resultStatusEn,
       });
 
       const { remarkBn, remarkEn } =

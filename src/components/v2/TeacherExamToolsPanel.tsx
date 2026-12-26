@@ -21,7 +21,7 @@ import {
   subjectEntryToParts,
 } from '../../lib/curriculum';
 import { formatNumber, toLatinDigits } from '../../lib/i18n';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
+import { exportPrintablePdfFile, triggerSmartPrint } from '../../lib/printDocument';
 import { EXAM_TERMS, examTermLabel } from '../../lib/reportCard';
 import {
   buildSubjectAnalyticsRows,
@@ -1143,7 +1143,7 @@ export function TeacherExamToolsPanel({
               <button
                 type="button"
                 onClick={() =>
-                  exportPrintableHtmlFile(
+                  exportPrintablePdfFile(
                     blankSheetRef.current,
                     `${madrasaNameBn} - ফাঁকা নম্বরপত্র - ${classObj?.nameBn || ''} - ${activeSubject?.nameBn || ''}`,
                     lang,

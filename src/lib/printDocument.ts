@@ -116,10 +116,10 @@ function inlinePrintableImages(sourceEl: HTMLElement, cloneEl: HTMLElement): boo
       ? 'block'
       : cloneImg.style.display || 'inline-block';
     cloneImg.style.visibility = 'visible';
-    cloneImg.style.opacity = isWatermark ? '0.4' : '1';
+    cloneImg.style.opacity = isWatermark ? '0.22' : '1';
     if (isWatermark) {
-      cloneImg.style.mixBlendMode = 'multiply';
-      cloneImg.style.filter = 'grayscale(100%) brightness(1.48) contrast(0.75)';
+      cloneImg.style.mixBlendMode = 'normal';
+      cloneImg.style.filter = 'none';
     }
   });
 
@@ -456,16 +456,16 @@ export function buildStandalonePrintableHtml(
         translate: none !important;
         display: block !important;
         visibility: visible !important;
-        width: 58% !important;
-        max-width: 430px !important;
+        width: 62% !important;
+        max-width: 460px !important;
         max-height: 98% !important;
         height: auto !important;
         aspect-ratio: 1 / 1 !important;
         object-fit: contain !important;
         margin: 0 !important;
-        mix-blend-mode: multiply !important;
-        filter: grayscale(100%) brightness(1.48) contrast(0.75) !important;
-        opacity: 0.4 !important;
+        mix-blend-mode: normal !important;
+        filter: none !important;
+        opacity: 0.22 !important;
         z-index: 0 !important;
         pointer-events: none !important;
       }
@@ -908,10 +908,8 @@ export function downloadTextFile(options: DownloadTextFileOptions): boolean {
 
     onNotify?.(
       lang === 'bn'
-        ? successMessageBn ||
-          'ডকুমেন্ট ফাইল ডাউনলোড হয়েছে — ফাইলটা খুললেই প্রিন্টের পর্দা আসবে, সেখান থেকে প্রিন্ট / Save as PDF করুন'
-        : successMessageEn ||
-          'Document downloaded — open the file and the print screen will appear for Print / Save as PDF'
+        ? successMessageBn || `ডাউনলোড হয়েছে: ${filename}`
+        : successMessageEn || `Downloaded: ${filename}`
     );
     return true;
   } catch {
@@ -921,6 +919,300 @@ export function downloadTextFile(options: DownloadTextFileOptions): boolean {
         : 'Failed to generate document file'
     );
     return false;
+  }
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function openSavedDocument(uri: string, mimeType = 'application/pdf'): Promise<boolean> {
+  const opener = resolveNativeOpenDocument();
+  if (!opener || !uri) return false;
+  try {
+    await opener({ uri, mimeType });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface DownloadBinaryFileOptions {
+  bytes: Uint8Array;
+  filename: string;
+  mimeType: string;
+  lang: LangMode;
+  onNotify?: (msg: string) => void;
+  onSaved?: (info: { filename: string; folder?: string; uri?: string; mimeType: string }) => void;
+}
+
+/**
+ * Direct binary file download (real .pdf, etc.) on BOTH Android APK and Web:
+ * - Android APK: passes base64 bytes to Capacitor saveDocument -> MediaStore Downloads/An-Nahda
+ *   with a clickable "ডাউনলোড হয়েছে" system notification & toast.
+ * - Web Browser: triggers standard Blob <a download> directly (no print dialog).
+ */
+export async function downloadBinaryFile(options: DownloadBinaryFileOptions): Promise<boolean> {
+  const { bytes, filename, mimeType, lang, onNotify, onSaved } = options;
+  try {
+    const nativeSave = resolveNativeSaveDocument();
+    if (nativeSave) {
+      const contentBase64 = uint8ArrayToBase64(bytes);
+      const res = await nativeSave({
+        filename,
+        contentBase64,
+        mimeType,
+      });
+      const savedName = res?.filename || filename;
+      const folder = res?.folder || 'Downloads/An-Nahda';
+      onNotify?.(
+        lang === 'bn'
+          ? `ডাউনলোড হয়েছে (${folder}): ${savedName}`
+          : `Downloaded (${folder}): ${savedName}`
+      );
+      onSaved?.({ filename: savedName, folder, uri: res?.uri, mimeType });
+      return true;
+    }
+
+    const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+      type: mimeType,
+    });
+
+    if (isNativeAndroidApp()) {
+      const shared = tryShareTextFile({
+        blob,
+        filename,
+        mimeType,
+        title: filename,
+        lang,
+        onNotify,
+        onShareFailed: () => {
+          onNotify?.(
+            lang === 'bn'
+              ? 'এই অ্যাপে সরাসরি PDF সেভের ব্যবস্থা নেই — নতুন APK আপডেট দিন'
+              : 'This app version cannot save PDFs directly — please update the APK'
+          );
+        },
+      });
+      if (shared) return true;
+      onNotify?.(
+        lang === 'bn'
+          ? 'এই অ্যাপে সরাসরি PDF সেভের ব্যবস্থা নেই — নতুন APK আপডেট দিন'
+          : 'This app version cannot save PDFs directly — please update the APK'
+      );
+      return false;
+    }
+
+    const url = URL.createObjectURL(blob);
+    triggerAnchorDownload(url, filename);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    onNotify?.(
+      lang === 'bn'
+        ? `ডাউনলোড হয়েছে: ${filename}`
+        : `Downloaded: ${filename}`
+    );
+    onSaved?.({ filename, mimeType });
+    return true;
+  } catch {
+    onNotify?.(
+      lang === 'bn'
+        ? 'PDF ফাইল সেভ করা যায়নি — আবার চেষ্টা করুন'
+        : 'Could not save the PDF file — please try again'
+    );
+    return false;
+  }
+}
+
+/**
+ * Generates a real single- or multi-page A4 Portrait .pdf file directly in
+ * the client (zero print dialog!) using html2canvas-pro (Tailwind v4 oklch safe,
+ * HarfBuzz-shaped Bengali text, exact color watermark) + jsPDF, then delivers
+ * it via downloadBinaryFile to Downloads/An-Nahda (APK) or browser Downloads.
+ */
+export async function exportPrintablePdfFile(
+  sourceEl: HTMLElement | null,
+  title: string,
+  lang: LangMode,
+  onNotify?: (msg: string) => void,
+  options?: {
+    onSaved?: (info: { filename: string; folder?: string; uri?: string; mimeType: string }) => void;
+    onProgress?: (current: number, total: number) => void;
+  }
+): Promise<boolean> {
+  const target = resolvePrintableTarget(sourceEl);
+  if (!target) {
+    onNotify?.(
+      lang === 'bn'
+        ? 'PDF তৈরির মতো কোনো ডকুমেন্ট পাওয়া যায়নি'
+        : 'No document content found for PDF'
+    );
+    return false;
+  }
+
+  onNotify?.(lang === 'bn' ? 'PDF তৈরি হচ্ছে...' : 'Generating PDF...');
+
+  let stage: HTMLDivElement | null = null;
+  try {
+    warmPrintableLogo();
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
+    }
+
+    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+      import('html2canvas-pro'),
+      import('jspdf'),
+    ]);
+
+    const rawPages = Array.from(target.querySelectorAll<HTMLElement>('.print-sheet-page')).filter(
+      (el) => !el.classList.contains('no-print')
+    );
+    const pageEls = rawPages.length > 0 ? rawPages : [target];
+
+    // Offscreen fixed A4 portrait width (794px @ 96dpi ≈ 210mm) so Mobile, Web & APK match identically
+    const A4_WIDTH_MM = 210;
+    const A4_HEIGHT_MM = 297;
+    const MARGIN_MM = 8;
+    const PRINT_W_MM = A4_WIDTH_MM - MARGIN_MM * 2; // 194mm
+    const PRINT_H_MM = A4_HEIGHT_MM - MARGIN_MM * 2; // 281mm
+    const RENDER_PX_WIDTH = 794; // ~210mm at 96dpi
+    const INNER_PX_WIDTH = 733; // ~194mm at 96dpi
+
+    stage = document.createElement('div');
+    stage.setAttribute('aria-hidden', 'true');
+    stage.style.position = 'fixed';
+    stage.style.left = '-10000px';
+    stage.style.top = '0';
+    stage.style.width = `${RENDER_PX_WIDTH}px`;
+    stage.style.background = '#ffffff';
+    stage.style.zIndex = '-1';
+    stage.style.pointerEvents = 'none';
+    document.body.appendChild(stage);
+
+    const pdf = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
+
+    for (let i = 0; i < pageEls.length; i += 1) {
+      const orig = pageEls[i];
+      options?.onProgress?.(i + 1, pageEls.length);
+
+      stage.innerHTML = '';
+      const clone = orig.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll('.no-print').forEach((el) => el.remove());
+      stripScrollAndModalConstraints(clone);
+      inlinePrintableImages(orig, clone);
+
+      clone.style.width = `${INNER_PX_WIDTH}px`;
+      clone.style.maxWidth = `${INNER_PX_WIDTH}px`;
+      clone.style.margin = '0 auto';
+      clone.style.boxShadow = 'none';
+      clone.style.backgroundColor = '#ffffff';
+      const isMarksheet = clone.classList.contains('marksheet-sheet');
+      if (isMarksheet) {
+        // Fill exact A4 printable aspect ratio (194:281) cleanly with signatures anchored at bottom
+        const targetMinH = Math.round((INNER_PX_WIDTH * PRINT_H_MM) / PRINT_W_MM);
+        clone.style.minHeight = `${targetMinH}px`;
+        clone.style.display = 'flex';
+        clone.style.flexDirection = 'column';
+        const innerFrame = clone.querySelector<HTMLElement>('.marksheet-inner-frame');
+        if (innerFrame) {
+          innerFrame.style.flex = '1 1 auto';
+          innerFrame.style.display = 'flex';
+          innerFrame.style.flexDirection = 'column';
+        }
+        const sigFooter = clone.querySelector<HTMLElement>('.marksheet-signature-footer');
+        if (sigFooter) {
+          sigFooter.style.marginTop = 'auto';
+        }
+        const wm = clone.querySelector<HTMLElement>('.marksheet-watermark');
+        if (wm) {
+          wm.style.width = '62%';
+          wm.style.maxWidth = '460px';
+          wm.style.maxHeight = '98%';
+          wm.style.opacity = '0.22';
+          wm.style.filter = 'none';
+          wm.style.mixBlendMode = 'normal';
+        }
+      }
+
+      const wrapper = document.createElement('div');
+      wrapper.style.width = `${INNER_PX_WIDTH}px`;
+      wrapper.style.background = '#ffffff';
+      wrapper.appendChild(clone);
+      stage.appendChild(wrapper);
+
+      // Give decoded images a tick before rasterizing
+      await Promise.all(
+        Array.from(wrapper.querySelectorAll('img')).map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise((resolve) => {
+                img.onload = resolve;
+                img.onerror = resolve;
+                setTimeout(resolve, 1000);
+              })
+        )
+      );
+
+      const canvas = await html2canvas(wrapper, {
+        scale: 2,
+        useCORS: true,
+        allowTaint: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        width: INNER_PX_WIDTH,
+        windowWidth: RENDER_PX_WIDTH,
+      });
+
+      const imgData = canvas.toDataURL('image/jpeg', 0.94);
+      const canvasRatio = canvas.height / canvas.width;
+      let drawW = PRINT_W_MM;
+      let drawH = drawW * canvasRatio;
+      if (drawH > PRINT_H_MM) {
+        drawH = PRINT_H_MM;
+        drawW = drawH / canvasRatio;
+      }
+      const x = MARGIN_MM + (PRINT_W_MM - drawW) / 2;
+      const y = MARGIN_MM;
+
+      if (i > 0) pdf.addPage('a4', 'portrait');
+      pdf.addImage(imgData, 'JPEG', x, y, drawW, drawH, undefined, 'FAST');
+    }
+
+    const pdfArrayBuffer = pdf.output('arraybuffer');
+    const pdfBytes = new Uint8Array(pdfArrayBuffer);
+    const filename = `${sanitizeFilename(title)}_${todayLocalDateKey()}.pdf`;
+    return await downloadBinaryFile({
+      bytes: pdfBytes,
+      filename,
+      mimeType: 'application/pdf',
+      lang,
+      onNotify,
+      onSaved: options?.onSaved,
+    });
+  } catch (err) {
+    console.error('[exportPrintablePdfFile]', err);
+    onNotify?.(
+      lang === 'bn'
+        ? 'PDF তৈরি করা যায়নি — আবার চেষ্টা করুন'
+        : 'Failed to generate PDF — please try again'
+    );
+    return false;
+  } finally {
+    if (stage && stage.parentNode) {
+      stage.parentNode.removeChild(stage);
+    }
   }
 }
 
@@ -1161,13 +1453,20 @@ type NativeSaveDocumentResult = {
   filename?: string;
   folder?: string;
   uri?: string;
+  mimeType?: string;
 };
 
 type NativeSaveDocumentFn = (options: {
   filename: string;
-  content: string;
+  content?: string;
+  contentBase64?: string;
   mimeType: string;
 }) => Promise<NativeSaveDocumentResult>;
+
+type NativeOpenDocumentFn = (options: {
+  uri: string;
+  mimeType?: string;
+}) => Promise<{ opened?: boolean }>;
 
 function resolveNativePrintHtml(): NativePrintHtmlFn | null {
   if (typeof window === 'undefined') return null;
@@ -1223,6 +1522,24 @@ function resolveNativeSaveDocument(): NativeSaveDocumentFn | null {
   const pluginSave = w.Capacitor?.Plugins?.AnNahdaGoogleAuth?.saveDocument;
   if (typeof pluginSave === 'function') {
     return (options) => w.Capacitor!.Plugins!.AnNahdaGoogleAuth!.saveDocument!(options);
+  }
+  return null;
+}
+
+function resolveNativeOpenDocument(): NativeOpenDocumentFn | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    Capacitor?: {
+      Plugins?: {
+        AnNahdaGoogleAuth?: {
+          openDocument?: NativeOpenDocumentFn;
+        };
+      };
+    };
+  };
+  const pluginOpen = w.Capacitor?.Plugins?.AnNahdaGoogleAuth?.openDocument;
+  if (typeof pluginOpen === 'function') {
+    return (options) => w.Capacitor!.Plugins!.AnNahdaGoogleAuth!.openDocument!(options);
   }
   return null;
 }

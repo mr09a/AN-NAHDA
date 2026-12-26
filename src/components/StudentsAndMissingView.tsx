@@ -41,7 +41,7 @@ import {
   useBackLayer,
 } from '../lib/backNavigation';
 import { todayLocalDateKey } from '../lib/calendar';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintablePdfFile, triggerSmartPrint } from '../lib/printDocument';
 import { exportStudentsCsv } from '../lib/workspaceService';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
 import type {
@@ -1969,7 +1969,7 @@ export function StudentsAndMissingView({
                   <button
                     type="button"
                     onClick={() =>
-                      exportPrintableHtmlFile(
+                      exportPrintablePdfFile(
                         profileSheetRef.current,
                         `${profileStudent.nameBn}_Profile`,
                         lang,
@@ -2511,7 +2511,7 @@ export function StudentsAndMissingView({
                   <button
                     type="button"
                     onClick={() =>
-                      exportPrintableHtmlFile(
+                      exportPrintablePdfFile(
                         tcSheetRef.current,
                         `TC_${tcModal.student.nameBn}`,
                         lang,

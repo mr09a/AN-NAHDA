@@ -3,7 +3,7 @@ import { Award, CreditCard, Download, IdCard, Printer, QrCode } from 'lucide-rea
 import { getAssetUrl } from '../../lib/appVersion';
 import { todayLocalDateKey } from '../../lib/calendar';
 import { formatNumber } from '../../lib/i18n';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
+import { exportPrintablePdfFile, triggerSmartPrint } from '../../lib/printDocument';
 import { examTermLabel, normalizeExamYear } from '../../lib/reportCard';
 import { filterExamSchedules, formatClassLabel } from '../../lib/v2/examPlanner';
 import {
@@ -293,7 +293,7 @@ export function DigitalCardsHub({
             type="button"
             disabled={targetStudents.length === 0}
             onClick={() =>
-              exportPrintableHtmlFile(
+              exportPrintablePdfFile(
                 printRef.current,
                 `${madrasaTitle} - ${mode}_${classLabel}_${today}`,
                 lang,

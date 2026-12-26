@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { CalendarClock, Download, LayoutGrid, Plus, Printer, Trash2 } from 'lucide-react';
 import { formatNumber } from '../../lib/i18n';
 import { todayLocalDateKey } from '../../lib/calendar';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../../lib/printDocument';
+import { exportPrintablePdfFile, triggerSmartPrint } from '../../lib/printDocument';
 import { examTermLabel, normalizeExamYear } from '../../lib/reportCard';
 import {
   filterExamSchedules,
@@ -229,7 +229,7 @@ export function ExamPlannerPanel({
               <button
                 type="button"
                 onClick={() =>
-                  exportPrintableHtmlFile(
+                  exportPrintablePdfFile(
                     printRef.current,
                     `${madrasaName} - Exam_Routine_${term}_${year}`,
                     lang,
@@ -431,7 +431,7 @@ export function ExamPlannerPanel({
               <button
                 type="button"
                 onClick={() =>
-                  exportPrintableHtmlFile(
+                  exportPrintablePdfFile(
                     printRef.current,
                     `${madrasaName} - Seat_Plan_${year}`,
                     lang,

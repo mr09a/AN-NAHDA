@@ -15,7 +15,7 @@ import {
 import { useBackLayer } from '../lib/backNavigation';
 import { toLocalDateKey } from '../lib/calendar';
 import { getAssetUrl } from '../lib/appVersion';
-import { exportPrintableHtmlFile, triggerSmartPrint } from '../lib/printDocument';
+import { exportPrintablePdfFile, triggerSmartPrint } from '../lib/printDocument';
 import {
   formatNumber,
   HOLIDAY_CATEGORY_LABELS,
@@ -411,7 +411,7 @@ export function HolidaysAndNoticesView({
                 <button
                   type="button"
                   onClick={() =>
-                    exportPrintableHtmlFile(
+                    exportPrintablePdfFile(
                       holidaysListRef.current,
                       `${madrasaName} - Holidays_${academicYear}`,
                       lang,

@@ -846,9 +846,9 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     'class-3': { count: 8, total: 800, coded: true },
     'class-4': { count: 8, total: 800, coded: true },
     'class-5': { count: 8, total: 800, coded: true },
-    'class-6': { count: 14, total: 1300, coded: true },
-    'class-7': { count: 14, total: 1300, coded: true },
-    'class-8': { count: 14, total: 1300, coded: true },
+    'class-6': { count: 14, total: 1200, coded: true },
+    'class-7': { count: 14, total: 1200, coded: true },
+    'class-8': { count: 14, total: 1200, coded: true },
     'class-9': { count: 14, total: 1350, coded: true },
     'class-10': { count: 14, total: 1350, coded: true },
   };
@@ -944,8 +944,9 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(sheetJsx).not.toContain('Average');
     expect(sheetJsx).toContain('marksheet-code-col');
     expect(sheetJsx).toContain('marksheet-body-zone');
-    expect(sheetJsx).toContain('grayscale');
-    expect(sheetJsx).toContain('opacity-[0.40]');
+    expect(sheetJsx).not.toContain('grayscale');
+    expect(sheetJsx).toContain('opacity-[0.22]');
+    expect(sheetJsx).toContain('mr09a.github.io/AN-NAHDA');
     expect(sheetJsx).toContain('Highest Marks');
     expect(sheetJsx).not.toContain('Pass Marks');
     expect(sheetJsx).toContain('Marks Obtained');
@@ -976,8 +977,9 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(css).toContain('.marksheet-watermark-layer');
     expect(css).toContain('transform: none !important');
     expect(css).toContain('translate: none !important');
-    expect(css).toContain('grayscale(100%)');
-    expect(css).toContain('opacity: 0.4');
+    expect(css).toContain('filter: none !important');
+    expect(css).toContain('opacity: 0.22');
+    expect(css).toContain('width: 62%');
     expect(css).toContain('data-print-ancestor="true"');
     expect(pd).toContain('Times New Roman');
     expect(pd).toContain('.marksheet-header-row');
@@ -990,8 +992,10 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(pd).toContain('.marksheet-watermark-layer');
     expect(pd).toContain('transform: none !important');
     expect(pd).toContain('translate: none !important');
-    expect(pd).toContain('grayscale(100%)');
-    expect(pd).toContain('opacity: 0.4');
+    expect(pd).toContain('filter: none !important');
+    expect(pd).toContain('opacity: 0.22');
+    expect(pd).toContain('width: 62%');
+    expect(pd).toContain('exportPrintablePdfFile');
 
     const c5 = getBoardSubjectsForClass('class-5');
     expect(c5.some((s) => s.nameBn.includes('আরবি') && s.code === '303')).toBe(true);
@@ -1220,6 +1224,10 @@ describe('December result focus and native marksheet downloads', () => {
       'utf8'
     );
     expect(javaSource).toContain('public void saveDocument(PluginCall call)');
+    expect(javaSource).toContain('contentBase64');
+    expect(javaSource).toContain('public void openDocument(PluginCall call)');
+    expect(javaSource).toContain('DownloadManager');
+    expect(javaSource).toContain('NotificationCompat');
     expect(javaSource).toContain('MediaStore.Downloads');
     expect(javaSource).toContain('ACTION_CREATE_DOCUMENT');
     expect(javaSource).toContain('Downloads/An-Nahda');
@@ -1269,9 +1277,13 @@ describe('December result focus and native marksheet downloads', () => {
 
   test('ExamResultsView, App shell, and RoleDashboards maintain mobile modal stacking, Mark Sheet header, and December priority', () => {
     const examSrc = readFileSync('src/components/ExamResultsView.tsx', 'utf8');
-    expect(examSrc).toContain('একক ডাউনলোড');
+    expect(examSrc).toContain('PDF ডাউনলোড');
+    expect(examSrc).toContain('নম্বর এন্ট্রি');
+    expect(examSrc).toContain('ট্রান্সক্রিপ্ট');
+    expect(examSrc).toContain('এডমিট কার্ড');
     expect(examSrc).toContain('Mark_Sheet${rollTag}');
     expect(examSrc).toContain('downloadTextFile({');
+    expect(examSrc).toContain('exportPrintablePdfFile(');
     expect(examSrc).toContain('Full Marks');
     expect(examSrc).toContain('Highest Marks');
     expect(examSrc).not.toContain('Pass Marks');

@@ -30,7 +30,7 @@ import {
 import { formatNumber } from '../lib/i18n';
 import {
   downloadTextFile,
-  exportPrintableHtmlFile,
+  exportPrintablePdfFile,
   triggerSmartPrint,
 } from '../lib/printDocument';
 import type {
@@ -513,7 +513,7 @@ export function DailyLogView({
             <button
               type="button"
               onClick={() =>
-                exportPrintableHtmlFile(
+                exportPrintablePdfFile(
                   dailyReportRef.current,
                   `${madrasaName} - Activity_Log_${todayKey}`,
                   lang,

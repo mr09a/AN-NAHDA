@@ -57,9 +57,10 @@ export function parseVerificationCode(code: string): {
 }
 
 /**
- * QR now opens the public verification page. Only the code, document
- * kind, year and class travel in the link — no mobile, address or
- * other personal data. Name/roll stay on the printed document itself.
+ * QR opens the public verification page showing authentic marksheet details
+ * (logo, institution, student name, class, roll, exam, year, total, GPA,
+ * merit position, result). Guardian mobile number and contact info NEVER
+ * travel in the QR link.
  */
 export function buildVerificationPayload(input: {
   kind: VerificationDocKind;
@@ -68,6 +69,12 @@ export function buildVerificationPayload(input: {
   student: Pick<StudentAdmission, 'id' | 'admissionNo' | 'classRoll' | 'nameEn' | 'nameBn' | 'classId'>;
   className: string;
   examLabel?: string;
+  studentName?: string;
+  roll?: string | number | null;
+  totalMarks?: string;
+  gpa?: string;
+  merit?: string;
+  result?: string;
 }): string {
   const code = buildVerificationCode(input.kind, input.student.id, input.academicYear);
   const params = new URLSearchParams({
@@ -77,6 +84,21 @@ export function buildVerificationPayload(input: {
     class: input.className,
   });
   if (input.examLabel) params.set('exam', input.examLabel);
+  if (input.kind === 'marksheet') {
+    const cleanName = (input.studentName || input.student.nameEn || input.student.nameBn || '').trim();
+    if (cleanName) params.set('name', cleanName);
+    const rollVal =
+      input.roll !== undefined && input.roll !== null && String(input.roll).trim() !== ''
+        ? String(input.roll).trim()
+        : input.student.classRoll !== undefined && input.student.classRoll !== null
+          ? String(input.student.classRoll)
+          : '';
+    if (rollVal) params.set('roll', rollVal);
+    if (input.totalMarks) params.set('total', input.totalMarks);
+    if (input.gpa) params.set('gpa', input.gpa);
+    if (input.merit) params.set('merit', input.merit);
+    if (input.result) params.set('result', input.result);
+  }
   return `${VERIFY_BASE_URL}#/verify?${params.toString()}`;
 }
 

@@ -83,9 +83,9 @@
 }
 
 .marksheet-sheet .marksheet-watermark {
-  filter: grayscale(100%) brightness(1.48) contrast(0.75) !important;
-  opacity: 0.4 !important;
-  mix-blend-mode: multiply !important;
+  filter: none !important;
+  opacity: 0.22 !important;
+  mix-blend-mode: normal !important;
 }
 
 .pb-safe {
@@ -450,16 +450,16 @@
     translate: none !important;
     display: block !important;
     visibility: visible !important;
-    width: 58% !important;
-    max-width: 430px !important;
+    width: 62% !important;
+    max-width: 460px !important;
     max-height: 98% !important;
     height: auto !important;
     aspect-ratio: 1 / 1 !important;
     object-fit: contain !important;
     margin: 0 !important;
-    mix-blend-mode: multiply !important;
-    filter: grayscale(100%) brightness(1.48) contrast(0.75) !important;
-    opacity: 0.4 !important;
+    mix-blend-mode: normal !important;
+    filter: none !important;
+    opacity: 0.22 !important;
     z-index: 0 !important;
     pointer-events: none !important;
   }

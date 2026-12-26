@@ -17,7 +17,7 @@ import { getAssetUrl } from '../lib/appVersion';
 import { useBackLayer } from '../lib/backNavigation';
 import {
   downloadTextFile,
-  exportPrintableHtmlFile,
+  exportPrintablePdfFile,
   sanitizeFilename,
   triggerSmartPrint,
 } from '../lib/printDocument';
@@ -201,6 +201,11 @@ export function ExamResultsView({
   const [selectedYear, setSelectedYear] = useState<string>(() =>
     normalizeExamYear(academicYear || String(new Date().getFullYear()))
   );
+  const [activeSection, setActiveSection] = useState<'marks' | 'transcript' | 'admit'>(() =>
+    readOnlyGuardian ? 'transcript' : 'marks'
+  );
+  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [pdfProgressText, setPdfProgressText] = useState('');
   const [teacherToolMode, setTeacherToolMode] = useState<TeacherToolMode | null>(null);
   const [bulkEntryStarted, setBulkEntryStarted] = useState(false);
   const [smartListOpen, setSmartListOpen] = useState(false);
@@ -784,8 +789,64 @@ export function ExamResultsView({
 
   return (
     <div className="space-y-6">
-      {/* Header & Class Picker (hidden during distraction-free bulk marks entry) */}
+      {/* Top-Level Separated Result Workspace Buttons: নম্বর এন্ট্রি | ট্রান্সক্রিপ্ট | এডমিট কার্ড */}
       {!isBulkEntryFocused && (
+        <nav
+          aria-label={lang === 'bn' ? 'রেজাল্ট বিভাগসমূহ' : 'Result sections'}
+          className="no-print grid grid-cols-2 sm:grid-cols-3 gap-2 bg-white border border-slate-200 rounded-xl p-2"
+        >
+          {!readOnlyGuardian && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSection('marks');
+                setTeacherToolMode(null);
+              }}
+              className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs sm:text-sm font-bold rounded-lg border transition cursor-pointer ${
+                activeSection === 'marks'
+                  ? 'bg-[#092C44] text-white border-[#092C44] shadow-xs'
+                  : 'bg-slate-50 text-[#092C44] border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <Edit3 className="w-4 h-4 shrink-0" />
+              <span>{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Marks Entry'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSection('transcript');
+              setTeacherToolMode(null);
+            }}
+            className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs sm:text-sm font-bold rounded-lg border transition cursor-pointer ${
+              activeSection === 'transcript'
+                ? 'bg-[#136F46] text-white border-[#136F46] shadow-xs'
+                : 'bg-emerald-50/70 text-[#136F46] border-emerald-200 hover:bg-emerald-100'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4 shrink-0" />
+            <span>{lang === 'bn' ? 'ট্রান্সক্রিপ্ট' : 'Transcript'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSection('admit');
+              setTeacherToolMode(null);
+            }}
+            className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs sm:text-sm font-bold rounded-lg border transition cursor-pointer ${
+              activeSection === 'admit'
+                ? 'bg-[#B48327] text-white border-[#B48327] shadow-xs'
+                : 'bg-amber-50/70 text-[#092C44] border-amber-200 hover:bg-amber-100'
+            }`}
+          >
+            <FileText className="w-4 h-4 shrink-0" />
+            <span>{lang === 'bn' ? 'এডমিট কার্ড' : 'Admit Card'}</span>
+          </button>
+        </nav>
+      )}
+
+      {/* Header & Class Picker (hidden during distraction-free bulk marks entry) */}
+      {!isBulkEntryFocused && activeSection === 'marks' && (
       <section className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -860,67 +921,6 @@ export function ExamResultsView({
               >
                 <BookOpen className="w-3.5 h-3.5" />
                 <span>{lang === 'bn' ? 'বিষয় ও নম্বর সেটিংস' : 'Manage Subjects'}</span>
-              </button>
-            )}
-
-            {classStudents.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setAdmitCardStudents(classStudents)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <FileText className="w-3.5 h-3.5 text-[#C2860B]" />
-                <span>
-                  {readOnlyGuardian
-                    ? lang === 'bn'
-                      ? 'অ্যাডমিট কার্ড'
-                      : 'Admit Card'
-                    : lang === 'bn'
-                      ? 'অ্যাডমিট কার্ড (সবাই)'
-                      : 'Admit Cards (All)'}
-                </span>
-              </button>
-            )}
-
-            {classStudents.length > 0 && (!readOnlyGuardian || resultsByStudentId.size > 0) && (
-              <button
-                type="button"
-                onClick={() =>
-                  setMarksheetModal({
-                    scope: readOnlyGuardian && resultsByStudentId.size === 1 ? 'student' : 'class',
-                    studentId:
-                      readOnlyGuardian && resultsByStudentId.size === 1
-                        ? Array.from(resultsByStudentId.keys())[0]
-                        : undefined,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-[#136F46]" />
-                <span>
-                  {readOnlyGuardian
-                    ? lang === 'bn'
-                      ? 'একাডেমিক ট্রান্সক্রিপ্ট'
-                      : 'Academic Transcript'
-                    : lang === 'bn'
-                      ? `শ্রেণির ট্রান্সক্রিপ্ট (${formatNumber(classStudents.length, 'bn')})`
-                      : `Class Transcripts (${classStudents.length})`}
-                </span>
-              </button>
-            )}
-
-            {!readOnlyGuardian && students.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setMarksheetModal({ scope: 'all_classes' })}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0f5838] cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>
-                  {lang === 'bn'
-                    ? `সব ক্লাসের মার্কশীট (${formatNumber(students.length, 'bn')})`
-                    : `All Classes Marksheets (${students.length})`}
-                </span>
               </button>
             )}
 
@@ -1029,18 +1029,26 @@ export function ExamResultsView({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    exportPrintableHtmlFile(
-                      tabulationRef.current,
-                      `${madrasaNameBn} - ${examTitle} - ${classObj?.nameBn || ''}`,
-                      lang,
-                      onNotify
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+                  disabled={generatingPdf}
+                  onClick={() => {
+                    void (async () => {
+                      setGeneratingPdf(true);
+                      try {
+                        await exportPrintablePdfFile(
+                          tabulationRef.current,
+                          `${madrasaNameBn} - ${examTitle} - ${classObj?.nameBn || ''}`,
+                          lang,
+                          onNotify
+                        );
+                      } finally {
+                        setGeneratingPdf(false);
+                      }
+                    })();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'ট্যাবুলেশন ফাইল' : 'Download Tabulation'}</span>
+                  <span>{lang === 'bn' ? 'PDF ডাউনলোড' : 'Download PDF'}</span>
                 </button>
                 <button
                   type="button"
@@ -1305,8 +1313,314 @@ export function ExamResultsView({
       </section>
       )}
 
-      {/* If No Board Subjects Seeded for Class Yet */}
-      {classSubjects.length === 0 && !isBulkEntryFocused ? (
+      {/* Dedicated Transcript Section: ONLY class buttons + selected class/student marksheets */}
+      {!isBulkEntryFocused && activeSection === 'transcript' && (
+        <section className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#092C44] flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-[#136F46]" />
+                <span>{lang === 'bn' ? 'একাডেমিক ট্রান্সক্রিপ্ট / মার্কশীট' : 'Academic Transcripts / Mark Sheets'}</span>
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {lang === 'bn'
+                  ? 'শ্রেণি বাছাই করুন — শুধু ওই শ্রেণির শিক্ষার্থীদের মার্কশীট রোল অনুযায়ী আলাদা পৃষ্ঠায় পাওয়া যাবে'
+                  : 'Select a class to view and download marksheets sorted by roll (one student per A4 page)'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={examYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                aria-label={lang === 'bn' ? 'শিক্ষাবর্ষ' : 'Academic year'}
+                className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                {yearOptions.map((year) => (
+                  <option key={year} value={year}>
+                    {lang === 'bn' ? formatNumber(year, 'bn') : year}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedTerm}
+                onChange={(e) => setSelectedTerm(e.target.value as ExamTerm)}
+                aria-label={lang === 'bn' ? 'পরীক্ষার ধরন' : 'Exam term'}
+                className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                {EXAM_TERMS.map((term) => (
+                  <option key={term.key} value={term.key}>
+                    {lang === 'bn' ? `${term.bn} পরীক্ষা` : `${term.en} Exam`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Dedicated Per-Class Buttons (Play, Nursery, Class 1, 2, ... — never dumps all classes together) */}
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-[#092C44]">
+              {lang === 'bn' ? 'শ্রেণি নির্বাচন করুন:' : 'Select Class:'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {visibleClasses.map((cls) => {
+                const count = students.filter((s) => s.classId === cls.id).length;
+                const active = cls.id === selectedClassId;
+                return (
+                  <button
+                    key={cls.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedClassId(cls.id);
+                    }}
+                    className={`min-h-[40px] px-3.5 py-1.5 text-xs font-bold rounded-lg border cursor-pointer transition ${
+                      active
+                        ? 'bg-[#136F46] text-white border-[#136F46] shadow-xs'
+                        : 'bg-slate-50 text-[#092C44] border-slate-200 hover:border-[#136F46] hover:bg-emerald-50/60'
+                    }`}
+                  >
+                    {lang === 'bn' ? cls.nameBn : cls.nameEn}{' '}
+                    <span className={active ? 'text-emerald-100' : 'text-slate-500'}>
+                      ({formatNumber(count, lang)})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Selected Class Actions & Per-Student Marksheet List */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-[#092C44]">
+                  {lang === 'bn' ? classObj?.nameBn : classObj?.nameEn} — {examTitle}
+                </p>
+                <p className="text-xs text-slate-600">
+                  {lang === 'bn'
+                    ? `মোট শিক্ষার্থী: ${formatNumber(classStudents.length, 'bn')} জন (রোল অনুযায়ী)`
+                    : `Total students: ${classStudents.length} (sorted by roll)`}
+                </p>
+              </div>
+              {classStudents.length > 0 && (!readOnlyGuardian || resultsByStudentId.size > 0) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMarksheetModal({
+                        scope: readOnlyGuardian && resultsByStudentId.size === 1 ? 'student' : 'class',
+                        studentId:
+                          readOnlyGuardian && resultsByStudentId.size === 1
+                            ? Array.from(resultsByStudentId.keys())[0]
+                            : undefined,
+                      })
+                    }
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0f5838] cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>
+                      {readOnlyGuardian
+                        ? lang === 'bn'
+                          ? 'মার্কশীট খুলুন / PDF'
+                          : 'Open Marksheet / PDF'
+                        : lang === 'bn'
+                          ? `পুরো শ্রেণির PDF ডাউনলোড (${formatNumber(classStudents.length, 'bn')})`
+                          : `Class PDF / Preview (${classStudents.length})`}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {classStudents.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                {lang === 'bn' ? 'এই শ্রেণিতে কোনো শিক্ষার্থী নেই।' : 'No students in this class.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white overflow-hidden">
+                {classStudents
+                  .filter((s) => !readOnlyGuardian || resultsByStudentId.has(s.id))
+                  .map((stu) => {
+                    const res = resultsByStudentId.get(stu.id);
+                    return (
+                      <div
+                        key={stu.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="inline-block min-w-[44px] font-bold text-[#092C44] tabular-nums">
+                            {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '—', lang)}
+                          </span>
+                          <span className="ml-2 font-semibold text-slate-900">
+                            {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                          </span>
+                          {stu.admissionNo && (
+                            <span className="ml-2 text-slate-500 tabular-nums">({stu.admissionNo})</span>
+                          )}
+                          {!res && (
+                            <span className="ml-2 text-[11px] font-semibold text-amber-700">
+                              {lang === 'bn' ? '· নম্বর বাকি' : '· Pending'}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMarksheetModal({
+                              scope: 'student',
+                              studentId: stu.id,
+                            })
+                          }
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer shrink-0"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                          <span>{lang === 'bn' ? 'একক মার্কশীট / PDF' : 'Marksheet / PDF'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Dedicated Admit Card Section: ONLY admit card controls */}
+      {!isBulkEntryFocused && activeSection === 'admit' && (
+        <section className="no-print bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#092C44] flex items-center gap-2">
+                <FileText className="w-4 h-4 text-[#B48327]" />
+                <span>{lang === 'bn' ? 'পরীক্ষার এডমিট কার্ড (প্রবেশপত্র)' : 'Exam Admit Cards'}</span>
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {lang === 'bn'
+                  ? 'শ্রেণি বাছাই করে একক বা পুরো শ্রেণির এডমিট কার্ড PDF ডাউনলোড বা প্রিন্ট করুন'
+                  : 'Select a class to download or print individual or full-class admit cards'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={examYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                aria-label={lang === 'bn' ? 'শিক্ষাবর্ষ' : 'Academic year'}
+                className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                {yearOptions.map((year) => (
+                  <option key={year} value={year}>
+                    {lang === 'bn' ? formatNumber(year, 'bn') : year}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedTerm}
+                onChange={(e) => setSelectedTerm(e.target.value as ExamTerm)}
+                aria-label={lang === 'bn' ? 'পরীক্ষার ধরন' : 'Exam term'}
+                className="min-h-[38px] px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                {EXAM_TERMS.map((term) => (
+                  <option key={term.key} value={term.key}>
+                    {lang === 'bn' ? `${term.bn} পরীক্ষা` : `${term.en} Exam`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {visibleClasses.map((cls) => {
+              const count = students.filter((s) => s.classId === cls.id).length;
+              const active = cls.id === selectedClassId;
+              return (
+                <button
+                  key={cls.id}
+                  type="button"
+                  onClick={() => setSelectedClassId(cls.id)}
+                  className={`min-h-[40px] px-3.5 py-1.5 text-xs font-bold rounded-lg border cursor-pointer transition ${
+                    active
+                      ? 'bg-[#B48327] text-white border-[#B48327] shadow-xs'
+                      : 'bg-slate-50 text-[#092C44] border-slate-200 hover:border-[#B48327] hover:bg-amber-50/60'
+                  }`}
+                >
+                  {lang === 'bn' ? cls.nameBn : cls.nameEn}{' '}
+                  <span className={active ? 'text-amber-100' : 'text-slate-500'}>
+                    ({formatNumber(count, lang)})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-[#092C44]">
+                  {lang === 'bn' ? classObj?.nameBn : classObj?.nameEn} — {examTitle}
+                </p>
+                <p className="text-xs text-slate-600">
+                  {lang === 'bn'
+                    ? `মোট শিক্ষার্থী: ${formatNumber(classStudents.length, 'bn')} জন`
+                    : `Total students: ${classStudents.length}`}
+                </p>
+              </div>
+              {classStudents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setAdmitCardStudents(classStudents)}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>
+                    {readOnlyGuardian
+                      ? lang === 'bn'
+                        ? 'এডমিট কার্ড দেখুন'
+                        : 'Open Admit Card'
+                      : lang === 'bn'
+                        ? `পুরো শ্রেণির এডমিট কার্ড (${formatNumber(classStudents.length, 'bn')})`
+                        : `All Admit Cards (${classStudents.length})`}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {classStudents.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                {lang === 'bn' ? 'এই শ্রেণিতে কোনো শিক্ষার্থী নেই।' : 'No students in this class.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white overflow-hidden">
+                {classStudents.map((stu) => (
+                  <div
+                    key={stu.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="inline-block min-w-[44px] font-bold text-[#092C44] tabular-nums">
+                        {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '—', lang)}
+                      </span>
+                      <span className="ml-2 font-semibold text-slate-900">
+                        {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAdmitCardStudents([stu])}
+                      className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer shrink-0"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-[#B48327]" />
+                      <span>{lang === 'bn' ? 'এডমিট কার্ড' : 'Admit Card'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* If No Board Subjects Seeded for Class Yet (Marks Entry tab only) */}
+      {activeSection === 'marks' && (
+        classSubjects.length === 0 && !isBulkEntryFocused ? (
         <section className="bg-white border border-slate-200 rounded-xl p-10 text-center">
           <BookOpen className="w-10 h-10 text-[#092C44] mx-auto mb-3" />
           <h3 className="font-display text-base font-bold text-slate-900">
@@ -1567,14 +1881,6 @@ export function ExamResultsView({
                       )}
 
                       <div className="no-print flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setAdmitCardStudents([stu])}
-                          className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer"
-                        >
-                          <FileText className="w-3 h-3 text-[#C2860B] shrink-0" />
-                          <span>{lang === 'bn' ? 'অ্যাডমিট কার্ড' : 'Admit Card'}</span>
-                        </button>
                         {canEditSelectedClass && (
                           <button
                             type="button"
@@ -1591,21 +1897,6 @@ export function ExamResultsView({
                                   ? 'নম্বর দিন'
                                   : 'Enter Marks'}
                             </span>
-                          </button>
-                        )}
-                        {(!readOnlyGuardian || res) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setMarksheetModal({
-                                scope: 'student',
-                                studentId: stu.id,
-                              })
-                            }
-                            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
-                          >
-                            <FileSpreadsheet className="w-3 h-3 shrink-0" />
-                            <span>{lang === 'bn' ? 'মার্কশীট' : 'Marksheet'}</span>
                           </button>
                         )}
                       </div>
@@ -1706,14 +1997,6 @@ export function ExamResultsView({
                           </td>
                           <td className="no-print py-3 pl-3 pr-5 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setAdmitCardStudents([stu])}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-300 rounded hover:bg-amber-100 cursor-pointer whitespace-nowrap shrink-0"
-                              >
-                                <FileText className="w-3 h-3 text-[#C2860B]" />
-                                <span>{lang === 'bn' ? 'অ্যাডমিট কার্ড' : 'Admit Card'}</span>
-                              </button>
                               {canEditSelectedClass && (
                                 <button
                                   type="button"
@@ -1732,21 +2015,6 @@ export function ExamResultsView({
                                   </span>
                                 </button>
                               )}
-                              {(!readOnlyGuardian || res) && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setMarksheetModal({
-                                      scope: 'student',
-                                      studentId: stu.id,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer whitespace-nowrap shrink-0"
-                                >
-                                  <FileSpreadsheet className="w-3 h-3" />
-                                  <span>{lang === 'bn' ? 'মার্কশীট' : 'Marksheet'}</span>
-                                </button>
-                              )}
                             </div>
                           </td>
                         </tr>
@@ -1758,10 +2026,10 @@ export function ExamResultsView({
             </>
           )}
         </section>
-      )}
+      ))}
 
       {/* Merit list (staff/teacher; guardians see merit on the report card) */}
-      {!readOnlyGuardian && !isBulkEntryFocused && classSubjects.length > 0 && resultsByStudentId.size > 0 && (
+      {activeSection === 'marks' && !readOnlyGuardian && !isBulkEntryFocused && classSubjects.length > 0 && resultsByStudentId.size > 0 && (
         <section
           ref={meritRef}
           className={`${marksheetModal || admitCardStudents ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl overflow-hidden print-clean-container`}
@@ -1787,18 +2055,26 @@ export function ExamResultsView({
             <div className="no-print flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  exportPrintableHtmlFile(
-                    meritRef.current,
-                    `${madrasaNameBn} - ${examTitle} - মেধাতালিকা - ${classObj?.nameBn || ''}`,
-                    lang,
-                    onNotify
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                disabled={generatingPdf}
+                onClick={() => {
+                  void (async () => {
+                    setGeneratingPdf(true);
+                    try {
+                      await exportPrintablePdfFile(
+                        meritRef.current,
+                        `${madrasaNameBn} - ${examTitle} - মেধাতালিকা - ${classObj?.nameBn || ''}`,
+                        lang,
+                        onNotify
+                      );
+                    } finally {
+                      setGeneratingPdf(false);
+                    }
+                  })();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'ডাউনলোড' : 'Download'}</span>
+                <span>{lang === 'bn' ? 'PDF ডাউনলোড' : 'Download PDF'}</span>
               </button>
               <button
                 type="button"
@@ -2308,7 +2584,8 @@ export function ExamResultsView({
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    aria-disabled={marksheetBundle.items.length === 0}
+                    disabled={generatingPdf}
+                    aria-disabled={marksheetBundle.items.length === 0 || generatingPdf}
                     onClick={() => {
                       if (marksheetBundle.items.length === 0) {
                         onNotify?.(
@@ -2326,34 +2603,54 @@ export function ExamResultsView({
                         targetId: targetItem?.student.id || selectedClassId,
                         targetLabel: marksheetDocTitle,
                         summaryBn: targetItem
-                          ? `${targetItem.student.nameBn}-এর একক একাডেমিক ট্রান্সক্রিপ্ট ডাউনলোড করা হয়েছে`
-                          : `${marksheetDocTitle} একাডেমিক ট্রান্সক্রিপ্ট (${formatNumber(marksheetBundle.items.length, 'bn')}টি) ডাউনলোড করা হয়েছে`,
+                          ? `${targetItem.student.nameBn}-এর একক মার্কশীট PDF ডাউনলোড করা হয়েছে`
+                          : `${marksheetDocTitle} মার্কশীট PDF (${formatNumber(marksheetBundle.items.length, 'bn')}টি) ডাউনলোড করা হয়েছে`,
                         summaryEn: targetItem
-                          ? `Downloaded individual transcript for ${targetItem.student.nameEn || targetItem.student.nameBn}`
-                          : `Downloaded ${marksheetBundle.items.length} academic transcript(s) (${marksheetDocTitle})`,
+                          ? `Downloaded PDF marksheet for ${targetItem.student.nameEn || targetItem.student.nameBn}`
+                          : `Downloaded ${marksheetBundle.items.length} marksheet PDF(s) (${marksheetDocTitle})`,
                       });
-                      void exportPrintableHtmlFile(
-                        marksheetSheetRef.current,
-                        marksheetDocTitle,
-                        lang,
-                        onNotify
-                      );
+                      void (async () => {
+                        setGeneratingPdf(true);
+                        setPdfProgressText('');
+                        try {
+                          await exportPrintablePdfFile(
+                            marksheetSheetRef.current,
+                            marksheetDocTitle,
+                            lang,
+                            onNotify,
+                            {
+                              onProgress: (cur, tot) => {
+                                if (tot > 1) {
+                                  setPdfProgressText(`${cur}/${tot}`);
+                                }
+                              },
+                            }
+                          );
+                        } finally {
+                          setGeneratingPdf(false);
+                          setPdfProgressText('');
+                        }
+                      })();
                     }}
-                    className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border rounded-lg cursor-pointer ${
-                      marksheetBundle.items.length === 0
-                        ? 'text-slate-400 bg-slate-100 border-slate-200'
-                        : 'text-[#092C44] bg-white border-slate-300 hover:bg-slate-100'
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold border rounded-lg cursor-pointer ${
+                      marksheetBundle.items.length === 0 || generatingPdf
+                        ? 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed'
+                        : 'text-white bg-[#136F46] border-[#136F46] hover:bg-[#0f5838]'
                     }`}
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>
-                      {marksheetModal.scope === 'student'
+                      {generatingPdf
                         ? lang === 'bn'
-                          ? 'একক ডাউনলোড'
-                          : 'Download Sheet'
-                        : lang === 'bn'
-                          ? 'ফাইল ডাউনলোড'
-                          : 'Download File'}
+                          ? `PDF তৈরি হচ্ছে${pdfProgressText ? ` (${pdfProgressText})` : '...'}`
+                          : `Creating PDF${pdfProgressText ? ` (${pdfProgressText})` : '...'}`
+                        : marksheetModal.scope === 'student'
+                          ? lang === 'bn'
+                            ? 'PDF ডাউনলোড'
+                            : 'Download PDF'
+                          : lang === 'bn'
+                            ? 'পুরো শ্রেণির PDF ডাউনলোড'
+                            : 'Download Class PDF'}
                     </span>
                   </button>
                   <button
@@ -2376,11 +2673,11 @@ export function ExamResultsView({
                         targetId: targetItem?.student.id || selectedClassId,
                         targetLabel: marksheetDocTitle,
                         summaryBn: targetItem
-                          ? `${targetItem.student.nameBn}-এর একক একাডেমিক ট্রান্সক্রিপ্ট প্রিন্ট/PDF খোলা হয়েছে`
-                          : `${marksheetDocTitle} একাডেমিক ট্রান্সক্রিপ্ট (${formatNumber(marksheetBundle.items.length, 'bn')}টি) প্রিন্ট/PDF খোলা হয়েছে`,
+                          ? `${targetItem.student.nameBn}-এর একক মার্কশীট প্রিন্ট খোলা হয়েছে`
+                          : `${marksheetDocTitle} মার্কশীট (${formatNumber(marksheetBundle.items.length, 'bn')}টি) প্রিন্ট খোলা হয়েছে`,
                         summaryEn: targetItem
-                          ? `Opened print/PDF for ${targetItem.student.nameEn || targetItem.student.nameBn}'s transcript`
-                          : `Opened print/PDF for ${marksheetBundle.items.length} transcript(s) (${marksheetDocTitle})`,
+                          ? `Opened print for ${targetItem.student.nameEn || targetItem.student.nameBn}'s marksheet`
+                          : `Opened print for ${marksheetBundle.items.length} marksheet(s) (${marksheetDocTitle})`,
                       });
                       void triggerSmartPrint({
                         targetElement: marksheetSheetRef.current,
@@ -2396,7 +2693,7 @@ export function ExamResultsView({
                     }`}
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'প্রিন্ট / PDF' : 'Print / PDF'}</span>
+                    <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
                   </button>
                   <button
                     type="button"
@@ -2445,21 +2742,6 @@ export function ExamResultsView({
                       ? `এই শ্রেণি (${formatNumber(classStudents.length, 'bn')})`
                       : `This Class (${classStudents.length})`}
                   </button>
-                  {!readOnlyGuardian && students.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setMarksheetModal({ scope: 'all_classes' })}
-                      className={`min-h-[32px] px-2.5 py-1 text-xs font-bold rounded-md cursor-pointer ${
-                        marksheetModal.scope === 'all_classes'
-                          ? 'bg-[#136F46] text-white'
-                          : 'text-slate-700 hover:text-[#092C44]'
-                      }`}
-                    >
-                      {lang === 'bn'
-                        ? `সব ক্লাস (${formatNumber(students.length, 'bn')})`
-                        : `All Classes (${students.length})`}
-                    </button>
-                  )}
                 </div>
 
                 {marksheetModal.scope === 'student' && classStudents.length > 0 && (
@@ -2837,6 +3119,9 @@ export function ExamResultsView({
                                   <span className="text-[7.5px] sm:text-[8px] font-semibold leading-none tracking-tight text-[#092C44] tabular-nums whitespace-nowrap">
                                     {item.verificationCode}
                                   </span>
+                                  <span className="text-[6.5px] sm:text-[7px] leading-none text-slate-600 whitespace-nowrap">
+                                    mr09a.github.io/AN-NAHDA
+                                  </span>
                                 </div>
                               )}
                               <table className="marksheet-grading-table border-collapse border border-slate-500 bg-white text-[8px] sm:text-[8.5px] leading-tight">
@@ -2883,7 +3168,7 @@ export function ExamResultsView({
                                 alt=""
                                 aria-hidden="true"
                                 referrerPolicy="no-referrer"
-                                className="marksheet-watermark w-[58%] max-w-[430px] max-h-[98%] aspect-square object-contain grayscale opacity-[0.40] mix-blend-multiply select-none pointer-events-none"
+                                className="marksheet-watermark w-[62%] max-w-[460px] max-h-[98%] aspect-square object-contain opacity-[0.22] select-none pointer-events-none"
                               />
                             </div>
 
@@ -3176,20 +3461,28 @@ export function ExamResultsView({
                 )}
                 <button
                   type="button"
-                  onClick={() =>
-                    exportPrintableHtmlFile(
-                      admitSheetRef.current,
-                      admitCardStudents.length === 1
-                        ? `AdmitCard_${admitCardStudents[0].nameBn}_${examYear}`
-                        : `AdmitCards_${classObj?.nameBn || selectedClassId}_${examYear}`,
-                      lang,
-                      onNotify
-                    )
-                  }
-                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+                  disabled={generatingPdf}
+                  onClick={() => {
+                    void (async () => {
+                      setGeneratingPdf(true);
+                      try {
+                        await exportPrintablePdfFile(
+                          admitSheetRef.current,
+                          admitCardStudents.length === 1
+                            ? `AdmitCard_${admitCardStudents[0].nameBn}_${examYear}`
+                            : `AdmitCards_${classObj?.nameBn || selectedClassId}_${examYear}`,
+                          lang,
+                          onNotify
+                        );
+                      } finally {
+                        setGeneratingPdf(false);
+                      }
+                    })();
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] border border-[#136F46] rounded-lg hover:bg-[#0f5838] disabled:opacity-60 cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'PDF / ফাইল' : 'PDF / File'}</span>
+                  <span>{lang === 'bn' ? 'PDF ডাউনলোড' : 'Download PDF'}</span>
                 </button>
                 <button
                   type="button"

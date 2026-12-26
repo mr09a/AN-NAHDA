@@ -87,9 +87,10 @@ const EBTEDAYEE_FIVE_SUBJECTS: SubjectTemplate[] = [
 ];
 
 /**
- * দাখিল জুনিয়র স্তর (৬ষ্ঠ, ৭ম ও ৮ম শ্রেণি) — মাদ্রাসার নির্ধারিত ১৪টি বিষয় ও পূর্ণমান ১৩০০।
+ * দাখিল জুনিয়র স্তর (৬ষ্ঠ, ৭ম ও ৮ম শ্রেণি) — মাদ্রাসার নির্ধারিত ১৪টি বিষয় ও পূর্ণমান ১২০০।
  * অফিশিয়াল BMEB বিষয় কোডসমূহ যাচাইকৃত (কুরআন ১০১, আরবি ১০৩/১০৪, আকাইদ ১৩৩, গণিত ১০৮, বিজ্ঞান ১১৭,
  * বাংলা ১৩৪/১৩৫, ইংরেজি ১৩৬/১৩৭, BGS ১৪৩, আইসিটি ১৪০, কৃষিশিক্ষা ১১৩)।
+ * বাংলা ২য়, ইংরেজি ২য়, আইসিটি ও সাধারণ জ্ঞান ৫০ করে, বাকি ১০টি বিষয় ১০০ করে (মোট ১২০০)।
  * ‘সাধারণ জ্ঞান’-এর কোনো অফিশিয়াল ৩-অঙ্কের বোর্ড কোড না থাকায় কোড ফাঁকা রাখা হয়েছে।
  */
 const DAKHIL_JUNIOR_SUBJECTS: SubjectTemplate[] = [
@@ -100,9 +101,9 @@ const DAKHIL_JUNIOR_SUBJECTS: SubjectTemplate[] = [
   { code: '108', codeSource: 'bmeb', nameBn: 'গণিত', nameEn: 'Mathematics', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
   { code: '117', codeSource: 'bmeb', nameBn: 'বিজ্ঞান', nameEn: 'Science', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
   { code: '134', codeSource: 'bmeb', nameBn: 'বাংলা ১ম পত্র', nameEn: 'Bangla 1st Paper', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '135', codeSource: 'bmeb', nameBn: 'বাংলা ২য় পত্র', nameEn: 'Bangla 2nd Paper', fullMarks: 100, writtenMarks: 60, mcqMarks: 40, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '135', codeSource: 'bmeb', nameBn: 'বাংলা ২য় পত্র', nameEn: 'Bangla 2nd Paper', fullMarks: 50, writtenMarks: 35, mcqMarks: 15, oralPracticalMarks: 0, passMarks: 17 },
   { code: '136', codeSource: 'bmeb', nameBn: 'ইংরেজি ১ম পত্র', nameEn: 'English 1st Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
-  { code: '137', codeSource: 'bmeb', nameBn: 'ইংরেজি ২য় পত্র', nameEn: 'English 2nd Paper', fullMarks: 100, writtenMarks: 100, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 33 },
+  { code: '137', codeSource: 'bmeb', nameBn: 'ইংরেজি ২য় পত্র', nameEn: 'English 2nd Paper', fullMarks: 50, writtenMarks: 50, mcqMarks: 0, oralPracticalMarks: 0, passMarks: 17 },
   { code: '143', codeSource: 'bmeb', nameBn: 'বাংলাদেশ ও বিশ্বপরিচয়', nameEn: 'Bangladesh & Global Studies (BGS)', fullMarks: 100, writtenMarks: 70, mcqMarks: 30, oralPracticalMarks: 0, passMarks: 33 },
   { code: '140', codeSource: 'bmeb', nameBn: 'তথ্য ও যোগাযোগ প্রযুক্তি (আইসিটি)', nameEn: 'ICT', fullMarks: 50, writtenMarks: 25, mcqMarks: 15, oralPracticalMarks: 10, passMarks: 17 },
   { code: '113', codeSource: 'bmeb', nameBn: 'কৃষিশিক্ষা', nameEn: 'Agriculture', fullMarks: 100, writtenMarks: 50, mcqMarks: 25, oralPracticalMarks: 25, passMarks: 33 },
@@ -232,8 +233,8 @@ export function getCurriculumMetaForClass(classId: string): CurriculumMeta {
       isBoardCoded: true,
       totalSubjects: subjects.length,
       totalFullMarks,
-      noteBn: 'দাখিল ৬ষ্ঠ–৮ম শ্রেণিতে ১৪টি বিষয়ে মোট ১৩০০ নম্বর (আইসিটি ও সাধারণ জ্ঞান ৫০ করে; সাধারণ জ্ঞানের বোর্ড কোড নেই)।',
-      noteEn: 'Classes 6–8 cover 14 subjects (1300 marks total; ICT & General Knowledge are 50 marks each, GK has no board code).',
+      noteBn: 'দাখিল ৬ষ্ঠ–৮ম শ্রেণিতে ১৪টি বিষয়ে মোট ১২০০ নম্বর (বাংলা ২য়, ইংরেজি ২য়, আইসিটি ও সাধারণ জ্ঞান ৫০ করে; সাধারণ জ্ঞানের বোর্ড কোড নেই)।',
+      noteEn: 'Classes 6–8 cover 14 subjects (1200 marks total; Bangla 2nd, English 2nd, ICT & General Knowledge are 50 marks each, GK has no board code).',
     };
   }
   if (classId === 'class-9' || classId === 'class-10') {
