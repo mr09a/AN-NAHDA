@@ -1296,19 +1296,21 @@ describe('December result focus and native marksheet downloads', () => {
     expect(examSrc).toContain('onSaveResultsBatch={onSaveResultsBatch}');
     expect(combinedExam).toContain('liveTotalObtained');
     expect(combinedExam).not.toContain('আদর্শ বোর্ড পাঠ্যক্রমের অমিল');
-    const settingsSrc = readFileSync('src/components/SettingsView.tsx', 'utf8');
-    expect(settingsSrc).toContain('detectCurriculumMismatch');
+    const settingsStateSrc = readFileSync('src/components/settings/useSettingsState.ts', 'utf8');
+    expect(settingsStateSrc).toContain('detectCurriculumMismatch');
 
     const cssSrc = readFileSync('src/index.css', 'utf8');
     expect(cssSrc).toContain(':not(.marksheet-sheet *)');
 
     const appSrc = readFileSync('src/App.tsx', 'utf8');
+    const bottomNavSrc = readFileSync('src/components/app/AppBottomNav.tsx', 'utf8');
     expect(appSrc).not.toContain('<div className="relative z-10 flex-1 min-w-0 flex flex-col">');
-    expect(appSrc).toContain("const isResultSeason = getAcademicSeasonPhase().primaryAction === 'results';");
+    expect(bottomNavSrc).toContain("const isResultSeason = getAcademicSeasonPhase().primaryAction === 'results';");
 
-    const dashSrc = readFileSync('src/components/RoleDashboards.tsx', 'utf8');
-    expect(dashSrc).toContain('renderDecemberResultCommandCard');
-    expect(dashSrc).toContain("season.key === 'annual_exam'");
+    const dashDataSrc = readFileSync('src/components/dashboards/useRoleDashboardData.tsx', 'utf8');
+    const guardianDetailsSrc = readFileSync('src/components/dashboards/GuardianDetailsSection.tsx', 'utf8');
+    expect(dashDataSrc).toContain('renderDecemberResultCommandCard');
+    expect(guardianDetailsSrc).toContain("season.key === 'annual_exam'");
   });
 
   test('calculateStudentExamSummary applies BMEB optional subject bonus GPA rule', () => {
@@ -1490,16 +1492,22 @@ describe('local-first Firestore cachePolicy, diff guardian sync & batch marks', 
   });
 
   test('workspaceService & App wire IndexedDB cache-first reads, concise cache banner, diff guardian sync, and writeBatch bulk mark saving', () => {
-    const wsSrc = readFileSync('src/lib/workspaceService.ts', 'utf8');
-    expect(wsSrc).toContain('guardianAccessContentSignature');
-    expect(wsSrc).toContain('export async function saveExamResultsBatch');
-    expect(wsSrc).toContain('writeBatch(db)');
+    const guardianWsSrc = readFileSync('src/lib/workspace/guardianAccounts.ts', 'utf8');
+    const batchWsSrc = readFileSync('src/lib/workspace/examResultsBatch.ts', 'utf8');
+    const countedWsSrc = readFileSync('src/lib/workspace/firestoreCounted.ts', 'utf8');
+    expect(guardianWsSrc).toContain('guardianAccessContentSignature');
+    expect(batchWsSrc).toContain('export async function saveExamResultsBatch');
+    expect(batchWsSrc).toContain('fsWriteBatch(db)');
+    expect(countedWsSrc).toContain('writeBatch as fsWriteBatch');
 
-    const appSrc = readFileSync('src/App.tsx', 'utf8');
-    expect(appSrc).toContain('getDocsFromCache');
-    expect(appSrc).toContain('ফোনে জমা তথ্য দেখানো হচ্ছে');
-    expect(appSrc).toContain('getRequiredScopesForTab');
-    expect(appSrc).toContain('saveExamResultsBatch');
+    const loaderHelperSrc = readFileSync('src/hooks/app/scopedLoaderHelpers.ts', 'utf8');
+    const statusBannerSrc = readFileSync('src/components/app/AppStatusBanners.tsx', 'utf8');
+    const appStateSrc = readFileSync('src/hooks/app/useAppState.ts', 'utf8');
+    const resultsTabSrc = readFileSync('src/components/app/AppResultsTab.tsx', 'utf8');
+    expect(loaderHelperSrc).toContain('getDocsFromCache');
+    expect(statusBannerSrc).toContain('ফোনে জমা তথ্য দেখানো হচ্ছে');
+    expect(appStateSrc).toContain('getRequiredScopesForTab');
+    expect(resultsTabSrc).toContain('saveExamResultsBatch');
 
     const panelSrc = readFileSync('src/components/v2/TeacherExamToolsPanel.tsx', 'utf8');
     expect(panelSrc).toContain('onSaveResultsBatch');
@@ -1511,23 +1519,28 @@ describe('local-first Firestore cachePolicy, diff guardian sync & batch marks', 
     expect(MEDIUM_CHURN_TTL_MS).toBeLessThan(LOW_CHURN_TTL_MS);
     expect(MANUAL_SYNC_COOLDOWN_MS).toBeGreaterThanOrEqual(5000);
 
-    const wsSrc = readFileSync('src/lib/workspaceService.ts', 'utf8');
-    expect(wsSrc).toContain('async function syncGuardianAccessForAffectedStudents');
-    expect(wsSrc).not.toContain('syncGuardianAccessQuietly');
-    expect(wsSrc).toContain('getDocsFromCache');
-    expect(wsSrc).toContain('getDocFromCache');
+    const guardianWsSrc = readFileSync('src/lib/workspace/guardianAccounts.ts', 'utf8');
+    const wsHelperSrc = `${readFileSync('src/lib/workspace/workspaceProfile.ts', 'utf8')}\n${readFileSync('src/lib/workspace/guardianSessionAndAccess.ts', 'utf8')}`;
+    expect(guardianWsSrc).toContain('async function syncGuardianAccessForAffectedStudents');
+    expect(guardianWsSrc).not.toContain('syncGuardianAccessQuietly');
+    expect(guardianWsSrc).toContain('getDocsFromCache');
+    expect(wsHelperSrc).toContain('getDocFromCache');
 
-    const appSrc = readFileSync('src/App.tsx', 'utf8');
+    const deltaSrc = readFileSync('src/hooks/app/useExamResultsLiveDelta.ts', 'utf8');
+    const scopedSyncSrc = readFileSync('src/hooks/app/useAppScopedSync.ts', 'utf8');
+    const coreSyncSrc = readFileSync('src/hooks/app/useAppCoreSync.ts', 'utf8');
+    const statusBannerSrc = readFileSync('src/components/app/AppStatusBanners.tsx', 'utf8');
+    const combinedAppLogic = `${readFileSync('src/App.tsx', 'utf8')}\n${deltaSrc}\n${scopedSyncSrc}\n${coreSyncSrc}\n${readFileSync('src/hooks/app/useAppAuthSession.ts', 'utf8')}`;
     // Only ONE bounded delta-only onSnapshot is allowed (for live examResults marks sync).
-    const snapshotCalls = appSrc.match(/\bonSnapshot\(/g) || [];
+    const snapshotCalls = combinedAppLogic.match(/\bonSnapshot\(/g) || [];
     expect(snapshotCalls.length).toBeLessThanOrEqual(1);
-    expect(appSrc).toContain("where('updatedAt', '>', sinceTs)");
-    expect(appSrc).toContain('isPageVisible');
-    expect(appSrc).not.toContain('void rebuildGuardianAccess(workspace.id)');
-    expect(appSrc).not.toContain('forceServerSyncRef');
-    expect(appSrc).toContain('handleManualSync');
-    expect(appSrc).toContain('নতুন তথ্য আনুন');
-    expect(appSrc).toContain('PUBLIC_NOTICE_TTL_MS');
+    expect(deltaSrc).toContain("where('updatedAt', '>', sinceTs)");
+    expect(deltaSrc).toContain('isPageVisible');
+    expect(combinedAppLogic).not.toContain('void rebuildGuardianAccess(workspace.id)');
+    expect(combinedAppLogic).not.toContain('forceServerSyncRef');
+    expect(coreSyncSrc).toContain('handleManualSync');
+    expect(statusBannerSrc).toContain('নতুন তথ্য আনুন');
+    expect(scopedSyncSrc).toContain('PUBLIC_NOTICE_TTL_MS');
   });
 });
 

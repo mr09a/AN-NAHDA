@@ -107,26 +107,33 @@ describe('head_teacher rules, dashboard & live sync wiring', () => {
   });
 
   test('App.tsx wires head_teacher into role switcher, full operational tabs, office scope, and live exam sync', () => {
-    const app = readFileSync(join(root, 'src/App.tsx'), 'utf8');
-    expect(app).toContain("id: 'head_teacher'");
-    expect(app).toContain("case 'head_teacher':");
-    expect(app).toContain("const isOffice = kind === 'admin' || kind === 'head_teacher' || kind === 'moderator';");
-    expect(app).toContain("if (kind === 'admin' || kind === 'head_teacher')");
-    expect(app).toContain("kind !== 'admin' && kind !== 'head_teacher' && kind !== 'teacher' && kind !== 'class_teacher'");
-    expect(app).not.toContain('প্রধান ও বিষয় শিক্ষক ড্যাশবোর্ড');
+    const navConfig = readFileSync(join(root, 'src/hooks/app/navMenuConfig.ts'), 'utf8');
+    const scopedSync = readFileSync(join(root, 'src/hooks/app/useAppScopedSync.ts'), 'utf8');
+    const deltaSync = readFileSync(join(root, 'src/hooks/app/useExamResultsLiveDelta.ts'), 'utf8');
+    const dashData = readFileSync(join(root, 'src/components/dashboards/useRoleDashboardData.tsx'), 'utf8');
+    const combinedHeadDash = `${readFileSync(join(root, 'src/components/dashboards/HeadTeacherDashboard.tsx'), 'utf8')}\n${readFileSync(join(root, 'src/components/dashboards/SubjectTeacherDashboard.tsx'), 'utf8')}`;
+    expect(dashData).toContain("r: 'head_teacher'");
+    expect(navConfig).toContain("case 'head_teacher':");
+    expect(scopedSync).toContain("const isOffice = kind === 'admin' || kind === 'head_teacher' || kind === 'moderator';");
+    expect(scopedSync).toContain("if (kind === 'admin' || kind === 'head_teacher')");
+    expect(deltaSync).toContain("kind !== 'admin' && kind !== 'head_teacher' && kind !== 'teacher' && kind !== 'class_teacher'");
+    expect(combinedHeadDash).not.toContain('প্রধান ও বিষয় শিক্ষক ড্যাশবোর্ড');
   });
 
   test('SettingsView, GuardianMessagesView, and RoleDashboards grant head_teacher full supervision without admin role edits', () => {
-    const dash = readFileSync(join(root, 'src/components/RoleDashboards.tsx'), 'utf8');
-    const settings = readFileSync(join(root, 'src/components/SettingsView.tsx'), 'utf8');
+    const dashRouter = readFileSync(join(root, 'src/components/RoleDashboards.tsx'), 'utf8');
+    const headDash = readFileSync(join(root, 'src/components/dashboards/HeadTeacherDashboard.tsx'), 'utf8');
+    const headBoard = readFileSync(join(root, 'src/components/dashboards/HeadTeacherExamBoard.tsx'), 'utf8');
+    const adminDash = readFileSync(join(root, 'src/components/dashboards/AdminDashboard.tsx'), 'utf8');
+    const settingsState = readFileSync(join(root, 'src/components/settings/useSettingsState.ts'), 'utf8');
     const messages = readFileSync(join(root, 'src/components/GuardianMessagesView.tsx'), 'utf8');
-    expect(dash).toContain("if (portalRole === 'head_teacher')");
-    expect(dash).toContain("renderDecemberResultCommandCard('head_teacher')");
-    expect(dash).toContain('শ্রেণিভিত্তিক ফলাফল তদারকি বোর্ড');
-    expect(dash).toContain('বিষয় শিক্ষক বিভাগ');
-    expect(dash).toContain("id: 'fees'");
-    expect(dash).toContain("id: 'accounts'");
-    expect(settings).toContain("const canManageAcademicSettings = canAdmin || currentUserRole === 'head_teacher'");
+    expect(dashRouter).toContain("if (props.portalRole === 'head_teacher')");
+    expect(headDash).toContain("renderDecemberResultCommandCard('head_teacher')");
+    expect(headBoard).toContain('শ্রেণিভিত্তিক ফলাফল তদারকি বোর্ড');
+    expect(adminDash).toContain('বিষয় শিক্ষক বিভাগ');
+    expect(headDash).toContain("id: 'fees'");
+    expect(headDash).toContain("id: 'accounts'");
+    expect(settingsState).toContain("const canManageAcademicSettings = canAdmin || currentUserRole === 'head_teacher'");
     expect(messages).toContain("senderRole === 'head_teacher'");
   });
 });

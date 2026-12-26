@@ -1,0 +1,157 @@
+// এই ফাইলটি সেটিংস পেজের স্টেট ও হ্যান্ডলারগুলোকে একত্রিত করে প্রধান কন্ট্রোলার কনটেক্সট সরবরাহ করে।
+import type { SettingsViewProps } from './settingsTypes';
+import { useSettingsAcademicHandlers } from './useSettingsAcademicHandlers';
+import { useSettingsMemberHandlers } from './useSettingsMemberHandlers';
+import { useSettingsQuickAdminAndGuardianHandlers } from './useSettingsQuickAdminAndGuardianHandlers';
+import { useSettingsState } from './useSettingsState';
+
+export function useSettingsController(props: SettingsViewProps) {
+  const {
+    workspace,
+    classes,
+    docTypes,
+    members,
+    examSubjects,
+    examResults = [],
+    students = [],
+    currentUserRole,
+    currentUserUid = '',
+    currentMemberCreatedAt,
+    isOwner,
+    lang,
+    initialSection,
+    sectionNonce = 0,
+    releaseInfo,
+    liveWebUpdate,
+    commitInfo,
+    checkingUpdate = false,
+    onCheckForUpdate,
+    onApplyLiveWebUpdate,
+    onMarkCommitSeen,
+    onOpenAndroidGuide,
+    onOpenAdminLogin,
+    onManualSync,
+    onNotify,
+    backupHealth,
+    backupCounts,
+    onDownloadFullBackup,
+    onDownloadV2Backup,
+    onRestoreFullBackup,
+    onBackfillStudentDirectory,
+    storageHealth,
+    notificationPrefs,
+    notificationPermission = 'default',
+    onEnableNotificationsAndStorage,
+    onUpdateNotificationPrefs,
+    onTestNotification,
+    ambiencePrefs,
+    onUpdateAmbiencePrefs,
+    onUpdateProfile,
+    onSaveMember,
+    onCreateDirectMember,
+    memberInvites = [],
+    onRevokeMemberInvite,
+    accessRequests = [],
+    onApproveAccessRequest,
+    onRejectAccessRequest,
+    onSendStaffPasswordReset,
+    onRebuildGuardianAccess,
+    guardians = [],
+    guardianLinks = [],
+    onApproveGuardianLink,
+    onRevokeGuardianLink,
+    onRemoveMember,
+    onSaveDocType,
+    onDeleteDocType,
+    onSaveClass,
+    onDeleteClass,
+    onSeedBoardSubjects,
+    onSaveSubject,
+    onDeleteSubject,
+  } = props;
+
+  const state = useSettingsState(props);
+  const memberHandlers = useSettingsMemberHandlers(props, state);
+  const quickAdminAndGuardianHandlers = useSettingsQuickAdminAndGuardianHandlers(props, state);
+  const academicHandlers = useSettingsAcademicHandlers(props, state);
+
+  const runWithErrorHandling = async (fn: () => Promise<void>, fallbackMsg: string) => {
+    state.setActionError(null);
+    try {
+      await fn();
+    } catch (err) {
+      state.setActionError(err instanceof Error ? err.message : fallbackMsg);
+    }
+  };
+
+  return {
+    ...state,
+    ...memberHandlers,
+    ...quickAdminAndGuardianHandlers,
+    ...academicHandlers,
+    runWithErrorHandling,
+    accessRequests,
+    ambiencePrefs,
+    backupCounts,
+    backupHealth,
+    checkingUpdate,
+    classes,
+    commitInfo,
+    currentMemberCreatedAt,
+    currentUserRole,
+    currentUserUid,
+    docTypes,
+    examResults,
+    examSubjects,
+    guardianLinks,
+    guardians,
+    initialSection,
+    isOwner,
+    lang,
+    liveWebUpdate,
+    memberInvites,
+    members,
+    notificationPermission,
+    notificationPrefs,
+    onApplyLiveWebUpdate,
+    onApproveAccessRequest,
+    onApproveGuardianLink,
+    onBackfillStudentDirectory,
+    onCheckForUpdate,
+    onCreateDirectMember,
+    onDeleteClass,
+    onDeleteDocType,
+    onDeleteSubject,
+    onDownloadFullBackup,
+    onDownloadV2Backup,
+    onEnableNotificationsAndStorage,
+    onManualSync,
+    onMarkCommitSeen,
+    onNotify,
+    onOpenAdminLogin,
+    onOpenAndroidGuide,
+    onRebuildGuardianAccess,
+    onRejectAccessRequest,
+    onRemoveMember,
+    onRestoreFullBackup,
+    onRevokeGuardianLink,
+    onRevokeMemberInvite,
+    onSaveClass,
+    onSaveDocType,
+    onSaveMember,
+    onSaveSubject,
+    onSeedBoardSubjects,
+    onSendStaffPasswordReset,
+    onTestNotification,
+    onUpdateAmbiencePrefs,
+    onUpdateNotificationPrefs,
+    onUpdateProfile,
+    releaseInfo,
+    sectionNonce,
+    storageHealth,
+    students,
+    workspace,
+  };
+}
+
+export type SettingsCtx = ReturnType<typeof useSettingsController>;

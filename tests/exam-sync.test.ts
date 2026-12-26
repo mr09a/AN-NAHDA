@@ -151,15 +151,16 @@ describe('Real-time multi-device exam result sync & atomic subject merge', () =>
   });
 
   it('wires bounded delta onSnapshot in App.tsx and atomic transactions in workspaceService.ts', () => {
-    const appSrc = readText('src/App.tsx');
-    expect(appSrc).toContain('RESULTS_SYNC_TTL_MS');
-    expect(appSrc).toContain('computeDeltaCursorSinceMs');
-    expect(appSrc).toContain('computeMaxServerTimestampMs');
-    expect(appSrc).toContain('isPageVisible');
-    expect(appSrc).toContain("where('updatedAt', '>', sinceTs)");
-    expect(appSrc).toContain('hasPendingWrites');
+    const scopedSyncSrc = readText('src/hooks/app/useAppScopedSync.ts');
+    const deltaSrc = readText('src/hooks/app/useExamResultsLiveDelta.ts');
+    expect(scopedSyncSrc).toContain('RESULTS_SYNC_TTL_MS');
+    expect(deltaSrc).toContain('computeDeltaCursorSinceMs');
+    expect(deltaSrc).toContain('computeMaxServerTimestampMs');
+    expect(deltaSrc).toContain('isPageVisible');
+    expect(deltaSrc).toContain("where('updatedAt', '>', sinceTs)");
+    expect(deltaSrc).toContain('hasPendingWrites');
 
-    const svcSrc = readText('src/lib/workspaceService.ts');
+    const svcSrc = readText('src/lib/workspace/examResultsSave.ts');
     expect(svcSrc).toContain('mergeSubjectMarksMap');
     expect(svcSrc).toContain('areExamResultsEffectivelyEqual');
     expect(svcSrc).toContain('fsRunTransaction');
@@ -252,17 +253,18 @@ describe('Real-time multi-device exam result sync & atomic subject merge', () =>
   });
 
   it('enforces permanent reliability guards across batch saving, sync, reloads, and mark drafts', () => {
-    const svcSrc = readText('src/lib/workspaceService.ts');
-    expect(svcSrc).toContain('isTransientTxError');
-    expect(svcSrc).toContain('failedEntries');
-    expect(svcSrc).toContain('localSavedAtMs');
-    expect(svcSrc).toContain('deleteField()');
+    const batchSrc = readText('src/lib/workspace/examResultsBatch.ts');
+    const helpersSrc = readText('src/lib/workspace/examResultHelpers.ts');
+    expect(helpersSrc).toContain('isTransientTxError');
+    expect(batchSrc).toContain('failedEntries');
+    expect(batchSrc).toContain('localSavedAtMs');
+    expect(helpersSrc).toContain('deleteField()');
 
-    const appSrc = readText('src/App.tsx');
-    expect(appSrc).toContain('mergeExamResultRows');
-    expect(appSrc).toContain('[data-unsaved-work="true"]');
-    expect(appSrc).toContain('loadErrorsCountRef.current > 0');
-    expect(appSrc).toContain('examSubjectsLoaded');
+    const appHookSrc = `${readText('src/hooks/app/useAppScopedSync.ts')}\n${readText('src/hooks/app/useExamResultsLiveDelta.ts')}\n${readText('src/hooks/app/useAppUpdateChecks.ts')}\n${readText('src/hooks/app/useAppCoreSync.ts')}\n${readText('src/hooks/app/useAppState.ts')}`;
+    expect(appHookSrc).toContain('mergeExamResultRows');
+    expect(appHookSrc).toContain('[data-unsaved-work="true"]');
+    expect(appHookSrc).toContain('loadErrorsCountRef.current > 0');
+    expect(appHookSrc).toContain('examSubjectsLoaded');
 
     const viewSrc = readText('src/components/ExamResultsView.tsx');
     expect(viewSrc).toContain('subjectsLoaded = true');

@@ -153,18 +153,20 @@ describe('delta sync policy', () => {
 
 describe('cache-first bounded query shape (Rules listLimitOk)', () => {
   test('app queries stay bounded with limit(pageSize) / DEFAULT_PAGE_SIZE = 500, including delta queries', async () => {
-    const app = await Bun.file(new URL('../src/App.tsx', import.meta.url)).text();
-    expect(app).toContain('DEFAULT_PAGE_SIZE = 500');
-    expect(app).toContain('limit(pageSize)');
-    expect(app).toContain('canDeltaSync');
-    expect(app).toContain('mergeRowsById(cachedRows, incoming)');
-    expect(app).not.toContain("query(colRef, where(deltaField, '>', since))");
+    const loader = await Bun.file(new URL('../src/hooks/app/scopedLoaderHelpers.ts', import.meta.url)).text();
+    expect(loader).toContain('DEFAULT_PAGE_SIZE = 500');
+    expect(loader).toContain('limit(pageSize)');
+    expect(loader).toContain('canDeltaSync');
+    expect(loader).toContain('mergeRowsById(cachedRows, incoming)');
+    expect(loader).not.toContain("query(colRef, where(deltaField, '>', since))");
   });
   test('workspaceService uses cache-first lookups and single-write audit logs', async () => {
-    const svc = await Bun.file(new URL('../src/lib/workspaceService.ts', import.meta.url)).text();
-    expect(svc).toContain('if (options?.preferCache)');
-    expect(svc).toContain('Single authoritative audit log write to activityLogs');
-    expect(svc).toContain('if (directoryChanged)');
+    const profileSvc = await Bun.file(new URL('../src/lib/workspace/workspaceProfile.ts', import.meta.url)).text();
+    const auditSvc = await Bun.file(new URL('../src/lib/workspace/activityAndDailyLogs.ts', import.meta.url)).text();
+    const studentSaveSvc = await Bun.file(new URL('../src/lib/workspace/studentSave.ts', import.meta.url)).text();
+    expect(profileSvc).toContain('if (options?.preferCache)');
+    expect(auditSvc).toContain('Single authoritative audit log write to activityLogs');
+    expect(studentSaveSvc).toContain('if (directoryChanged)');
   });
   test('refresh shows loading instead of 0 students / general user', async () => {
     const app = await Bun.file(new URL('../src/App.tsx', import.meta.url)).text();

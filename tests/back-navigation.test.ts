@@ -89,27 +89,28 @@ describe('Back navigation & scroll/origin restoration', () => {
   });
 
   it('App.tsx saves scrollY/settingsSection, exposes window.__annahdaHandleBack, guards hashchange, and never forces top:0 on back', () => {
-    const appSrc = readText('src/App.tsx');
+    const navBackSrc = readText('src/hooks/app/useAppNavigationAndBack.ts');
+    const coreSyncSrc = readText('src/hooks/app/useAppCoreSync.ts');
 
     // Gesture-blessed guard & native bridge
-    expect(appSrc).toContain('installGestureHistoryGuard');
-    expect(appSrc).toContain('win.__annahdaHandleBack = () => handleBackRef.current(true, \'native\')');
-    expect(appSrc).toContain('attachCapacitorBack');
+    expect(navBackSrc).toContain('installGestureHistoryGuard');
+    expect(navBackSrc).toContain('win.__annahdaHandleBack = () => handleBackRef.current(true, \'native\')');
+    expect(navBackSrc).toContain('attachCapacitorBack');
 
     // Hashchange suppressed during internal replaceState
-    expect(appSrc).toContain('if (suppressHashChangeRef.current) return;');
+    expect(coreSyncSrc).toContain('if (suppressHashChangeRef.current) return;');
 
     // History captures exact scrollY, settingsSection, and origin element
-    expect(appSrc).toContain('scrollY: currentScrollY');
-    expect(appSrc).toContain('getLastInteractionElement()');
-    expect(appSrc).toContain('lastTabScrollRef.current.set(activeTab, currentScrollY)');
+    expect(navBackSrc).toContain('scrollY: currentScrollY');
+    expect(navBackSrc).toContain('getLastInteractionElement()');
+    expect(navBackSrc).toContain('lastTabScrollRef.current.set(activeTab, currentScrollY)');
 
     // Back handler restores scroll & origin, and never calls scrollTo({ top: 0 })
-    const backStart = appSrc.indexOf('const handleGlobalBack =');
-    const backEnd = appSrc.indexOf('handleBackRef.current = handleGlobalBack;');
+    const backStart = navBackSrc.indexOf('const handleGlobalBack =');
+    const backEnd = navBackSrc.indexOf('handleBackRef.current = handleGlobalBack;');
     expect(backStart).toBeGreaterThan(0);
     expect(backEnd).toBeGreaterThan(backStart);
-    const backBody = appSrc.slice(backStart, backEnd);
+    const backBody = navBackSrc.slice(backStart, backEnd);
     expect(backBody).toContain('restoreScrollAndOrigin(prev.scrollY, originEl)');
     expect(backBody).toContain('restoreScrollAndOrigin(overviewScrollY, null)');
     expect(backBody).not.toContain('scrollTo({ top: 0');

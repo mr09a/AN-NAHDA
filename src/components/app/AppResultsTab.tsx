@@ -1,0 +1,355 @@
+// এই ফাইলটি পরীক্ষা, রেজাল্ট এন্ট্রি, মার্কশীট প্রকাশ ও পরীক্ষার রুটিন ট্যাব পরিচালনা করে।
+import type { AppCtx } from '../../hooks/useAppController';
+import { dedupeExamResults, examResultId, normalizeExamYear, resultTerm } from '../../lib/reportCard';
+import { withPendingWriteTracking } from '../../lib/v2/offlineQueue';
+import { mergeExamResultRows } from '../../lib/examSync';
+import { deleteExamScheduleEntry, saveExamScheduleEntry } from '../../lib/v2/v2Service';
+import { formatNumber } from '../../lib/i18n';
+import {
+  backfillExamResultTerms,
+  logWorkspaceActivity,
+  publishExamResults,
+  saveExamResult,
+  saveExamResultsBatch,
+  saveStudentAdmission,
+  seedBoardSubjectsForClass,
+} from '../../lib/workspaceService';
+import type { StudentAdmission, StudentFormPayload } from '../../types/madrasa';
+import { ExamResultsView } from './lazyViews';
+
+export function AppResultsTab({ app }: { app: AppCtx }) {
+  const {
+    activeMember,
+    activeTab,
+    authUser,
+    canManageSubjects,
+    classes,
+    displayRole,
+    docTypes,
+    editableClassIds,
+    effectiveCanAdmin,
+    effectiveGuardianStudentIdSet,
+    effectiveGuardianStudents,
+    effectiveIsOfficeManager,
+    examResults,
+    examSchedules,
+    examSubjects,
+    examSubjectsLoaded,
+    filterClassId,
+    hijriOffsetDays,
+    lang,
+    navigateTo,
+    portalRole,
+    refreshCachedCollections,
+    setExamResults,
+    showToast,
+    students,
+    verifiedEmail,
+    verifyUnlockOrPrompt,
+    workspace,
+  } = app;
+
+  if (activeTab !== 'results') return null;
+
+  return (
+    <ExamResultsView
+      madrasaNameBn={workspace.madrasaNameBn}
+      madrasaNameEn={workspace.madrasaNameEn}
+      academicYear={workspace.academicYear}
+      hijriOffsetDays={hijriOffsetDays}
+      classes={classes}
+      students={displayRole === 'guardian' ? effectiveGuardianStudents : students}
+      examSubjects={examSubjects}
+      subjectsLoaded={examSubjectsLoaded}
+      examResults={
+        displayRole === 'guardian'
+          ? examResults.filter((r) => effectiveGuardianStudentIdSet.has(r.studentId))
+          : examResults
+      }
+      editableClassIds={
+        displayRole === 'guardian' || displayRole === 'viewer'
+          ? []
+          : displayRole === 'head_teacher' ||
+              displayRole === 'class_teacher' ||
+              displayRole === 'subject_teacher'
+            ? null
+            : editableClassIds
+      }
+      defaultClassId={filterClassId !== 'all' ? filterClassId : undefined}
+      canManageSubjects={
+        effectiveCanAdmin || (displayRole === 'head_teacher' && canManageSubjects)
+      }
+      canPublish={
+        displayRole === 'admin' ||
+        displayRole === 'head_teacher' ||
+        displayRole === 'class_teacher' ||
+        displayRole === 'subject_teacher'
+      }
+      canManageSchedules={
+        displayRole === 'admin' ||
+        displayRole === 'head_teacher' ||
+        displayRole === 'class_teacher'
+      }
+      readOnlyGuardian={displayRole === 'guardian'}
+      lang={lang}
+      onSeedBoardSubjects={async (classId) => {
+        if (!verifyUnlockOrPrompt('বোর্ড বিষয় লোড')) return;
+        const existingIds = examSubjects
+          .filter((s) => s.classId === classId)
+          .map((s) => s.id);
+        await seedBoardSubjectsForClass(workspace.id, classId, existingIds);
+        refreshCachedCollections('examSubjects');
+        showToast(
+          lang === 'bn'
+            ? 'আদর্শ বোর্ড বিষয় ও নম্বর বণ্টন হালনাগাদ হয়েছে'
+            : 'Standard board subjects synced'
+        );
+      }}
+      onSaveResult={async (result, studentName, meta) => {
+        if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) {
+          throw new Error(
+            lang === 'bn'
+              ? 'নম্বর সংরক্ষণ করতে আপনার অ্যাকাউন্ট আনলক বা লগইন করুন।'
+              : 'Please sign in or unlock your account before saving.'
+          );
+        }
+        const rTerm = resultTerm(result);
+        const rYear = normalizeExamYear(result.examYear);
+        const rId = examResultId(rYear, rTerm, result.studentId);
+        const previousResult =
+          examResults.find(
+            (ex) =>
+              examResultId(
+                normalizeExamYear(ex.examYear),
+                resultTerm(ex),
+                ex.studentId
+              ) === rId
+          ) || null;
+        const saved = await withPendingWriteTracking(
+          `রেজাল্ট: ${studentName}`,
+          `Exam mark: ${studentName}`,
+          () =>
+            saveExamResult(
+              workspace.id,
+              activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+              hijriOffsetDays,
+              result,
+              studentName,
+              {
+                previousResult,
+                subjects: examSubjects,
+                changedSubjectIds: meta?.changedSubjectIds,
+                removedSubjectIds: meta?.removedSubjectIds,
+              }
+            )
+        );
+        if (!saved) {
+          throw new Error(
+            lang === 'bn'
+              ? `${studentName}-এর নম্বর সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।`
+              : `Could not save marks for ${studentName}. Please try again.`
+          );
+        }
+        setExamResults((prev) => dedupeExamResults(mergeExamResultRows(prev, [saved])));
+        showToast(
+          lang === 'bn'
+            ? `${studentName}-এর রেজাল্ট সংরক্ষণ হয়েছে`
+            : `Result saved for ${studentName}`
+        );
+      }}
+      onSaveResultsBatch={async (entries, contextLabel, options) => {
+        if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) {
+          throw new Error(
+            lang === 'bn'
+              ? 'নম্বর সংরক্ষণ করতে আপনার অ্যাকাউন্ট আনলক বা লগইন করুন।'
+              : 'Please sign in or unlock your account before saving.'
+          );
+        }
+        const outcome = await withPendingWriteTracking(
+          `একসাথে নম্বর (${entries.length} জন)`,
+          `Batch marks (${entries.length} students)`,
+          () =>
+            saveExamResultsBatch(
+              workspace.id,
+              activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+              hijriOffsetDays,
+              entries,
+              contextLabel,
+              {
+                previousResults: examResults,
+                subjects: examSubjects,
+                onChunkSaved: (savedIds, chunkMerged) => {
+                  if (chunkMerged.length > 0) {
+                    setExamResults((prev) =>
+                      dedupeExamResults(mergeExamResultRows(prev, chunkMerged))
+                    );
+                  }
+                  options?.onChunkSaved?.(savedIds, chunkMerged);
+                },
+              }
+            )
+        );
+        if (outcome?.mergedResults?.length) {
+          setExamResults((prev) =>
+            dedupeExamResults(mergeExamResultRows(prev, outcome.mergedResults))
+          );
+        }
+        if (outcome?.failedEntries?.length) {
+          const firstFail = outcome.failedEntries[0];
+          throw new Error(
+            lang === 'bn'
+              ? `${firstFail.studentName}${outcome.failedEntries.length > 1 ? ` ও আরও ${outcome.failedEntries.length - 1} জন` : ''}: ${firstFail.reason}`
+              : `${firstFail.studentName}${outcome.failedEntries.length > 1 ? ` +${outcome.failedEntries.length - 1} more` : ''}: ${firstFail.reason}`
+          );
+        }
+      }}
+      onQuickAddStudent={async (classId, nameBn) => {
+        if (!verifyUnlockOrPrompt('নতুন ছাত্র যোগ')) return null;
+        const trimmedName = nameBn.trim();
+        if (!trimmedName) return null;
+        const clsObj = classes.find((c) => c.id === classId);
+        const maxRoll = students
+          .filter(
+            (s) =>
+              s.classId === classId &&
+              (!s.enrollmentStatus || s.enrollmentStatus === 'active')
+          )
+          .reduce((m, s) => Math.max(m, Number(s.classRoll) || 0), 0);
+        const nextRoll = maxRoll + 1;
+        const admissionNo = `${workspace.academicYear}-${String(clsObj?.order ?? 1).padStart(2, '0')}${String(nextRoll).padStart(3, '0')}`;
+        const todayKey = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Dhaka',
+        }).format(new Date());
+        const payload: StudentFormPayload = {
+          admissionNo,
+          classRoll: nextRoll,
+          studentType: 'existing',
+          nameBn: trimmedName,
+          nameEn: '',
+          fatherName: '',
+          motherName: '',
+          birthDate: '',
+          birthRegNo: '',
+          bloodGroup: '',
+          classId,
+          section: 'ক',
+          guardianName: '',
+          guardianRelation: '',
+          guardianPhone: '',
+          guardianPhone2: '',
+          address: '',
+          admissionDate: todayKey,
+          submittedDocIds: [],
+          notes: 'রেজাল্ট লিস্ট থেকে দ্রুত যুক্ত (সম্পূর্ণ তথ্য পরে আপডেট করুন)',
+        };
+        const newId = await saveStudentAdmission(
+          workspace.id,
+          activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+          null,
+          payload,
+          docTypes,
+          hijriOffsetDays,
+          {
+            academicYear: workspace.academicYear,
+            canEditSensitiveFields:
+              portalRole === 'admin' ||
+              portalRole === 'head_teacher' ||
+              portalRole === 'moderator',
+          }
+        );
+        refreshCachedCollections(
+          'students',
+          'studentDirectory',
+          'enrollmentHistory',
+          'classes'
+        );
+        showToast(
+          lang === 'bn'
+            ? `${trimmedName} (রোল ${formatNumber(nextRoll, 'bn')}) দ্রুত যুক্ত হয়েছে`
+            : `Quick-added ${trimmedName} (Roll ${nextRoll})`
+        );
+        return {
+          id: newId,
+          ...payload,
+          docStatus: 'complete',
+          enrollmentStatus: 'active',
+          createdBy: verifiedEmail || 'office',
+          createdAt: null,
+          updatedAt: null,
+        } as StudentAdmission;
+      }}
+      onOpenSubjectSettings={() => {
+        navigateTo('settings', { settingsSec: 'subjects' });
+      }}
+      onPublishResults={async (input) => {
+        if (!verifyUnlockOrPrompt('ফলাফল প্রকাশ')) {
+          throw new Error(
+            lang === 'bn'
+              ? 'ফলাফল প্রকাশ করতে আপনার অ্যাকাউন্ট আনলক বা লগইন করুন।'
+              : 'Please sign in or unlock your account first.'
+          );
+        }
+        const outcome = await publishExamResults(
+          workspace.id,
+          activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+          hijriOffsetDays,
+          { ...input, subjects: input.subjects ?? examSubjects }
+        );
+        if (outcome?.mergedResults?.length) {
+          setExamResults((prev) =>
+            dedupeExamResults(mergeExamResultRows(prev, outcome.mergedResults))
+          );
+        } else {
+          refreshCachedCollections('examResults');
+        }
+      }}
+      canBackfillLegacy={
+        effectiveCanAdmin || (displayRole === 'head_teacher' && canManageSubjects)
+      }
+      onBackfillLegacy={async () => {
+        if (!verifyUnlockOrPrompt('পুরনো রেজাল্ট আপডেট')) return;
+        await backfillExamResultTerms(
+          workspace.id,
+          activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
+          examResults
+        );
+        refreshCachedCollections('examResults');
+      }}
+      examSchedules={examSchedules}
+      showPrivateContact={effectiveIsOfficeManager}
+      onSaveExamSchedule={async (payload) => {
+        if (!verifyUnlockOrPrompt('পরীক্ষার রুটিন সংরক্ষণ')) return;
+        await saveExamScheduleEntry(workspace.id, payload);
+        refreshCachedCollections('examSchedules');
+        showToast(lang === 'bn' ? 'পরীক্ষার রুটিন সংরক্ষিত হয়েছে' : 'Exam schedule saved');
+      }}
+      onDeleteExamSchedule={async (entry) => {
+        if (!verifyUnlockOrPrompt('পরীক্ষার রুটিন মুছে ফেলা')) return;
+        await deleteExamScheduleEntry(
+          workspace.id,
+          entry.id,
+          entry.subjectBn,
+          entry.classId
+        );
+        refreshCachedCollections('examSchedules');
+        showToast(lang === 'bn' ? 'পরীক্ষার রুটিন মুছে ফেলা হয়েছে' : 'Exam schedule deleted');
+      }}
+      onNotify={showToast}
+      onLogActivity={(entry) => {
+        if (!authUser) return;
+        void logWorkspaceActivity(workspace.id, {
+          moduleKey: 'results',
+          locationBn: 'পরীক্ষা ও একাডেমিক ট্রান্সক্রিপ্ট',
+          locationEn: 'Exams & Transcripts',
+          actionType: entry.actionType,
+          summaryBn: entry.summaryBn,
+          summaryEn: entry.summaryEn,
+          classId: entry.classId,
+          targetId: entry.targetId,
+          targetLabel: entry.targetLabel,
+          scope: 'academic',
+        });
+      }}
+    />
+  );
+}
