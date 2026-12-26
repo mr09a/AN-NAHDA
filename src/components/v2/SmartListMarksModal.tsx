@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -107,6 +107,27 @@ export function SmartListMarksModal({
     classBreakdown: Array<{ classId: string; classNameBn: string; count: number }>;
     offlineQueued: boolean;
   } | null>(null);
+
+  const wasOpenRef = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      setExamYear(normalizeExamYear(defaultYear));
+      setTerm(defaultTerm);
+      setFallbackClassId(defaultClassId);
+      setSaveError(null);
+      setParseError(null);
+      if (step === 'done') {
+        setStep('paste');
+        setRawText('');
+        setSections([]);
+        setConfirmOverwrite(false);
+        setConfirmSaveStep(false);
+        setQuickAddedStudents([]);
+        setDoneSummary(null);
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open, defaultYear, defaultTerm, defaultClassId, step]);
 
   useBackLayer(open, 'smart-list-marks-modal', () => {
     if (!saving) onClose();

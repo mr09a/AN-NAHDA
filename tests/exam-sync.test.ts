@@ -7,10 +7,12 @@ import {
   computeMaxServerTimestampMs,
   diffEditedSubjectIds,
   EXAM_DELTA_OVERLAP_MS,
+  mergeExamResultRows,
   mergeSubjectMarksMap,
   recalculateMergedExamSummary,
 } from '../src/lib/examSync';
-import type { ExamSubject, SubjectMarkEntry } from '../src/types/madrasa';
+import { dedupeExamResults } from '../src/lib/reportCard';
+import type { ExamResult, ExamSubject, SubjectMarkEntry } from '../src/types/madrasa';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 
@@ -171,5 +173,106 @@ describe('Real-time multi-device exam result sync & atomic subject merge', () =>
 
     const parserSrc = readText('src/lib/v2/smartMarkListParser.ts');
     expect(parserSrc).toContain('changedSubjectIds: Array.from(bundle.changedSubjectIds)');
+  });
+
+  it('dedupeExamResults prefers fresh optimistic localSavedAtMs saves over older server docs', () => {
+    const olderServer: ExamResult = {
+      id: '2026_annual_stu1',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা 2026',
+      studentId: 'stu1',
+      classId: 'class-6',
+      marksBySubject: { math: mark(70) },
+      totalObtained: 70,
+      totalFullMarks: 100,
+      gpa: 4,
+      letterGrade: 'A',
+      passed: true,
+      published: false,
+      updatedBy: 'Teacher A',
+      updatedAt: { seconds: 1700001000, nanoseconds: 0 },
+    };
+    const freshLocal: ExamResult = {
+      ...olderServer,
+      marksBySubject: { math: mark(70), arabic: mark(85) },
+      totalObtained: 155,
+      totalFullMarks: 200,
+      updatedAt: null,
+      localSavedAtMs: 1700002000 * 1000,
+    };
+
+    const deduped = dedupeExamResults([olderServer, freshLocal]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].marksBySubject.arabic?.total).toBe(85);
+  });
+
+  it('mergeExamResultRows blocks stale IndexedDB cache overwrites while accepting newer confirmed server writes', () => {
+    const freshLocal: ExamResult = {
+      id: '2026_annual_stu1',
+      examYear: '2026',
+      term: 'annual',
+      examTitle: 'বার্ষিক পরীক্ষা 2026',
+      studentId: 'stu1',
+      classId: 'class-6',
+      marksBySubject: { math: mark(88) },
+      totalObtained: 88,
+      totalFullMarks: 100,
+      gpa: 5,
+      letterGrade: 'A+',
+      passed: true,
+      published: false,
+      updatedBy: 'Sir',
+      updatedAt: null,
+      localSavedAtMs: 1700005000 * 1000,
+    };
+    const staleCache: ExamResult = {
+      ...freshLocal,
+      marksBySubject: {},
+      totalObtained: 0,
+      totalFullMarks: 0,
+      localSavedAtMs: undefined,
+      updatedAt: { seconds: 1700001000, nanoseconds: 0 },
+    };
+    const confirmedServer: ExamResult = {
+      ...freshLocal,
+      marksBySubject: { math: mark(88), arabic: mark(90) },
+      totalObtained: 178,
+      totalFullMarks: 200,
+      localSavedAtMs: undefined,
+      updatedAt: { seconds: 1700005005, nanoseconds: 0 },
+    };
+
+    const afterStale = mergeExamResultRows([freshLocal], [staleCache]);
+    expect(afterStale[0].marksBySubject.math?.total).toBe(88);
+
+    const afterServer = mergeExamResultRows(afterStale, [confirmedServer]);
+    expect(afterServer[0].marksBySubject.math?.total).toBe(88);
+    expect(afterServer[0].marksBySubject.arabic?.total).toBe(90);
+  });
+
+  it('enforces permanent reliability guards across batch saving, sync, reloads, and mark drafts', () => {
+    const svcSrc = readText('src/lib/workspaceService.ts');
+    expect(svcSrc).toContain('isTransientTxError');
+    expect(svcSrc).toContain('failedEntries');
+    expect(svcSrc).toContain('localSavedAtMs');
+    expect(svcSrc).toContain('deleteField()');
+
+    const appSrc = readText('src/App.tsx');
+    expect(appSrc).toContain('mergeExamResultRows');
+    expect(appSrc).toContain('[data-unsaved-work="true"]');
+    expect(appSrc).toContain('loadErrorsCountRef.current > 0');
+    expect(appSrc).toContain('examSubjectsLoaded');
+
+    const viewSrc = readText('src/components/ExamResultsView.tsx');
+    expect(viewSrc).toContain('subjectsLoaded = true');
+    expect(viewSrc).not.toContain('saved\n        ? { ...saved }\n        : { written: 0, mcq: 0, oral: 0, total: 0 }');
+
+    const panelSrc = readText('src/components/v2/TeacherExamToolsPanel.tsx');
+    expect(panelSrc).toContain('annahda_bulk_draft_v1:');
+    expect(panelSrc).toContain('data-unsaved-work={hasActiveUnsavedWork');
+
+    const smartModalSrc = readText('src/components/v2/SmartListMarksModal.tsx');
+    expect(smartModalSrc).toContain('wasOpenRef');
   });
 });

@@ -42,15 +42,16 @@ export function VerifyDocumentView() {
         {code && parsed && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-2 text-sm">
             <p className="flex items-center gap-2 font-bold text-emerald-900">
-              <BadgeCheck className="w-5 h-5" /> কোডটি আন-নাহদার আসল ফরম্যাটের
+              <BadgeCheck className="w-5 h-5 shrink-0" />
+              <span>কোডটি আন-নাহদার আসল ফরম্যাটের (Verified Format)</span>
             </p>
-            <p>নথি: <strong>{DOC_KIND_LABEL_BN[parsed.kind]}</strong></p>
-            <p>শিক্ষাবর্ষ: <strong>{parsed.year}</strong></p>
-            {className && <p>শ্রেণি: <strong>{className}</strong></p>}
-            {exam && <p>পরীক্ষা: <strong>{exam}</strong></p>}
-            <p className="font-mono text-xs break-all">{code}</p>
-            <p className="text-slate-600">
-              কাগজের নথির নাম, রোল ও কোড মিলিয়ে দেখুন। সন্দেহ হলে মাদ্রাসা অফিসে যোগাযোগ করুন।
+            <p>নথি / Document: <strong>{DOC_KIND_LABEL_BN[parsed.kind]}</strong></p>
+            <p>শিক্ষাবর্ষ / Session: <strong>{parsed.year}</strong></p>
+            {className && <p>শ্রেণি / Class: <strong>{className}</strong></p>}
+            {exam && <p>পরীক্ষা / Exam: <strong>{exam}</strong></p>}
+            <p className="font-mono text-xs break-all text-[#092C44] font-semibold">{code}</p>
+            <p className="text-slate-600 text-xs">
+              নিরাপত্তার স্বার্থে এই পেজে কোনো ব্যক্তিগত তথ্য (নাম, ফোন, ঠিকানা বা ফলাফল) দেখানো হয় না। কাগজের নথির কোড মিলিয়ে দেখুন; সন্দেহ হলে মাদ্রাসা অফিসে যোগাযোগ করুন।
             </p>
           </div>
         )}

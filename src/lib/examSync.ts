@@ -232,3 +232,64 @@ export function areExamResultsEffectivelyEqual(
   }
   return true;
 }
+
+/**
+ * Safely merges incoming exam result rows into current React state without letting
+ * an older IndexedDB cache snapshot overwrite a freshly committed local optimistic
+ * write (`localSavedAtMs` set while `updatedAt` is still null). Confirmed server
+ * timestamps (`updatedAt` > 0) replace equal or older records cleanly.
+ */
+export function mergeExamResultRows(
+  prevRows: ExamResult[],
+  incomingRows: ExamResult[],
+  options?: { preferIncomingConfirmed?: boolean }
+): ExamResult[] {
+  if (!incomingRows || incomingRows.length === 0) return prevRows;
+  const preferConfirmed = options?.preferIncomingConfirmed ?? true;
+  const byId = new Map<string, number>();
+  const next = prevRows.slice();
+  for (let i = 0; i < next.length; i += 1) {
+    byId.set(next[i].id, i);
+  }
+
+  for (const inc of incomingRows) {
+    const idx = byId.get(inc.id);
+    if (idx === undefined) {
+      byId.set(inc.id, next.length);
+      next.push(inc);
+      continue;
+    }
+    const existing = next[idx];
+    const incServerMs = inc.updatedAt ? timestampToMillis(inc.updatedAt) : 0;
+    const prevServerMs = existing.updatedAt ? timestampToMillis(existing.updatedAt) : 0;
+    const incLocalMs = typeof inc.localSavedAtMs === 'number' ? inc.localSavedAtMs : 0;
+    const prevLocalMs = typeof existing.localSavedAtMs === 'number' ? existing.localSavedAtMs : 0;
+
+    // Never let an un-confirmed/stale cache read downgrade a newer optimistic local save
+    if (prevLocalMs > 0 && incLocalMs === 0) {
+      // Wait: if incoming is a fresh confirmed server snapshot (and we want confirmed server state)
+      // ONLY replace if server timestamp >= prevLocalMs - 10s OR incoming actually contains all prev subjects.
+      const prevKeys = Object.keys(existing.marksBySubject || {});
+      const incMarks = inc.marksBySubject || {};
+      const keepsAllLocalMarks = prevKeys.every((k) =>
+        areMarkEntriesEqual(existing.marksBySubject?.[k], incMarks[k])
+      );
+      if (preferConfirmed && incServerMs > 0 && (keepsAllLocalMarks || incServerMs >= prevLocalMs - 10_000)) {
+        next[idx] = inc;
+      }
+      continue;
+    }
+
+    if (incLocalMs > 0 && prevLocalMs > 0 && incLocalMs < prevLocalMs) {
+      continue;
+    }
+
+    if (incServerMs > 0 && prevServerMs > 0 && incServerMs < prevServerMs) {
+      continue;
+    }
+
+    next[idx] = inc;
+  }
+
+  return next;
+}

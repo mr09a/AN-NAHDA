@@ -707,9 +707,7 @@ export function buildMarksheetBatchBundle(input: {
         academicYear: year,
         student: stu,
         className: cls.nameEn || cls.nameBn,
-        examLabel: isComplete
-          ? `${examTitle} · GPA ${displayGpa.toFixed(2)} (${displayLetterGrade})`
-          : `${examTitle} · Incomplete (${enteredCount}/${subjectRows.length})`,
+        examLabel: examTitle,
       });
 
       const { remarkBn, remarkEn } =

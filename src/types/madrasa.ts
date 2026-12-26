@@ -500,6 +500,8 @@ export interface ExamResult {
   meritPosition?: number | null;
   updatedBy: string;
   updatedAt: Timestamp | null;
+  /** In-memory monotonic timestamp of a freshly saved optimistic/pending write (never persisted to Firestore). */
+  localSavedAtMs?: number;
 }
 
 /**

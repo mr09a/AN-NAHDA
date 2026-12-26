@@ -97,6 +97,7 @@ import {
 import {
   computeDeltaCursorSinceMs,
   computeMaxServerTimestampMs,
+  mergeExamResultRows,
 } from './lib/examSync';
 import { examResultId, normalizeExamYear, resultTerm } from './lib/reportCard';
 import {
@@ -403,6 +404,7 @@ export default function App() {
   const [guardians, setGuardians] = useState<GuardianProfile[]>([]);
   const [guardianLinks, setGuardianLinks] = useState<GuardianLink[]>([]);
   const [examSubjects, setExamSubjects] = useState<ExamSubject[]>([]);
+  const [examSubjectsLoaded, setExamSubjectsLoaded] = useState(false);
   const [examResults, setExamResults] = useState<ExamResult[]>([]);
   const [examSchedules, setExamSchedules] = useState<ExamScheduleEntry[]>([]);
   const [feePayments, setFeePayments] = useState<FeePayment[]>([]);
@@ -418,6 +420,8 @@ export default function App() {
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
   const [loadErrors, setLoadErrors] = useState<FormattedLoadError[]>([]);
+  const loadErrorsCountRef = useRef(0);
+  loadErrorsCountRef.current = loadErrors.length;
   const [usingPhoneCache, setUsingPhoneCache] = useState(false);
   const [listenerRetryNonce, setListenerRetryNonce] = useState(0);
   const [manualSyncNonce, setManualSyncNonce] = useState(0);
@@ -449,7 +453,13 @@ export default function App() {
     const updateOnline = () => {
       const online = navigator.onLine;
       setIsOnline(online);
-      if (online && Date.now() >= quotaExhaustedUntilRef.current) {
+      // Avoid restarting every collection loader on transient mobile network flickers
+      // once initial data is already hydrated cleanly; only retry if initial load failed/incomplete.
+      if (
+        online &&
+        Date.now() >= quotaExhaustedUntilRef.current &&
+        (!hasLoadedDataRef.current || loadErrorsCountRef.current > 0)
+      ) {
         setListenerRetryNonce((n) => n + 1);
       }
     };
@@ -1174,6 +1184,7 @@ export default function App() {
         deltaCollection?: string;
         deltaField?: 'updatedAt' | 'createdAt';
         sortRows?: (rows: T[]) => T[];
+        onLoaded?: () => void;
       }
     ) => {
       const pageSize = options?.pageSize ?? 200;
@@ -1187,6 +1198,9 @@ export default function App() {
       let hasKnownCache = false;
       const applyRows = (rows: T[]) => {
         setter(options?.sortRows ? options.sortRows(rows) : rows);
+      };
+      const notifyLoaded = () => {
+        if (!disposed) options?.onLoaded?.();
       };
       const readCacheOnly = async (allowEmptyUpdate = false) => {
         try {
@@ -1227,6 +1241,7 @@ export default function App() {
           Date.now() >= quotaExhaustedUntilRef.current;
         if (!canHitServer) {
           if (hasCached) setUsingPhoneCache(true);
+          notifyLoaded();
           markDataLoaded();
           return;
         }
@@ -1243,6 +1258,7 @@ export default function App() {
         };
         if (!shouldForceScoped && !shouldRefreshFromServer(activeWorkspaceId, path, ttlMs, hasCached)) {
           markResultsReadyIfApplicable();
+          notifyLoaded();
           markDataLoaded();
           return;
         }
@@ -1289,6 +1305,7 @@ export default function App() {
                 markCollectionSynced(activeWorkspaceId, path);
               }
               markResultsReadyIfApplicable();
+              notifyLoaded();
               setUsingPhoneCache(false);
               markDataLoaded();
               return;
@@ -1323,9 +1340,11 @@ export default function App() {
             : Date.now();
           markFullSynced(activeWorkspaceId, path, fullCursorMs);
           markResultsReadyIfApplicable();
+          notifyLoaded();
           setUsingPhoneCache(false);
           markDataLoaded();
         } catch (err) {
+          notifyLoaded();
           if (!hasCached) onErr(path)(err);
           else setUsingPhoneCache(true);
         }
@@ -1343,6 +1362,7 @@ export default function App() {
         deltaCollection?: string;
         deltaField?: 'updatedAt' | 'createdAt';
         sortRows?: (rows: T[]) => T[];
+        onLoaded?: () => void;
       }
     ) =>
       loadCachedFirst<T>(baseQuery, path, setter, {
@@ -1353,6 +1373,7 @@ export default function App() {
         deltaCollection: options?.deltaCollection,
         deltaField: options?.deltaField,
         sortRows: options?.sortRows,
+        onLoaded: options?.onLoaded,
       });
 
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
@@ -1427,6 +1448,7 @@ export default function App() {
             deltaCollection: 'examSubjects',
             deltaField: 'updatedAt',
             sortRows: sortByOrder,
+            onLoaded: () => setExamSubjectsLoaded(true),
           }
         );
         // Accountant (moderator) never loads exam results.
@@ -1434,7 +1456,7 @@ export default function App() {
           loadPaged<ExamResult>(
             query(col('examResults')),
             'examResults',
-            (rows) => setExamResults(dedupeExamResults(rows)),
+            (rows) => setExamResults((prev) => dedupeExamResults(mergeExamResultRows(prev, rows))),
             {
               ttlMs: RESULTS_SYNC_TTL_MS,
               deltaCollection: 'examResults',
@@ -1637,12 +1659,13 @@ export default function App() {
             deltaCollection: 'examSubjects',
             deltaField: 'updatedAt',
             sortRows: sortByOrder,
+            onLoaded: () => setExamSubjectsLoaded(true),
           }
         );
         loadPaged<ExamResult>(
           query(col('examResults')),
           'examResults',
-          (rows) => setExamResults(dedupeExamResults(rows)),
+          (rows) => setExamResults((prev) => dedupeExamResults(mergeExamResultRows(prev, rows))),
           {
             ttlMs: RESULTS_SYNC_TTL_MS,
             deltaCollection: 'examResults',
@@ -1881,9 +1904,13 @@ export default function App() {
         const incoming: ExamResult[] = [];
         const confirmedServerRows: Array<{ updatedAt?: unknown }> = [];
         for (const docSnap of snap.docs) {
+          const raw = docSnap.data() as Omit<ExamResult, 'id'>;
           const data = {
             id: docSnap.id,
-            ...(docSnap.data() as Omit<ExamResult, 'id'>),
+            ...raw,
+            ...(docSnap.metadata.hasPendingWrites && !raw.updatedAt
+              ? { localSavedAtMs: Date.now() }
+              : {}),
           } as ExamResult;
           incoming.push(data);
           if (!docSnap.metadata.hasPendingWrites && data.updatedAt) {
@@ -1891,7 +1918,7 @@ export default function App() {
           }
         }
         if (incoming.length > 0) {
-          setExamResults((prev) => dedupeExamResults(mergeRowsById(prev, incoming)));
+          setExamResults((prev) => dedupeExamResults(mergeExamResultRows(prev, incoming)));
         }
         const serverMax = computeMaxServerTimestampMs(confirmedServerRows);
         if (serverMax > highestConfirmedCursorMs) {
@@ -1955,7 +1982,7 @@ export default function App() {
           web.hasNewerWebBuild &&
           isRunningInsideBundledApk() &&
           autoSyncEnabled &&
-          !document.querySelector('[role="dialog"]')
+          !document.querySelector('[role="dialog"], [data-unsaved-work="true"]')
         ) {
           // Inside bundled APK when user opted in to Auto-Sync: switch cleanly to GitHub Pages live portal
           void applyCleanWebUpdateAndReload(web.pagesUrl);
@@ -5512,6 +5539,7 @@ export default function App() {
               classes={classes}
               students={displayRole === 'guardian' ? effectiveGuardianStudents : students}
               examSubjects={examSubjects}
+              subjectsLoaded={examSubjectsLoaded}
               examResults={
                 displayRole === 'guardian'
                   ? examResults.filter((r) => effectiveGuardianStudentIdSet.has(r.studentId))
@@ -5557,7 +5585,13 @@ export default function App() {
                 );
               }}
               onSaveResult={async (result, studentName, meta) => {
-                if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
+                if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) {
+                  throw new Error(
+                    lang === 'bn'
+                      ? 'নম্বর সংরক্ষণ করতে আপনার অ্যাকাউন্ট আনলক বা লগইন করুন।'
+                      : 'Please sign in or unlock your account before saving.'
+                  );
+                }
                 const rTerm = resultTerm(result);
                 const rYear = normalizeExamYear(result.examYear);
                 const rId = examResultId(rYear, rTerm, result.studentId);
@@ -5588,11 +5622,14 @@ export default function App() {
                       }
                     )
                 );
-                if (saved) {
-                  setExamResults((prev) => dedupeExamResults(mergeRowsById(prev, [saved])));
-                } else {
-                  refreshCachedCollections('examResults');
+                if (!saved) {
+                  throw new Error(
+                    lang === 'bn'
+                      ? `${studentName}-এর নম্বর সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।`
+                      : `Could not save marks for ${studentName}. Please try again.`
+                  );
                 }
+                setExamResults((prev) => dedupeExamResults(mergeExamResultRows(prev, [saved])));
                 showToast(
                   lang === 'bn'
                     ? `${studentName}-এর রেজাল্ট সংরক্ষণ হয়েছে`
@@ -5600,7 +5637,13 @@ export default function App() {
                 );
               }}
               onSaveResultsBatch={async (entries, contextLabel, options) => {
-                if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) return;
+                if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) {
+                  throw new Error(
+                    lang === 'bn'
+                      ? 'নম্বর সংরক্ষণ করতে আপনার অ্যাকাউন্ট আনলক বা লগইন করুন।'
+                      : 'Please sign in or unlock your account before saving.'
+                  );
+                }
                 const outcome = await withPendingWriteTracking(
                   `একসাথে নম্বর (${entries.length} জন)`,
                   `Batch marks (${entries.length} students)`,
@@ -5617,7 +5660,7 @@ export default function App() {
                         onChunkSaved: (savedIds, chunkMerged) => {
                           if (chunkMerged.length > 0) {
                             setExamResults((prev) =>
-                              dedupeExamResults(mergeRowsById(prev, chunkMerged))
+                              dedupeExamResults(mergeExamResultRows(prev, chunkMerged))
                             );
                           }
                           options?.onChunkSaved?.(savedIds, chunkMerged);
@@ -5627,10 +5670,16 @@ export default function App() {
                 );
                 if (outcome?.mergedResults?.length) {
                   setExamResults((prev) =>
-                    dedupeExamResults(mergeRowsById(prev, outcome.mergedResults))
+                    dedupeExamResults(mergeExamResultRows(prev, outcome.mergedResults))
                   );
-                } else {
-                  refreshCachedCollections('examResults');
+                }
+                if (outcome?.failedEntries?.length) {
+                  const firstFail = outcome.failedEntries[0];
+                  throw new Error(
+                    lang === 'bn'
+                      ? `${firstFail.studentName}${outcome.failedEntries.length > 1 ? ` ও আরও ${outcome.failedEntries.length - 1} জন` : ''}: ${firstFail.reason}`
+                      : `${firstFail.studentName}${outcome.failedEntries.length > 1 ? ` +${outcome.failedEntries.length - 1} more` : ''}: ${firstFail.reason}`
+                  );
                 }
               }}
               onQuickAddStudent={async (classId, nameBn) => {
@@ -5712,7 +5761,13 @@ export default function App() {
                 navigateTo('settings', { settingsSec: 'subjects' });
               }}
               onPublishResults={async (input) => {
-                if (!verifyUnlockOrPrompt('ফলাফল প্রকাশ')) return;
+                if (!verifyUnlockOrPrompt('ফলাফল প্রকাশ')) {
+                  throw new Error(
+                    lang === 'bn'
+                      ? 'ফলাফল প্রকাশ করতে আপনার অ্যাকাউন্ট আনলক বা লগইন করুন।'
+                      : 'Please sign in or unlock your account first.'
+                  );
+                }
                 const outcome = await publishExamResults(
                   workspace.id,
                   activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
@@ -5721,7 +5776,7 @@ export default function App() {
                 );
                 if (outcome?.mergedResults?.length) {
                   setExamResults((prev) =>
-                    dedupeExamResults(mergeRowsById(prev, outcome.mergedResults))
+                    dedupeExamResults(mergeExamResultRows(prev, outcome.mergedResults))
                   );
                 } else {
                   refreshCachedCollections('examResults');

@@ -126,6 +126,45 @@ function buildInitialDraft(
   };
 }
 
+type PersistedDraftMap = Record<string, Pick<DraftRow, 'totalStr' | 'writtenStr' | 'mcqStr' | 'oralStr'>>;
+
+function readSessionDrafts(key: string): PersistedDraftMap {
+  if (!key || typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as PersistedDraftMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSessionDrafts(key: string, drafts: Record<string, DraftRow>): void {
+  if (!key || typeof window === 'undefined') return;
+  try {
+    const dirtyMap: PersistedDraftMap = {};
+    let count = 0;
+    for (const [stuId, row] of Object.entries(drafts)) {
+      if (!row?.dirty) continue;
+      dirtyMap[stuId] = {
+        totalStr: row.totalStr,
+        writtenStr: row.writtenStr,
+        mcqStr: row.mcqStr,
+        oralStr: row.oralStr,
+      };
+      count += 1;
+    }
+    if (count === 0) {
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, JSON.stringify(dirtyMap));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function TeacherExamToolsPanel({
   mode,
   onModeChange,
@@ -183,22 +222,39 @@ export function TeacherExamToolsPanel({
     [sortedSubjects, selectedSubjectId]
   );
 
+  const draftStorageKey =
+    classObj?.id && activeSubject?.id
+      ? `annahda_bulk_draft_v1:${classObj.id}|${activeSubject.id}|${examYear}|${term}`
+      : '';
+
   // Initialize drafts when switching class/subject/term/year/entryMode.
-  // Live Firestore snapshots (e.g. while saving mid-batch) MUST NOT wipe unsaved dirty rows.
+  // Live Firestore snapshots (e.g. while saving mid-batch) MUST NOT wipe unsaved dirty rows,
+  // and transient activeSubject null flickers must preserve in-memory edits.
   useEffect(() => {
     if (!activeSubject) {
-      lastDraftContextKeyRef.current = '';
-      setDrafts({});
       return;
     }
     const contextKey = `${classObj?.id || ''}|${activeSubject.id}|${examYear}|${term}|${entryMode}`;
     const isContextSwitch = lastDraftContextKeyRef.current !== contextKey;
     if (isContextSwitch) {
       lastDraftContextKeyRef.current = contextKey;
+      const backedUp = readSessionDrafts(draftStorageKey);
       const next: Record<string, DraftRow> = {};
       for (const stu of classStudents) {
-        const existing = resultsByStudentId.get(stu.id)?.marksBySubject?.[activeSubject.id];
-        next[stu.id] = buildInitialDraft(activeSubject, existing, false);
+        const savedBackup = backedUp[stu.id];
+        if (savedBackup) {
+          next[stu.id] = {
+            mode: entryMode,
+            totalStr: savedBackup.totalStr ?? '',
+            writtenStr: savedBackup.writtenStr ?? '',
+            mcqStr: savedBackup.mcqStr ?? '',
+            oralStr: savedBackup.oralStr ?? '',
+            dirty: true,
+          };
+        } else {
+          const existing = resultsByStudentId.get(stu.id)?.marksBySubject?.[activeSubject.id];
+          next[stu.id] = buildInitialDraft(activeSubject, existing, false);
+        }
       }
       setDrafts(next);
       setConfirmReset(false);
@@ -228,7 +284,12 @@ export function TeacherExamToolsPanel({
       }
       return changed ? next : prev;
     });
-  }, [classObj?.id, activeSubject, classStudents, resultsByStudentId, examYear, term, entryMode]);
+  }, [classObj?.id, activeSubject, draftStorageKey, classStudents, resultsByStudentId, examYear, term, entryMode]);
+
+  useEffect(() => {
+    if (!draftStorageKey) return;
+    writeSessionDrafts(draftStorageKey, drafts);
+  }, [draftStorageKey, drafts]);
 
   const analyticsRows = useMemo(
     () =>
@@ -345,7 +406,6 @@ export function TeacherExamToolsPanel({
     setSavingAll(true);
     setSaveProgress({ done: 0, total: pendingWrites.length });
     const savedIdSet = new Set<string>();
-    let failedStu: StudentAdmission | null = null;
     try {
       const prepared = pendingWrites.map(({ stu, entry }) => ({
         stu,
@@ -364,7 +424,6 @@ export function TeacherExamToolsPanel({
       }));
 
       if (onSaveResultsBatch) {
-        failedStu = prepared[0]?.stu || null;
         await onSaveResultsBatch(
           prepared.map((p) => ({
             result: p.result,
@@ -376,8 +435,6 @@ export function TeacherExamToolsPanel({
           {
             onChunkSaved: (chunkStudentIds) => {
               for (const id of chunkStudentIds) savedIdSet.add(id);
-              const nextPending = prepared.find((p) => !savedIdSet.has(p.stu.id));
-              failedStu = nextPending?.stu || null;
               setSaveProgress({ done: savedIdSet.size, total: prepared.length });
               setDrafts((prev) => {
                 const next: Record<string, DraftRow> = { ...prev };
@@ -394,7 +451,6 @@ export function TeacherExamToolsPanel({
       } else {
         for (let i = 0; i < prepared.length; i++) {
           const { stu, result, isRemoval } = prepared[i];
-          failedStu = stu;
           await onSaveResult(result, stu.nameBn, {
             changedSubjectIds: isRemoval ? [] : [activeSubject.id],
             removedSubjectIds: isRemoval ? [activeSubject.id] : [],
@@ -434,9 +490,13 @@ export function TeacherExamToolsPanel({
             ? 'নেটওয়ার্ক বা সংরক্ষণ ত্রুটি'
             : 'Network or save error';
       setErrorMsg(
-        bn
-          ? `মোট ${formatNumber(pendingWrites.length, 'bn')} জনের মধ্যে ${formatNumber(savedIdSet.size, 'bn')} জন সেভ হয়েছে। ${failedStu ? `${failedStu.nameBn}-এ` : 'মাঝপথে'} আটকে গেছে: ${reason}। বাকি ${formatNumber(remaining, 'bn')} জন এখনো অসংরক্ষিত — আবার "সব নম্বর সেভ করুন" চাপুন।`
-          : `Saved ${savedIdSet.size} of ${pendingWrites.length}. Stopped at ${failedStu?.nameBn || 'mid-batch'}: ${reason}. ${remaining} student(s) remain unsaved — tap "Save All" again.`
+        savedIdSet.size > 0
+          ? bn
+            ? `মোট ${formatNumber(pendingWrites.length, 'bn')} জনের মধ্যে ${formatNumber(savedIdSet.size, 'bn')} জন সংরক্ষণ হয়েছে। বাকি ${formatNumber(remaining, 'bn')} জন এখনো অসংরক্ষিত (${reason}) — আবার "সব নম্বর সেভ করুন" চাপুন।`
+            : `Saved ${savedIdSet.size} of ${pendingWrites.length}. ${remaining} student(s) remain unsaved (${reason}) — tap "Save All" again.`
+          : bn
+            ? `কোনো নম্বর সংরক্ষণ হয়নি: ${reason}। আপনার লেখা নম্বর নিরাপদ আছে — ঠিক করে আবার "সব নম্বর সেভ করুন" চাপুন।`
+            : `Nothing saved: ${reason}. Your entered marks are kept safe — tap "Save All" again.`
       );
     } finally {
       setSavingAll(false);
@@ -452,6 +512,7 @@ export function TeacherExamToolsPanel({
       next[stu.id] = buildInitialDraft(activeSubject, existing, false);
     }
     setDrafts(next);
+    writeSessionDrafts(draftStorageKey, next);
     setConfirmReset(false);
     setErrorMsg(null);
   };
@@ -466,8 +527,14 @@ export function TeacherExamToolsPanel({
     nextEl?.select();
   };
 
+  const hasActiveUnsavedWork =
+    (mode === 'bulk_entry' && bulkEntryStarted) || dirtyRows.length > 0 || savingAll;
+
   return (
-    <section className="space-y-4">
+    <section
+      className="space-y-4"
+      data-unsaved-work={hasActiveUnsavedWork ? 'true' : undefined}
+    >
       {/* Sub-navigation bar shown only in Analytics & Blank Sheet tools */}
       {mode !== 'bulk_entry' && (
         <div className="bg-white border border-slate-200 rounded-xl p-2 flex flex-wrap items-center justify-between gap-2">

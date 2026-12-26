@@ -28,8 +28,8 @@ function imageElementToDataUrl(img: HTMLImageElement): string | null {
     if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
       return null;
     }
-    // Embed up to 512px so centered 350px watermarks stay razor-sharp in downloads & print
-    const scale = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
+    // Embed up to 768px so centered watermarks stay razor-sharp in downloads & print
+    const scale = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -116,10 +116,10 @@ function inlinePrintableImages(sourceEl: HTMLElement, cloneEl: HTMLElement): boo
       ? 'block'
       : cloneImg.style.display || 'inline-block';
     cloneImg.style.visibility = 'visible';
-    cloneImg.style.opacity = isWatermark ? '0.18' : '1';
+    cloneImg.style.opacity = isWatermark ? '0.4' : '1';
     if (isWatermark) {
-      cloneImg.style.borderRadius = '9999px';
-      cloneImg.style.overflow = 'hidden';
+      cloneImg.style.mixBlendMode = 'multiply';
+      cloneImg.style.filter = 'grayscale(100%) brightness(1.48) contrast(0.75)';
     }
   });
 
@@ -261,7 +261,7 @@ export function buildStandalonePrintableHtml(
   <title>${safeTitle}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Noto+Serif+Bengali:wght@400;600;700&display=swap" rel="stylesheet" />
   ${styleTags}
   <style>
     /* A4 portrait, full page. Explicit 210x297mm so Android Chrome
@@ -278,6 +278,15 @@ export function buildStandalonePrintableHtml(
       padding: 14px;
       height: auto !important;
       overflow: visible !important;
+    }
+    .marksheet-sheet,
+    .marksheet-sheet * {
+      font-family: "Times New Roman", Times, "Noto Serif Bengali", "Hind Siliguri", Georgia, serif !important;
+    }
+    .marksheet-sheet .marksheet-watermark {
+      filter: grayscale(100%) !important;
+      opacity: 0.4 !important;
+      mix-blend-mode: multiply !important;
     }
     .ah-export-toolbar {
       max-width: 920px;
@@ -427,6 +436,9 @@ export function buildStandalonePrintableHtml(
       .marksheet-sheet .marksheet-inner-frame > * + * {
         margin-top: 6px !important;
       }
+      .marksheet-sheet .marksheet-body-zone {
+        position: relative !important;
+      }
       .marksheet-sheet .marksheet-watermark-layer {
         position: absolute !important;
         inset: 0 !important;
@@ -444,21 +456,22 @@ export function buildStandalonePrintableHtml(
         translate: none !important;
         display: block !important;
         visibility: visible !important;
-        width: 320px !important;
-        height: 320px !important;
-        max-width: none !important;
+        width: 58% !important;
+        max-width: 430px !important;
+        max-height: 98% !important;
+        height: auto !important;
+        aspect-ratio: 1 / 1 !important;
+        object-fit: contain !important;
         margin: 0 !important;
-        border-radius: 9999px !important;
-        overflow: hidden !important;
-        border: 2.5px solid rgba(9, 44, 68, 0.28) !important;
-        filter: contrast(1.2) saturate(1.1) !important;
-        opacity: 0.18 !important;
+        mix-blend-mode: multiply !important;
+        filter: grayscale(100%) brightness(1.48) contrast(0.75) !important;
+        opacity: 0.4 !important;
         z-index: 0 !important;
         pointer-events: none !important;
       }
       .marksheet-sheet .marksheet-inner-frame > *:last-child {
         margin-top: auto !important;
-        padding-top: 12px !important;
+        padding-top: 18px !important;
       }
       .marksheet-sheet img:not(.marksheet-watermark):not(.marksheet-footer-qr):not(.marksheet-header-logo):not(.marksheet-header-qr) {
         width: 52px !important;
@@ -469,23 +482,31 @@ export function buildStandalonePrintableHtml(
         flex-wrap: nowrap !important;
         align-items: flex-start !important;
         justify-content: space-between !important;
-        gap: 12px !important;
+        gap: 10px !important;
+      }
+      .marksheet-sheet .marksheet-header-left {
+        min-width: 96px !important;
+        display: flex !important;
+        justify-content: center !important;
+      }
+      .marksheet-sheet .marksheet-header-right {
+        min-width: 96px !important;
       }
       .marksheet-sheet .marksheet-header-logo {
-        width: 56px !important;
-        height: 56px !important;
+        width: 82px !important;
+        height: 82px !important;
       }
       .marksheet-sheet .marksheet-header-qr {
-        width: 56px !important;
-        height: 56px !important;
+        width: 60px !important;
+        height: 60px !important;
       }
       .marksheet-sheet .marksheet-footer-qr {
         width: 48px !important;
         height: 48px !important;
       }
       .marksheet-sheet h2 {
-        font-size: 17px !important;
-        line-height: 1.2 !important;
+        font-size: 18px !important;
+        line-height: 1.18 !important;
       }
       .marksheet-sheet .marksheet-info-row {
         display: grid !important;
@@ -504,19 +525,19 @@ export function buildStandalonePrintableHtml(
       }
       .marksheet-sheet .marksheet-summary-grid {
         display: grid !important;
-        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-        gap: 8px !important;
-        padding: 6px 10px !important;
+        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        gap: 0 !important;
+        padding: 0 !important;
         font-size: 10.5px !important;
       }
       .marksheet-sheet table.marksheet-grading-table {
         width: auto !important;
-        font-size: 8.5px !important;
+        font-size: 7.5px !important;
       }
       .marksheet-sheet table.marksheet-grading-table th,
       .marksheet-sheet table.marksheet-grading-table td {
-        padding: 1.5px 5px !important;
-        line-height: 1.15 !important;
+        padding: 1px 4px !important;
+        line-height: 1.12 !important;
         white-space: nowrap !important;
       }
       .marksheet-sheet .marksheet-bottom-boxes {
@@ -547,48 +568,48 @@ export function buildStandalonePrintableHtml(
         overflow-wrap: break-word;
       }
       .marksheet-sheet[data-high-subject-count="true"] {
-        padding: 5px !important;
+        padding: 6px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-inner-frame {
-        padding: 8px 12px !important;
+        padding: 12px 14px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] > * + *,
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-inner-frame > * + * {
-        margin-top: 4px !important;
+        margin-top: 8px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-watermark-layer {
         margin: 0 !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-header-logo {
-        width: 44px !important;
-        height: 44px !important;
+        width: 76px !important;
+        height: 76px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-header-qr {
-        width: 48px !important;
-        height: 48px !important;
+        width: 58px !important;
+        height: 58px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-footer-qr {
         width: 40px !important;
         height: 40px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] h2 {
-        font-size: 15.5px !important;
+        font-size: 18px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-student-grid {
-        font-size: 9.5px !important;
-        line-height: 1.2 !important;
-        padding: 4px 8px !important;
+        font-size: 11px !important;
+        line-height: 1.32 !important;
+        padding: 7px 10px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] table:not(.marksheet-grading-table) {
-        font-size: 9.8px !important;
+        font-size: 10.5px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-subject-en {
-        font-size: 9px !important;
+        font-size: 9.5px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] th,
       .marksheet-sheet[data-high-subject-count="true"] td {
-        padding: 2px 4px !important;
-        line-height: 1.18 !important;
+        padding: 4.5px 6px !important;
+        line-height: 1.24 !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table {
         width: auto !important;
@@ -596,17 +617,22 @@ export function buildStandalonePrintableHtml(
       }
       .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table th,
       .marksheet-sheet[data-high-subject-count="true"] table.marksheet-grading-table td {
-        padding: 1px 4px !important;
-        line-height: 1.1 !important;
+        padding: 1.5px 4px !important;
+        line-height: 1.12 !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes th,
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-bottom-boxes td {
-        padding: 1.5px 4px !important;
-        font-size: 9px !important;
+        padding: 2px 5px !important;
+        font-size: 9.5px !important;
+      }
+      .marksheet-sheet[data-high-subject-count="true"] .marksheet-summary-grid > div {
+        padding: 9px 8px !important;
       }
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-inner-frame > *:last-child,
       .marksheet-sheet[data-high-subject-count="true"] .marksheet-signature-footer {
-        padding-top: 8px !important;
+        margin-top: auto !important;
+        padding-top: 24px !important;
+        padding-bottom: 10px !important;
       }
       img:not(.marksheet-watermark) {
         display: inline-block !important;

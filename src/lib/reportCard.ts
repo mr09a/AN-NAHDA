@@ -128,32 +128,59 @@ export function averagePercent(
 }
 
 function updatedMillis(result: ExamResult): number {
-  return timestampToMillis(result.updatedAt);
+  const serverMs = timestampToMillis(result.updatedAt);
+  if (serverMs > 0) return serverMs;
+  if (typeof result.localSavedAtMs === 'number' && Number.isFinite(result.localSavedAtMs) && result.localSavedAtMs > 0) {
+    return result.localSavedAtMs;
+  }
+  return 0;
 }
 
 /**
  * Collapse duplicates for the same student/year/term — e.g. a legacy
  * `${year}_${studentId}` document next to its term-scoped copy. The
- * term-scoped, explicitly-published-flagged, most recently updated record
- * wins; the legacy document itself is never modified or deleted here.
+ * canonical term-scoped, explicitly-published-flagged, most recently
+ * updated (including fresh pending local saves) record wins; legacy
+ * documents are never modified or deleted here.
  */
 export function dedupeExamResults(results: ExamResult[]): ExamResult[] {
   const byKey = new Map<string, ExamResult>();
   for (const result of results) {
     if (!result.studentId) continue;
-    const key = `${normalizeExamYear(result.examYear)}_${resultTerm(result)}_${result.studentId}`;
+    const normYear = normalizeExamYear(result.examYear);
+    const term = resultTerm(result);
+    const key = `${normYear}_${term}_${result.studentId}`;
     const current = byKey.get(key);
     if (!current) {
       byKey.set(key, result);
       continue;
     }
+    const canonicalId = examResultId(normYear, term, result.studentId);
     const score = (r: ExamResult) =>
-      (isExamTerm(r.term) ? 2 : 0) + (typeof r.published === 'boolean' ? 1 : 0);
-    if (
-      score(result) > score(current) ||
-      (score(result) === score(current) && updatedMillis(result) > updatedMillis(current))
-    ) {
+      (r.id === canonicalId ? 4 : 0) +
+      (isExamTerm(r.term) ? 2 : 0) +
+      (typeof r.published === 'boolean' ? 1 : 0);
+    const sRes = score(result);
+    const sCur = score(current);
+    if (sRes > sCur) {
       byKey.set(key, result);
+      continue;
+    }
+    if (sRes < sCur) continue;
+
+    const msRes = updatedMillis(result);
+    const msCur = updatedMillis(current);
+    // A confirmed timestamp vs an in-flight local pending write that has neither
+    // server updatedAt nor localSavedAtMs: prefer later array item if same timestamp,
+    // and never let an older record beat a newer local save.
+    if (msRes > msCur) {
+      byKey.set(key, result);
+    } else if (msRes === msCur) {
+      const countRes = Object.keys(result.marksBySubject || {}).length;
+      const countCur = Object.keys(current.marksBySubject || {}).length;
+      if (countRes >= countCur) {
+        byKey.set(key, result);
+      }
     }
   }
   return Array.from(byKey.values());
