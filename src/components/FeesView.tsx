@@ -206,7 +206,7 @@ export function FeesView({
   );
 
   const [subTab, setSubTab] = useState<'collection' | 'structure'>('collection');
-  const [selectedClassId, setSelectedClassId] = useState<string>('all');
+  const [selectedClassId, setSelectedClassId] = useState<string>(() => sortedClasses[0]?.id || 'all');
   const [collectKind, setCollectKind] = useState<CollectFeeKind>('monthly');
   const currentMonthKey = String(new Date().getMonth() + 1).padStart(2, '0');
   const [monthKey, setMonthKey] = useState<string>(currentMonthKey);
@@ -760,9 +760,6 @@ export function FeesView({
                   onChange={(e) => setSelectedClassId(e.target.value)}
                   className="w-full min-h-[48px] px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
                 >
-                  <option value="all">
-                    {lang === 'bn' ? 'সকল শ্রেণি (প্লে–১০ম)' : 'All Classes'}
-                  </option>
                   {sortedClasses.map((c) => (
                     <option key={c.id} value={c.id}>
                       {lang === 'bn' ? c.nameBn : c.nameEn}
