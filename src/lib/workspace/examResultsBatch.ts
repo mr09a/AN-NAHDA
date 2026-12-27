@@ -79,7 +79,7 @@ export async function commitExamResultsBatchDirect(
       );
     }
     await batch.commit();
-    await packetBatch.commit();
+    try { await packetBatch.commit(); } catch { /* packet is extra, never block marks */ }
     recordUsageWrites(slice.length + byClass.size);
     committed += slice.length;
   }
