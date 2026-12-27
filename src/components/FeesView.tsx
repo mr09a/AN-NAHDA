@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -206,7 +206,10 @@ export function FeesView({
   const [monthKey, setMonthKey] = useState<string>(currentMonthKey);
   const [examTermKey, setExamTermKey] = useState<string>('annual');
   const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'due' | 'siblings'>('all');
-  const [searchText, setSearchText] = useState<string>('');
+  const [searchInput, setSearchInput] = useState<string>('');
+  const searchText = useDeferredValue(searchInput);
+  const [visibleFeeCount, setVisibleFeeCount] = useState<number>(40);
+  const [exportingFeePdf, setExportingFeePdf] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const siblingPlan = useMemo(
@@ -366,6 +369,15 @@ export function FeesView({
     activePeriod.periodKey,
     academicYear,
   ]);
+
+  useEffect(() => {
+    setVisibleFeeCount(40);
+  }, [selectedClassId, collectKind, monthKey, examTermKey, statusFilter, searchText]);
+
+  const visibleFeeRows = useMemo(
+    () => (exportingFeePdf ? studentFeeRows : studentFeeRows.slice(0, visibleFeeCount)),
+    [exportingFeePdf, studentFeeRows, visibleFeeCount]
+  );
 
   const totals = useMemo(() => {
     let expected = 0;
@@ -850,8 +862,8 @@ export function FeesView({
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
                   placeholder={
                     lang === 'bn'
                       ? 'শিক্ষার্থীর নাম, রোল অথবা অভিভাবকের মোবাইল নম্বর দিয়ে অনুসন্ধান করুন...'
@@ -873,18 +885,33 @@ export function FeesView({
                 )}
                 <button
                   type="button"
-                  onClick={() =>
-                    void exportPrintablePdfFile(
-                      feeRegisterRef.current,
-                      `${madrasaName} - ${activeHeadLabel} (${activePeriod.periodLabelBn})`,
-                      lang,
-                      onNotify
-                    )
-                  }
-                  className="min-h-[48px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] border border-[#136F46] rounded-lg hover:bg-[#0f5838] cursor-pointer"
+                  disabled={exportingFeePdf}
+                  onClick={async () => {
+                    setExportingFeePdf(true);
+                    await new Promise<void>((r) => setTimeout(r, 30));
+                    try {
+                      await exportPrintablePdfFile(
+                        feeRegisterRef.current,
+                        `${madrasaName} - ${activeHeadLabel} (${activePeriod.periodLabelBn})`,
+                        lang,
+                        onNotify
+                      );
+                    } finally {
+                      setExportingFeePdf(false);
+                    }
+                  }}
+                  className="min-h-[48px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] border border-[#136F46] rounded-lg hover:bg-[#0f5838] disabled:opacity-60 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'PDF ডাউনলোড' : 'Download PDF'}</span>
+                  <span>
+                    {exportingFeePdf
+                      ? lang === 'bn'
+                        ? 'PDF তৈরি হচ্ছে...'
+                        : 'Creating PDF...'
+                      : lang === 'bn'
+                        ? 'PDF ডাউনলোড'
+                        : 'Download PDF'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -970,7 +997,7 @@ export function FeesView({
               <>
                 {/* Mobile Card Layout */}
                 <div className="md:hidden divide-y divide-slate-100">
-                  {studentFeeRows.map((row) => {
+                  {visibleFeeRows.map((row) => {
                     const editable = canModifyClass(row.student.classId);
                     const sib = row.siblingInfo;
                     const sibBadgeLabel = sib?.isLinked
@@ -1137,7 +1164,7 @@ export function FeesView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {studentFeeRows.map((row) => {
+                      {visibleFeeRows.map((row) => {
                         const editable = canModifyClass(row.student.classId);
                         const sib = row.siblingInfo;
                         const sibBadgeLabel = sib?.isLinked
@@ -1284,6 +1311,29 @@ export function FeesView({
                     </tbody>
                   </table>
                 </div>
+
+                {!exportingFeePdf && visibleFeeRows.length < studentFeeRows.length && (
+                  <div className="no-print p-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2 bg-slate-50/60">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleFeeCount((c) => c + 40)}
+                      className="min-h-[38px] px-4 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-200 rounded-xl hover:bg-slate-100 cursor-pointer"
+                    >
+                      {lang === 'bn'
+                        ? `আরও ৪০ জন দেখুন (${formatNumber(visibleFeeRows.length, 'bn')}/${formatNumber(studentFeeRows.length, 'bn')})`
+                        : `Load 40 more (${visibleFeeRows.length}/${studentFeeRows.length})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleFeeCount(studentFeeRows.length)}
+                      className="min-h-[38px] px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+                    >
+                      {lang === 'bn'
+                        ? `সব ${formatNumber(studentFeeRows.length, 'bn')} জন দেখুন`
+                        : `Show all ${studentFeeRows.length}`}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </section>

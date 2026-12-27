@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   CalendarDays,
@@ -189,8 +189,9 @@ export function DailyLogView({
   const [actModuleFilter, setActModuleFilter] = useState<string>('all');
   const [actActionFilter, setActActionFilter] = useState<string>('all');
   const [actSearch, setActSearch] = useState<string>('');
+  const deferredActSearch = useDeferredValue(actSearch);
   const [actSensitiveOnly, setActSensitiveOnly] = useState<boolean>(false);
-  const [actPageLimit, setActPageLimit] = useState<number>(100);
+  const [actPageLimit, setActPageLimit] = useState<number>(50);
 
   const selectedSnapshot = useMemo(() => {
     const dt = parseDateKeyToLocalNoon(
@@ -245,7 +246,7 @@ export function DailyLogView({
       actorRole: actRoleFilter,
       moduleKey: actModuleFilter,
       actionType: actActionFilter,
-      search: actSearch,
+      search: deferredActSearch,
     });
     return base.filter((l) => {
       if (actActorUid !== 'all') {
@@ -267,14 +268,14 @@ export function DailyLogView({
     actRoleFilter,
     actModuleFilter,
     actActionFilter,
-    actSearch,
+    deferredActSearch,
     actSensitiveOnly,
     currentUserUid,
   ]);
 
   useEffect(() => {
-    setActPageLimit(100);
-  }, [actYearFilter, actDateFilter, actActorUid, actRoleFilter, actModuleFilter, actActionFilter, actSearch, actSensitiveOnly]);
+    setActPageLimit(50);
+  }, [actYearFilter, actDateFilter, actActorUid, actRoleFilter, actModuleFilter, actActionFilter, deferredActSearch, actSensitiveOnly]);
 
   const paginatedActivityLogs = useMemo(
     () => filteredActivityLogs.slice(0, actPageLimit),
@@ -1064,12 +1065,12 @@ export function DailyLogView({
                   <div className="no-print p-4 border-t border-slate-100 text-center flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setActPageLimit((cur) => cur + 100)}
+                      onClick={() => setActPageLimit((cur) => cur + 50)}
                       className="min-h-[38px] px-5 py-2 text-xs font-bold text-[#092C44] bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 cursor-pointer"
                     >
                       {lang === 'bn'
-                        ? `আরও ১০০টি দেখুন (দেখানো হচ্ছে ${formatNumber(paginatedActivityLogs.length, 'bn')} / ${formatNumber(filteredActivityLogs.length, 'bn')})`
-                        : `Load 100 more (${paginatedActivityLogs.length} / ${filteredActivityLogs.length})`}
+                        ? `আরও ৫০টি দেখুন (দেখানো হচ্ছে ${formatNumber(paginatedActivityLogs.length, 'bn')} / ${formatNumber(filteredActivityLogs.length, 'bn')})`
+                        : `Load 50 more (${paginatedActivityLogs.length} / ${filteredActivityLogs.length})`}
                     </button>
                     <button
                       type="button"

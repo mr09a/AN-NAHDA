@@ -731,7 +731,7 @@ export function buildStudentDirectoryEntry(
     studentId: student.id,
     admissionNo: student.admissionNo || '',
     classRoll: student.classRoll,
-    studentType: student.studentType,
+    studentType: student.studentType === 'existing' ? 'existing' : 'new',
     nameBn: student.nameBn || '',
     nameEn: student.nameEn || '',
     classId: student.classId || '',
@@ -743,6 +743,23 @@ export function buildStudentDirectoryEntry(
     enrollmentStatus: student.enrollmentStatus || 'active',
     currentEnrollmentId: student.currentEnrollmentId || '',
     updatedAt: student.updatedAt || null,
+  };
+}
+
+/**
+ * Firestore-ready payload for studentDirectory/{studentId} writes.
+ * Excludes the client-side `id` key because `isValidStudentDirectory` in
+ * firestore.rules enforces a strict `hasOnly(...)` allowlist without `id`.
+ */
+export function buildStudentDirectoryFirestoreData(
+  student: Parameters<typeof buildStudentDirectoryEntry>[0],
+  updatedAtValue: unknown
+): Omit<StudentDirectoryEntry, 'id' | 'updatedAt'> & { updatedAt: unknown } {
+  const { id: _omitId, updatedAt: _omitUpdatedAt, ...rest } =
+    buildStudentDirectoryEntry(student);
+  return {
+    ...rest,
+    updatedAt: updatedAtValue,
   };
 }
 

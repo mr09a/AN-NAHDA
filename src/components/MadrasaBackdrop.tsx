@@ -69,7 +69,7 @@ export function MadrasaBackdrop({ solar, mode }: MadrasaBackdropProps) {
 
   return (
     <div
-      className={`madrasa-backdrop no-print pointer-events-none fixed inset-0 overflow-hidden transition-opacity duration-700 solar-glow-${solar.phase} solar-glow-hour-${solar.hour}`}
+      className={`madrasa-backdrop gpu-backdrop-layer no-print pointer-events-none fixed inset-0 overflow-hidden transition-opacity duration-700 solar-glow-${solar.phase} solar-glow-hour-${solar.hour}`}
       aria-hidden="true"
     >
       {mode !== 'off' && (

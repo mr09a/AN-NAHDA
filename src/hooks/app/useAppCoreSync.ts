@@ -290,7 +290,7 @@ export function useAppCoreSync(state: AppStateBag) {
         markDataLoaded();
         setUsingPhoneCache(true);
       }
-    }, 10_000);
+    }, 4_500);
 
     const col = (name: string) => collection(db, `workspaces/${activeWorkspaceId}/${name}`);
     const loadPublicCachedFirst = <T,>(
@@ -385,19 +385,51 @@ export function useAppCoreSync(state: AppStateBag) {
   ]);
 
   useEffect(() => {
+    // Preload overview chunk immediately so dashboard renders without waterfall delay once data settles
+    void import('../../components/OverviewAndClassesView');
+  }, []);
+
+  useEffect(() => {
     if (dataLoading) return;
-    const timer = window.setTimeout(() => {
-      void Promise.allSettled([
-        import('../../components/ExamResultsView'),
-        import('../../components/ReportsView'),
-        import('../../components/FeesView'),
-        import('../../components/RoutineView'),
-        import('../../components/HolidaysAndNoticesView'),
-        import('../../components/DailyLogView'),
-        import('../../components/GuardianMessagesView'),
-      ]);
-    }, 1200);
-    return () => window.clearTimeout(timer);
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) return;
+
+    const prefetchQueue: Array<() => Promise<unknown>> = [
+      () => import('../../components/StudentsAndMissingView'),
+      () => import('../../components/FeesView'),
+      () => import('../../components/ExamResultsView'),
+    ];
+    let cancelled = false;
+    let timerId: number | undefined;
+    let idx = 0;
+
+    const scheduleNext = (delayMs: number) => {
+      timerId = window.setTimeout(() => {
+        if (cancelled || idx >= prefetchQueue.length) return;
+        const loader = prefetchQueue[idx++];
+        const run = () => {
+          if (cancelled) return;
+          void loader().catch(() => undefined);
+          if (idx < prefetchQueue.length) {
+            scheduleNext(1400);
+          }
+        };
+        const ric = (window as Window & {
+          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        }).requestIdleCallback;
+        if (typeof ric === 'function') {
+          ric(run, { timeout: 2500 });
+        } else {
+          run();
+        }
+      }, delayMs);
+    };
+
+    scheduleNext(1600);
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    };
   }, [dataLoading]);
 
   return { handleManualSync };

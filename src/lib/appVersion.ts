@@ -3,7 +3,7 @@ const env: Record<string, string | undefined> =
 
 // Permanent Android package ID — must never change (see docs/ANDROID_APK_RELEASE.md).
 export const APP_ID = env.VITE_APP_ID || 'com.annahda.madrasa.portal';
-export const APP_VERSION = env.VITE_APP_VERSION || '2.1.0';
+export const APP_VERSION = env.VITE_APP_VERSION || '2.1.1';
 export const BUILD_NUMBER = Number(env.VITE_BUILD_NUMBER || '0') || 0;
 // Android versionCode baked into this build (0 for web/PWA builds).
 export const VERSION_CODE = Number(env.VITE_VERSION_CODE || '0') || 0;

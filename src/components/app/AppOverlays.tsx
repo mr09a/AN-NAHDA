@@ -1,5 +1,5 @@
 // এই ফাইলটি শিক্ষার্থী ফর্ম মডাল, নোটিফিকেশন ড্রয়ার, অ্যান্ড্রয়েড গাইড মডাল ও টোস্ট মেসেজ পরিচালনা করে।
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { FileDown, X } from 'lucide-react';
 import type { AppCtx } from '../../hooks/useAppController';
 import {
@@ -7,9 +7,17 @@ import {
   setSavedDocumentListener,
   type SavedDocumentInfo,
 } from '../../lib/printDocument';
-import { AndroidAppGuideModal } from '../AndroidAppGuideModal';
-import { NotificationsSheet } from '../NotificationsSheet';
-import { StudentModal } from '../StudentModal';
+import { LazyChunkErrorBoundary } from './LazyChunkErrorBoundary';
+
+const AndroidAppGuideModal = lazy(() =>
+  import('../AndroidAppGuideModal').then((m) => ({ default: m.AndroidAppGuideModal }))
+);
+const NotificationsSheet = lazy(() =>
+  import('../NotificationsSheet').then((m) => ({ default: m.NotificationsSheet }))
+);
+const StudentModal = lazy(() =>
+  import('../StudentModal').then((m) => ({ default: m.StudentModal }))
+);
 
 export function AppOverlays({ app }: { app: AppCtx }) {
   const {
@@ -97,62 +105,80 @@ export function AppOverlays({ app }: { app: AppCtx }) {
 
   return (
     <>
-      <StudentModal
-        isOpen={modalOpen}
-        onClose={() => {
-          setModalOpen(false);
-          setEditingStudent(null);
-        }}
-        onSave={handleSaveStudent}
-        onDelete={async (studentId) => {
-          await handleDeleteStudent(studentId);
-        }}
-        canDelete={effectiveCanAdmin}
-        studentToEdit={editingStudent}
-        classes={classes}
-        editableClassIds={effectiveCanManageStudents ? studentEntryClassIds : []}
-        allStudents={students}
-        docTypes={docTypes}
-        academicYear={workspace.academicYear}
-        defaultClassId={modalDefaultClassId}
-        lang={lang}
-      />
+      {modalOpen && (
+        <LazyChunkErrorBoundary lang={lang} resetKey="student-modal">
+          <Suspense fallback={null}>
+            <StudentModal
+              isOpen={modalOpen}
+              onClose={() => {
+                setModalOpen(false);
+                setEditingStudent(null);
+              }}
+              onSave={handleSaveStudent}
+              onDelete={async (studentId) => {
+                await handleDeleteStudent(studentId);
+              }}
+              canDelete={effectiveCanAdmin}
+              studentToEdit={editingStudent}
+              classes={classes}
+              editableClassIds={effectiveCanManageStudents ? studentEntryClassIds : []}
+              allStudents={students}
+              docTypes={docTypes}
+              academicYear={workspace.academicYear}
+              defaultClassId={modalDefaultClassId}
+              lang={lang}
+            />
+          </Suspense>
+        </LazyChunkErrorBoundary>
+      )}
 
-      <NotificationsSheet
-        isOpen={notificationsOpen}
-        onClose={() => setNotificationsOpen(false)}
-        lang={lang}
-        isOfficeManager={effectiveIsOfficeManager}
-        canManageStudents={effectiveCanManageStudents}
-        alerts={notificationAlerts}
-        dismissedAlertIds={dismissedAlertIds}
-        onDismissAlert={dismissAlert}
-        onMarkAllRead={markAllRead}
-        onRestoreRead={restoreAlerts}
-        incompleteProfiles={incompleteStudentProfiles}
-        storageHealth={storageHealth}
-        notificationPermission={notificationPermission}
-        notificationPrefs={notificationPrefs}
-        enablingNotifyStorage={enablingNotifyStorage}
-        onEnableNotificationsAndStorage={handleEnableNotificationsAndStorage}
-        onTestNotification={handleTestNotification}
-        onUpdatePrefs={handleUpdateNotificationPrefs}
-        onNavigate={(tab, opts) => {
-          setNotificationsOpen(false);
-          navigateTo(tab, opts);
-        }}
-        onEditStudent={(stu) => {
-          setNotificationsOpen(false);
-          handleOpenEditStudentModal(stu);
-        }}
-      />
+      {notificationsOpen && (
+        <LazyChunkErrorBoundary lang={lang} resetKey="notifications-sheet">
+          <Suspense fallback={null}>
+            <NotificationsSheet
+              isOpen={notificationsOpen}
+              onClose={() => setNotificationsOpen(false)}
+              lang={lang}
+              isOfficeManager={effectiveIsOfficeManager}
+              canManageStudents={effectiveCanManageStudents}
+              alerts={notificationAlerts}
+              dismissedAlertIds={dismissedAlertIds}
+              onDismissAlert={dismissAlert}
+              onMarkAllRead={markAllRead}
+              onRestoreRead={restoreAlerts}
+              incompleteProfiles={incompleteStudentProfiles}
+              storageHealth={storageHealth}
+              notificationPermission={notificationPermission}
+              notificationPrefs={notificationPrefs}
+              enablingNotifyStorage={enablingNotifyStorage}
+              onEnableNotificationsAndStorage={handleEnableNotificationsAndStorage}
+              onTestNotification={handleTestNotification}
+              onUpdatePrefs={handleUpdateNotificationPrefs}
+              onNavigate={(tab, opts) => {
+                setNotificationsOpen(false);
+                navigateTo(tab, opts);
+              }}
+              onEditStudent={(stu) => {
+                setNotificationsOpen(false);
+                handleOpenEditStudentModal(stu);
+              }}
+            />
+          </Suspense>
+        </LazyChunkErrorBoundary>
+      )}
 
-      <AndroidAppGuideModal
-        isOpen={androidGuideOpen}
-        onClose={() => setAndroidGuideOpen(false)}
-        lang={lang}
-        onNotify={showToast}
-      />
+      {androidGuideOpen && (
+        <LazyChunkErrorBoundary lang={lang} resetKey="android-guide">
+          <Suspense fallback={null}>
+            <AndroidAppGuideModal
+              isOpen={androidGuideOpen}
+              onClose={() => setAndroidGuideOpen(false)}
+              lang={lang}
+              onNotify={showToast}
+            />
+          </Suspense>
+        </LazyChunkErrorBoundary>
+      )}
 
       {savedDoc ? (
         <div

@@ -1,7 +1,7 @@
 // এই ফাইলটি একসাথে একাধিক পুরনো বা নতুন শিক্ষার্থী ব্যাচ আকারে ভর্তি ও ডিরেক্টরি সিঙ্ক করে।
 import { doc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
-import { buildStudentDirectoryEntry } from '../authAccess';
+import { buildStudentDirectoryFirestoreData } from '../authAccess';
 import { getDualCalendarSnapshot } from '../calendar';
 import { normalizeAcademicYear } from '../enrollmentHistory';
 import { fsWriteBatch, generateCleanId, recordUsageWrites, sanitizeText } from './firestoreCounted';
@@ -97,15 +97,18 @@ export async function saveBatchExistingStudents(
         };
 
         batch.set(doc(db, path, id), stuData);
-        batch.set(doc(db, 'workspaces', workspaceId, 'studentDirectory', id), {
-          ...buildStudentDirectoryEntry({
-            id,
-            ...stuData,
-            createdAt: null,
-            updatedAt: null,
-          } as StudentAdmission),
-          updatedAt: serverTimestamp(),
-        });
+        batch.set(
+          doc(db, 'workspaces', workspaceId, 'studentDirectory', id),
+          buildStudentDirectoryFirestoreData(
+            {
+              id,
+              ...stuData,
+              createdAt: null,
+              updatedAt: null,
+            } as StudentAdmission,
+            serverTimestamp()
+          )
+        );
         written += 1;
       }
       await batch.commit();

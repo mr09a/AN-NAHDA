@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -145,6 +145,7 @@ export function StudentsAndMissingView({
   );
 
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [visibleCount, setVisibleCount] = useState(50);
   const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new' | 'archived'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'complete' | 'incomplete'>('all');
@@ -394,13 +395,13 @@ export function StudentsAndMissingView({
     effectiveRosterFilter,
     effectiveStatusFilter,
     selectedMissingDocId,
-    searchQuery,
+    deferredSearchQuery,
     sortedDocs,
     classMap,
   ]);
 
   const otherClassSearchCount = useMemo(() => {
-    const q = searchQuery.trim();
+    const q = deferredSearchQuery.trim();
     if (!q || selectedClassId === 'all') return 0;
     return students.filter(
       (s) =>
@@ -408,13 +409,13 @@ export function StudentsAndMissingView({
         isActiveStudent(s) &&
         studentMatchesSearch(s, q)
     ).length;
-  }, [students, selectedClassId, searchQuery]);
+  }, [students, selectedClassId, deferredSearchQuery]);
 
   const archivedSearchCount = useMemo(() => {
-    const q = searchQuery.trim();
+    const q = deferredSearchQuery.trim();
     if (!q || effectiveRosterFilter === 'archived') return 0;
     return students.filter((s) => !isActiveStudent(s) && studentMatchesSearch(s, q)).length;
-  }, [students, searchQuery, effectiveRosterFilter]);
+  }, [students, deferredSearchQuery, effectiveRosterFilter]);
 
   type GroupedSearchItem =
     | {
@@ -432,7 +433,7 @@ export function StudentsAndMissingView({
       };
 
   const groupedSearchResults = useMemo<GroupedSearchItem[]>(() => {
-    if (!searchQuery.trim() || effectiveRosterFilter === 'archived') return [];
+    if (!deferredSearchQuery.trim() || effectiveRosterFilter === 'archived') return [];
     const seenGroups = new Set<string>();
     const out: GroupedSearchItem[] = [];
     const matchedIdSet = new Set(filteredStudents.map((s) => s.id));
@@ -460,7 +461,7 @@ export function StudentsAndMissingView({
       }
     }
     return out;
-  }, [filteredStudents, searchQuery, effectiveRosterFilter, siblingPlan, lang]);
+  }, [filteredStudents, deferredSearchQuery, effectiveRosterFilter, siblingPlan, lang]);
 
   const visibleStudents = filteredStudents.slice(0, visibleCount);
 

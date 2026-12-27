@@ -1,7 +1,7 @@
 // এই ফাইলটি নতুন শিক্ষার্থী ভর্তি বা তথ্য হালনাগাদ এবং প্রয়োজনীয় ডিরেক্টরি/ইতিহাস/অভিভাবক অ্যাক্সেস সিঙ্ক করে।
 import { doc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
-import { buildStudentDirectoryEntry } from '../authAccess';
+import { buildStudentDirectoryFirestoreData } from '../authAccess';
 import { computeDocStatus, getApplicableDocs } from '../i18n';
 import { getDualCalendarSnapshot } from '../calendar';
 import { normalizeAcademicYear } from '../enrollmentHistory';
@@ -16,6 +16,7 @@ import {
   generateCleanId,
   sanitizeText,
 } from './firestoreCounted';
+import { buildEnrollmentHistoryWriteData } from './enrollmentAndDirectory';
 import { logWorkspaceActivity } from './activityAndDailyLogs';
 import type {
   DocumentType,
@@ -164,11 +165,7 @@ export async function saveStudentAdmission(
       try {
         await fsSetDoc(
           doc(db, 'workspaces', workspaceId, 'studentDirectory', id),
-          {
-            ...buildStudentDirectoryEntry(mergedStudent),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
+          buildStudentDirectoryFirestoreData(mergedStudent, serverTimestamp())
         );
       } catch {
         // Non-fatal: admin can backfill directory later.
@@ -224,24 +221,31 @@ export async function saveStudentAdmission(
       }
     }
 
-    if (!isEdit || existingStudent?.classId !== mergedStudent.classId || Number(existingStudent?.classRoll) !== Number(mergedStudent.classRoll)) {
+    if (
+      auth.currentUser?.uid &&
+      (!isEdit ||
+        existingStudent?.classId !== mergedStudent.classId ||
+        Number(existingStudent?.classRoll) !== Number(mergedStudent.classRoll))
+    ) {
       try {
         const histId = generateCleanId('enr');
-        await fsSetDoc(doc(db, 'workspaces', workspaceId, 'enrollmentHistory', histId), {
-          studentId: id,
-          academicYear,
-          classId: mergedStudent.classId,
-          section: mergedStudent.section,
-          classRoll: mergedStudent.classRoll,
-          admissionNo: mergedStudent.admissionNo,
-          status: mergedStudent.enrollmentStatus || 'active',
-          eventType: isEdit ? 'class_change' : 'admission',
-          note: isEdit ? 'শ্রেণি বা রোল পরিবর্তন' : 'নতুন ভর্তি',
-          actorUid: auth.currentUser?.uid || '',
-          actorEmail: sanitizeText(auth.currentUser?.email || actorName, 160),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await fsSetDoc(
+          doc(db, 'workspaces', workspaceId, 'enrollmentHistory', histId),
+          buildEnrollmentHistoryWriteData({
+            studentId: id,
+            academicYear,
+            classId: mergedStudent.classId,
+            section: mergedStudent.section,
+            classRoll: mergedStudent.classRoll,
+            studentType: mergedStudent.studentType,
+            status: mergedStudent.enrollmentStatus || 'active',
+            eventType: isEdit ? 'class_change' : 'admission',
+            startDate: mergedStudent.admissionDate || cal.dateKey,
+            previousEnrollmentId: existingStudent?.currentEnrollmentId || '',
+            reason: isEdit ? 'শ্রেণি বা রোল পরিবর্তন' : 'নতুন ভর্তি',
+            hijriOffsetDays,
+          })
+        );
       } catch {
         // Non-fatal history write.
       }

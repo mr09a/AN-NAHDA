@@ -1,5 +1,5 @@
 // এই ফাইলটি অ্যাপের মূল লেআউট, সাইডবার, টপবার, ট্যাব ভিউ এবং গ্লোবাল মডাল ওভারলে একত্রিত করে।
-import { Suspense } from 'react';
+import { Suspense, lazy } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useAppController } from './hooks/useAppController';
 import { MadrasaBackdrop } from './components/MadrasaBackdrop';
@@ -11,9 +11,13 @@ import { AppOverviewTab } from './components/app/AppOverviewTab';
 import { AppAcademicTabs } from './components/app/AppAcademicTabs';
 import { AppFinanceAndResultsTabs } from './components/app/AppFinanceAndResultsTabs';
 import { AppMessagesAndSettingsTabs } from './components/app/AppMessagesAndSettingsTabs';
-import { AppLoginModal } from './components/app/AppLoginModal';
 import { AppBottomNav } from './components/app/AppBottomNav';
 import { AppOverlays } from './components/app/AppOverlays';
+import { LazyChunkErrorBoundary } from './components/app/LazyChunkErrorBoundary';
+
+const AppLoginModal = lazy(() =>
+  import('./components/app/AppLoginModal').then((m) => ({ default: m.AppLoginModal }))
+);
 
 export default function App() {
   const app = useAppController();
@@ -27,6 +31,7 @@ export default function App() {
     bootResolving,
     dataLoading,
     lang,
+    pinModalOpen,
     solar,
     workspace,
   } = app;
@@ -47,52 +52,60 @@ export default function App() {
         <main className="flex-1 min-w-0 w-full max-w-7xl mx-auto p-3 sm:p-6 lg:p-8 pb-24 lg:pb-8 overflow-x-clip">
           <AppStatusBanners app={app} />
 
-          <Suspense
-            fallback={
-              <div
-                role="status"
-                aria-live="polite"
-                className="min-h-[200px] rounded-2xl border border-slate-200 bg-white p-6 flex items-center justify-center gap-3 text-sm font-medium text-slate-600"
-              >
-                <RefreshCw className="w-4 h-4 animate-spin text-[#092C44]" />
-                <span>{lang === 'bn' ? 'পর্দা প্রস্তুত হচ্ছে…' : 'Preparing view…'}</span>
+          <LazyChunkErrorBoundary lang={lang} resetKey={activeTab}>
+            <Suspense
+              fallback={
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="min-h-[200px] rounded-2xl border border-slate-200 bg-white p-6 flex items-center justify-center gap-3 text-sm font-medium text-slate-600"
+                >
+                  <RefreshCw className="w-4 h-4 animate-spin text-[#092C44]" />
+                  <span>{lang === 'bn' ? 'পর্দা প্রস্তুত হচ্ছে…' : 'Preparing view…'}</span>
+                </div>
+              }
+            >
+              <div key={activeTab} className="crest-tab-enter">
+                {dataLoading || bootResolving ? (
+                  <MadrasaLoader
+                    variant="skeleton"
+                    lang={lang}
+                    messageBn={workspace.madrasaNameBn || 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা'}
+                    messageEn={workspace.madrasaNameEn || 'An-Nahda Global Model Madrasa'}
+                    subtextBn={
+                      bootResolving
+                        ? 'ব্যবহারকারীর অনুমতি যাচাই হচ্ছে...'
+                        : 'ফোনে জমা তথ্য ও সর্বশেষ রেকর্ড প্রস্তুত হচ্ছে...'
+                    }
+                    subtextEn={
+                      bootResolving
+                        ? 'Checking account access...'
+                        : 'Preparing cached and latest records...'
+                    }
+                  />
+                ) : (
+                  <>
+                    {(activeTab === 'overview' || activeTab === 'classes') && (
+                      <AppOverviewTab app={app} />
+                    )}
+                    <AppAcademicTabs app={app} />
+                    <AppFinanceAndResultsTabs app={app} />
+                    <AppMessagesAndSettingsTabs app={app} />
+                  </>
+                )}
               </div>
-            }
-          >
-            <div key={activeTab} className="crest-tab-enter">
-              {dataLoading || bootResolving ? (
-                <MadrasaLoader
-                  variant="skeleton"
-                  lang={lang}
-                  messageBn={workspace.madrasaNameBn || 'আন-নাহদা গ্লোবাল মডেল মাদ্রাসা'}
-                  messageEn={workspace.madrasaNameEn || 'An-Nahda Global Model Madrasa'}
-                  subtextBn={
-                    bootResolving
-                      ? 'ব্যবহারকারীর অনুমতি যাচাই হচ্ছে...'
-                      : 'ফোনে জমা তথ্য ও সর্বশেষ রেকর্ড প্রস্তুত হচ্ছে...'
-                  }
-                  subtextEn={
-                    bootResolving
-                      ? 'Checking account access...'
-                      : 'Preparing cached and latest records...'
-                  }
-                />
-              ) : (
-                <>
-                  {(activeTab === 'overview' || activeTab === 'classes') && (
-                    <AppOverviewTab app={app} />
-                  )}
-                  <AppAcademicTabs app={app} />
-                  <AppFinanceAndResultsTabs app={app} />
-                  <AppMessagesAndSettingsTabs app={app} />
-                </>
-              )}
-            </div>
-          </Suspense>
+            </Suspense>
+          </LazyChunkErrorBoundary>
         </main>
       </div>
 
-      <AppLoginModal app={app} />
+      {pinModalOpen && (
+        <LazyChunkErrorBoundary lang={lang} resetKey="login-modal">
+          <Suspense fallback={null}>
+            <AppLoginModal app={app} />
+          </Suspense>
+        </LazyChunkErrorBoundary>
+      )}
       <AppBottomNav app={app} />
       <AppOverlays app={app} />
     </div>

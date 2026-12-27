@@ -57,6 +57,7 @@ export function AppSidebar({ app }: { app: AppCtx }) {
           <img
             src={getAssetUrl('assets/madrasa-logo.png')}
             alt={madrasaTitle}
+            decoding="async"
             className="h-10 w-10 rounded-full object-contain ring-2 ring-amber-300/40 shrink-0 bg-white p-0.5"
           />
           <div className="min-w-0">
@@ -192,11 +193,11 @@ export function AppSidebar({ app }: { app: AppCtx }) {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+            className="crest-modal-backdrop fixed inset-0 bg-slate-950/60"
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] h-full shadow-2xl">
+          <aside className="crest-drawer-enter relative z-10 w-72 max-w-[85vw] h-full shadow-2xl">
             {renderSidebarBody(true)}
           </aside>
         </div>

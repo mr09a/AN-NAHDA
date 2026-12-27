@@ -1,8 +1,11 @@
 // এই ফাইলটি শিক্ষার্থীর ডকুমেন্ট টগল, আর্কাইভ, ডিলিট, পুনরুদ্ধার ও বার্ষিক শ্রেণি প্রোমোশন পরিচালনা করে।
 import { doc, serverTimestamp } from 'firebase/firestore';
+import { buildStudentDirectoryFirestoreData } from '../authAccess';
+import { getDualCalendarSnapshot } from '../calendar';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { computeDocStatus, getApplicableDocs } from '../i18n';
 import { normalizeAcademicYear } from '../enrollmentHistory';
+import { buildEnrollmentHistoryWriteData } from './enrollmentAndDirectory';
 import {
   fsDeleteDoc,
   fsGetDoc,
@@ -50,8 +53,14 @@ export async function toggleStudentDocument(
     });
     await fsSetDoc(
       doc(db, 'workspaces', workspaceId, 'studentDirectory', student.id),
-      { docStatus, updatedAt: serverTimestamp() },
-      { merge: true }
+      buildStudentDirectoryFirestoreData(
+        {
+          ...student,
+          submittedDocIds,
+          docStatus,
+        },
+        serverTimestamp()
+      )
     ).catch(() => undefined);
     void logWorkspaceActivity(workspaceId, {
       moduleKey: 'missing_docs',
@@ -94,30 +103,66 @@ export async function archiveStudentAdmission(
   try {
     const snap = await fsGetDoc(doc(db, path));
     const existing = snap.exists() ? (snap.data() as Partial<StudentAdmission>) : null;
+    const enrId = generateCleanId('enr');
+    const canWriteHistory = Boolean(existing?.classId && auth.currentUser?.uid);
     await fsUpdateDoc(doc(db, path), {
       enrollmentStatus: status,
+      ...(canWriteHistory ? { currentEnrollmentId: enrId } : {}),
       updatedAt: serverTimestamp(),
     });
-    await fsSetDoc(
-      doc(db, 'workspaces', workspaceId, 'studentDirectory', studentId),
-      { enrollmentStatus: status, updatedAt: serverTimestamp() },
-      { merge: true }
-    ).catch(() => undefined);
-    await fsSetDoc(doc(db, 'workspaces', workspaceId, 'enrollmentHistory', generateCleanId('enr')), {
-      studentId,
-      academicYear: normalizeAcademicYear(options?.academicYear || existing?.academicYear),
-      classId: existing?.classId || '',
-      section: existing?.section || 'ক',
-      classRoll: Number(existing?.classRoll) || 1,
-      admissionNo: existing?.admissionNo || '',
-      status,
-      eventType: status === 'transferred' ? 'transferred' : status === 'dropped' ? 'dropped' : status === 'graduated' ? 'graduated' : 'archived',
-      note: sanitizeText(options?.note || 'তালিকা থেকে আর্কাইভ করা হয়েছে', 240),
-      actorUid: auth.currentUser?.uid || '',
-      actorEmail: sanitizeText(auth.currentUser?.email || '', 160),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }).catch(() => undefined);
+    if (existing?.classId) {
+      await fsSetDoc(
+        doc(db, 'workspaces', workspaceId, 'studentDirectory', studentId),
+        buildStudentDirectoryFirestoreData(
+          {
+            id: studentId,
+            admissionNo: existing.admissionNo || '—',
+            classRoll: existing.classRoll,
+            studentType: existing.studentType,
+            nameBn: existing.nameBn || 'শিক্ষার্থী',
+            nameEn: existing.nameEn || '',
+            classId: existing.classId,
+            section: existing.section || 'ক',
+            admissionDate: existing.admissionDate || '',
+            submittedDocIds: existing.submittedDocIds || [],
+            docStatus: existing.docStatus || 'pending',
+            academicYear: existing.academicYear,
+            enrollmentStatus: status,
+            currentEnrollmentId: canWriteHistory ? enrId : existing.currentEnrollmentId,
+            updatedAt: null,
+          },
+          serverTimestamp()
+        )
+      ).catch(() => undefined);
+    }
+    if (canWriteHistory && existing?.classId) {
+      const cal = getDualCalendarSnapshot(new Date(), options?.hijriOffsetDays || 0);
+      await fsSetDoc(
+        doc(db, 'workspaces', workspaceId, 'enrollmentHistory', enrId),
+        buildEnrollmentHistoryWriteData({
+          studentId,
+          academicYear: options?.academicYear || existing.academicYear,
+          classId: existing.classId,
+          section: existing.section || 'ক',
+          classRoll: Number(existing.classRoll) || 1,
+          studentType: existing.studentType,
+          status,
+          eventType:
+            status === 'transferred'
+              ? 'transferred'
+              : status === 'dropped'
+                ? 'dropped'
+                : status === 'graduated'
+                  ? 'graduated'
+                  : 'archived',
+          startDate: existing.admissionDate || cal.dateKey,
+          endDate: cal.dateKey,
+          previousEnrollmentId: existing.currentEnrollmentId || '',
+          reason: options?.note || options?.reasonBn || 'তালিকা থেকে আর্কাইভ করা হয়েছে',
+          hijriOffsetDays: options?.hijriOffsetDays,
+        })
+      ).catch(() => undefined);
+    }
 
     void logWorkspaceActivity(workspaceId, {
       moduleKey: 'students',
@@ -145,30 +190,55 @@ export async function restoreStudentAdmission(
   try {
     const snap = await fsGetDoc(doc(db, path));
     const existing = snap.exists() ? (snap.data() as Partial<StudentAdmission>) : null;
+    const enrId = generateCleanId('enr');
+    const canWriteHistory = Boolean(existing?.classId && auth.currentUser?.uid);
     await fsUpdateDoc(doc(db, path), {
       enrollmentStatus: 'active',
+      ...(canWriteHistory ? { currentEnrollmentId: enrId } : {}),
       updatedAt: serverTimestamp(),
     });
-    await fsSetDoc(
-      doc(db, 'workspaces', workspaceId, 'studentDirectory', studentId),
-      { enrollmentStatus: 'active', updatedAt: serverTimestamp() },
-      { merge: true }
-    ).catch(() => undefined);
-    await fsSetDoc(doc(db, 'workspaces', workspaceId, 'enrollmentHistory', generateCleanId('enr')), {
-      studentId,
-      academicYear: normalizeAcademicYear(options?.academicYear || existing?.academicYear),
-      classId: existing?.classId || '',
-      section: existing?.section || 'ক',
-      classRoll: Number(existing?.classRoll) || 1,
-      admissionNo: existing?.admissionNo || '',
-      status: 'active',
-      eventType: 'restored',
-      note: 'আবার সক্রিয় তালিকায় ফেরানো হয়েছে',
-      actorUid: auth.currentUser?.uid || '',
-      actorEmail: sanitizeText(auth.currentUser?.email || '', 160),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }).catch(() => undefined);
+    if (existing?.classId) {
+      await fsSetDoc(
+        doc(db, 'workspaces', workspaceId, 'studentDirectory', studentId),
+        buildStudentDirectoryFirestoreData(
+          {
+            id: studentId,
+            admissionNo: existing.admissionNo || '—',
+            classRoll: existing.classRoll,
+            studentType: existing.studentType,
+            nameBn: existing.nameBn || 'শিক্ষার্থী',
+            nameEn: existing.nameEn || '',
+            classId: existing.classId,
+            section: existing.section || 'ক',
+            admissionDate: existing.admissionDate || '',
+            submittedDocIds: existing.submittedDocIds || [],
+            docStatus: existing.docStatus || 'pending',
+            academicYear: existing.academicYear,
+            enrollmentStatus: 'active',
+            currentEnrollmentId: canWriteHistory ? enrId : existing.currentEnrollmentId,
+            updatedAt: null,
+          },
+          serverTimestamp()
+        )
+      ).catch(() => undefined);
+    }
+    if (canWriteHistory && existing?.classId) {
+      await fsSetDoc(
+        doc(db, 'workspaces', workspaceId, 'enrollmentHistory', enrId),
+        buildEnrollmentHistoryWriteData({
+          studentId,
+          academicYear: options?.academicYear || existing.academicYear,
+          classId: existing.classId,
+          section: existing.section || 'ক',
+          classRoll: Number(existing.classRoll) || 1,
+          studentType: existing.studentType,
+          status: 'active',
+          eventType: 'restored',
+          previousEnrollmentId: existing.currentEnrollmentId || '',
+          reason: 'আবার সক্রিয় তালিকায় ফেরানো হয়েছে',
+        })
+      ).catch(() => undefined);
+    }
 
     void logWorkspaceActivity(workspaceId, {
       moduleKey: 'students',
@@ -230,6 +300,8 @@ export async function promoteStudentsToClass(
   if (items.length === 0) return 0;
   const academicYear = normalizeAcademicYear(options?.academicYear);
   const path = `workspaces/${workspaceId}/students`;
+  const hasUid = Boolean(auth.currentUser?.uid);
+  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
   let count = 0;
 
   try {
@@ -240,6 +312,12 @@ export async function promoteStudentsToClass(
       for (const item of slice) {
         const sRef = doc(db, path, item.student.id);
         const newRoll = Math.max(1, Math.min(5000, Math.round(Number(item.newRoll) || 1)));
+        const nextStudentType = item.markAsExisting
+          ? 'existing'
+          : item.student.studentType === 'existing'
+            ? 'existing'
+            : 'new';
+        const enrId = generateCleanId('enr');
         const updates: Record<string, unknown> = {
           classId: toClass.id,
           classRoll: newRoll,
@@ -248,34 +326,53 @@ export async function promoteStudentsToClass(
           updatedAt: serverTimestamp(),
         };
         if (item.markAsExisting) updates.studentType = 'existing';
+        if (hasUid) updates.currentEnrollmentId = enrId;
         batch.update(sRef, updates);
+
         batch.set(
           doc(db, 'workspaces', workspaceId, 'studentDirectory', item.student.id),
-          { classId: toClass.id, classRoll: newRoll, enrollmentStatus: 'active', updatedAt: serverTimestamp() },
-          { merge: true }
+          buildStudentDirectoryFirestoreData(
+            {
+              ...item.student,
+              admissionNo: sanitizeText(item.student.admissionNo || '—', 40) || '—',
+              classId: toClass.id,
+              classRoll: newRoll,
+              studentType: nextStudentType,
+              nameBn: sanitizeText(item.student.nameBn, 120) || 'শিক্ষার্থী',
+              nameEn: sanitizeText(item.student.nameEn || '', 120),
+              section: sanitizeText(item.student.section || 'ক', 40),
+              admissionDate: sanitizeText(item.student.admissionDate || cal.dateKey, 30),
+              academicYear,
+              enrollmentStatus: 'active',
+              currentEnrollmentId: hasUid ? enrId : item.student.currentEnrollmentId || '',
+            },
+            serverTimestamp()
+          )
         );
-        batch.set(
-          doc(db, 'workspaces', workspaceId, 'enrollmentHistory', generateCleanId('enr')),
-          {
-            studentId: item.student.id,
-            academicYear,
-            classId: toClass.id,
-            section: item.student.section || 'ক',
-            classRoll: newRoll,
-            admissionNo: item.student.admissionNo || '',
-            status: 'promoted',
-            eventType: 'promoted',
-            note: `${fromClass.nameBn} থেকে ${toClass.nameBn}-তে উত্তীর্ণ`,
-            actorUid: auth.currentUser?.uid || '',
-            actorEmail: sanitizeText(auth.currentUser?.email || actorName, 160),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          }
-        );
+
+        if (hasUid) {
+          batch.set(
+            doc(db, 'workspaces', workspaceId, 'enrollmentHistory', enrId),
+            buildEnrollmentHistoryWriteData({
+              studentId: item.student.id,
+              academicYear,
+              classId: toClass.id,
+              section: item.student.section || 'ক',
+              classRoll: newRoll,
+              studentType: nextStudentType,
+              status: 'promoted',
+              eventType: 'promoted',
+              startDate: cal.dateKey,
+              previousEnrollmentId: item.student.currentEnrollmentId || '',
+              reason: `${fromClass.nameBn} থেকে ${toClass.nameBn}-তে উত্তীর্ণ`,
+              hijriOffsetDays,
+            })
+          );
+        }
         count += 1;
       }
       await batch.commit();
-      recordUsageWrites(slice.length * 3);
+      recordUsageWrites(slice.length * (hasUid ? 3 : 2));
     }
 
     void logWorkspaceActivity(workspaceId, {

@@ -329,7 +329,7 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
                                   setPreviewRole(opt.id === portalRole ? null : opt.id);
                                   window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}
-                                className={`flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer hover:opacity-95 ${opt.cardClass} ${
+                                className={`crest-card-hover crest-press flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left cursor-pointer hover:opacity-95 ${opt.cardClass} ${
                                   active ? opt.activeRing : ''
                                 }`}
                               >

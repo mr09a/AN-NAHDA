@@ -28,8 +28,8 @@ function imageElementToDataUrl(img: HTMLImageElement): string | null {
     if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
       return null;
     }
-    // Embed up to 768px so centered watermarks stay razor-sharp in downloads & print
-    const scale = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
+    // Embed up to 512px so centered watermarks stay razor-sharp with fast canvas serialization
+    const scale = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -85,7 +85,11 @@ function resolvePrintableLogoSrc(): string {
   }
 }
 
-function inlinePrintableImages(sourceEl: HTMLElement, cloneEl: HTMLElement): boolean {
+function inlinePrintableImages(
+  sourceEl: HTMLElement,
+  cloneEl: HTMLElement,
+  sessionCache?: Map<string, string>
+): boolean {
   const sourceImgs = Array.from(sourceEl.querySelectorAll<HTMLImageElement>('img'));
   const cloneImgs = Array.from(cloneEl.querySelectorAll<HTMLImageElement>('img'));
   let hasLogoImg = false;
@@ -96,9 +100,19 @@ function inlinePrintableImages(sourceEl: HTMLElement, cloneEl: HTMLElement): boo
     if (isLogo) hasLogoImg = true;
 
     const liveImg = sourceImgs[idx];
-    const encoded =
-      (liveImg ? imageElementToDataUrl(liveImg) : null) ||
-      (isLogo ? resolvePrintableLogoSrc() : null);
+    const cacheKey = liveImg?.currentSrc || liveImg?.src || rawSrc;
+    let encoded: string | null =
+      (cacheKey && sessionCache?.get(cacheKey)) ||
+      (isLogo && cachedMadrasaLogoDataUrl ? cachedMadrasaLogoDataUrl : null);
+
+    if (!encoded) {
+      encoded =
+        (liveImg ? imageElementToDataUrl(liveImg) : null) ||
+        (isLogo ? resolvePrintableLogoSrc() : null);
+      if (encoded && cacheKey && encoded.startsWith('data:')) {
+        sessionCache?.set(cacheKey, encoded);
+      }
+    }
 
     if (encoded) {
       cloneImg.setAttribute('src', encoded);
@@ -141,10 +155,18 @@ function hydrateDomPrintLogos(scope?: HTMLElement | null): void {
 }
 
 if (typeof window !== 'undefined') {
+  const scheduleWarm = () => {
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(() => warmPrintableLogo(), { timeout: 2500 });
+    } else {
+      window.setTimeout(warmPrintableLogo, 600);
+    }
+  };
   if (document.readyState === 'complete') {
-    warmPrintableLogo();
+    scheduleWarm();
   } else {
-    window.addEventListener('load', warmPrintableLogo, { once: true });
+    window.addEventListener('load', scheduleWarm, { once: true });
   }
 }
 
@@ -1131,6 +1153,10 @@ export async function exportPrintablePdfFile(
       compress: true,
     });
 
+    const sessionImgCache = new Map<string, string>();
+    const captureScale = pageEls.length > 6 ? 1.65 : 2;
+    const jpegQuality = pageEls.length > 6 ? 0.88 : 0.92;
+
     for (let i = 0; i < pageEls.length; i += 1) {
       const orig = pageEls[i];
       options?.onProgress?.(i + 1, pageEls.length);
@@ -1139,7 +1165,7 @@ export async function exportPrintablePdfFile(
       const clone = orig.cloneNode(true) as HTMLElement;
       clone.querySelectorAll('.no-print').forEach((el) => el.remove());
       stripScrollAndModalConstraints(clone);
-      inlinePrintableImages(orig, clone);
+      inlinePrintableImages(orig, clone, sessionImgCache);
 
       clone.style.width = `${INNER_PX_WIDTH}px`;
       clone.style.maxWidth = `${INNER_PX_WIDTH}px`;
@@ -1180,21 +1206,23 @@ export async function exportPrintablePdfFile(
       wrapper.appendChild(clone);
       stage.appendChild(wrapper);
 
-      // Give decoded images a tick before rasterizing
-      await Promise.all(
-        Array.from(wrapper.querySelectorAll('img')).map((img) =>
-          img.complete
-            ? Promise.resolve()
-            : new Promise((resolve) => {
+      // Only wait for images that are not yet decoded
+      const pendingImgs = Array.from(wrapper.querySelectorAll('img')).filter((img) => !img.complete);
+      if (pendingImgs.length > 0) {
+        await Promise.all(
+          pendingImgs.map(
+            (img) =>
+              new Promise((resolve) => {
                 img.onload = resolve;
                 img.onerror = resolve;
                 setTimeout(resolve, 1000);
               })
-        )
-      );
+          )
+        );
+      }
 
       const canvas = await html2canvas(wrapper, {
-        scale: 2,
+        scale: captureScale,
         useCORS: true,
         allowTaint: true,
         backgroundColor: '#ffffff',
@@ -1223,7 +1251,7 @@ export async function exportPrintablePdfFile(
             sctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
             sctx.drawImage(canvas, 0, offsetY, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
           }
-          const sliceImg = sliceCanvas.toDataURL('image/jpeg', 0.94);
+          const sliceImg = sliceCanvas.toDataURL('image/jpeg', jpegQuality);
           const sliceDrawH = (sliceH / canvas.width) * PRINT_W_MM;
           if (i > 0 || sliceIdx > 0) pdf.addPage('a4', 'portrait');
           pdf.addImage(sliceImg, 'JPEG', MARGIN_MM, MARGIN_MM, PRINT_W_MM, sliceDrawH, undefined, 'FAST');
@@ -1231,7 +1259,7 @@ export async function exportPrintablePdfFile(
           sliceIdx += 1;
         }
       } else {
-        const imgData = canvas.toDataURL('image/jpeg', 0.94);
+        const imgData = canvas.toDataURL('image/jpeg', jpegQuality);
         let fitW = PRINT_W_MM;
         let fitH = fitW * canvasRatio;
         if (fitH > PRINT_H_MM) {
@@ -1242,6 +1270,13 @@ export async function exportPrintablePdfFile(
         const y = MARGIN_MM;
         if (i > 0) pdf.addPage('a4', 'portrait');
         pdf.addImage(imgData, 'JPEG', x, y, fitW, fitH, undefined, 'FAST');
+      }
+
+      // Release canvas bitmap memory promptly on large batch exports and yield to UI
+      canvas.width = 0;
+      canvas.height = 0;
+      if (pageEls.length > 1 && i < pageEls.length - 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
     }
 

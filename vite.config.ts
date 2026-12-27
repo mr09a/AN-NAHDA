@@ -154,6 +154,7 @@ export default defineConfig(() => {
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('firebase')) return 'firebase';
             if (id.includes('lucide-react')) return 'lucide-react';
+            if (id.includes('qrcode')) return 'qrcode';
             if (id.includes('react-dom') || id.includes('node_modules/react/')) {
               return 'react-vendor';
             }
@@ -165,6 +166,7 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+        html2canvas: 'html2canvas-pro',
       },
     },
     server: {

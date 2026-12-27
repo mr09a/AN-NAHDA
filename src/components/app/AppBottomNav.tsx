@@ -50,7 +50,7 @@ export function AppBottomNav({ app }: { app: AppCtx }) {
 
   return (
     <nav
-      className="fixed bottom-0 inset-x-0 z-30 lg:hidden border-t border-slate-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      className="fixed bottom-0 inset-x-0 z-30 lg:hidden border-t border-slate-200 bg-white/[0.98] shadow-[0_-4px_16px_-10px_rgba(9,44,68,0.16)] pb-[env(safe-area-inset-bottom)]"
       aria-label="Mobile navigation"
     >
       <div className="grid grid-flow-col auto-cols-fr">
@@ -65,12 +65,12 @@ export function AppBottomNav({ app }: { app: AppCtx }) {
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
-              className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+              className={`crest-press relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
                 active ? 'text-[#092C44]' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               {active && (
-                <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-[#136F46]" />
+                <span className="animate-crest-fade-up absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-[#136F46]" />
               )}
               <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-[#136F46]' : ''}`} />
               <span className="max-w-full whitespace-nowrap truncate">{shortLabel}</span>

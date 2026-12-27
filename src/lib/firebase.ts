@@ -481,9 +481,9 @@ function createDb(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         experimentalLongPollingOptions: {
-          timeoutSeconds: 15,
+          timeoutSeconds: 12,
         },
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),

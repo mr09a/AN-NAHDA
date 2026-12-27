@@ -1,5 +1,5 @@
 // এই ফাইলটি শ্রেণি অনুযায়ী মেধা তালিকা প্রদর্শন ও সরাসরি PDF ডাউনলোড বিভাগ পরিচালনা করে।
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Award, Download } from 'lucide-react';
 import { getAssetUrl } from '../../lib/appVersion';
 import { getGradeFromGpa, getGradeFromPercentage } from '../../lib/curriculum';
@@ -90,6 +90,11 @@ export function ExamMeritListSection({
 }: ExamMeritListSectionProps) {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [visibleMeritCount, setVisibleMeritCount] = useState(40);
+
+  useEffect(() => {
+    setVisibleMeritCount(40);
+  }, [selectedClassId, examYear, selectedTerm]);
 
   const bn = lang === 'bn';
   const sortedSubjects = useMemo(
@@ -242,6 +247,8 @@ export function ExamMeritListSection({
       return;
     }
     setDownloading(true);
+    // Allow React to mount all merit rows into the sheet before offscreen PDF capture
+    await new Promise<void>((r) => setTimeout(r, 30));
     try {
       await exportPrintablePdfFile(
         sheetRef.current,
@@ -253,6 +260,11 @@ export function ExamMeritListSection({
       setDownloading(false);
     }
   };
+
+  const renderedMeritRows = useMemo(
+    () => (downloading ? meritRows : meritRows.slice(0, visibleMeritCount)),
+    [downloading, meritRows, visibleMeritCount]
+  );
 
   return (
     <section className="space-y-4">
@@ -362,6 +374,7 @@ export function ExamMeritListSection({
           <img
             src={getAssetUrl('assets/madrasa-logo.png')}
             alt={madrasaNameBn}
+            decoding="async"
             referrerPolicy="no-referrer"
             className="w-12 h-12 sm:w-14 sm:h-14 object-contain shrink-0"
           />
@@ -413,7 +426,7 @@ export function ExamMeritListSection({
               </tr>
             </thead>
             <tbody>
-              {meritRows.map((row) => (
+              {renderedMeritRows.map((row) => (
                 <tr
                   key={row.student.id}
                   className={
@@ -500,6 +513,29 @@ export function ExamMeritListSection({
           </div>
         </div>
       </div>
+
+      {!downloading && renderedMeritRows.length < meritRows.length && (
+        <div className="no-print flex flex-wrap items-center justify-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setVisibleMeritCount((c) => c + 40)}
+            className="min-h-[38px] px-4 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
+          >
+            {bn
+              ? `আরও ৪০ জন দেখুন (${formatNumber(renderedMeritRows.length, 'bn')}/${formatNumber(meritRows.length, 'bn')})`
+              : `Load 40 more (${renderedMeritRows.length}/${meritRows.length})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setVisibleMeritCount(meritRows.length)}
+            className="min-h-[38px] px-4 py-2 text-xs font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] cursor-pointer"
+          >
+            {bn
+              ? `সব ${formatNumber(meritRows.length, 'bn')} জন দেখুন`
+              : `Show all ${meritRows.length}`}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

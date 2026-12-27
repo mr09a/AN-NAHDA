@@ -1,10 +1,54 @@
 // এই ফাইলটি শিক্ষার্থীর ভর্তির ইতিহাস (enrollmentHistory) ও শিক্ষকদের জন্য নিরাপদ ডিরেক্টরি (studentDirectory) ব্যাকফিল ও তালিকাভুক্তির কাজ করে।
 import { collection, doc, limit, query, serverTimestamp, where } from 'firebase/firestore';
-import { buildStudentDirectoryEntry } from '../authAccess';
+import { buildStudentDirectoryFirestoreData } from '../authAccess';
+import { getDualCalendarSnapshot } from '../calendar';
 import { enrollmentBackfillId, normalizeAcademicYear, sortEnrollmentHistory } from '../enrollmentHistory';
-import { db, handleFirestoreError, OperationType } from '../firebase';
-import { fsGetDocs, fsWriteBatch, recordUsageWrites } from './firestoreCounted';
-import type { StudentAdmission, StudentEnrollmentHistory } from '../../types/madrasa';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { fsGetDocs, fsWriteBatch, recordUsageWrites, sanitizeText } from './firestoreCounted';
+import type {
+  EnrollmentEventType,
+  EnrollmentStatus,
+  StudentAdmission,
+  StudentEnrollmentHistory,
+  StudentType,
+} from '../../types/madrasa';
+
+export function buildEnrollmentHistoryWriteData(params: {
+  studentId: string;
+  academicYear?: string | null;
+  classId: string;
+  section?: string;
+  classRoll?: number;
+  studentType?: StudentType;
+  status: EnrollmentStatus;
+  eventType: EnrollmentEventType;
+  startDate?: string;
+  endDate?: string;
+  previousEnrollmentId?: string;
+  reason?: string;
+  hijriOffsetDays?: number;
+}): Record<string, unknown> {
+  const cal = getDualCalendarSnapshot(new Date(), params.hijriOffsetDays || 0);
+  const year = normalizeAcademicYear(params.academicYear, params.startDate || cal.dateKey);
+  const safeRoll = Math.max(1, Math.min(5000, Math.round(Number(params.classRoll) || 1)));
+  return {
+    studentId: sanitizeText(params.studentId, 128),
+    academicYear: year,
+    classId: sanitizeText(params.classId, 64).replace(/[^a-zA-Z0-9_-]/g, '') || 'play',
+    section: sanitizeText(params.section || 'ক', 40),
+    classRoll: safeRoll,
+    studentType: params.studentType === 'existing' ? 'existing' : 'new',
+    status: params.status,
+    eventType: params.eventType,
+    startDate: sanitizeText(params.startDate || cal.dateKey, 30) || cal.dateKey,
+    endDate: sanitizeText(params.endDate || '', 30),
+    previousEnrollmentId: sanitizeText(params.previousEnrollmentId || '', 128),
+    changedByUid: sanitizeText(auth.currentUser?.uid || '', 128),
+    reason: sanitizeText(params.reason || '', 300),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
 
 export async function listStudentEnrollmentHistory(
   workspaceId: string,
@@ -34,6 +78,7 @@ export async function backfillEnrollmentHistory(
 ): Promise<number> {
   const path = `workspaces/${workspaceId}/enrollmentHistory`;
   try {
+    if (!auth.currentUser?.uid) return 0;
     const [studentsSnap, existingSnap] = await Promise.all([
       fsGetDocs(query(collection(db, 'workspaces', workspaceId, 'students'), limit(1000))),
       fsGetDocs(query(collection(db, path), limit(2000))).catch(() => null),
@@ -54,21 +99,19 @@ export async function backfillEnrollmentHistory(
       if (existingIds.has(id)) continue;
       toWrite.push({
         id,
-        data: {
+        data: buildEnrollmentHistoryWriteData({
           studentId: student.id,
           academicYear: year,
           classId: student.classId,
           section: student.section || 'ক',
           classRoll: Number(student.classRoll) || 1,
-          admissionNo: student.admissionNo || '',
+          studentType: student.studentType,
           status: student.enrollmentStatus || 'active',
           eventType: 'backfill',
-          note: 'আগের রেকর্ড থেকে ইতিহাস তৈরি',
-          actorUid: '',
-          actorEmail: 'system',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
+          startDate: student.admissionDate,
+          previousEnrollmentId: student.currentEnrollmentId || '',
+          reason: 'আগের রেকর্ড থেকে ইতিহাস তৈরি',
+        }),
       });
     }
 
@@ -100,7 +143,10 @@ export async function backfillStudentDirectory(workspaceId: string): Promise<num
         id: d.id,
         ...(d.data() as Omit<StudentAdmission, 'id'>),
       } as StudentAdmission;
-      return { id: d.id, entry: buildStudentDirectoryEntry(student) };
+      return {
+        id: d.id,
+        entry: buildStudentDirectoryFirestoreData(student, serverTimestamp()),
+      };
     });
 
     const CHUNK = 400;
@@ -108,10 +154,7 @@ export async function backfillStudentDirectory(workspaceId: string): Promise<num
       const batch = fsWriteBatch(db);
       const slice = docs.slice(i, i + CHUNK);
       for (const item of slice) {
-        batch.set(doc(db, path, item.id), {
-          ...item.entry,
-          updatedAt: serverTimestamp(),
-        });
+        batch.set(doc(db, path, item.id), item.entry);
       }
       await batch.commit();
       recordUsageWrites(slice.length);
