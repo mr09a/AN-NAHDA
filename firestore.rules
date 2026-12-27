@@ -1643,6 +1643,16 @@ service cloud.firestore {
           && isAdmin(workspaceId);
       }
 
+
+      match /examResultPackets/{packetId} {
+        allow get: if isValidId(workspaceId) && isValidId(packetId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId) || isTeacher(workspaceId));
+        allow list: if false;
+        allow create, update: if isValidId(workspaceId) && isValidId(packetId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId) || isTeacher(workspaceId));
+        allow delete: if isValidId(workspaceId) && isAdmin(workspaceId);
+      }
+
       // ---- fee ledger (immutable; subject/class teacher has no access) -------
       // Corrections are new void/refund/waiver/adjustment entries with a
       // reason (admin only). Original receipts can never be edited or deleted.
