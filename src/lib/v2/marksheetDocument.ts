@@ -10,7 +10,6 @@ import {
   dedupeExamResults,
   effectiveFullMarks,
   effectivePassMarks,
-  meritRanks,
   normalizeExamYear,
   resultTerm,
 } from '../reportCard';
