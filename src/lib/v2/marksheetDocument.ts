@@ -150,9 +150,9 @@ function buildFallbackSubjectsForResult(result: ExamResult): ExamSubject[] {
     code: '',
     nameBn: key,
     nameEn: key,
-    fullMarks: 100,
-    writtenMarks: 70,
-    mcqMarks: 30,
+    fullMarks: 0,
+    writtenMarks: 0,
+    mcqMarks: 0,
     oralPracticalMarks: 0,
     passMarks: 33,
     order: idx + 1,
@@ -513,26 +513,32 @@ export function buildMarksheetBatchBundle(input: {
     const partialCount = evaluations.filter((e) => !e.isComplete && e.enteredCount > 0).length;
     const evaluatedCount = evaluations.filter((e) => e.enteredCount > 0).length;
 
-    // Merit from recomputed GPA/total of complete, passed students only.
-    const liveMeritMap = !readOnlyGuardian
-      ? meritRanks(
-          classStudents
-            .filter((stu) => evaluationByStudentId.get(stu.id)?.isComplete)
-            .map((stu) => {
-              const ev = evaluationByStudentId.get(stu.id)!;
-              const base = resultByStudentId.get(stu.id)!;
-              return {
-                ...base,
-                totalObtained: ev.liveTotalObtained,
-                totalFullMarks: ev.totalFullMarks,
-                averagePercent: ev.averagePercent,
-                gpa: ev.displayGpa,
-                letterGrade: ev.displayLetterGrade,
-                passed: ev.displayPassed,
-              };
-            })
-        )
-      : new Map<string, number>();
+    // Merit from entered subjects so far (partial results still rank),
+    // by total obtained in entered subjects; full marks come from the
+    // configured subjects, never a guessed value.
+    const liveMeritMap = new Map<string, number>();
+    if (!readOnlyGuardian) {
+      const ranked = classStudents
+        .filter((stu) => (evaluationByStudentId.get(stu.id)?.enteredCount ?? 0) > 0)
+        .sort((a, b) => {
+          const ea = evaluationByStudentId.get(a.id)!;
+          const eb = evaluationByStudentId.get(b.id)!;
+          if (eb.liveTotalObtained !== ea.liveTotalObtained)
+            return eb.liveTotalObtained - ea.liveTotalObtained;
+          return eb.averagePercent - ea.averagePercent;
+        });
+      ranked.forEach((stu, index) => {
+        const prev = ranked[index - 1];
+        const ev = evaluationByStudentId.get(stu.id)!;
+        const prevEv = prev ? evaluationByStudentId.get(prev.id)! : null;
+        liveMeritMap.set(
+          stu.id,
+          prevEv && prevEv.liveTotalObtained === ev.liveTotalObtained
+            ? (liveMeritMap.get(prev.id) ?? index + 1)
+            : index + 1
+        );
+      });
+    }
 
     const canShowClassStats = !readOnlyGuardian && completeEvaluations.length >= 2;
 
@@ -692,7 +698,7 @@ export function buildMarksheetBatchBundle(input: {
         isComplete &&
         configuredSubjects.length > 0 &&
         res.totalFullMarks !== totalFullMarks;
-      const meritPosition = !isComplete
+      const meritPosition = enteredCount === 0
         ? null
         : !readOnlyGuardian
           ? (liveMeritMap.get(stu.id) ?? null)

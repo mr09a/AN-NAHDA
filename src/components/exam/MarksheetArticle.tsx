@@ -271,7 +271,7 @@ export function MarksheetArticle({
                   item.subjects.map((subj) => (
                     <tr
                       key={subj.subjectId}
-                      className={subj.entered && !subj.passed ? 'bg-red-50/40' : 'bg-transparent'}
+                      className={!subj.entered ? 'bg-red-50 text-red-700' : !subj.passed ? 'bg-red-50/40' : 'bg-transparent'}
                     >
                       <td className="py-1 px-1 border border-slate-500 text-center tabular-nums text-slate-700 whitespace-nowrap">
                         {subj.code?.trim() || '—'}
@@ -288,7 +288,7 @@ export function MarksheetArticle({
                         {subj.highestInClass !== null ? subj.highestInClass : '—'}
                       </td>
                       <td className="py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums font-bold text-[#092C44]">
-                        {subj.entered ? subj.total : '—'}
+                        {subj.entered ? subj.total : 'বাকি'}
                       </td>
                       <td
                         className={`py-1 px-1 sm:px-1.5 border border-slate-500 text-center tabular-nums font-bold ${
