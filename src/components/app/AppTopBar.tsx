@@ -124,7 +124,14 @@ export function AppTopBar({ app }: { app: AppCtx }) {
 
             <button
               type="button"
-              onClick={() => void handleManualSync()}
+              onClick={() => {
+                const ok = window.confirm(
+                  lang === 'bn'
+                    ? 'শুধু বদলানো অংশগুলো আনা হবে। আনুমানিক রিড: বদল না থাকলে ০, বদল থাকলে শুধু বদলানো কয়েকটি। চালাবেন?'
+                    : 'Only changed data will be fetched. Estimated reads: 0 if nothing changed, otherwise only the changed few. Continue?'
+                );
+                if (ok) void handleManualSync();
+              }}
               disabled={manualSyncing}
               className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border disabled:opacity-60 cursor-pointer ${iconBtnCls}`}
               title={lang === 'bn' ? 'সিঙ্ক করুন' : 'Sync'}
