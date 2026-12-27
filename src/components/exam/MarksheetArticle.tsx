@@ -107,12 +107,6 @@ export function MarksheetArticle({
                     className="marksheet-header-qr w-14 h-14 sm:w-[62px] sm:h-[62px] object-contain block"
                   />
                 </div>
-                <span className="text-[7.5px] sm:text-[8px] font-semibold leading-none tracking-tight text-[#092C44] tabular-nums whitespace-nowrap">
-                  {item.verificationCode}
-                </span>
-                <span className="text-[6.5px] sm:text-[7px] leading-none text-slate-600 whitespace-nowrap">
-                  mr09a.github.io/AN-NAHDA
-                </span>
               </div>
             )}
             <table className="marksheet-grading-table border-collapse border border-slate-500 bg-white text-[8px] sm:text-[8.5px] leading-tight">
@@ -372,13 +366,7 @@ export function MarksheetArticle({
         </div>
 
         <div className="marksheet-signature-footer relative z-10 mt-auto pt-6 text-[11px] sm:text-[11.5px] text-slate-800">
-          <div className="grid grid-cols-3 gap-6 items-end text-center pt-5">
-            <div className="border-t border-slate-700 pt-1 font-bold text-slate-900">
-              Student
-              <span className="block text-[9px] font-normal text-slate-600">
-                Signature &amp; Seal
-              </span>
-            </div>
+          <div className="grid grid-cols-2 gap-6 items-end text-center pt-5">
             <div className="border-t border-slate-700 pt-1 font-bold text-slate-900">
               Class Teacher
               <span className="block text-[9px] font-normal text-slate-600">
