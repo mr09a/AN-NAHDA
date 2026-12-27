@@ -36,7 +36,7 @@ const SHORT_TAB_LABELS_EN: Partial<Record<ActiveTab, string>> = {
 };
 
 export function AppBottomNav({ app }: { app: AppCtx }) {
-  const { activeTab, lang, navItems, navigateTo } = app;
+  const { activeTab, lang, navItems, navigateTo, solar } = app;
   const isResultSeason = getAcademicSeasonPhase().primaryAction === 'results';
   const baseOrder: ActiveTab[] = isResultSeason
     ? ['overview', 'fees', 'routine', 'results', 'holidays']
@@ -48,9 +48,11 @@ export function AppBottomNav({ app }: { app: AppCtx }) {
   const visibleItems = [...preferred, ...remaining].slice(0, 5);
   if (visibleItems.length === 0) return null;
 
+  const darkNav = solar.headerDarkSurface;
+
   return (
     <nav
-      className="fixed bottom-0 inset-x-0 z-30 lg:hidden border-t border-slate-200 bg-white/[0.98] shadow-[0_-4px_16px_-10px_rgba(9,44,68,0.16)] pb-[env(safe-area-inset-bottom)]"
+      className={`fixed bottom-0 inset-x-0 z-30 lg:hidden border-t shadow-[0_-4px_16px_-10px_rgba(9,44,68,0.18)] pb-[env(safe-area-inset-bottom)] transition-colors duration-500 ${solar.mobileNavClass}`}
       aria-label="Mobile navigation"
     >
       <div className="grid grid-flow-col auto-cols-fr">
@@ -65,17 +67,31 @@ export function AppBottomNav({ app }: { app: AppCtx }) {
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
-              className={`crest-press relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-                active ? 'text-[#092C44]' : 'text-slate-500 hover:text-slate-800'
+              className={`crest-press relative flex min-h-[50px] flex-col items-center justify-center gap-0.5 px-1 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                active
+                  ? darkNav
+                    ? 'text-amber-300'
+                    : 'text-[#092C44]'
+                  : darkNav
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {active && (
-                <span className="animate-crest-fade-up absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-[#136F46]" />
+                <span
+                  className={`animate-crest-fade-up absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full ${
+                    darkNav ? 'bg-amber-300' : 'bg-[#136F46]'
+                  }`}
+                />
               )}
-              <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-[#136F46]' : ''}`} />
+              <Icon
+                className={`h-5 w-5 shrink-0 ${
+                  active ? (darkNav ? 'text-amber-300' : 'text-[#136F46]') : ''
+                }`}
+              />
               <span className="max-w-full whitespace-nowrap truncate">{shortLabel}</span>
               {typeof item.count === 'number' && item.count > 0 && item.id !== 'holidays' && item.id !== 'routine' && (
-                <span className="absolute right-2 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white tabular-nums">
+                <span className="absolute right-2 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white tabular-nums">
                   {item.count > 9 ? '9+' : item.count}
                 </span>
               )}

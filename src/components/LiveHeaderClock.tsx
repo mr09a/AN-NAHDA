@@ -330,11 +330,11 @@ export function LiveHeaderClock({
         </div>
       </div>
 
-      {/* Mobile (< md): Ultra-compact wrap-safe layout */}
-      <div className="md:hidden space-y-1 min-w-0">
-        {/* Row 1: Dates */}
-        <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[11px] min-w-0">
-          <span className={`font-bold ${isDarkStrip ? 'text-white' : 'text-[#092C44]'}`}>
+      {/* Mobile (< md): Sleek 2-row compact strip so dashboard stays front-and-center */}
+      <div className="md:hidden space-y-0.5 min-w-0">
+        {/* Row 1: Compact Gregorian + Hijri Date */}
+        <div className="flex items-center justify-between gap-2 text-[11px] leading-tight min-w-0">
+          <span className={`font-bold truncate min-w-0 ${isDarkStrip ? 'text-white' : 'text-[#092C44]'}`}>
             {lang === 'bn' ? snap.gregorian.fullBn : snap.gregorian.fullEn}
             <span className={`mx-1 ${isDarkStrip ? 'text-[#E8C97A]' : 'text-[#9A6B16]'}`} aria-hidden="true">
               ·
@@ -348,7 +348,7 @@ export function LiveHeaderClock({
           <span
             dir="rtl"
             lang="ar"
-            className={`font-arabic text-[12px] font-bold ${
+            className={`font-arabic text-[12px] font-bold whitespace-nowrap shrink-0 ${
               isDarkStrip ? 'text-[#F5DA8B]' : 'text-[#7A4E0B]'
             }`}
           >
@@ -356,7 +356,7 @@ export function LiveHeaderClock({
           </span>
         </div>
 
-        {/* Row 2: Poetic light + live 24h clock */}
+        {/* Row 2: Solar light label + live 24h clock */}
         <div
           className={`flex items-center justify-between gap-2 pt-0.5 border-t min-w-0 ${
             isDarkStrip ? 'border-white/12' : 'border-slate-300/60'
@@ -366,35 +366,12 @@ export function LiveHeaderClock({
             className={`text-[11px] font-medium truncate min-w-0 flex-1 ${
               isDarkStrip ? 'text-slate-200' : 'text-slate-700'
             }`}
+            title={lang === 'bn' ? solar.greetingBn : solar.greetingEn}
           >
             {lang === 'bn' ? solar.lightLevelBn : solar.lightLevelEn}
           </span>
 
           {renderOrderedTimeGroup(true)}
-        </div>
-
-        {/* Row 3: Compact visible Arabic dua/greeting + Bengali meaning */}
-        <div
-          className={`pt-1 border-t min-w-0 ${
-            isDarkStrip ? 'border-white/12' : 'border-slate-300/60'
-          }`}
-        >
-          <p
-            dir="rtl"
-            lang="ar"
-            className={`font-arabic text-[14px] font-bold text-right break-words ${
-              isDarkStrip ? 'text-[#F8E7B2]' : 'text-[#092C44]'
-            }`}
-          >
-            {solar.greetingAr}
-          </p>
-          <p
-            className={`text-[11px] leading-snug break-words ${
-              isDarkStrip ? 'text-slate-200' : 'text-slate-700'
-            }`}
-          >
-            {lang === 'bn' ? solar.greetingBn : solar.greetingEn}
-          </p>
         </div>
       </div>
     </div>

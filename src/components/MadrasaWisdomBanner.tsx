@@ -41,17 +41,17 @@ export function MadrasaWisdomBanner({ solar, lang }: MadrasaWisdomBannerProps) {
   return (
     <section
       aria-label={lang === 'bn' ? 'বিসমিল্লাহ ও কুরআন-সুন্নাহর সুবচন' : 'Bismillah and Quranic wisdom'}
-      className={`madrasa-wisdom-banner no-print mb-3 w-full max-w-full min-w-0 overflow-hidden rounded-xl border px-3.5 py-2 sm:px-4 sm:py-2.5 transition-colors duration-500 ${
+      className={`madrasa-wisdom-banner no-print mb-2.5 w-full max-w-full min-w-0 overflow-hidden rounded-xl border px-3 py-1.5 sm:px-4 sm:py-2 transition-colors duration-500 ${
         isDark
           ? 'bg-[#0C1D2E]/82 border-[#D4AF37]/30 text-slate-100 shadow-xs'
           : 'bg-white/85 border-[#C9A449]/35 text-[#092C44]'
       }`}
     >
-      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-current/10 min-w-0">
+      <div className="flex items-center justify-between gap-2 pb-1 border-b border-current/10 min-w-0">
         <p
           dir="rtl"
           lang="ar"
-          className={`font-arabic text-[15px] sm:text-base font-bold break-words min-w-0 ${
+          className={`font-arabic text-[14px] sm:text-base font-bold break-words min-w-0 ${
             isDark ? 'text-[#F5DA8B]' : 'text-[#0F5A38]'
           }`}
         >
@@ -60,7 +60,7 @@ export function MadrasaWisdomBanner({ solar, lang }: MadrasaWisdomBannerProps) {
         <button
           type="button"
           onClick={handleChangeQuote}
-          className={`min-h-[30px] px-3 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+          className={`min-h-[28px] px-2.5 py-0.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
             isDark
               ? 'border-[#E8C97A]/45 text-[#F5DA8B] bg-white/5 hover:bg-white/15'
               : 'border-[#C9A449]/55 text-[#0F5A38] bg-[#FFFDF7] hover:bg-emerald-50'
@@ -70,11 +70,11 @@ export function MadrasaWisdomBanner({ solar, lang }: MadrasaWisdomBannerProps) {
         </button>
       </div>
 
-      <div className="pt-1.5 min-w-0 flex flex-col md:flex-row md:items-baseline md:justify-between gap-x-4 gap-y-0.5">
+      <div className="pt-1 min-w-0 flex flex-col md:flex-row md:items-baseline md:justify-between gap-x-4 gap-y-0.5">
         <p
           dir="rtl"
           lang="ar"
-          className={`font-arabic text-[16px] sm:text-[18px] font-bold break-words md:order-2 md:text-right ${
+          className={`font-arabic text-[15px] sm:text-[17px] font-bold break-words md:order-2 md:text-right ${
             isDark ? 'text-white' : 'text-[#092C44]'
           }`}
         >

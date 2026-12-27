@@ -49,7 +49,7 @@ export default function App() {
         <AppTopBar app={app} />
 
         {/* Active View Viewport */}
-        <main className="flex-1 min-w-0 w-full max-w-7xl mx-auto p-3 sm:p-6 lg:p-8 pb-24 lg:pb-8 overflow-x-clip">
+        <main className="flex-1 min-w-0 w-full max-w-7xl mx-auto px-3 pt-2.5 pb-20 sm:p-5 lg:p-6 lg:pb-8 overflow-x-clip">
           <AppStatusBanners app={app} />
 
           <LazyChunkErrorBoundary lang={lang} resetKey={activeTab}>
