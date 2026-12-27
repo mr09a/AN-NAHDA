@@ -254,7 +254,10 @@ service cloud.firestore {
               'admissionNo', 'classRoll', 'studentType', 'nameBn', 'nameEn',
               'classId', 'section', 'admissionDate', 'hijriDateLabel',
               'entryTime24', 'submittedDocIds', 'docStatus', 'academicYear',
-              'enrollmentStatus', 'currentEnrollmentId', 'updatedAt'
+              'enrollmentStatus', 'currentEnrollmentId',
+              'promotedFromClassId', 'promotedFromRoll', 'promotedFromYear',
+              'promotedToYear', 'promotedAt', 'promotedFromStudentType',
+              'previousEnrollmentId', 'promotionBatchId', 'updatedAt'
             ]));
     }
 
@@ -349,7 +352,7 @@ service cloud.firestore {
     // lookups in half so bulk transactions never hit the 20-lookup limit.
     function studentInClass(workspaceId, studentId, classId) {
       let stu = get(/databases/$(database)/documents/workspaces/$(workspaceId)/students/$(studentId));
-      return stu != null && stu.data.get('classId', '') == classId;
+      return stu != null && (stu.data.get('classId', '') == classId || stu.data.get('promotedFromClassId', '') == classId);
     }
 
     // True for single-doc gets; list queries must carry a bounded limit.
@@ -419,7 +422,10 @@ service cloud.firestore {
           'guardianPhone2', 'siblingGroupId', 'siblingFeeRole',
           'address', 'admissionDate', 'hijriDateLabel', 'entryTime24',
           'submittedDocIds', 'docStatus', 'notes', 'academicYear', 'enrollmentStatus',
-          'currentEnrollmentId', 'createdBy', 'createdAt', 'updatedAt'
+          'currentEnrollmentId', 'promotedFromClassId', 'promotedFromRoll',
+          'promotedFromYear', 'promotedToYear', 'promotedAt',
+          'promotedFromStudentType', 'previousEnrollmentId', 'promotionBatchId',
+          'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.admissionNo is string && data.admissionNo.size() >= 1 && data.admissionNo.size() <= 40
         && (!('classRoll' in data) || (data.classRoll is number && data.classRoll >= 1 && data.classRoll <= 5000))
@@ -439,6 +445,14 @@ service cloud.firestore {
         && (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 20))
         && (!('enrollmentStatus' in data) || data.enrollmentStatus in ['active','promoted','repeated','transferred','dropped','graduated','archived'])
         && (!('currentEnrollmentId' in data) || (data.currentEnrollmentId is string && data.currentEnrollmentId.size() <= 128))
+        && (!('promotedFromClassId' in data) || (data.promotedFromClassId is string && data.promotedFromClassId.size() <= 64))
+        && (!('promotedFromRoll' in data) || data.promotedFromRoll == null || (data.promotedFromRoll is number && data.promotedFromRoll >= 1 && data.promotedFromRoll <= 5000))
+        && (!('promotedFromYear' in data) || (data.promotedFromYear is string && data.promotedFromYear.size() <= 20))
+        && (!('promotedToYear' in data) || (data.promotedToYear is string && data.promotedToYear.size() <= 20))
+        && (!('promotedAt' in data) || (data.promotedAt is string && data.promotedAt.size() <= 30))
+        && (!('promotedFromStudentType' in data) || data.promotedFromStudentType == '' || data.promotedFromStudentType in ['existing', 'new'])
+        && (!('previousEnrollmentId' in data) || (data.previousEnrollmentId is string && data.previousEnrollmentId.size() <= 128))
+        && (!('promotionBatchId' in data) || (data.promotionBatchId is string && data.promotionBatchId.size() <= 64))
         && data.notes is string && data.notes.size() <= 500
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
     }
@@ -457,7 +471,9 @@ service cloud.firestore {
           'studentId', 'admissionNo', 'classRoll', 'studentType', 'nameBn',
           'nameEn', 'classId', 'section', 'admissionDate', 'submittedDocIds',
           'docStatus', 'academicYear', 'enrollmentStatus', 'currentEnrollmentId',
-          'updatedAt'
+          'promotedFromClassId', 'promotedFromRoll', 'promotedFromYear',
+          'promotedToYear', 'promotedAt', 'promotedFromStudentType',
+          'previousEnrollmentId', 'promotionBatchId', 'updatedAt'
         ])
         && isValidId(data.studentId)
         && data.admissionNo is string && data.admissionNo.size() <= 40
@@ -473,7 +489,15 @@ service cloud.firestore {
         && data.docStatus in ['complete', 'partial', 'pending']
         && (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 20))
         && (!('enrollmentStatus' in data) || data.enrollmentStatus in ['active','promoted','repeated','transferred','dropped','graduated','archived'])
-        && (!('currentEnrollmentId' in data) || (data.currentEnrollmentId is string && data.currentEnrollmentId.size() <= 128));
+        && (!('currentEnrollmentId' in data) || (data.currentEnrollmentId is string && data.currentEnrollmentId.size() <= 128))
+        && (!('promotedFromClassId' in data) || (data.promotedFromClassId is string && data.promotedFromClassId.size() <= 64))
+        && (!('promotedFromRoll' in data) || data.promotedFromRoll == null || (data.promotedFromRoll is number && data.promotedFromRoll >= 1 && data.promotedFromRoll <= 5000))
+        && (!('promotedFromYear' in data) || (data.promotedFromYear is string && data.promotedFromYear.size() <= 20))
+        && (!('promotedToYear' in data) || (data.promotedToYear is string && data.promotedToYear.size() <= 20))
+        && (!('promotedAt' in data) || (data.promotedAt is string && data.promotedAt.size() <= 30))
+        && (!('promotedFromStudentType' in data) || data.promotedFromStudentType == '' || data.promotedFromStudentType in ['existing', 'new'])
+        && (!('previousEnrollmentId' in data) || (data.previousEnrollmentId is string && data.previousEnrollmentId.size() <= 128))
+        && (!('promotionBatchId' in data) || (data.promotionBatchId is string && data.promotionBatchId.size() <= 64));
     }
 
     // Immutable enrollment history: basic academic fields only, never

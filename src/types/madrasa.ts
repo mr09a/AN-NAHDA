@@ -358,6 +358,15 @@ export interface StudentAdmission {
   academicYear?: string;
   enrollmentStatus?: EnrollmentStatus;
   currentEnrollmentId?: string;
+  /** Snapshot of prior class/year before promotion so historical records stay intact and rollback is exact. */
+  promotedFromClassId?: string;
+  promotedFromRoll?: number;
+  promotedFromYear?: string;
+  promotedToYear?: string;
+  promotedAt?: string;
+  promotedFromStudentType?: StudentType;
+  previousEnrollmentId?: string;
+  promotionBatchId?: string;
   /** When archived/deleted — restorable from Admin trash for 30 days. */
   archivedAt?: Timestamp | string | null;
   createdBy: string;
@@ -392,6 +401,14 @@ export interface StudentDirectoryEntry {
   academicYear?: string;
   enrollmentStatus?: EnrollmentStatus;
   currentEnrollmentId?: string;
+  promotedFromClassId?: string;
+  promotedFromRoll?: number;
+  promotedFromYear?: string;
+  promotedToYear?: string;
+  promotedAt?: string;
+  promotedFromStudentType?: StudentType;
+  previousEnrollmentId?: string;
+  promotionBatchId?: string;
   updatedAt: Timestamp | null;
 }
 

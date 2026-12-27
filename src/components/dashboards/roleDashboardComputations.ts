@@ -1,5 +1,6 @@
 // এই ফাইলটি ড্যাশবোর্ডের মাসিক ফি, ফলাফল অগ্রগতি, উপস্থিতি ও বার্ষিক রেজাল্ট বোর্ডের বিশুদ্ধ গণনা করে।
 import { summarizeCurrentMonthDues } from '../../lib/dues';
+import { resolveCohortForClassYear } from '../../lib/promotionLifecycle';
 import { aggregateClassResultProgress, computeClassResultProgress } from '../../lib/resultProgress';
 import { getMissingDocs } from '../../lib/i18n';
 import type {
@@ -39,11 +40,13 @@ export function computeDashboardCoreMetrics(input: {
   examResults: ExamResult[];
   dailyLogs: DailyLog[];
   todayCalDateKey: string;
+  enrollmentHistory?: StudentEnrollmentHistory[];
 }) {
   const {
     scopedStudents, sortedDocs, feePayments, currentMonthPeriodKey,
     sortedClasses, scopedClasses, examSubjects, todayKey, currentMonthPrefix,
     academicYear, todayDate, examResults, dailyLogs, todayCalDateKey: _todayCalDateKey,
+    enrollmentHistory = [],
   } = input;
   const todayCal = { dateKey: _todayCalDateKey };
     let docsMissingCount = 0;
@@ -81,7 +84,12 @@ export function computeDashboardCoreMetrics(input: {
     const classProgressRows = scopedClasses.map((cls) =>
       computeClassResultProgress({
         classId: cls.id,
-        students: scopedStudents.filter((s) => s.classId === cls.id),
+        students: resolveCohortForClassYear({
+          classId: cls.id,
+          academicYear: currentYearStr,
+          students: scopedStudents,
+          enrollmentHistory,
+        }),
         configuredSubjects: examSubjects.filter((sub) => sub.classId === cls.id),
         examResults,
         examYear: currentYearStr,

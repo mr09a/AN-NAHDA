@@ -23,13 +23,16 @@ import {
   resolveMarkList,
   type ResolvedClassSection,
 } from '../../lib/v2/smartMarkListParser';
+import { resolveCohortForClassYear } from '../../lib/promotionLifecycle';
 import type {
   AcademicClass,
   ExamResult,
+  ExamScheduleEntry,
   ExamSubject,
   ExamTerm,
   LangMode,
   StudentAdmission,
+  StudentEnrollmentHistory,
 } from '../../types/madrasa';
 
 import type { BatchExamSaveOutcome } from '../../lib/workspaceService';
@@ -40,6 +43,9 @@ interface SmartListMarksModalProps {
   lang: LangMode;
   classes: AcademicClass[];
   students: StudentAdmission[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
+  examSchedules?: ExamScheduleEntry[];
+  adminLockOverride?: boolean;
   examSubjects: ExamSubject[];
   existingResults: ExamResult[];
   editableClassIds: string[] | null;
@@ -79,6 +85,9 @@ export function SmartListMarksModal({
   lang,
   classes,
   students,
+  enrollmentHistory = [],
+  examSchedules = [],
+  adminLockOverride = false,
   examSubjects,
   existingResults,
   editableClassIds,
@@ -167,8 +176,21 @@ export function SmartListMarksModal({
         examYear,
         term,
         examTitle,
+        examSchedules,
+        adminLockOverride,
       }),
-    [sections, sortedClasses, allStudents, examSubjects, existingResults, examYear, term, examTitle]
+    [
+      sections,
+      sortedClasses,
+      allStudents,
+      examSubjects,
+      existingResults,
+      examYear,
+      term,
+      examTitle,
+      examSchedules,
+      adminLockOverride,
+    ]
   );
 
   const confirmSummary = useMemo(() => {
@@ -257,7 +279,8 @@ export function SmartListMarksModal({
     const resolved = resolveMarkList({
       rawText,
       classes: sortedClasses,
-      students,
+      students: allStudents,
+      enrollmentHistory,
       examSubjects,
       existingResults,
       examYear,
@@ -302,11 +325,12 @@ export function SmartListMarksModal({
   const handleSectionClassChange = (secId: string, nextClassId: string) => {
     updateSection(secId, (sec) => {
       const nextClassSubjects = examSubjects.filter((s) => s.classId === nextClassId);
-      const nextClassStudents = students.filter(
-        (s) =>
-          s.classId === nextClassId &&
-          (!s.enrollmentStatus || s.enrollmentStatus === 'active')
-      );
+      const nextClassStudents = resolveCohortForClassYear({
+        classId: nextClassId,
+        academicYear: examYear,
+        students: allStudents,
+        enrollmentHistory,
+      });
       const subjectIds = sec.rawSubjectHeaders.map(
         (h) => matchSubjectFromHeader(h, nextClassSubjects)?.id ?? null
       );
@@ -624,13 +648,12 @@ export function SmartListMarksModal({
               {sections.map((sec) => {
                 const cls = sec.classId ? classById.get(sec.classId) : undefined;
                 const classStudents = sec.classId
-                  ? students
-                      .filter(
-                        (s) =>
-                          s.classId === sec.classId &&
-                          (!s.enrollmentStatus || s.enrollmentStatus === 'active')
-                      )
-                      .sort((a, b) => (a.classRoll ?? 9999) - (b.classRoll ?? 9999))
+                  ? resolveCohortForClassYear({
+                      classId: sec.classId,
+                      academicYear: examYear,
+                      students: allStudents,
+                      enrollmentHistory,
+                    })
                   : [];
                 const classSubjects = sec.classId
                   ? examSubjects

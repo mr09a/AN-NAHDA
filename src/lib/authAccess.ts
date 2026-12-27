@@ -723,10 +723,18 @@ export function buildStudentDirectoryEntry(
     | 'academicYear'
     | 'enrollmentStatus'
     | 'currentEnrollmentId'
+    | 'promotedFromClassId'
+    | 'promotedFromRoll'
+    | 'promotedFromYear'
+    | 'promotedToYear'
+    | 'promotedAt'
+    | 'promotedFromStudentType'
+    | 'previousEnrollmentId'
+    | 'promotionBatchId'
     | 'updatedAt'
   >
 ): StudentDirectoryEntry {
-  return {
+  const entry: StudentDirectoryEntry = {
     id: student.id,
     studentId: student.id,
     admissionNo: student.admissionNo || '',
@@ -742,8 +750,21 @@ export function buildStudentDirectoryEntry(
     academicYear: student.academicYear || '',
     enrollmentStatus: student.enrollmentStatus || 'active',
     currentEnrollmentId: student.currentEnrollmentId || '',
+    promotedFromClassId: student.promotedFromClassId || '',
+    ...(typeof student.promotedFromRoll === 'number' && Number.isFinite(student.promotedFromRoll) && student.promotedFromRoll >= 1
+      ? { promotedFromRoll: Math.round(student.promotedFromRoll) }
+      : {}),
+    promotedFromYear: student.promotedFromYear || '',
+    promotedToYear: student.promotedToYear || '',
+    promotedAt: student.promotedAt || '',
+    ...(student.promotedFromStudentType === 'existing' || student.promotedFromStudentType === 'new'
+      ? { promotedFromStudentType: student.promotedFromStudentType }
+      : {}),
+    previousEnrollmentId: student.previousEnrollmentId || '',
+    promotionBatchId: student.promotionBatchId || '',
     updatedAt: student.updatedAt || null,
   };
+  return entry;
 }
 
 /**
@@ -759,6 +780,7 @@ export function buildStudentDirectoryFirestoreData(
     buildStudentDirectoryEntry(student);
   return {
     ...rest,
+    ...(typeof rest.promotedFromRoll !== 'number' ? { promotedFromRoll: null as unknown as undefined } : {}),
     updatedAt: updatedAtValue,
   };
 }
@@ -794,6 +816,20 @@ export function sanitizeStudentDirectoryRecord(
       ? r.enrollmentStatus
       : 'active') as EnrollmentStatus,
     currentEnrollmentId: asString(r.currentEnrollmentId, 128),
+    promotedFromClassId: asString(r.promotedFromClassId, 64) || undefined,
+    promotedFromRoll:
+      typeof r.promotedFromRoll === 'number' && Number.isFinite(r.promotedFromRoll)
+        ? Math.max(1, Math.min(5000, Math.round(r.promotedFromRoll)))
+        : undefined,
+    promotedFromYear: asString(r.promotedFromYear, 20) || undefined,
+    promotedToYear: asString(r.promotedToYear, 20) || undefined,
+    promotedAt: asString(r.promotedAt, 30) || undefined,
+    promotedFromStudentType:
+      r.promotedFromStudentType === 'existing' || r.promotedFromStudentType === 'new'
+        ? r.promotedFromStudentType
+        : undefined,
+    previousEnrollmentId: asString(r.previousEnrollmentId, 128) || undefined,
+    promotionBatchId: asString(r.promotionBatchId, 64) || undefined,
     updatedAt: asTimestamp(r.updatedAt),
   };
 }
@@ -832,6 +868,14 @@ export function studentDirectoryToAdmission(
     academicYear: entry.academicYear,
     enrollmentStatus: entry.enrollmentStatus || 'active',
     currentEnrollmentId: entry.currentEnrollmentId,
+    promotedFromClassId: entry.promotedFromClassId,
+    promotedFromRoll: entry.promotedFromRoll,
+    promotedFromYear: entry.promotedFromYear,
+    promotedToYear: entry.promotedToYear,
+    promotedAt: entry.promotedAt,
+    promotedFromStudentType: entry.promotedFromStudentType,
+    previousEnrollmentId: entry.previousEnrollmentId,
+    promotionBatchId: entry.promotionBatchId,
     notes: '',
     createdBy: '',
     createdAt: null,

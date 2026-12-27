@@ -2,13 +2,20 @@ import { useMemo, useState } from 'react';
 import { TrendingUp } from 'lucide-react';
 import { formatNumber } from '../../lib/i18n';
 import { buildStudentProgressComparison } from '../../lib/v2/examPlanner';
-import type { ExamResult, LangMode, StudentAdmission } from '../../types/madrasa';
+import { resolveCohortForClassYear } from '../../lib/promotionLifecycle';
+import type {
+  ExamResult,
+  LangMode,
+  StudentAdmission,
+  StudentEnrollmentHistory,
+} from '../../types/madrasa';
 
 interface StudentProgressChartProps {
   lang: LangMode;
   classId: string;
   examYear: string;
   students: StudentAdmission[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
   examResults: ExamResult[];
 }
 
@@ -17,15 +24,19 @@ export function StudentProgressChart({
   classId,
   examYear,
   students,
+  enrollmentHistory = [],
   examResults,
 }: StudentProgressChartProps) {
   const bn = lang === 'bn';
   const classStudents = useMemo(
     () =>
-      students
-        .filter((s) => s.classId === classId)
-        .sort((a, b) => (a.classRoll ?? 9999) - (b.classRoll ?? 9999)),
-    [students, classId]
+      resolveCohortForClassYear({
+        classId,
+        academicYear: examYear,
+        students,
+        enrollmentHistory,
+      }),
+    [students, enrollmentHistory, classId, examYear]
   );
 
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');

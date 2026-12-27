@@ -156,12 +156,28 @@ check('student directory validator excludes sensitive fields', () => {
   assert.ok(validator.includes("'studentId'") && validator.includes("'classId'"));
   const hasOnlyMatch = validator.match(/hasOnly\(\[([\s\S]*?)\]\)/);
   assert.ok(hasOnlyMatch, 'directory validator must define hasOnly allowlist');
-  for (const field of ['academicYear', 'enrollmentStatus', 'currentEnrollmentId']) {
+  for (const field of [
+    'academicYear',
+    'enrollmentStatus',
+    'currentEnrollmentId',
+    'promotedFromClassId',
+    'promotedFromRoll',
+    'promotedFromYear',
+    'promotedToYear',
+    'promotedAt',
+    'promotedFromStudentType',
+    'previousEnrollmentId',
+    'promotionBatchId',
+  ]) {
     assert.ok(
       hasOnlyMatch[1].includes(`'${field}'`),
       `directory hasOnly allowlist must include ${field}`
     );
   }
+  assert.ok(
+    code.includes("stu.data.get('promotedFromClassId', '') == classId"),
+    'studentInClass must allow teachers to edit/publish results for students promoted out of that historical class'
+  );
 });
 
 check('fee ledger: immutable entries, idempotency, admin reversals, counter', () => {

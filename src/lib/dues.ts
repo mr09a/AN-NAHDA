@@ -1,6 +1,9 @@
 import type { AcademicClass, FeePayment, StudentAdmission } from '../types/madrasa';
+import { normalizeAcademicYear } from './enrollmentHistory';
+import { paymentAcademicYear } from './feeLedger';
 import { studentDuesTotal, studentMonthlyDueNet } from './guardianMessages';
 import { getClassFeeRates, resolveSiblingFeePlan } from './i18n';
+import { studentDuesClassIdForYear } from './promotionLifecycle';
 
 /**
  * One dues rule for every screen (dashboard card, fees page, dues list,
@@ -14,10 +17,22 @@ import { getClassFeeRates, resolveSiblingFeePlan } from './i18n';
  * advance offsets the same student's later monthly due.
  */
 
-export const isDuesActiveStudent = (s: StudentAdmission): boolean =>
-  s.enrollmentStatus !== 'archived' &&
-  s.enrollmentStatus !== 'dropped' &&
-  s.enrollmentStatus !== 'transferred';
+export const isDuesActiveStudent = (
+  s: StudentAdmission,
+  academicYear?: string
+): boolean => {
+  if (
+    s.enrollmentStatus === 'archived' ||
+    s.enrollmentStatus === 'dropped' ||
+    s.enrollmentStatus === 'transferred'
+  ) {
+    return false;
+  }
+  if (academicYear && studentDuesClassIdForYear(s, academicYear) === null) {
+    return false;
+  }
+  return true;
+};
 
 /**
  * Current monthly fee expected from each student, sibling-adjusted the
@@ -25,13 +40,21 @@ export const isDuesActiveStudent = (s: StudentAdmission): boolean =>
  */
 export function expectedMonthlyFeeByStudentId(
   students: StudentAdmission[],
-  classes: AcademicClass[]
+  classes: AcademicClass[],
+  academicYear?: string
 ): Map<string, number> {
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const siblingPlan = resolveSiblingFeePlan(students, classes);
   const map = new Map<string, number>();
   for (const student of students) {
-    const base = getClassFeeRates(classMap.get(student.classId)).monthlyFee;
+    const classId = academicYear
+      ? studentDuesClassIdForYear(student, academicYear)
+      : student.classId;
+    if (!classId) {
+      map.set(student.id, 0);
+      continue;
+    }
+    const base = getClassFeeRates(classMap.get(classId)).monthlyFee;
     const factor = siblingPlan.byStudentId.get(student.id)?.feeFactor ?? 1;
     map.set(student.id, Math.round(base * factor));
   }
@@ -58,12 +81,16 @@ export function summarizeOutstandingDues(input: {
   periodKey: string;
   academicYear?: string;
 }): DuesSummary {
-  const expectedByStudentId = expectedMonthlyFeeByStudentId(input.students, input.classes);
+  const expectedByStudentId = expectedMonthlyFeeByStudentId(
+    input.students,
+    input.classes,
+    input.academicYear
+  );
   const byStudentId = new Map<string, number>();
   let totalDue = 0;
   let dueCount = 0;
   for (const student of input.students) {
-    if (!isDuesActiveStudent(student)) continue;
+    if (!isDuesActiveStudent(student, input.academicYear)) continue;
     const due = studentDuesTotal(student.id, input.feePayments, {
       periodKey: input.periodKey,
       expectedAmount: expectedByStudentId.get(student.id) || 0,
@@ -96,7 +123,12 @@ export function summarizeCurrentMonthDues(input: {
   periodKey: string;
   academicYear?: string;
 }): CurrentMonthDuesSummary {
-  const expectedByStudentId = expectedMonthlyFeeByStudentId(input.students, input.classes);
+  const cleanYear = input.academicYear ? normalizeAcademicYear(input.academicYear) : '';
+  const expectedByStudentId = expectedMonthlyFeeByStudentId(
+    input.students,
+    input.classes,
+    input.academicYear
+  );
   const byStudentId = new Map<string, number>();
   let totalDue = 0;
   let dueCount = 0;
@@ -104,7 +136,7 @@ export function summarizeCurrentMonthDues(input: {
   let expectedTotal = 0;
   let collectedTotal = 0;
   for (const student of input.students) {
-    if (!isDuesActiveStudent(student)) continue;
+    if (!isDuesActiveStudent(student, input.academicYear)) continue;
     const expected = expectedByStudentId.get(student.id) || 0;
     expectedTotal += expected;
     const due = studentMonthlyDueNet(
@@ -119,6 +151,10 @@ export function summarizeCurrentMonthDues(input: {
     if (due > 0) dueCount += 1;
     else paidCount += 1;
     for (const payment of input.feePayments) {
+      if (cleanYear) {
+        const py = paymentAcademicYear(payment);
+        if (py && py !== cleanYear) continue;
+      }
       if (
         payment.studentId === student.id &&
         payment.feeType === 'monthly' &&

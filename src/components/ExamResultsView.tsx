@@ -4,12 +4,15 @@ import {
   ArrowLeft,
   Award,
   BookOpen,
+  CalendarClock,
   ClipboardPaste,
   Download,
   Edit3,
   FileText,
+  Lock,
   Plus,
   Printer,
+  Unlock,
   X,
 } from 'lucide-react';
 import { getAssetUrl } from '../lib/appVersion';
@@ -55,6 +58,11 @@ import {
   type MarksheetSortMode,
 } from '../lib/v2/marksheetDocument';
 import { buildTabulationCsv } from '../lib/v2/teacherTools';
+import {
+  isPromotedStudent,
+  resolveCohortForClassYear,
+  resolveExamMarksLockState,
+} from '../lib/promotionLifecycle';
 import { generateQrDataUrl } from '../lib/v2/qrVerify';
 import type { TeacherToolMode } from './v2/TeacherExamToolsPanel';
 import type { BatchExamSaveOutcome } from '../lib/workspaceService';
@@ -90,6 +98,7 @@ import type {
   ExamTerm,
   LangMode,
   StudentAdmission,
+  StudentEnrollmentHistory,
   SubjectMarkEntry,
 } from '../types/madrasa';
 
@@ -101,6 +110,8 @@ interface ExamResultsViewProps {
   hijriOffsetDays: number;
   classes: AcademicClass[];
   students: StudentAdmission[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
+  canAdminOverrideLock?: boolean;
   examSubjects: ExamSubject[];
   subjectsLoaded?: boolean;
   examResults: ExamResult[];
@@ -172,6 +183,8 @@ export function ExamResultsView({
   hijriOffsetDays,
   classes,
   students,
+  enrollmentHistory = [],
+  canAdminOverrideLock = false,
   examSubjects,
   subjectsLoaded = true,
   examResults,
@@ -230,6 +243,7 @@ export function ExamResultsView({
   const [teacherToolMode, setTeacherToolMode] = useState<TeacherToolMode | null>(null);
   const [bulkEntryStarted, setBulkEntryStarted] = useState(false);
   const [smartListOpen, setSmartListOpen] = useState(false);
+  const [adminLockOverride, setAdminLockOverride] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -303,10 +317,16 @@ export function ExamResultsView({
       ? `${examTermLabel(selectedTerm, 'bn')} পরীক্ষা ${formatNumber(examYear, 'bn')}`
       : `${examTermLabel(selectedTerm, 'en')} Exam ${examYear}`;
   const yearOptions = useMemo(() => {
-    const years = new Set<string>([normalizeExamYear(academicYear || String(new Date().getFullYear()))]);
+    const years = new Set<string>([
+      normalizeExamYear(academicYear || String(new Date().getFullYear())),
+    ]);
+    for (const stu of students) {
+      if (stu.promotedToYear) years.add(normalizeExamYear(stu.promotedToYear));
+      if (stu.promotedFromYear) years.add(normalizeExamYear(stu.promotedFromYear));
+    }
     for (const r of examResults) years.add(normalizeExamYear(r.examYear));
     return Array.from(years).sort().reverse();
-  }, [academicYear, examResults]);
+  }, [academicYear, examResults, students]);
   const legacyCount = useMemo(
     () => examResults.filter(isLegacyExamResult).length,
     [examResults]
@@ -366,10 +386,38 @@ export function ExamResultsView({
 
   const classStudents = useMemo(
     () =>
-      students
-        .filter((s) => s.classId === selectedClassId)
-        .sort((a, b) => (a.classRoll ?? 9999) - (b.classRoll ?? 9999)),
-    [students, selectedClassId]
+      resolveCohortForClassYear({
+        classId: selectedClassId,
+        academicYear: examYear,
+        students,
+        enrollmentHistory,
+      }),
+    [students, enrollmentHistory, selectedClassId, examYear]
+  );
+
+  useEffect(() => {
+    setAdminLockOverride(false);
+  }, [selectedClassId, examYear]);
+
+  const examLockState = useMemo(
+    () =>
+      resolveExamMarksLockState({
+        examYear,
+        term: selectedTerm,
+        classId: selectedClassId,
+        studentsInCohort: classStudents,
+        examSchedules,
+        adminOverride: canAdminOverrideLock && adminLockOverride,
+      }),
+    [
+      examYear,
+      selectedTerm,
+      selectedClassId,
+      classStudents,
+      examSchedules,
+      canAdminOverrideLock,
+      adminLockOverride,
+    ]
   );
 
   const resultsByStudentId = useMemo(() => {
@@ -487,11 +535,15 @@ export function ExamResultsView({
         ? lang === 'bn'
           ? 'এই শ্রেণি আপনার দায়িত্বে নয় — শুধু দেখার অনুমতি আছে, প্রকাশ করা যাবে না।'
           : 'This class is not assigned to you — view only, cannot publish.'
-        : resultsByStudentId.size === 0
+        : examLockState.locked
           ? lang === 'bn'
-            ? 'এখনো কোনো শিক্ষার্থীর নম্বর এন্ট্রি হয়নি — নম্বর বসালে প্রকাশ করা যাবে।'
-            : 'No marks entered yet — enter marks first, then publish.'
-          : null;
+            ? examLockState.reasonBn
+            : examLockState.reasonEn
+          : resultsByStudentId.size === 0
+            ? lang === 'bn'
+              ? 'এখনো কোনো শিক্ষার্থীর নম্বর এন্ট্রি হয়নি — নম্বর বসালে প্রকাশ করা যাবে।'
+              : 'No marks entered yet — enter marks first, then publish.'
+            : null;
 
   // Summary from the actual entered marks: a student counts as
   // passed/failed only when every subject is entered; everyone else
@@ -540,6 +592,12 @@ export function ExamResultsView({
   }, [classStudents, resultsByStudentId, classSubjects]);
 
   const openMarksEditor = (stu: StudentAdmission) => {
+    if (examLockState.lockedStudentIds.has(stu.id)) {
+      const msg = lang === 'bn' ? examLockState.reasonBn : examLockState.reasonEn;
+      setActionError(msg);
+      onNotify?.(msg);
+      return;
+    }
     const existing = resultsByStudentId.get(stu.id);
     const initial: Record<string, SubjectMarkEntry> = {};
     for (const subj of classSubjects) {
@@ -669,6 +727,10 @@ export function ExamResultsView({
   const handleSaveMarks = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingStudent) return;
+    if (examLockState.lockedStudentIds.has(editingStudent.id)) {
+      setActionError(lang === 'bn' ? examLockState.reasonBn : examLockState.reasonEn);
+      return;
+    }
     setSavingMarks(true);
     setActionError(null);
     try {
@@ -732,6 +794,7 @@ export function ExamResultsView({
       madrasaNameBn,
       classes: visibleClasses,
       students,
+      enrollmentHistory,
       examSubjects,
       examResults,
       selectedClassId,
@@ -748,6 +811,7 @@ export function ExamResultsView({
     madrasaNameBn,
     visibleClasses,
     students,
+    enrollmentHistory,
     examSubjects,
     examResults,
     selectedClassId,
@@ -791,6 +855,7 @@ export function ExamResultsView({
       madrasaNameBn,
       classes: visibleClasses,
       students,
+      enrollmentHistory,
       examSubjects,
       examResults,
       selectedClassId,
@@ -810,6 +875,7 @@ export function ExamResultsView({
     madrasaNameBn,
     visibleClasses,
     students,
+    enrollmentHistory,
     examSubjects,
     examResults,
     selectedClassId,
@@ -1181,6 +1247,82 @@ export function ExamResultsView({
           </div>
         </div>
 
+        {!readOnlyGuardian && (examLockState.locked || examLockState.unlockedByOverride) && (
+          <div
+            className={`rounded-xl p-3.5 border flex flex-wrap items-center justify-between gap-3 text-xs ${
+              examLockState.unlockedByOverride
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : 'bg-amber-50 border-amber-300 text-amber-950'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              {examLockState.unlockedByOverride ? (
+                <Unlock className="w-4 h-4 text-[#136F46] shrink-0 mt-0.5" />
+              ) : (
+                <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  {examLockState.unlockedByOverride
+                    ? lang === 'bn'
+                      ? `${formatNumber(examYear, 'bn')} শিক্ষাবর্ষে উত্তীর্ণ ${formatNumber(examLockState.promotedCount, 'bn')} জন শিক্ষার্থীর নম্বর এন্ট্রি সাময়িকভাবে আনলক করা হয়েছে।`
+                      : `Marks entry temporarily unlocked for ${examLockState.promotedCount} promoted student(s) in ${examYear}.`
+                    : lang === 'bn'
+                      ? examLockState.reasonBn
+                      : examLockState.reasonEn}
+                </p>
+                {examLockState.locked && (
+                  <p className="text-[11px] text-amber-800">
+                    {lang === 'bn'
+                      ? `${formatNumber(examLockState.lockedCount, 'bn')} জন উত্তীর্ণ শিক্ষার্থীর নম্বর লক আছে (নতুন ভর্তি শিক্ষার্থীরা স্বাভাবিক নিয়মে নম্বর পাবে)।`
+                      : `${examLockState.lockedCount} promoted student(s) are locked (new admissions remain open).`}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {examLockState.locked && examLockState.reasonType === 'unscheduled' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('planner')}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'bn' ? 'প্রথম সাময়িক তারিখ নির্ধারণ করুন' : 'Set First Term Date'}
+                  </span>
+                </button>
+              )}
+              {canAdminOverrideLock && (
+                <button
+                  type="button"
+                  onClick={() => setAdminLockOverride((prev) => !prev)}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border cursor-pointer ${
+                    examLockState.unlockedByOverride
+                      ? 'bg-white text-amber-900 border-amber-400 hover:bg-amber-100'
+                      : 'bg-white text-[#092C44] border-[#092C44]/30 hover:bg-slate-100'
+                  }`}
+                >
+                  {examLockState.unlockedByOverride ? (
+                    <Lock className="w-3.5 h-3.5" />
+                  ) : (
+                    <Unlock className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {examLockState.unlockedByOverride
+                      ? lang === 'bn'
+                        ? 'আবার লক করুন'
+                        : 'Re-lock Marks'
+                      : lang === 'bn'
+                        ? 'অ্যাডমিন / প্রধান শিক্ষক আনলক'
+                        : 'Admin / Head Override'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {!readOnlyGuardian && usingFallbackCsvSubjects && classStudents.length > 0 && (
           <p className={`text-xs font-medium rounded-lg p-3 border ${seeding ? 'text-[#092C44] bg-sky-50 border-sky-200' : 'text-amber-900 bg-amber-50 border-amber-200'}`}>
             {seeding
@@ -1441,6 +1583,7 @@ export function ExamResultsView({
           classObj={classObj}
           examTitle={examTitle}
           students={students}
+          enrollmentHistory={enrollmentHistory}
           classStudents={classStudents}
           readOnlyGuardian={readOnlyGuardian}
           onSelectClass={setSelectedClassId}
@@ -1546,6 +1689,12 @@ export function ExamResultsView({
           classStudents={classStudents}
           resultsByStudentId={resultsByStudentId}
           canEdit={canEditSelectedClass}
+          marksLockState={examLockState}
+          onOpenExamPlanner={() => {
+            setTeacherToolMode(null);
+            setBulkEntryStarted(false);
+            setActiveSection('planner');
+          }}
           onSaveResult={onSaveResult}
           onSaveResultsBatch={onSaveResultsBatch}
           onNotify={onNotify}
@@ -1714,24 +1863,52 @@ export function ExamResultsView({
                       )}
 
                       <div className="no-print flex flex-wrap items-center gap-1.5">
-                        {canEditSelectedClass && (
-                          <button
-                            type="button"
-                            onClick={() => openMarksEditor(stu)}
-                            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3 shrink-0" />
-                            <span>
-                              {res
-                                ? lang === 'bn'
-                                  ? 'নম্বর এডিট'
-                                  : 'Edit Marks'
-                                : lang === 'bn'
-                                  ? 'নম্বর দিন'
-                                  : 'Enter Marks'}
-                            </span>
-                          </button>
+                        {isPromotedStudent(stu, examYear) && (
+                          <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-bold bg-emerald-50 text-[#136F46] border border-emerald-200 rounded">
+                            {lang === 'bn' ? 'উত্তীর্ণ শিক্ষার্থী' : 'Promoted'}
+                          </span>
                         )}
+                        {canEditSelectedClass && (() => {
+                          const stuLocked = examLockState.lockedStudentIds.has(stu.id);
+                          return (
+                            <button
+                              type="button"
+                              disabled={stuLocked}
+                              title={
+                                stuLocked
+                                  ? lang === 'bn'
+                                    ? examLockState.reasonBn
+                                    : examLockState.reasonEn
+                                  : undefined
+                              }
+                              onClick={() => openMarksEditor(stu)}
+                              className={`min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg border ${
+                                stuLocked
+                                  ? 'text-amber-800 bg-amber-50 border-amber-200 cursor-not-allowed opacity-80'
+                                  : 'text-[#092C44] bg-slate-100 border-slate-200 hover:bg-slate-200 cursor-pointer'
+                              }`}
+                            >
+                              {stuLocked ? (
+                                <Lock className="w-3 h-3 shrink-0" />
+                              ) : (
+                                <Edit3 className="w-3 h-3 shrink-0" />
+                              )}
+                              <span>
+                                {stuLocked
+                                  ? lang === 'bn'
+                                    ? 'লক (১ম সাময়িক)'
+                                    : 'Locked'
+                                  : res
+                                    ? lang === 'bn'
+                                      ? 'নম্বর এডিট'
+                                      : 'Edit Marks'
+                                    : lang === 'bn'
+                                      ? 'নম্বর দিন'
+                                      : 'Enter Marks'}
+                              </span>
+                            </button>
+                          );
+                        })()}
                       </div>
                     </div>
                   );
@@ -1774,8 +1951,13 @@ export function ExamResultsView({
                             {formatNumber(stu.classRoll ?? '-', lang)}
                           </td>
                           <td className="py-3 px-3">
-                            <div className="font-semibold text-slate-900">
-                              {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
+                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                              <span>{lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}</span>
+                              {isPromotedStudent(stu, examYear) && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold bg-emerald-50 text-[#136F46] border border-emerald-200 rounded">
+                                  {lang === 'bn' ? 'উত্তীর্ণ' : 'Promoted'}
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-slate-500">
                               {stu.studentType === 'existing'
@@ -1830,24 +2012,47 @@ export function ExamResultsView({
                           </td>
                           <td className="no-print py-3 pl-3 pr-5 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
-                              {canEditSelectedClass && (
-                                <button
-                                  type="button"
-                                  onClick={() => openMarksEditor(stu)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-slate-100 border border-slate-200 rounded hover:bg-slate-200 cursor-pointer whitespace-nowrap shrink-0"
-                                >
-                                  <Edit3 className="w-3 h-3" />
-                                  <span>
-                                    {res
-                                      ? lang === 'bn'
-                                        ? 'নম্বর এডিট'
-                                        : 'Edit Marks'
-                                      : lang === 'bn'
-                                        ? 'নম্বর দিন'
-                                        : 'Enter Marks'}
-                                  </span>
-                                </button>
-                              )}
+                              {canEditSelectedClass && (() => {
+                                const stuLocked = examLockState.lockedStudentIds.has(stu.id);
+                                return (
+                                  <button
+                                    type="button"
+                                    disabled={stuLocked}
+                                    title={
+                                      stuLocked
+                                        ? lang === 'bn'
+                                          ? examLockState.reasonBn
+                                          : examLockState.reasonEn
+                                        : undefined
+                                    }
+                                    onClick={() => openMarksEditor(stu)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded border whitespace-nowrap shrink-0 ${
+                                      stuLocked
+                                        ? 'text-amber-800 bg-amber-50 border-amber-200 cursor-not-allowed opacity-80'
+                                        : 'text-[#092C44] bg-slate-100 border-slate-200 hover:bg-slate-200 cursor-pointer'
+                                    }`}
+                                  >
+                                    {stuLocked ? (
+                                      <Lock className="w-3 h-3" />
+                                    ) : (
+                                      <Edit3 className="w-3 h-3" />
+                                    )}
+                                    <span>
+                                      {stuLocked
+                                        ? lang === 'bn'
+                                          ? 'লক (১ম সাময়িক)'
+                                          : 'Locked'
+                                        : res
+                                          ? lang === 'bn'
+                                            ? 'নম্বর এডিট'
+                                            : 'Edit Marks'
+                                          : lang === 'bn'
+                                            ? 'নম্বর দিন'
+                                            : 'Enter Marks'}
+                                    </span>
+                                  </button>
+                                );
+                              })()}
                             </div>
                           </td>
                         </tr>
@@ -2550,6 +2755,7 @@ export function ExamResultsView({
           classId={selectedClassId}
           examYear={examYear}
           students={students}
+          enrollmentHistory={enrollmentHistory}
           examResults={examResults}
           />
         </Suspense>
@@ -2605,6 +2811,9 @@ export function ExamResultsView({
           lang={lang}
           classes={sortedClasses}
           students={students}
+          enrollmentHistory={enrollmentHistory}
+          examSchedules={examSchedules}
+          adminLockOverride={canAdminOverrideLock && adminLockOverride}
           examSubjects={examSubjects}
           existingResults={examResults}
           editableClassIds={editableClassIds}

@@ -610,3 +610,123 @@ export async function updateClassRollsAndPositions(
     return updated;
   }
 }
+
+export async function rollbackPromotedStudents(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  targetStudents: StudentAdmission[],
+  options?: { reasonBn?: string }
+): Promise<number> {
+  if (targetStudents.length === 0) return 0;
+  const path = `workspaces/${workspaceId}/students`;
+  const hasUid = Boolean(auth.currentUser?.uid);
+  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
+  let count = 0;
+
+  try {
+    const CHUNK = 100;
+    for (let i = 0; i < targetStudents.length; i += CHUNK) {
+      const slice = targetStudents.slice(i, i + CHUNK);
+      const batch = fsWriteBatch(db);
+      for (const stu of slice) {
+        if (!stu.promotedFromClassId) continue;
+        const sRef = doc(db, path, stu.id);
+        const restoredClassId = stu.promotedFromClassId;
+        const restoredRoll = stu.promotedFromRoll ?? 1;
+        const restoredYear = stu.promotedFromYear || '2026';
+        const restoredType = stu.promotedFromStudentType || 'existing';
+        const enrId = generateCleanId('enr');
+
+        const updates: Record<string, unknown> = {
+          classId: restoredClassId,
+          classRoll: restoredRoll,
+          academicYear: restoredYear,
+          studentType: restoredType,
+          enrollmentStatus: 'active',
+          promotedFromClassId: '',
+          promotedFromRoll: null,
+          promotedFromYear: '',
+          promotedToYear: '',
+          promotedAt: '',
+          promotedFromStudentType: '',
+          previousEnrollmentId: '',
+          promotionBatchId: '',
+          updatedAt: serverTimestamp(),
+        };
+        if (hasUid && stu.previousEnrollmentId) {
+          updates.currentEnrollmentId = stu.previousEnrollmentId;
+        }
+        batch.update(sRef, updates);
+
+        batch.set(
+          doc(db, 'workspaces', workspaceId, 'studentDirectory', stu.id),
+          buildStudentDirectoryFirestoreData(
+            {
+              ...stu,
+              admissionNo: sanitizeText(stu.admissionNo || '—', 40) || '—',
+              nameBn: sanitizeText(stu.nameBn, 120) || 'শিক্ষার্থী',
+              nameEn: sanitizeText(stu.nameEn || '', 120),
+              section: sanitizeText(stu.section || 'ক', 40),
+              classId: restoredClassId,
+              classRoll: restoredRoll,
+              academicYear: restoredYear,
+              studentType: restoredType,
+              enrollmentStatus: 'active',
+              promotedFromClassId: '',
+              promotedFromRoll: undefined,
+              promotedFromYear: '',
+              promotedToYear: '',
+              promotedAt: '',
+              promotedFromStudentType: undefined,
+              previousEnrollmentId: '',
+              promotionBatchId: '',
+              currentEnrollmentId: hasUid && stu.previousEnrollmentId ? stu.previousEnrollmentId : stu.currentEnrollmentId,
+            },
+            serverTimestamp()
+          )
+        );
+
+        if (hasUid) {
+          batch.set(
+            doc(db, 'workspaces', workspaceId, 'enrollmentHistory', enrId),
+            buildEnrollmentHistoryWriteData({
+              studentId: stu.id,
+              academicYear: restoredYear,
+              classId: restoredClassId,
+              section: stu.section || 'ক',
+              classRoll: restoredRoll,
+              studentType: restoredType,
+              status: 'active',
+              eventType: 'restored',
+              startDate: cal.dateKey,
+              previousEnrollmentId: stu.currentEnrollmentId || '',
+              reason: options?.reasonBn || 'প্রোমোশন রোলব্যাক (পূর্বের শ্রেণিতে ফেরত)',
+              hijriOffsetDays,
+            })
+          );
+        }
+        count += 1;
+      }
+      await batch.commit();
+      recordUsageWrites(slice.length * (hasUid ? 3 : 2));
+    }
+
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'students',
+      locationBn: 'প্রোমোশন রোলব্যাক',
+      locationEn: 'Promotion Rollback',
+      actionType: 'student_edit',
+      summaryBn: `${count} জন শিক্ষার্থীর প্রোমোশন রোলব্যাক করে পূর্বের শ্রেণিতে ফিরিয়ে নেওয়া হয়েছে`,
+      summaryEn: `Rolled back promotion for ${count} students`,
+      scope: 'academic',
+      actorName,
+      hijriOffsetDays,
+    });
+    return count;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return count;
+  }
+}
+

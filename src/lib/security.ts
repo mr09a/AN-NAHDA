@@ -313,6 +313,18 @@ export function sanitizeBackupStudent(raw: unknown, fallbackActor: string) {
     academicYear: str(r.academicYear, 20),
     enrollmentStatus,
     currentEnrollmentId: str(r.currentEnrollmentId, 128).replace(/[^a-zA-Z0-9_-]/g, ''),
+    ...(str(r.promotedFromClassId, 64) ? { promotedFromClassId: str(r.promotedFromClassId, 64).replace(/[^a-zA-Z0-9_-]/g, '') } : {}),
+    ...(typeof r.promotedFromRoll === 'number' && Number.isFinite(r.promotedFromRoll) && r.promotedFromRoll >= 1
+      ? { promotedFromRoll: num(r.promotedFromRoll, 1, 5000, 1) }
+      : {}),
+    ...(str(r.promotedFromYear, 20) ? { promotedFromYear: str(r.promotedFromYear, 20) } : {}),
+    ...(str(r.promotedToYear, 20) ? { promotedToYear: str(r.promotedToYear, 20) } : {}),
+    ...(str(r.promotedAt, 30) ? { promotedAt: str(r.promotedAt, 30) } : {}),
+    ...(r.promotedFromStudentType === 'existing' || r.promotedFromStudentType === 'new'
+      ? { promotedFromStudentType: r.promotedFromStudentType }
+      : {}),
+    ...(str(r.previousEnrollmentId, 128) ? { previousEnrollmentId: str(r.previousEnrollmentId, 128).replace(/[^a-zA-Z0-9_-]/g, '') } : {}),
+    ...(str(r.promotionBatchId, 64) ? { promotionBatchId: str(r.promotionBatchId, 64).replace(/[^a-zA-Z0-9_-]/g, '') } : {}),
     createdBy: str(r.createdBy, 128, fallbackActor) || fallbackActor,
   };
 }

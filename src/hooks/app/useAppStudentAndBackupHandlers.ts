@@ -12,6 +12,7 @@ import {
   logWorkspaceActivity,
   promoteAllClassesAuto,
   promoteStudentsToClass,
+  rollbackPromotedStudents,
   rebuildGuardianAccess,
   restoreFullWorkspaceBackup,
   restoreStudentAdmission,
@@ -390,6 +391,30 @@ export function useAppStudentAndBackupHandlers(
     return restoredCount;
   };
 
+  const handleRollbackPromotion = async (
+    targetStudents: StudentAdmission[],
+    reasonBn?: string
+  ): Promise<number> => {
+    if (!workspace) return 0;
+    if (!verifyUnlockOrPrompt('প্রোমোশন রোলব্যাক (পূর্বের শ্রেণিতে ফেরানো)')) return 0;
+    const count = await rollbackPromotedStudents(
+      workspace.id,
+      verifiedEmail || 'স্টাফ (অফিস)',
+      hijriOffsetDays,
+      targetStudents,
+      { reasonBn }
+    );
+    if (count > 0) {
+      refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
+      showToast(
+        lang === 'bn'
+          ? `${formatNumber(count, 'bn')} জন শিক্ষার্থীর প্রোমোশন রোলব্যাক করা হয়েছে`
+          : `Rolled back promotion for ${count} student(s)`
+      );
+    }
+    return count;
+  };
+
   const handleToggleDoc = async (student: StudentAdmission, docId: string) => {
     if (!workspace) return;
     if (!verifyUnlockOrPrompt('ডকুমেন্ট আপডেট')) return;
@@ -417,6 +442,7 @@ export function useAppStudentAndBackupHandlers(
     handlePromoteStudents,
     handlePromoteAllClasses,
     handleUpdateClassRolls,
+    handleRollbackPromotion,
     handleDownloadFullBackup,
     handleDownloadV2Backup,
     handleBackfillStudentDirectory,

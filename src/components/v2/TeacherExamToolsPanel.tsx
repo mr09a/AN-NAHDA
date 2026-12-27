@@ -41,6 +41,7 @@ import {
   loadExamMarksOutbox,
   subscribeExamMarksOutbox,
 } from '../../lib/v2/examMarksOutbox';
+import type { ExamMarksLockState } from '../../lib/promotionLifecycle';
 import type {
   AcademicClass,
   ExamResult,
@@ -77,6 +78,8 @@ interface TeacherExamToolsPanelProps {
   classStudents: StudentAdmission[];
   resultsByStudentId: Map<string, ExamResult>;
   canEdit: boolean;
+  marksLockState?: ExamMarksLockState;
+  onOpenExamPlanner?: () => void;
   onSaveResult: (
     result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>,
     studentName: string,
@@ -166,6 +169,8 @@ export function TeacherExamToolsPanel({
   classStudents,
   resultsByStudentId,
   canEdit,
+  marksLockState,
+  onOpenExamPlanner,
   onSaveResult,
   onSaveResultsBatch,
   onNotify,
@@ -302,8 +307,11 @@ export function TeacherExamToolsPanel({
     if (!activeSubject) return [];
     return classStudents
       .map((stu) => ({ stu, draft: drafts[stu.id] }))
-      .filter(({ draft }) => Boolean(draft?.dirty));
-  }, [activeSubject, classStudents, drafts]);
+      .filter(
+        ({ stu, draft }) =>
+          Boolean(draft?.dirty) && !marksLockState?.lockedStudentIds.has(stu.id)
+      );
+  }, [activeSubject, classStudents, drafts, marksLockState]);
 
   const validateAndBuildEntry = (
     draft: DraftRow,
@@ -799,6 +807,23 @@ export function TeacherExamToolsPanel({
             </div>
           )}
 
+          {marksLockState?.locked && (
+            <div className="text-xs text-amber-950 bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 space-y-2">
+              <p className="font-semibold">
+                {bn ? marksLockState.reasonBn : marksLockState.reasonEn}
+              </p>
+              {marksLockState.reasonType === 'unscheduled' && onOpenExamPlanner && (
+                <button
+                  type="button"
+                  onClick={onOpenExamPlanner}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  <span>{bn ? 'প্রথম সাময়িক তারিখ নির্ধারণ করুন' : 'Set First Term Date'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {!canEdit && (
             <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
               {bn
@@ -810,7 +835,7 @@ export function TeacherExamToolsPanel({
           <div className="pt-1 flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
-              disabled={!activeSubject || classStudents.length === 0}
+              disabled={!activeSubject || classStudents.length === 0 || Boolean(marksLockState?.allLocked)}
               onClick={() => onBulkEntryStartedChange?.(true)}
               className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0f5838] disabled:opacity-50 cursor-pointer shadow-xs whitespace-nowrap"
             >
@@ -958,6 +983,21 @@ export function TeacherExamToolsPanel({
             </div>
           )}
 
+          {marksLockState?.locked && (
+            <div className="mx-4 mt-4 text-xs font-medium text-amber-950 bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span>{bn ? marksLockState.reasonBn : marksLockState.reasonEn}</span>
+              {marksLockState.reasonType === 'unscheduled' && onOpenExamPlanner && (
+                <button
+                  type="button"
+                  onClick={onOpenExamPlanner}
+                  className="min-h-[34px] px-3 py-1 text-xs font-bold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                >
+                  {bn ? 'প্রথম সাময়িক তারিখ নির্ধারণ করুন' : 'Set First Term Date'}
+                </button>
+              )}
+            </div>
+          )}
+
           {!canEdit && (
             <div className="mx-4 mt-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
               {bn
@@ -996,15 +1036,18 @@ export function TeacherExamToolsPanel({
                       ? validateAndBuildEntry(draft, activeSubject)
                       : { entry: null, previewTotal: null };
 
+                    const isStuLocked = Boolean(marksLockState?.lockedStudentIds.has(stu.id));
                     return (
                       <tr
                         key={stu.id}
                         className={
-                          check.error
-                            ? 'bg-red-50/40'
-                            : draft.dirty
-                              ? 'bg-amber-50/35'
-                              : 'hover:bg-slate-50/60'
+                          isStuLocked
+                            ? 'bg-amber-50/40'
+                            : check.error
+                              ? 'bg-red-50/40'
+                              : draft.dirty
+                                ? 'bg-amber-50/35'
+                                : 'hover:bg-slate-50/60'
                         }
                       >
                         <td className="py-3 px-4 text-center text-sm font-mono-tabular font-bold text-[#092C44]">
@@ -1013,6 +1056,11 @@ export function TeacherExamToolsPanel({
                         <td className="py-3 px-4 text-sm sm:text-base font-medium text-slate-900">
                           <div className="flex flex-wrap items-center gap-2">
                             <span>{bn ? stu.nameBn : stu.nameEn || stu.nameBn}</span>
+                            {isStuLocked && (
+                              <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">
+                                {bn ? 'লক (উত্তীর্ণ)' : 'Locked'}
+                              </span>
+                            )}
                             {(() => {
                               const st = outboxMap.get(stu.id);
                               if (st) {
@@ -1054,13 +1102,13 @@ export function TeacherExamToolsPanel({
                             <input
                               type="text"
                               inputMode="decimal"
-                              disabled={!canEdit || savingAll}
+                              disabled={!canEdit || savingAll || isStuLocked}
                               data-bulk-row={idx}
                               data-bulk-first="true"
                               value={draft.totalStr}
                               onChange={(e) => updateDraftField(stu.id, 'totalStr', e.target.value)}
                               onKeyDown={(e) => focusNextInput(e, idx)}
-                              placeholder="—"
+                              placeholder={isStuLocked ? (bn ? 'লক' : 'Locked') : '—'}
                               aria-label={`${stu.nameBn} ${bn ? 'প্রাপ্ত নম্বর' : 'marks'}`}
                               className={`w-24 sm:w-28 min-h-[44px] text-center text-base font-mono-tabular font-bold bg-white border rounded-xl focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 ${
                                 check.error

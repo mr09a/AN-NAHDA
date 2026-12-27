@@ -5,6 +5,7 @@ import { computeAnnualResultBoard, computeDashboardCoreMetrics } from './roleDas
 import { useMemo, useState } from 'react';
 import { sortActivityLogsNewestFirst } from '../../lib/activityLog';
 import { summarizeOutstandingDues } from '../../lib/dues';
+import { resolveCohortForClassYear } from '../../lib/promotionLifecycle';
 import { isAssignedTeacherName } from '../../lib/v2/teacherTools';
 import { getDualCalendarSnapshot, toLocalDateKey } from '../../lib/calendar';
 import {
@@ -231,7 +232,8 @@ export function useRoleDashboardData(props: RoleDashboardProps) {
     scopedStudents, sortedDocs, feePayments, currentMonthPeriodKey,
     sortedClasses, scopedClasses, examSubjects, todayKey, currentMonthPrefix,
     academicYear, todayDate, examResults, dailyLogs, todayCalDateKey: todayCal.dateKey,
-  }), [scopedStudents, sortedDocs, feePayments, currentMonthPeriodKey, sortedClasses, scopedClasses, examSubjects, todayKey, currentMonthPrefix, academicYear, todayDate, examResults, dailyLogs, todayCal.dateKey]);
+    enrollmentHistory,
+  }), [scopedStudents, sortedDocs, feePayments, currentMonthPeriodKey, sortedClasses, scopedClasses, examSubjects, todayKey, currentMonthPrefix, academicYear, todayDate, examResults, dailyLogs, todayCal.dateKey, enrollmentHistory]);
 
   // Routine filters per role
   const classOrderMap = useMemo(
@@ -403,9 +405,26 @@ export function useRoleDashboardData(props: RoleDashboardProps) {
     return map;
   }, [examSubjects]);
 
+  const annualCohortByClass = useMemo(() => {
+    const yearKey = academicYear || String(todayDate.getFullYear());
+    const map = new Map<string, StudentAdmission[]>();
+    for (const c of scopedClasses) {
+      map.set(
+        c.id,
+        resolveCohortForClassYear({
+          classId: c.id,
+          academicYear: yearKey,
+          students,
+          enrollmentHistory,
+        })
+      );
+    }
+    return map;
+  }, [scopedClasses, academicYear, todayDate, students, enrollmentHistory]);
+
   const annualResultBoard = useMemo(() => computeAnnualResultBoard({
-    academicYear, todayDate, scopedClasses, studentsByClass, subjectsByClass, examResults,
-  }), [academicYear, todayDate, scopedClasses, studentsByClass, subjectsByClass, examResults]);
+    academicYear, todayDate, scopedClasses, studentsByClass: annualCohortByClass, subjectsByClass, examResults,
+  }), [academicYear, todayDate, scopedClasses, annualCohortByClass, subjectsByClass, examResults]);
 
   const renderDecemberResultCommandCard = createDecemberResultCommandCard(
     lang,

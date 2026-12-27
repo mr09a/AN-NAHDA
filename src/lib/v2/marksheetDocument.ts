@@ -13,6 +13,7 @@ import {
   normalizeExamYear,
   resultTerm,
 } from '../reportCard';
+import { resolveCohortForClassYear } from '../promotionLifecycle';
 import { buildVerificationCode, buildVerificationPayload } from './qrVerify';
 import type {
   AcademicClass,
@@ -21,6 +22,7 @@ import type {
   ExamTerm,
   LetterGrade,
   StudentAdmission,
+  StudentEnrollmentHistory,
 } from '../../types/madrasa';
 
 export type MarksheetScope = 'student' | 'class' | 'all_classes';
@@ -385,6 +387,7 @@ export function buildMarksheetBatchBundle(input: {
   students: StudentAdmission[];
   examSubjects: ExamSubject[];
   examResults: ExamResult[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
   selectedClassId?: string;
   selectedStudentId?: string;
   readOnlyGuardian?: boolean;
@@ -401,6 +404,7 @@ export function buildMarksheetBatchBundle(input: {
     students,
     examSubjects,
     examResults,
+    enrollmentHistory = [],
     selectedClassId,
     selectedStudentId,
     readOnlyGuardian = false,
@@ -428,7 +432,13 @@ export function buildMarksheetBatchBundle(input: {
 
   for (const cls of targetClasses) {
     const classResults = dedupedYearTerm.filter((r) => r.classId === cls.id);
-    const classStudentCount = students.filter((st) => st.classId === cls.id).length;
+    const classStudents = resolveCohortForClassYear({
+      classId: cls.id,
+      academicYear: year,
+      students,
+      enrollmentHistory,
+    });
+    const classStudentCount = classStudents.length;
     // Staff must always reach an individual marksheet, even before any mark
     // is entered (sheet then prints অসম্পূর্ণ / নম্বর নেই). Guardians only
     // ever see their own child's published result, so keep them gated.
@@ -465,7 +475,6 @@ export function buildMarksheetBatchBundle(input: {
     // Evaluate EVERY student in the class from the actual entered marks
     // (students without a result count as incomplete, never as failed),
     // so the class summary, merit and topper cannot drift from the sheets.
-    const classStudents = students.filter((st) => st.classId === cls.id);
     const evaluationByStudentId = new Map<string, SubjectEvaluation>();
     const defaultClassSubjects =
       configuredSubjects.length > 0
@@ -606,8 +615,8 @@ export function buildMarksheetBatchBundle(input: {
     });
 
     // Determine target students within this class
-    let candidateStudents = students.filter(
-      (s) => s.classId === cls.id && (!readOnlyGuardian || resultByStudentId.has(s.id))
+    let candidateStudents = classStudents.filter(
+      (s) => !readOnlyGuardian || resultByStudentId.has(s.id)
     );
 
     if (effectiveScope === 'student') {

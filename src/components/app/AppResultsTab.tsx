@@ -33,6 +33,7 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
     effectiveGuardianStudentIdSet,
     effectiveGuardianStudents,
     effectiveIsOfficeManager,
+    enrollmentHistory,
     examResults,
     examSchedules,
     examSubjects,
@@ -71,6 +72,10 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
       hijriOffsetDays={hijriOffsetDays}
       classes={classes}
       students={displayRole === 'guardian' ? effectiveGuardianStudents : students}
+      enrollmentHistory={displayRole === 'guardian' ? [] : enrollmentHistory}
+      canAdminOverrideLock={
+        displayRole === 'admin' || displayRole === 'head_teacher'
+      }
       examSubjects={examSubjects}
       subjectsLoaded={examSubjectsLoaded}
       examResults={visibleExamResults}

@@ -122,6 +122,7 @@ export {
   promoteStudentsToClass,
   promoteAllClassesAuto,
   updateClassRollsAndPositions,
+  rollbackPromotedStudents,
   type AutoClassPromotionBatch,
 } from './workspace/studentLifecycle';
 export {

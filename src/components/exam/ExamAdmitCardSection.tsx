@@ -2,7 +2,13 @@
 import { FileText } from 'lucide-react';
 import { formatNumber } from '../../lib/i18n';
 import { EXAM_TERMS } from '../../lib/reportCard';
-import type { AcademicClass, ExamTerm, StudentAdmission } from '../../types/madrasa';
+import { resolveCohortForClassYear } from '../../lib/promotionLifecycle';
+import type {
+  AcademicClass,
+  ExamTerm,
+  StudentAdmission,
+  StudentEnrollmentHistory,
+} from '../../types/madrasa';
 
 interface ExamAdmitCardSectionProps {
   lang: 'bn' | 'en';
@@ -16,6 +22,7 @@ interface ExamAdmitCardSectionProps {
   classObj?: AcademicClass;
   examTitle: string;
   students: StudentAdmission[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
   classStudents: StudentAdmission[];
   readOnlyGuardian: boolean;
   onSelectClass: (classId: string) => void;
@@ -34,6 +41,7 @@ export function ExamAdmitCardSection({
   classObj,
   examTitle,
   students,
+  enrollmentHistory = [],
   classStudents,
   readOnlyGuardian,
   onSelectClass,
@@ -85,7 +93,12 @@ export function ExamAdmitCardSection({
 
       <div className="flex flex-wrap gap-2">
         {visibleClasses.map((cls) => {
-          const count = students.filter((s) => s.classId === cls.id).length;
+          const count = resolveCohortForClassYear({
+            classId: cls.id,
+            academicYear: examYear,
+            students,
+            enrollmentHistory,
+          }).length;
           const active = cls.id === selectedClassId;
           return (
             <button

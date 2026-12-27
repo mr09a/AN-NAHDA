@@ -1,12 +1,15 @@
 import { calculateStudentExamSummary, subjectEntryFromTotal } from '../curriculum';
-import { toLatinDigits } from '../i18n';
+import { formatNumber, toLatinDigits } from '../i18n';
+import { isStudentMarksLockedForExam, resolveCohortForClassYear } from '../promotionLifecycle';
 import { normalizeExamYear, resultTerm } from '../reportCard';
 import type {
   AcademicClass,
   ExamResult,
+  ExamScheduleEntry,
   ExamSubject,
   ExamTerm,
   StudentAdmission,
+  StudentEnrollmentHistory,
   SubjectMarkEntry,
 } from '../../types/madrasa';
 
@@ -823,6 +826,7 @@ export function resolveMarkList(input: {
   rawText: string;
   classes: AcademicClass[];
   students: StudentAdmission[];
+  enrollmentHistory?: StudentEnrollmentHistory[];
   examSubjects: ExamSubject[];
   existingResults: ExamResult[];
   examYear: string;
@@ -834,6 +838,7 @@ export function resolveMarkList(input: {
     rawText,
     classes,
     students,
+    enrollmentHistory = [],
     examSubjects,
     existingResults,
     examYear,
@@ -851,11 +856,12 @@ export function resolveMarkList(input: {
 
   return parsedSections.map((sec) => {
     const classStudents = sec.classId
-      ? students.filter(
-          (s) =>
-            s.classId === sec.classId &&
-            (!s.enrollmentStatus || s.enrollmentStatus === 'active')
-        )
+      ? resolveCohortForClassYear({
+          classId: sec.classId,
+          academicYear: examYear,
+          students,
+          enrollmentHistory,
+        })
       : [];
 
     const rows: ResolvedMarkListRow[] = sec.rows.map((r) => {
@@ -924,6 +930,9 @@ export function buildBatchFromResolvedSections(input: {
   examYear: string;
   term: ExamTerm;
   examTitle: string;
+  examSchedules?: ExamScheduleEntry[];
+  todayDateKey?: string;
+  adminLockOverride?: boolean;
 }): PreparedBatchPayload {
   const {
     sections,
@@ -934,6 +943,9 @@ export function buildBatchFromResolvedSections(input: {
     examYear,
     term,
     examTitle,
+    examSchedules = [],
+    todayDateKey,
+    adminLockOverride = false,
   } = input;
 
   const year = normalizeExamYear(examYear);
@@ -1030,6 +1042,20 @@ export function buildBatchFromResolvedSections(input: {
       const stu = studentById.get(row.selectedStudentId);
       if (!stu) {
         skippedCount += 1;
+        continue;
+      }
+      if (
+        isStudentMarksLockedForExam(stu, {
+          examYear: year,
+          classId: sec.classId,
+          examSchedules,
+          todayDateKey,
+          adminOverride: adminLockOverride,
+        })
+      ) {
+        blockingErrors.push(
+          `${stu.nameBn} (${classById.get(sec.classId)?.nameBn || sec.classId}): ${formatNumber(year, 'bn')} শিক্ষাবর্ষে উত্তীর্ণ শিক্ষার্থীর নম্বর প্রথম সাময়িক পরীক্ষার নির্ধারিত তারিখ পর্যন্ত লক আছে।`
+        );
         continue;
       }
 

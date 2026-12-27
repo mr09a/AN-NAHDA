@@ -51,6 +51,7 @@ import type {
   AcademicClass,
   DocumentType,
   ExamResult,
+  FeePayment,
   LangMode,
   EnrollmentStatus,
   StudentAdmission,
@@ -84,6 +85,9 @@ interface StudentsAndMissingViewProps {
   onEditStudent: (student: StudentAdmission) => void;
   onToggleDoc: (student: StudentAdmission, docId: string) => Promise<void>;
   onRemoveStudent?: (student: StudentAdmission, reasonBn?: string, status?: 'transferred' | 'dropped' | 'graduated' | 'archived') => Promise<void>;
+  feePayments?: FeePayment[];
+  canRollbackPromotion?: boolean;
+  onRollbackPromotion?: (students: StudentAdmission[], reasonBn?: string) => Promise<number>;
   focusedStudentId?: string | null;
   onClearFocusedStudent?: () => void;
   onNotify?: (msg: string) => void;

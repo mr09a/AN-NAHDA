@@ -33,6 +33,7 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
     effectiveIsOfficeManager,
     enrollmentHistory,
     examResults,
+    feePayments,
     filterClassId,
     filterMissingDocId,
     filterResetNonce,
@@ -41,6 +42,7 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
     handleOpenEditStudentModal,
     handleRemoveStudent,
     handleRestoreStudent,
+    handleRollbackPromotion,
     handleToggleDoc,
     handleUpdateClassRolls,
     hijriOffsetDays,
@@ -79,8 +81,11 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
           students={students}
           enrollmentHistory={enrollmentHistory}
           examResults={examResults}
+          feePayments={feePayments}
           canArchive={effectiveCanAdmin || displayRole === 'head_teacher'}
+          canRollbackPromotion={effectiveCanAdmin || displayRole === 'head_teacher'}
           onRestoreStudent={handleRestoreStudent}
+          onRollbackPromotion={handleRollbackPromotion}
           onUpdateClassRolls={
             effectiveCanAdmin || displayRole === 'head_teacher' || displayRole === 'moderator'
               ? handleUpdateClassRolls

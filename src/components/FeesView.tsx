@@ -53,6 +53,12 @@ import {
   resolveFeeKindFromPayment,
   summarizeFeeLedger,
 } from '../lib/feeLedger';
+import { isDuesActiveStudent } from '../lib/dues';
+import {
+  isPromotedStudent,
+  studentDuesClassIdForYear,
+  summarizePriorYearDues,
+} from '../lib/promotionLifecycle';
 import { studentMonthlyDueNet } from '../lib/guardianMessages';
 import { formatReceiptNo } from '../lib/accounts';
 import { buildSmsReminderUrl, buildWhatsAppReminderUrl } from '../lib/v2/annualAudit';
@@ -305,17 +311,24 @@ export function FeesView({
   const studentFeeRows = useMemo(() => {
     const q = toLatinDigits(searchText).trim().toLowerCase();
     const scopedStudents = students
-      .filter((s) => (selectedClassId === 'all' ? true : s.classId === selectedClassId))
+      .filter((s) => {
+        if (!isDuesActiveStudent(s, academicYear)) return false;
+        const effClassId = studentDuesClassIdForYear(s, academicYear) || s.classId;
+        return selectedClassId === 'all' ? true : effClassId === selectedClassId;
+      })
       .sort((a, b) => {
-        const ordA = classMap.get(a.classId)?.order ?? 99;
-        const ordB = classMap.get(b.classId)?.order ?? 99;
+        const effA = studentDuesClassIdForYear(a, academicYear) || a.classId;
+        const effB = studentDuesClassIdForYear(b, academicYear) || b.classId;
+        const ordA = classMap.get(effA)?.order ?? 99;
+        const ordB = classMap.get(effB)?.order ?? 99;
         if (ordA !== ordB) return ordA - ordB;
         return (a.classRoll ?? 9999) - (b.classRoll ?? 9999);
       });
 
     return scopedStudents
       .map((stu) => {
-        const cls = classMap.get(stu.classId);
+        const effClassId = studentDuesClassIdForYear(stu, academicYear) || stu.classId;
+        const cls = classMap.get(effClassId);
         const baseAmount = getBaseAmountForKind(cls, collectKind);
         const siblingInfo = siblingPlan.byStudentId.get(stu.id);
         const expectedAmount = siblingInfo
@@ -335,8 +348,15 @@ export function FeesView({
                 academicYear
               )
             : summary.dueAmount;
+        const priorDues = summarizePriorYearDues({
+          studentId: stu.id,
+          feePayments,
+          currentAcademicYear: academicYear,
+        });
+        const promotedCurrentYear = isPromotedStudent(stu, academicYear);
         return {
           student: stu,
+          effectiveClassId: effClassId,
           cls,
           baseAmount,
           siblingInfo,
@@ -345,6 +365,8 @@ export function FeesView({
           waiverAmount: summary.waiverAmount,
           advanceAmount: summary.advanceAmount,
           dueAmount,
+          priorDues,
+          promotedCurrentYear,
           status: dueAmount === 0 ? ('paid' as const) : summary.status,
           payments: stuPayments,
         };
@@ -386,22 +408,29 @@ export function FeesView({
     let paidCount = 0;
     let dueCount = 0;
     let advance = 0;
+    let priorDueTotal = 0;
+    let priorDueCount = 0;
     for (const r of studentFeeRows) {
       expected += r.expectedAmount;
       collected += r.paidAmount;
       due += r.dueAmount;
       advance += r.advanceAmount;
+      if (r.priorDues.totalPriorDue > 0) {
+        priorDueTotal += r.priorDues.totalPriorDue;
+        priorDueCount += 1;
+      }
       if (r.status === 'paid') paidCount += 1;
       else dueCount += 1;
     }
-    return { expected, collected, due, advance, paidCount, dueCount };
+    return { expected, collected, due, advance, paidCount, dueCount, priorDueTotal, priorDueCount };
   }, [studentFeeRows]);
 
   const canModifyClass = (classId: string) =>
     canCollectFees && (!editableClassIds || editableClassIds.includes(classId));
 
   const getStudentExpectedForKind = (stu: StudentAdmission, kind: CollectFeeKind) => {
-    const cls = classMap.get(stu.classId);
+    const effClassId = studentDuesClassIdForYear(stu, academicYear) || stu.classId;
+    const cls = classMap.get(effClassId);
     const baseAmount = getBaseAmountForKind(cls, kind);
     const siblingInfo = siblingPlan.byStudentId.get(stu.id);
     const expectedAmount = siblingInfo ? Math.round(baseAmount * siblingInfo.feeFactor) : baseAmount;
@@ -543,10 +572,12 @@ export function FeesView({
     setActionError(null);
     const safeDateKey = dateDraft || todayLocalDateKey();
     try {
+      const effectiveClassId =
+        studentDuesClassIdForYear(collectingStudent, academicYear) || collectingStudent.classId;
       const saved = await onSaveFeePayment(
         {
           studentId: collectingStudent.id,
-          classId: collectingStudent.classId,
+          classId: effectiveClassId,
           feeType: modalPeriod.firestoreFeeType,
           periodKey: modalPeriod.periodKey,
           periodLabelBn: modalPeriod.periodLabelBn,
@@ -917,6 +948,19 @@ export function FeesView({
             </div>
           </section>
 
+          {totals.priorDueTotal > 0 && (
+            <div className="no-print bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  {lang === 'bn'
+                    ? `পূর্ববর্তী শিক্ষাবর্ষের আলাদা বকেয়া (${formatNumber(totals.priorDueCount, 'bn')} জন): ৳${formatNumber(totals.priorDueTotal, 'bn')} — এই বকেয়া ${formatNumber(academicYear, 'bn')} শিক্ষাবর্ষের হিসাবে যুক্ত হয়নি; নতুন বছরের হিসাব ৳০ থেকেই শুরু হয়েছে।`
+                    : `Isolated prior-year arrears (${totals.priorDueCount} student(s)): ৳${totals.priorDueTotal} — kept separate and not carried into ${academicYear}.`}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* 3 Summary KPI Cards */}
           <section className={`${printingReceipt ? 'no-print ' : ''}grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4`}>
             <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
@@ -998,7 +1042,7 @@ export function FeesView({
                 {/* Mobile Card Layout */}
                 <div className="md:hidden divide-y divide-slate-100">
                   {visibleFeeRows.map((row) => {
-                    const editable = canModifyClass(row.student.classId);
+                    const editable = canModifyClass(row.effectiveClassId);
                     const sib = row.siblingInfo;
                     const sibBadgeLabel = sib?.isLinked
                       ? sib.effectiveRole === 'half'
@@ -1019,6 +1063,13 @@ export function FeesView({
                                   ? row.student.nameBn
                                   : row.student.nameEn || row.student.nameBn}
                               </p>
+                              {row.promotedCurrentYear && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-[#136F46] border border-emerald-200">
+                                  {lang === 'bn'
+                                    ? `উত্তীর্ণ ${formatNumber(academicYear, 'bn')}`
+                                    : `Promoted ${academicYear}`}
+                                </span>
+                              )}
                               {sib?.isLinked && (
                                 <span
                                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold ${
@@ -1037,11 +1088,18 @@ export function FeesView({
                             <p className="text-xs text-slate-500 mt-0.5">
                               {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
                               {formatNumber(row.student.classRoll ?? row.student.admissionNo, lang)} ·{' '}
-                              {row.cls ? (lang === 'bn' ? row.cls.nameBn : row.cls.nameEn) : row.student.classId}
+                              {row.cls ? (lang === 'bn' ? row.cls.nameBn : row.cls.nameEn) : row.effectiveClassId}
                             </p>
                             <p className="text-xs text-[#092C44] font-semibold mt-0.5">
                               {activeHeadLabel} · {lang === 'bn' ? activePeriod.periodLabelBn : activePeriod.periodLabelEn}
                             </p>
+                            {row.priorDues.totalPriorDue > 0 && (
+                              <p className="text-[11px] font-semibold text-amber-800 mt-0.5 font-mono-tabular">
+                                {lang === 'bn'
+                                  ? `পূর্বের বকেয়া (${row.priorDues.byYear.map((x) => formatNumber(x.year, 'bn')).join(', ')}): ৳${formatNumber(row.priorDues.totalPriorDue, 'bn')}`
+                                  : `Prior Due (${row.priorDues.byYear.map((x) => x.year).join(', ')}): ৳${row.priorDues.totalPriorDue}`}
+                              </p>
+                            )}
                           </div>
                           <span
                             className={`text-xs font-bold shrink-0 ${
@@ -1165,7 +1223,7 @@ export function FeesView({
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {visibleFeeRows.map((row) => {
-                        const editable = canModifyClass(row.student.classId);
+                        const editable = canModifyClass(row.effectiveClassId);
                         const sib = row.siblingInfo;
                         const sibBadgeLabel = sib?.isLinked
                           ? sib.effectiveRole === 'half'
@@ -1188,6 +1246,13 @@ export function FeesView({
                                     ? row.student.nameBn
                                     : row.student.nameEn || row.student.nameBn}
                                 </p>
+                                {row.promotedCurrentYear && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-[#136F46] border border-emerald-200">
+                                    {lang === 'bn'
+                                      ? `উত্তীর্ণ ${formatNumber(academicYear, 'bn')}`
+                                      : `Promoted ${academicYear}`}
+                                  </span>
+                                )}
                                 {sib?.isLinked && (
                                   <span
                                     className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold ${
@@ -1211,9 +1276,16 @@ export function FeesView({
                                   : `${row.student.guardianName} · `}
                                 <span className="font-mono-tabular">{row.student.guardianPhone}</span>
                               </p>
+                              {row.priorDues.totalPriorDue > 0 && (
+                                <p className="text-[11px] font-semibold text-amber-800 mt-0.5 font-mono-tabular">
+                                  {lang === 'bn'
+                                    ? `পূর্বের বকেয়া (${row.priorDues.byYear.map((x) => formatNumber(x.year, 'bn')).join(', ')}): ৳${formatNumber(row.priorDues.totalPriorDue, 'bn')}`
+                                    : `Prior Due (${row.priorDues.byYear.map((x) => x.year).join(', ')}): ৳${row.priorDues.totalPriorDue}`}
+                                </p>
+                              )}
                             </td>
                             <td className="py-3 px-3 text-slate-700 whitespace-nowrap">
-                              {row.cls ? (lang === 'bn' ? row.cls.nameBn : row.cls.nameEn) : row.student.classId}
+                              {row.cls ? (lang === 'bn' ? row.cls.nameBn : row.cls.nameEn) : row.effectiveClassId}
                             </td>
                             <td className="py-3 px-3 whitespace-nowrap">
                               <p className="font-semibold text-[#092C44]">{activeHeadLabel}</p>
