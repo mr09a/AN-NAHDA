@@ -1471,6 +1471,15 @@ function resolveNativeSaveDocument(): NativeSaveDocumentFn | null {
   if (typeof pluginSave === 'function') {
     return (options) => w.Capacitor!.Plugins!.AnNahdaGoogleAuth!.saveDocument!(options);
   }
+  const bridge = (window as unknown as { AndroidPrint?: { saveDocument?: (f: string, b: string, m: string) => string } }).AndroidPrint;
+  if (bridge && typeof bridge.saveDocument === 'function') {
+    return async (options) => {
+      const base64 = options.contentBase64 || btoa(unescape(encodeURIComponent(options.content || '')));
+      const uri = bridge.saveDocument!(options.filename, base64, options.mimeType);
+      if (!uri) throw new Error('save/failed');
+      return { filename: options.filename, folder: 'Downloads/An-Nahda', uri };
+    };
+  }
   return null;
 }
 

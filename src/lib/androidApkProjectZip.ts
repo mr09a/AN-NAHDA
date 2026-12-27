@@ -268,6 +268,11 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.content.ContentValues;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.widget.Toast;
+import java.io.OutputStream;
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -277,6 +282,27 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
 
     private class AndroidPrintBridge {
+        @JavascriptInterface
+        public String saveDocument(final String filename, final String contentBase64, final String mimeType) {
+            try {
+                byte[] bytes = Base64.decode(contentBase64, Base64.DEFAULT);
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+                values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/An-Nahda");
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return "";
+                try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) return "";
+                    out.write(bytes);
+                }
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "ডাউনলোড হয়েছে: " + filename, Toast.LENGTH_LONG).show());
+                return uri.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public void printPage(final String jobTitle) {
             runOnUiThread(() -> {
@@ -393,7 +419,7 @@ public class MainActivity extends AppCompatActivity {
                         }
                         if (webView.canGoBack()) {
                             webView.goBack();
-                        } else {
+                        } else if (false) {
                             try {
                                 setEnabled(false);
                                 getOnBackPressedDispatcher().onBackPressed();
