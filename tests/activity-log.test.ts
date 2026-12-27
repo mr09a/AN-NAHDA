@@ -8,6 +8,10 @@ import {
   mapDailyLogMeta,
   sortActivityLogsNewestFirst,
 } from '../src/lib/activityLog';
+import {
+  clearRecentActivityLogGuardForTests,
+  shouldSkipDuplicateActivityWrite,
+} from '../src/lib/workspace/activityAndDailyLogs';
 import type { ActivityLog } from '../src/types/madrasa';
 
 const makeLog = (overrides: Partial<ActivityLog> = {}): ActivityLog => ({
@@ -113,5 +117,68 @@ describe('activityLog helpers', () => {
     expect(ACTIVITY_ROLE_LABELS.teacher.bn).toBe('বিষয় শিক্ষক');
     expect(ACTIVITY_MODULE_LABELS.results.bn).toBe('পরীক্ষা ও ফলাফল');
     expect(ACTIVITY_ACTION_LABELS.login.bn).toBe('পোর্টালে প্রবেশ');
+  });
+
+  test('suppresses rapid duplicate exam_marks log bursts while keeping distinct students', () => {
+    clearRecentActivityLogGuardForTests();
+    const baseMs = 1_700_000_000_000;
+    expect(
+      shouldSkipDuplicateActivityWrite(
+        'ws-1',
+        'teacher-1',
+        {
+          actionType: 'exam_marks',
+          classId: 'class-6',
+          targetId: 'stu-1',
+          summaryBn: 'আকাইদ ও ফিকহ: 1 জন শিক্ষার্থীর নম্বর সংরক্ষণ হয়েছে',
+        },
+        baseMs
+      )
+    ).toBe(false);
+
+    // Paired duplicate log for same actor/class/student within 3s is skipped
+    expect(
+      shouldSkipDuplicateActivityWrite(
+        'ws-1',
+        'teacher-1',
+        {
+          actionType: 'exam_marks',
+          classId: 'class-6',
+          targetId: 'stu-1',
+          summaryBn: 'মোট 1 জন শিক্ষার্থীর নম্বর একসাথে সংরক্ষণ হয়েছে',
+        },
+        baseMs + 500
+      )
+    ).toBe(true);
+
+    // Distinct student saved 1s later is allowed
+    expect(
+      shouldSkipDuplicateActivityWrite(
+        'ws-1',
+        'teacher-1',
+        {
+          actionType: 'exam_marks',
+          classId: 'class-6',
+          targetId: 'stu-2',
+          summaryBn: 'আকাইদ ও ফিকহ: 1 জন শিক্ষার্থীর নম্বর সংরক্ষণ হয়েছে',
+        },
+        baseMs + 1000
+      )
+    ).toBe(false);
+
+    // Same student after >3s with a different summary is allowed
+    expect(
+      shouldSkipDuplicateActivityWrite(
+        'ws-1',
+        'teacher-1',
+        {
+          actionType: 'exam_marks',
+          classId: 'class-6',
+          targetId: 'stu-1',
+          summaryBn: 'আকাইদ ও ফিকহ: নম্বর সংশোধন 75 -> 80',
+        },
+        baseMs + 4000
+      )
+    ).toBe(false);
   });
 });

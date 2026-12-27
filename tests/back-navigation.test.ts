@@ -137,4 +137,15 @@ describe('Back navigation & scroll/origin restoration', () => {
     expect(java).toContain('"\\"exit\\"".equals(value)');
     expect(java).toContain('OnBackPressedCallback');
   });
+
+  it('Capacitor native plugin AnNahdaGoogleAuthPlugin.java guards hardware Back with window.__annahdaHandleBack and double-back fallback', () => {
+    const pluginJava = readText(
+      'plugins/annahda-google-auth/android/src/main/java/com/annahda/googleauth/AnNahdaGoogleAuthPlugin.java'
+    );
+    expect(pluginJava).toContain('registerNativeBackGuard(activity, webView)');
+    expect(pluginJava).toContain('OnBackPressedCallback');
+    expect(pluginJava).toContain('window.__annahdaHandleBack');
+    expect(pluginJava).toContain('lastFallbackBackAtMs');
+    expect(pluginJava).toContain('অ্যাপ থেকে বের হতে আবার ব্যাক চাপুন');
+  });
 });

@@ -45,9 +45,44 @@ export interface LogWorkspaceActivityInput {
   hijriOffsetDays?: number;
 }
 
+const recentActivityWriteTimestamps = new Map<string, number>();
+
+export function clearRecentActivityLogGuardForTests(): void {
+  recentActivityWriteTimestamps.clear();
+}
+
+export function shouldSkipDuplicateActivityWrite(
+  workspaceId: string,
+  uid: string,
+  input: Pick<LogWorkspaceActivityInput, 'actionType' | 'classId' | 'targetId' | 'targetLabel' | 'summaryBn'>,
+  nowMs: number = Date.now()
+): boolean {
+  // Prune stale entries lazily to keep memory bounded without timers.
+  if (recentActivityWriteTimestamps.size > 120) {
+    for (const [k, ts] of recentActivityWriteTimestamps.entries()) {
+      if (nowMs - ts > 15_000) recentActivityWriteTimestamps.delete(k);
+    }
+  }
+  const exactKey = `${workspaceId}|${uid}|${input.actionType}|${input.classId || ''}|${input.targetId || ''}|${sanitizeText(input.summaryBn, 160)}`;
+  const lastExact = recentActivityWriteTimestamps.get(exactKey);
+  if (lastExact !== undefined && nowMs - lastExact < 10_000) {
+    return true;
+  }
+  if (input.actionType === 'exam_marks') {
+    const pairKey = `${workspaceId}|${uid}|exam_marks|${input.classId || ''}|${input.targetId || input.targetLabel || ''}`;
+    const lastPair = recentActivityWriteTimestamps.get(pairKey);
+    if (lastPair !== undefined && nowMs - lastPair < 3_000) {
+      return true;
+    }
+    recentActivityWriteTimestamps.set(pairKey, nowMs);
+  }
+  recentActivityWriteTimestamps.set(exactKey, nowMs);
+  return false;
+}
+
 /**
  * Single authoritative audit log write to activityLogs.
- * Eliminates duplicate double-writes to dailyLogs to save 50% write quota.
+ * Eliminates duplicate double-writes to dailyLogs and suppresses rapid duplicate bursts to save write quota.
  */
 export async function logWorkspaceActivity(
   workspaceId: string,
@@ -56,6 +91,9 @@ export async function logWorkspaceActivity(
   const user = auth.currentUser;
   const uid = sanitizeText(input.actorUid || currentActorContext?.uid || user?.uid || '', 128);
   if (!workspaceId || !uid) return;
+  if (shouldSkipDuplicateActivityWrite(workspaceId, uid, input)) {
+    return;
+  }
   const hijriOffset = input.hijriOffsetDays ?? currentActorContext?.hijriOffsetDays ?? 0;
   const cal = getDualCalendarSnapshot(new Date(), hijriOffset);
   const id = generateCleanId('act');

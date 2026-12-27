@@ -147,7 +147,33 @@ export function DailyLogView({
 }: DailyLogViewProps) {
   const todayKey = dhakaWhen(new Date()).dateKey;
   const dailyLogs = useMemo(() => normalizeWhen(rawDailyLogs), [rawDailyLogs]);
-  const activityLogs = useMemo(() => normalizeWhen(rawActivityLogs), [rawActivityLogs]);
+  const activityLogs = useMemo(() => {
+    const normalized = normalizeWhen(rawActivityLogs);
+    const detailedKeys = new Set<string>();
+    for (const log of normalized) {
+      if (
+        log.actionType === 'exam_marks' &&
+        typeof log.summaryBn === 'string' &&
+        !log.summaryBn.includes('একসাথে সংরক্ষণ')
+      ) {
+        detailedKeys.add(
+          `${log.dateKey}|${(log.time24 || '').slice(0, 8)}|${log.actorUid || ''}|${log.classId || ''}`
+        );
+      }
+    }
+    return normalized.filter((log) => {
+      if (
+        log.actionType === 'exam_marks' &&
+        typeof log.summaryBn === 'string' &&
+        log.summaryBn.includes('একসাথে সংরক্ষণ') &&
+        log.locationBn === 'পরীক্ষা ও ফলাফল'
+      ) {
+        const key = `${log.dateKey}|${(log.time24 || '').slice(0, 8)}|${log.actorUid || ''}|${log.classId || ''}`;
+        if (detailedKeys.has(key)) return false;
+      }
+      return true;
+    });
+  }, [rawActivityLogs]);
   const canViewOfficeRegister = isOfficeManager !== false;
   const [viewMode, setViewMode] = useState<'activity' | 'register'>('activity');
 

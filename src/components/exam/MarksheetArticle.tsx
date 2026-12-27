@@ -103,7 +103,7 @@ export function MarksheetArticle({
                 <div className="bg-white border border-slate-400 p-[2px]">
                   <img
                     src={qrSrc}
-                    alt={`QR ${item.verificationCode}`}
+                    alt="Verification QR"
                     className="marksheet-header-qr w-14 h-14 sm:w-[62px] sm:h-[62px] object-contain block"
                   />
                 </div>

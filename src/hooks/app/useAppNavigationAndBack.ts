@@ -158,7 +158,7 @@ export function useAppNavigationAndBack(
     if (!attachCapacitorBack()) {
       retryTimer = window.setInterval(() => {
         retryCount += 1;
-        if (attachCapacitorBack() || retryCount >= 8) {
+        if (attachCapacitorBack() || retryCount >= 20) {
           if (retryTimer !== null) {
             window.clearInterval(retryTimer);
             retryTimer = null;
@@ -285,6 +285,7 @@ export function useAppNavigationAndBack(
       setSettingsSection(opts.settingsSec);
       setSettingsSectionNonce((n) => n + 1);
     }
+    exitConfirmUntilRef.current = 0;
     setActiveTab(nextTab);
     suppressHashChangeRef.current = true;
     try {
@@ -304,7 +305,7 @@ export function useAppNavigationAndBack(
     source: 'ui' | 'popstate' | 'capacitor' | 'native' = fromSystemBack ? 'popstate' : 'ui'
   ): boolean => {
     const ts = Date.now();
-    if (fromSystemBack && ts - lastBackHandledAtRef.current < 120) {
+    if (fromSystemBack && ts - lastBackHandledAtRef.current < 220) {
       return true;
     }
     lastBackHandledAtRef.current = ts;
@@ -353,6 +354,7 @@ export function useAppNavigationAndBack(
     }
 
     if (navHistory.length > 0) {
+      exitConfirmUntilRef.current = 0;
       const prev = navHistory[navHistory.length - 1];
       const originEl = originElMapRef.current.get(prev.id) || null;
       originElMapRef.current.delete(prev.id);
@@ -370,6 +372,7 @@ export function useAppNavigationAndBack(
     }
 
     if (activeTab !== 'overview') {
+      exitConfirmUntilRef.current = 0;
       const overviewScrollY = lastTabScrollRef.current.get('overview') ?? 0;
       setActiveTab('overview');
       setFilterClassId('all');

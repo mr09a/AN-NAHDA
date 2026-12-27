@@ -23,6 +23,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResult;
 import androidx.core.app.NotificationCompat;
 
@@ -63,6 +65,8 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
     private String pendingSaveFilename = null;
     private String pendingSaveMimeType = null;
     private WebView activePrintWebView = null;
+    private long lastFallbackBackAtMs = 0L;
+    private OnBackPressedCallback nativeBackCallback = null;
 
     @Override
     public void load() {
@@ -93,10 +97,50 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
                         launchExternalUri(trimmed);
                     }
                 });
+                registerNativeBackGuard(activity, webView);
             } catch (Exception ignored) {
                 // Best effort listener registration; JS layer also calls openExternalUrl / saveDocument directly.
             }
         });
+    }
+
+    private void registerNativeBackGuard(Activity activity, WebView webView) {
+        if (!(activity instanceof ComponentActivity) || nativeBackCallback != null) {
+            return;
+        }
+        ComponentActivity componentActivity = (ComponentActivity) activity;
+        nativeBackCallback = new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                webView.evaluateJavascript(
+                    "(function(){try{if(typeof window.__annahdaHandleBack==='function'){return window.__annahdaHandleBack()?'handled':'exit';}return 'missing';}catch(e){return 'error';}})()",
+                    value -> {
+                        if ("\"handled\"".equals(value)) {
+                            return;
+                        }
+                        if ("\"exit\"".equals(value)) {
+                            setEnabled(false);
+                            componentActivity.getOnBackPressedDispatcher().onBackPressed();
+                            return;
+                        }
+                        // Web app is still booting or returned an unexpected state: never exit on first press.
+                        if (webView.canGoBack()) {
+                            webView.goBack();
+                            return;
+                        }
+                        long now = System.currentTimeMillis();
+                        if (now - lastFallbackBackAtMs <= 2500L) {
+                            setEnabled(false);
+                            componentActivity.getOnBackPressedDispatcher().onBackPressed();
+                        } else {
+                            lastFallbackBackAtMs = now;
+                            showToast("অ্যাপ থেকে বের হতে আবার ব্যাক চাপুন");
+                        }
+                    }
+                );
+            }
+        };
+        componentActivity.getOnBackPressedDispatcher().addCallback(componentActivity, nativeBackCallback);
     }
 
     private void ensureDownloadNotificationChannel() {

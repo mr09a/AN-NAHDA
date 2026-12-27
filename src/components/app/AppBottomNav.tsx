@@ -1,17 +1,51 @@
-// এই ফাইলটি মোবাইল স্ক্রিনের নিচের দ্রুত নেভিগেশন বার পরিচালনা করে।
+// এই ফাইলটি মোবাইল স্ক্রিনের নিচের দ্রুত নেভিগেশন বার পরিষ্কার ও সংক্ষিপ্ত লেবেলসহ পরিচালনা করে।
 import { getAcademicSeasonPhase } from '../../lib/i18n';
+import type { ActiveTab } from '../../types/madrasa';
 import type { AppCtx } from '../../hooks/useAppController';
 
+const SHORT_TAB_LABELS_BN: Partial<Record<ActiveTab, string>> = {
+  overview: 'ড্যাশবোর্ড',
+  routine: 'রুটিন',
+  holidays: 'নোটিশ',
+  fees: 'বেতন ও ফি',
+  accounts: 'আয়-ব্যয়',
+  reports: 'রিপোর্ট',
+  daily_log: 'লগ',
+  classes: 'শ্রেণি',
+  students: 'শিক্ষার্থী',
+  missing_docs: 'কাগজপত্র',
+  results: 'ফলাফল',
+  messages: 'বার্তা',
+  settings: 'সেটিংস',
+};
+
+const SHORT_TAB_LABELS_EN: Partial<Record<ActiveTab, string>> = {
+  overview: 'Home',
+  routine: 'Routine',
+  holidays: 'Notices',
+  fees: 'Fees',
+  accounts: 'Accounts',
+  reports: 'Reports',
+  daily_log: 'Activity',
+  classes: 'Classes',
+  students: 'Students',
+  missing_docs: 'Docs',
+  results: 'Results',
+  messages: 'Messages',
+  settings: 'Settings',
+};
+
 export function AppBottomNav({ app }: { app: AppCtx }) {
-  const { activeTab, navItems, navigateTo } = app;
+  const { activeTab, lang, navItems, navigateTo } = app;
   const isResultSeason = getAcademicSeasonPhase().primaryAction === 'results';
-  const ordered = isResultSeason
-    ? [
-        ...navItems.filter((item) => item.id === 'results'),
-        ...navItems.filter((item) => item.id !== 'results'),
-      ]
-    : navItems;
-  const visibleItems = ordered.slice(0, 5);
+  const baseOrder: ActiveTab[] = isResultSeason
+    ? ['overview', 'fees', 'routine', 'results', 'holidays']
+    : ['overview', 'students', 'fees', 'routine', 'holidays'];
+  const preferred = baseOrder
+    .map((id) => navItems.find((item) => item.id === id))
+    .filter((item): item is (typeof navItems)[number] => Boolean(item));
+  const remaining = navItems.filter((item) => !preferred.some((p) => p.id === item.id));
+  const visibleItems = [...preferred, ...remaining].slice(0, 5);
   if (visibleItems.length === 0) return null;
 
   return (
@@ -23,21 +57,24 @@ export function AppBottomNav({ app }: { app: AppCtx }) {
         {visibleItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
+          const shortLabel =
+            (lang === 'bn' ? SHORT_TAB_LABELS_BN[item.id] : SHORT_TAB_LABELS_EN[item.id]) ||
+            item.label;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
-              className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-bold transition-colors cursor-pointer ${
+              className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
                 active ? 'text-[#092C44]' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               {active && (
-                <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-amber-500" />
+                <span className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full bg-[#136F46]" />
               )}
-              <Icon className="h-5 w-5 shrink-0" />
-              <span className="max-w-full truncate">{item.label}</span>
-              {typeof item.count === 'number' && item.count > 0 && (
+              <Icon className={`h-5 w-5 shrink-0 ${active ? 'text-[#136F46]' : ''}`} />
+              <span className="max-w-full whitespace-nowrap truncate">{shortLabel}</span>
+              {typeof item.count === 'number' && item.count > 0 && item.id !== 'holidays' && item.id !== 'routine' && (
                 <span className="absolute right-2 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white tabular-nums">
                   {item.count > 9 ? '9+' : item.count}
                 </span>

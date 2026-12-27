@@ -203,12 +203,11 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
       <div className="space-y-5 animate-crest-fade-up">
         {previewBanner}
 
-        {/* Royal Sapphire & Champagne Gold Teacher Command Hero */}
-        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0A1138] via-[#15205C] to-[#232D7D] text-white p-5 sm:p-6 border border-[#E8C97A]/40 shadow-sm">
-          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#6366F1] via-[#E8C97A] to-[#6366F1]" />
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-center pt-0.5">
+        {/* Official Emerald-Navy Teacher Command Hero */}
+        <section className="rounded-2xl bg-gradient-to-br from-[#092C44] via-[#0E3D5E] to-[#136F46] text-white p-5 sm:p-6">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-center">
             <div className="xl:col-span-7 flex items-start gap-3.5 min-w-0">
-              <div className="w-13 h-13 rounded-2xl bg-white/10 border border-[#E8C97A]/55 p-2 flex items-center justify-center shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-white p-1.5 flex items-center justify-center shrink-0">
                 <img
                   src={getAssetUrl('assets/madrasa-logo.png')}
                   alt={madrasaNameEn}
@@ -217,8 +216,8 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#F1D583]">
-                  {lang === 'bn' ? 'প্রধান শিক্ষক ও বিষয়ভিত্তিক পাঠদান প্যানেল' : `${roleMeta.label} · Academic Desk`} ·{' '}
+                <p className="text-xs font-semibold text-emerald-100">
+                  {lang === 'bn' ? 'বিষয়ভিত্তিক পাঠদান প্যানেল' : `${roleMeta.label} · Academic Desk`} ·{' '}
                   {lang === 'bn' ? season.badgeBn : season.badgeEn}
                 </p>
                 <h1 className="font-display text-lg sm:text-2xl font-bold text-white leading-snug mt-1 truncate">
@@ -226,7 +225,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                     ? `আসসালামু আলাইকুম, ${teacherNameDisplay}`
                     : `Assalamu Alaikum, ${teacherNameDisplay}`}
                 </h1>
-                <p className="text-xs sm:text-sm text-indigo-100/95 mt-1 leading-relaxed">
+                <p className="text-xs sm:text-sm text-white/85 mt-1 leading-relaxed">
                   {scopedClasses.length > 0
                     ? lang === 'bn'
                       ? `নির্ধারিত শ্রেণি (${
@@ -247,36 +246,36 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => onOpenRoutineTab()}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-white rounded-xl hover:bg-slate-100 cursor-pointer"
+                  >
+                    <Calendar className="w-4 h-4 text-[#136F46]" />
+                    <span>{lang === 'bn' ? 'পূর্ণ রুটিন' : 'Full Routine'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onOpenResultsTab(activeClassRow?.cls.id || scopedClasses[0]?.id)}
-                    className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#0A1138] bg-[#F1D583] rounded-xl hover:bg-[#fae29c] cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#136F46] border border-white/25 rounded-xl hover:bg-[#0F5A38] cursor-pointer"
                   >
                     <Award className="w-4 h-4" />
-                    <span>{lang === 'bn' ? 'নম্বর এন্ট্রি ও ফলাফল' : 'Enter Marks'}</span>
+                    <span>{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Enter Marks'}</span>
                   </button>
                   {onOpenMessagesTab && (
                     <button
                       type="button"
                       onClick={onOpenMessagesTab}
-                      className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/22 cursor-pointer"
+                      className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/20 cursor-pointer"
                     >
-                      <Mail className="w-4 h-4 text-[#F1D583]" />
+                      <Mail className="w-4 h-4" />
                       <span>{lang === 'bn' ? 'অভিভাবক বার্তা' : 'Messages'}</span>
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={onOpenRoutineTab}
-                    className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/22 cursor-pointer"
-                  >
-                    <Calendar className="w-4 h-4 text-[#F1D583]" />
-                    <span>{lang === 'bn' ? 'পূর্ণ রুটিন' : 'Full Routine'}</span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={onOpenDailyLog}
-                    className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/22 cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-white/12 border border-white/25 rounded-xl hover:bg-white/20 cursor-pointer"
                   >
-                    <Activity className="w-4 h-4 text-[#F1D583]" />
+                    <Activity className="w-4 h-4" />
                     <span>{lang === 'bn' ? 'অ্যাক্টিভিটি লগ' : 'Activity Log'}</span>
                   </button>
                 </div>
@@ -284,15 +283,15 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
             </div>
 
             {/* Live Period Radar Widget inside Hero */}
-            <div className="xl:col-span-5 rounded-2xl bg-black/25 border border-[#E8C97A]/35 p-4 space-y-2.5">
+            <div className="xl:col-span-5 rounded-2xl bg-black/20 border border-white/15 p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-[#F1D583] flex items-center gap-1.5">
+                <span className="font-bold text-emerald-100 flex items-center gap-1.5">
                   <Timer className="w-3.5 h-3.5" />
                   <span>
                     {lang === 'bn' ? 'আজকের লাইভ পিরিয়ড রাডার' : 'Live Period Radar'}
                   </span>
                 </span>
-                <span className="font-mono-tabular text-indigo-100">
+                <span className="font-mono-tabular text-white/85">
                   {todayCal.gregorian.weekdayBn} · {todayCal.time24}
                 </span>
               </div>
@@ -300,7 +299,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
               {closedToday ? (
                 <div className="py-2">
                   <p className="text-sm font-bold text-white">{closedTodayLabel}</p>
-                  <p className="text-xs text-indigo-200 mt-1">
+                  <p className="text-xs text-white/80 mt-1">
                     {nextHoliday
                       ? lang === 'bn'
                         ? `ছুটি: ${nextHoliday.titleBn} (${nextHoliday.startDate})`
@@ -316,7 +315,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                   const cls = classMap.get(slot.classId);
                   return (
                     <div className="space-y-1.5">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                      <p className="text-xs font-bold text-emerald-200">
                         {lang === 'bn'
                           ? `এখন চলছে · বাকি ${formatNumber(teacherLiveRadar.remainingMin, 'bn')} মিনিট`
                           : `In Progress · ${teacherLiveRadar.remainingMin}m left`}
@@ -325,7 +324,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                         {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : slot.classId} ·{' '}
                         {lang === 'bn' ? slot.subjectBn : slot.subjectEn || slot.subjectBn}
                       </p>
-                      <p className="text-xs text-indigo-100 font-mono-tabular">
+                      <p className="text-xs text-white/85 font-mono-tabular">
                         {slot.startTime} – {slot.endTime}
                         {slot.room ? ` · ${slot.room}` : ''} · {slot.teacherName}
                       </p>
@@ -338,7 +337,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                   const cls = classMap.get(slot.classId);
                   return (
                     <div className="space-y-1.5">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#F1D583]">
+                      <p className="text-xs font-bold text-amber-200">
                         {lang === 'bn'
                           ? `পরবর্তী ক্লাস · ${formatNumber(teacherLiveRadar.startsInMin, 'bn')} মিনিট পর`
                           : `Next Class · in ${teacherLiveRadar.startsInMin}m`}
@@ -347,7 +346,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                         {cls ? (lang === 'bn' ? cls.nameBn : cls.nameEn) : slot.classId} ·{' '}
                         {lang === 'bn' ? slot.subjectBn : slot.subjectEn || slot.subjectBn}
                       </p>
-                      <p className="text-xs text-indigo-100 font-mono-tabular">
+                      <p className="text-xs text-white/85 font-mono-tabular">
                         {slot.startTime} – {slot.endTime}
                         {slot.room ? ` · ${slot.room}` : ''} · {slot.teacherName}
                       </p>
@@ -365,7 +364,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                         ? 'আজ কোনো পিরিয়ড রুটিনে যুক্ত নেই'
                         : 'No periods scheduled today'}
                   </p>
-                  <p className="text-xs text-indigo-200 mt-1">
+                  <p className="text-xs text-white/80 mt-1">
                     {lang === 'bn'
                       ? `সাপ্তাহিক মোট ${formatNumber(teacherMatchedRoutines.length || routines.length, 'bn')}টি পিরিয়ড রয়েছে।`
                       : `${teacherMatchedRoutines.length || routines.length} weekly periods tracked.`}
@@ -373,7 +372,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                 </div>
               )}
 
-              <div className="pt-2 border-t border-white/15 flex items-center justify-between text-xs text-indigo-100">
+              <div className="pt-2 border-t border-white/15 flex items-center justify-between text-xs text-white/85">
                 <span className="font-mono-tabular">
                   {lang === 'bn'
                     ? `আজকের ক্লাস: ${formatNumber(teacherLiveRadar.todaySlots.length, 'bn')}টি`
@@ -382,7 +381,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                 <button
                   type="button"
                   onClick={onOpenRoutineTab}
-                  className="font-bold text-[#F1D583] hover:underline cursor-pointer"
+                  className="font-bold text-emerald-100 hover:underline cursor-pointer"
                 >
                   {lang === 'bn' ? 'রুটিন বিস্তারিত →' : 'Schedule →'}
                 </button>

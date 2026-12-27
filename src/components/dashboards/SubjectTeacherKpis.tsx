@@ -182,20 +182,20 @@ export function SubjectTeacherKpis({ ctx, teacherSubjects, totalPublishedCount, 
         {renderDecemberResultCommandCard('subject_teacher')}
 
         {/* Quick 1-Tap Academic Workflows */}
-        <section className="bg-white border border-indigo-200/80 rounded-2xl p-4 space-y-3">
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-sm font-bold text-[#15205C]">
+            <h2 className="font-display text-sm font-bold text-[#092C44]">
               {lang === 'bn' ? 'শিক্ষকের দ্রুত কার্যপ্রবাহ (১-ক্লিকে প্রবেশ)' : 'Teacher Instant Workflows'}
             </h2>
             <span className="text-xs text-slate-500">
-              {lang === 'bn' ? 'একাডেমিক পূর্ণ নিয়ন্ত্রণ' : 'Full academic access'}
+              {lang === 'bn' ? 'একাডেমিক প্রবেশ' : 'Academic access'}
             </span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             <button
               type="button"
               onClick={() => onOpenResultsTab(activeClassRow?.cls.id || scopedClasses[0]?.id)}
-              className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-[#15205C] hover:text-white cursor-pointer transition-colors"
+              className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-[#092C44] bg-slate-50 border border-slate-200 rounded-xl hover:bg-[#092C44] hover:text-white cursor-pointer transition-colors"
             >
               <Award className="w-4 h-4 shrink-0" />
               <span className="truncate">{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Marks Entry'}</span>
@@ -203,7 +203,7 @@ export function SubjectTeacherKpis({ ctx, teacherSubjects, totalPublishedCount, 
             <button
               type="button"
               onClick={onOpenRoutineTab}
-              className="min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-xl hover:bg-[#15205C] hover:text-white cursor-pointer transition-colors"
+              className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold text-[#092C44] bg-slate-50 border border-slate-200 rounded-xl hover:bg-[#136F46] hover:text-white cursor-pointer transition-colors"
             >
               <Clock className="w-4 h-4 shrink-0" />
               <span className="truncate">{lang === 'bn' ? 'দৈনিক ক্লাস রুটিন' : 'Class Routine'}</span>

@@ -80,8 +80,8 @@ export function AdminOperationsMatrix({ ctx, feePct, resultPct }: AdminOperation
     <>
       {/* Executive Monthly Targets + Quick Operations */}
       <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pb-3 border-b border-slate-100">
+          <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-[#092C44]">
                 {lang === 'bn' ? `${currentMonthLabel} বেতন লক্ষ্যমাত্রা ও আদায়` : `${currentMonthLabel} Tuition Progress`}
@@ -90,7 +90,7 @@ export function AdminOperationsMatrix({ ctx, feePct, resultPct }: AdminOperation
                 {formatNumber(feePct, lang)}%
               </span>
             </div>
-            <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
+            <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
               <div className="h-full bg-[#136F46] rounded-full transition-all" style={{ width: `${feePct}%` }} />
             </div>
             <p className="text-xs text-slate-600 font-mono-tabular">
@@ -100,7 +100,7 @@ export function AdminOperationsMatrix({ ctx, feePct, resultPct }: AdminOperation
             </p>
           </div>
 
-          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2">
+          <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-[#092C44]">
                 {lang === 'bn' ? 'বার্ষিক মূল্যায়ন ও ফলাফল প্রস্তুতি' : 'Exam Result Readiness'}
@@ -109,7 +109,7 @@ export function AdminOperationsMatrix({ ctx, feePct, resultPct }: AdminOperation
                 {formatNumber(resultPct, lang)}%
               </span>
             </div>
-            <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
+            <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
               <div className="h-full bg-[#092C44] rounded-full transition-all" style={{ width: `${resultPct}%` }} />
             </div>
             <p className="text-xs text-slate-600 font-mono-tabular break-words">
@@ -120,21 +120,21 @@ export function AdminOperationsMatrix({ ctx, feePct, resultPct }: AdminOperation
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[#092C44]">
             {lang === 'bn' ? 'অ্যাডমিন দ্রুত নিয়ন্ত্রণ' : 'Admin Command Actions'}
           </span>
           <button
             type="button"
             onClick={onOpenAndroidGuide}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#092C44] hover:underline cursor-pointer"
+            className="min-h-[36px] inline-flex items-center gap-1.5 text-xs font-semibold text-[#136F46] hover:underline cursor-pointer"
           >
-            <Smartphone className="w-3.5 h-3.5 text-[#136F46]" />
-            <span>{lang === 'bn' ? 'মোবাইল অ্যাপ ও GitHub সিঙ্ক' : 'Mobile APK & GitHub Sync'}</span>
+            <Smartphone className="w-3.5 h-3.5" />
+            <span>{lang === 'bn' ? 'মোবাইল অ্যাপ ও আপডেট' : 'Mobile APK & Sync'}</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button
             type="button"
             onClick={onOpenFeesTab}

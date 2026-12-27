@@ -18,22 +18,22 @@ export function ViewerDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
       {previewBanner}
 
       {/* Welcome hero */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#04182B] via-[#092C44] to-[#0D553C] p-6 sm:p-8 text-white shadow-lg">
+      <section className="rounded-2xl bg-gradient-to-br from-[#092C44] via-[#0E3D5E] to-[#136F46] p-6 sm:p-8 text-white">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div className="flex items-start gap-4">
             <img
               src={getAssetUrl('assets/madrasa-logo.png')}
               alt={madrasaTitle}
-              className="h-14 w-14 sm:h-16 sm:w-16 rounded-full bg-white object-contain p-1 ring-2 ring-amber-300/60 shrink-0"
+              className="h-14 w-14 sm:h-16 sm:w-16 rounded-full bg-white object-contain p-1 ring-2 ring-white/40 shrink-0"
             />
             <div className="space-y-1">
               <h2 className="text-xl sm:text-3xl font-bold leading-tight">
                 {madrasaTitle}
               </h2>
-              <p className="text-xs sm:text-sm text-amber-200/95">
+              <p className="text-xs sm:text-sm text-emerald-100">
                 {bn
-                  ? `${todayCal.gregorian.weekdayBn} • ${todayCal.hijri.fullBn} • শিক্ষাবর্ষ ${props.academicYear}`
-                  : `${todayCal.gregorian.weekdayEn} • ${todayCal.hijri.fullEn} • Session ${props.academicYear}`}
+                  ? `${todayCal.gregorian.weekdayBn} · ${todayCal.hijri.fullBn} · শিক্ষাবর্ষ ${props.academicYear}`
+                  : `${todayCal.gregorian.weekdayEn} · ${todayCal.hijri.fullEn} · Session ${props.academicYear}`}
               </p>
               <p className="text-xs sm:text-sm text-white/80 max-w-2xl pt-1">
                 {bn

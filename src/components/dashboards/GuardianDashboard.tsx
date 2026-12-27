@@ -120,22 +120,21 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
     return (
       <div className="space-y-5 animate-crest-fade-up">
         {previewBanner}
-        {/* 1. Guardian: Warm Ivory & Antique Gold Family Portal */}
-        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#FFFDF7] via-[#F7FBF8] to-[#ECFDF5] text-[#092C44] px-5 py-5 sm:px-6 border border-[#C59B38]/40 shadow-xs">
-          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#C59B38] via-[#136F46] to-[#C59B38]" />
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-0.5">
+        {/* 1. Guardian: Official Emerald-Navy Family Portal */}
+        <section className="rounded-2xl bg-gradient-to-br from-[#092C44] via-[#0E3D5E] to-[#136F46] text-white px-5 py-5 sm:px-6">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5 min-w-0">
-              <div className="w-12 h-12 rounded-2xl bg-[#092C44] border border-[#C59B38]/60 text-[#E8C97A] flex items-center justify-center font-display font-bold text-xl shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center font-display font-bold text-xl shrink-0">
                 {(activeChild.nameBn || activeChild.nameEn || 'S').trim().charAt(0)}
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#9A6B16]">
+                <p className="text-xs font-semibold text-emerald-100">
                   {roleMeta.label} · {madrasaTitle}
                 </p>
-                <h1 className="font-display text-lg sm:text-xl font-bold text-[#092C44] leading-snug mt-0.5 truncate">
+                <h1 className="font-display text-lg sm:text-xl font-bold text-white leading-snug mt-0.5 truncate">
                   {activeChild.nameBn}
                 </h1>
-                <p className="text-xs sm:text-sm text-[#136F46] font-medium mt-0.5 tabular-nums">
+                <p className="text-xs sm:text-sm text-white/85 font-medium mt-0.5 tabular-nums">
                   {childClass ? (lang === 'bn' ? childClass.nameBn : childClass.nameEn) : activeChild.classId}{' '}
                   · {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
                   {formatNumber(activeChild.classRoll ?? activeChild.admissionNo, lang)} ·{' '}
@@ -148,25 +147,25 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
               <button
                 type="button"
                 onClick={onOpenFeesTab}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-white rounded-xl hover:bg-slate-100 cursor-pointer"
               >
-                <Receipt className="w-4 h-4 text-[#E8C97A]" />
-                <span>{lang === 'bn' ? 'বেতন ও রসিদ দেখুন' : 'Fee Receipts'}</span>
+                <Receipt className="w-4 h-4 text-[#136F46]" />
+                <span>{lang === 'bn' ? 'বেতন ও রসিদ' : 'Fee Receipts'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => openGuardianReportCard()}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-white border border-[#C59B38]/60 rounded-xl hover:bg-[#FFFBEB] cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[#136F46] border border-white/25 rounded-xl hover:bg-[#0F5A38] cursor-pointer"
               >
-                <Award className="w-4 h-4 text-[#B45309]" />
-                <span>{lang === 'bn' ? 'রিপোর্ট কার্ড দেখুন' : 'View Report Card'}</span>
+                <Award className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'রিপোর্ট কার্ড' : 'Report Card'}</span>
               </button>
             </div>
           </div>
 
           {effectiveGuardianStudents.length > 1 && (
-            <div className="mt-3.5 pt-3 border-t border-[#C59B38]/25 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-slate-600 mr-1">
+            <div className="mt-3.5 pt-3 border-t border-white/20 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-emerald-100 mr-1">
                 {lang === 'bn' ? 'আপনার সন্তান নির্বাচন করুন:' : 'Switch Child:'}
               </span>
               {effectiveGuardianStudents.map((child) => {
@@ -178,14 +177,14 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                     key={child.id}
                     type="button"
                     onClick={() => setSelectedChildId(child.id)}
-                    className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                       selected
-                        ? 'bg-[#092C44] text-white border-[#092C44]'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
+                        ? 'bg-white text-[#092C44] border-white'
+                        : 'bg-white/12 text-white border-white/25 hover:bg-white/20'
                     }`}
                   >
                     <span>{child.nameBn}</span>
-                    <span className={`ml-1.5 text-xs ${selected ? 'text-[#E8C97A]' : 'text-[#136F46]'}`}>
+                    <span className={`ml-1.5 text-xs ${selected ? 'text-[#136F46]' : 'text-emerald-100'}`}>
                       ({cCls ? (lang === 'bn' ? cCls.nameBn : cCls.nameEn) : child.classId}
                       {cSib?.isLinked
                         ? cSib.effectiveRole === 'half'
