@@ -57,6 +57,7 @@ import {
 import { buildTabulationCsv } from '../lib/v2/teacherTools';
 import { generateQrDataUrl } from '../lib/v2/qrVerify';
 import type { TeacherToolMode } from './v2/TeacherExamToolsPanel';
+import type { BatchExamSaveOutcome } from '../lib/workspaceService';
 import { MarksheetArticle } from './exam/MarksheetArticle';
 import { ExamResultTabNav } from './exam/ExamResultTabNav';
 import { ExamMarksEntryModal } from './exam/ExamMarksEntryModal';
@@ -92,6 +93,7 @@ import type {
 } from '../types/madrasa';
 
 interface ExamResultsViewProps {
+  workspaceId?: string;
   madrasaNameBn: string;
   madrasaNameEn: string;
   academicYear: string;
@@ -120,6 +122,7 @@ interface ExamResultsViewProps {
     entries: Array<{
       result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
       studentName: string;
+      studentRoll?: number | null;
       changedSubjectIds?: string[];
       removedSubjectIds?: string[];
     }>,
@@ -127,7 +130,7 @@ interface ExamResultsViewProps {
     options?: {
       onChunkSaved?: (savedStudentIds: string[], chunkMerged: ExamResult[]) => void;
     }
-  ) => Promise<void>;
+  ) => Promise<BatchExamSaveOutcome | void>;
   onQuickAddStudent?: (classId: string, nameBn: string) => Promise<StudentAdmission | null>;
   onOpenSubjectSettings: () => void;
   onNotify?: (msg: string) => void;
@@ -161,6 +164,7 @@ interface ExamResultsViewProps {
 
 
 export function ExamResultsView({
+  workspaceId = 'madrasa-annahda-global',
   madrasaNameBn,
   madrasaNameEn,
   academicYear,
@@ -1502,6 +1506,7 @@ export function ExamResultsView({
       ) : teacherToolMode && !readOnlyGuardian ? (
         <Suspense fallback={<div className="p-6 text-center text-xs text-slate-500">{lang === 'bn' ? 'লোড হচ্ছে...' : 'Loading...'}</div>}>
         <TeacherExamToolsPanel
+          workspaceId={workspaceId}
           mode={teacherToolMode}
           onModeChange={(next) => {
             setTeacherToolMode(next);

@@ -78,7 +78,7 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
           </p>
           <button
             type="button"
-            onClick={() => onOpenLoginModal('guardian')}
+            onClick={() => onOpenLoginModal()}
             className="min-h-[52px] px-6 py-3 text-base font-bold text-white bg-[#136F46] rounded-xl cursor-pointer"
           >
             {lang === 'bn' ? 'মোবাইল নম্বর দিয়ে লগইন' : 'Sign in with Mobile Number'}

@@ -151,6 +151,8 @@ export function useSettingsController(props: SettingsViewProps) {
     storageHealth,
     students,
     workspace,
+    activityLogs: props.activityLogs ?? [],
+    dailyLogs: props.dailyLogs ?? [],
   };
 }
 

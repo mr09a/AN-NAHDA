@@ -12,12 +12,11 @@ export type DataScope =
   | 'results'
   | 'messages'
   | 'logs'
+  | 'own_logs'
   | 'staff_admin';
 
 /**
  * Maps each tab to strictly the data scopes it needs.
- * Dashboard/Students never load routines, holidays, exam schedules,
- * staff invites, access requests, daily/activity logs, or guardian admin lists.
  */
 export const TAB_REQUIRED_SCOPES: Record<ActiveTab, readonly DataScope[]> = {
   overview: ['public_core', 'students', 'fees', 'notices'],
@@ -42,18 +41,20 @@ export const TAB_REQUIRED_SCOPES: Record<ActiveTab, readonly DataScope[]> = {
     'results',
     'accounts',
     'logs',
+    'own_logs',
     'staff_admin',
   ],
 };
 
 export function getRequiredScopesForTab(
   tab: ActiveTab,
-  portalRole?: string | null
+  portalRole?: string | null,
+  settingsSection?: string
 ): DataScope[] {
   const base = TAB_REQUIRED_SCOPES[tab] || ['public_core'];
   if (portalRole === 'guardian') {
     const filtered = base.filter(
-      (scope) => scope !== 'staff_admin' && scope !== 'accounts' && scope !== 'logs'
+      (scope) => scope !== 'staff_admin' && scope !== 'accounts' && scope !== 'logs' && scope !== 'own_logs'
     );
     if (tab === 'overview') {
       return Array.from(new Set([...filtered, 'messages']));
@@ -61,6 +62,16 @@ export function getRequiredScopesForTab(
     return filtered;
   }
   if (portalRole && portalRole !== 'admin') {
+    if (tab === 'settings') {
+      if (settingsSection === 'activity') {
+        return portalRole === 'head_teacher'
+          ? ['public_core', 'logs', 'own_logs']
+          : ['public_core', 'own_logs'];
+      }
+      if (settingsSection === 'usage' || settingsSection === 'appearance' || settingsSection === 'profile') {
+        return ['public_core'];
+      }
+    }
     return base.filter((scope) => scope !== 'staff_admin');
   }
   return [...base];
@@ -86,10 +97,10 @@ const FULL_SYNC_TS_PREFIX = 'annahda_full_sync_ts_v1:';
 const LOGIN_LOG_TS_PREFIX = 'annahda_login_log_ts_v1:';
 
 export const LOW_CHURN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-export const MEDIUM_CHURN_TTL_MS = 60 * 60 * 1000; // 60 minutes
-export const PUBLIC_NOTICE_TTL_MS = 30 * 60 * 1000; // 30 minutes
-export const SUBJECTS_SYNC_TTL_MS = 5 * 60 * 1000; // 5 minutes (delta-synced)
-export const RESULTS_SYNC_TTL_MS = 2 * 60 * 1000; // 2 minutes fallback (primary sync is delta onSnapshot)
+export const MEDIUM_CHURN_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
+export const PUBLIC_NOTICE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+export const SUBJECTS_SYNC_TTL_MS = 60 * 60 * 1000; // 60 minutes
+export const RESULTS_SYNC_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_SYNC_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const WEEKLY_FULL_SYNC_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MANUAL_SYNC_COOLDOWN_MS = 10 * 1000; // 10 seconds debounce

@@ -527,7 +527,7 @@ export function OverviewAndClassesView({
         <RoleDashboards
           portalRole={portalRole}
           activeMember={activeMember}
-          verifiedEmail={verifiedEmail}
+          verifiedEmail={verifiedEmail || ''}
           madrasaNameBn={madrasaNameBn}
           madrasaNameEn={madrasaNameEn}
           academicYear={academicYear}
@@ -557,9 +557,9 @@ export function OverviewAndClassesView({
           onOpenHolidaysTab={onOpenHolidaysTab}
           onOpenResultsTab={onOpenResultsTab}
           onOpenFeesTab={onOpenFeesTab}
-          onOpenAccountsTab={onOpenAccountsTab}
-          onOpenReportsTab={onOpenReportsTab}
-          onOpenMessagesTab={onOpenMessagesTab}
+          onOpenAccountsTab={onOpenAccountsTab || (() => {})}
+          onOpenReportsTab={onOpenReportsTab || (() => {})}
+          onOpenMessagesTab={onOpenMessagesTab || (() => {})}
           onOpenSettingsTab={onOpenSettingsTab}
           onOpenApprovalsTab={onOpenApprovalsTab}
           pendingAccessCount={pendingAccessCount}

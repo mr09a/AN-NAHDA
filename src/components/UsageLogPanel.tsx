@@ -30,45 +30,75 @@ const ROLE_BN: Record<string, string> = {
   viewer: 'সাধারণ',
 };
 
-export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang: LangMode }) {
+export function UsageLogPanel({
+  workspaceId,
+  lang,
+  mode = 'workspace',
+  currentUserUid,
+}: {
+  workspaceId: string;
+  lang: LangMode;
+  mode?: 'workspace' | 'self';
+  currentUserUid?: string;
+}) {
   const bn = lang === 'bn';
+  const isSelf = mode === 'self';
   const [range, setRange] = useState<UsageRange>('today');
   const [rows, setRows] = useState<UsageDayRow[]>(() => getCachedUsageRows(workspaceId).rows);
   const [pending, setPending] = useState<UsageDayRow[]>(() => pendingUsageRows(workspaceId));
   const loadingRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(() => getCachedUsageRows(workspaceId).rows.length > 0);
   const todayKey = usageDateKey();
 
   const load = useCallback(async () => {
-    if (loadingRef.current) return; loadingRef.current = true;
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     setLoading(true);
     setError(null);
     try {
       setLoaded(true);
       const start = usageRangeStart('month', todayKey);
-      const snap = await getDocs(
-        query(
-          collection(db, 'workspaces', workspaceId, 'usageLogs'),
-          where('dateKey', '>=', start),
-          orderBy('dateKey', 'desc'),
-          limit(500)
-        )
-      );
+      const colRef = collection(db, 'workspaces', workspaceId, 'usageLogs');
+      const q =
+        isSelf && currentUserUid
+          ? query(
+              colRef,
+              where('uid', '==', currentUserUid),
+              where('dateKey', '>=', start),
+              orderBy('dateKey', 'desc'),
+              limit(100)
+            )
+          : query(
+              colRef,
+              where('dateKey', '>=', start),
+              orderBy('dateKey', 'desc'),
+              limit(500)
+            );
+      const snap = await getDocs(q);
       recordUsageReads(Math.max(1, snap.size));
       const fresh = snap.docs.map((d) => {
-          const v = d.data() as Record<string, unknown>;
-          return {
-            dateKey: String(v.dateKey || ''),
-            uid: String(v.uid || d.id),
-            name: String(v.name || 'ব্যবহারকারী'),
-            role: String(v.role || 'viewer'),
-            studentName: v.studentName ? String(v.studentName) : undefined,
-            reads: Number(v.reads) || 0,
-            writes: Number(v.writes) || 0,
-          };
+        const v = d.data() as Record<string, unknown>;
+        return {
+          dateKey: String(v.dateKey || ''),
+          uid: String(v.uid || d.id),
+          name: String(v.name || 'ব্যবহারকারী'),
+          role: String(v.role || 'viewer'),
+          studentName: v.studentName ? String(v.studentName) : undefined,
+          reads: Number(v.reads) || 0,
+          writes: Number(v.writes) || 0,
+        };
+      });
+      if (isSelf) {
+        setRows((prev) => {
+          const others = prev.filter((r) => r.uid !== currentUserUid);
+          return [...others, ...fresh];
         });
-      setRows(fresh); setCachedUsageRows(workspaceId, fresh);
+      } else {
+        setRows(fresh);
+        setCachedUsageRows(workspaceId, fresh);
+      }
     } catch {
       setError(
         bn
@@ -79,9 +109,8 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
       loadingRef.current = false;
       setLoading(false);
     }
-  }, [workspaceId, todayKey, bn]);
+  }, [workspaceId, todayKey, bn, isSelf, currentUserUid]);
 
-  const [loaded, setLoaded] = useState(() => getCachedUsageRows(workspaceId).rows.length > 0);
   // Number always visible: cached server total + this phone's unsent counts,
   // increasing instantly on every read/write; server refresh hourly, no button needed.
   useEffect(() => subscribeUsage(() => {
@@ -96,7 +125,12 @@ export function UsageLogPanel({ workspaceId, lang }: { workspaceId: string; lang
     return () => clearInterval(t);
   }, [workspaceId, load]);
 
-  const summary = useMemo(() => summarizeUsage(mergeUsageRows(rows, pending), range, todayKey), [rows, pending, range, todayKey]);
+  const mergedRows = useMemo(() => {
+    const all = mergeUsageRows(rows, pending);
+    return isSelf && currentUserUid ? all.filter((r) => r.uid === currentUserUid) : all;
+  }, [rows, pending, isSelf, currentUserUid]);
+
+  const summary = useMemo(() => summarizeUsage(mergedRows, range, todayKey), [mergedRows, range, todayKey]);
   const num = (n: number) => n.toLocaleString(bn ? 'bn-BD' : 'en-US');
 
   return (

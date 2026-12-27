@@ -238,8 +238,13 @@ export function createScopedLoaders(params: {
         cachedRows = docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T);
         hasKnownCache = true;
         applyRows(cachedRows);
+        const serverMax = useServerCursor
+          ? nextCursorFrom(cachedRows as Array<{ updatedAt?: unknown }>)
+          : 0;
         const fullCursorMs = useServerCursor
-          ? nextCursorFrom(cachedRows as Array<{ updatedAt?: unknown }>) || Date.now()
+          ? serverMax > 0
+            ? serverMax
+            : Math.max(1, Date.now() - 15 * 60_000)
           : Date.now();
         markFullSynced(activeWorkspaceId, path, fullCursorMs);
         markResultsReadyIfApplicable();

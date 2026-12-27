@@ -10,6 +10,7 @@ import { RolesSection } from './settings/RolesSection';
 import { DocumentsSection } from './settings/DocumentsSection';
 import { ClassesSection } from './settings/ClassesSection';
 import { UsageSection } from './settings/UsageSection';
+import { ActivitySection } from './settings/ActivitySection';
 import { SubjectsSection } from './settings/SubjectsSection';
 import { useSettingsController } from './settings/useSettingsController';
 import type { SettingsViewProps } from './settings/settingsTypes';
@@ -17,20 +18,17 @@ import type { SettingsViewProps } from './settings/settingsTypes';
 export type {
   SettingsSection,
   MemberStatus,
-  MemberInviteState,
-  GuardianAccountSummary,
-  GuardianLinkSummary,
 } from './settings/settingsTypes';
 
 export function SettingsView(props: SettingsViewProps) {
   const ctx = useSettingsController(props);
   const {
     lang, section, setSection, setConfirmDeleteKey, setActionError, canAdmin,
-    canManageAcademicSettings, canManageSubjects, actionError, tabs,
+    canManageAcademicSettings, canManageSubjects, canViewStaffActivity, actionError, tabs,
     onOpenAdminLogin, onNotify, ambiencePrefs, onUpdateAmbiencePrefs, currentUserRole,
   } = ctx;
 
-  if (!canManageSubjects) {
+  if (!canViewStaffActivity) {
     return (
       <div className="max-w-3xl mx-auto space-y-6">
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
@@ -166,9 +164,13 @@ export function SettingsView(props: SettingsViewProps) {
         <ClassesSection ctx={ctx} />
       )}
 
-      {/* SECTION 5: Usage & Board Exam Subjects */}
-      {section === 'usage' && canAdmin && (
+      {/* SECTION 5: Usage, Activity Log & Board Exam Subjects */}
+      {section === 'usage' && canViewStaffActivity && (
         <UsageSection ctx={ctx} />
+      )}
+
+      {section === 'activity' && canViewStaffActivity && (
+        <ActivitySection ctx={ctx} />
       )}
 
       {section === 'subjects' && canManageSubjects && (

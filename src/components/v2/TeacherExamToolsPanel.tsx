@@ -7,12 +7,15 @@ import {
   BookOpen,
   CheckCircle2,
   ClipboardList,
+  ClipboardPaste,
   Download,
+  FileText,
   GraduationCap,
   Printer,
   RotateCcw,
   Save,
   Table2,
+  Upload,
 } from 'lucide-react';
 import { getAssetUrl } from '../../lib/appVersion';
 import {
@@ -21,12 +24,23 @@ import {
   subjectEntryToParts,
 } from '../../lib/curriculum';
 import { formatNumber, toLatinDigits } from '../../lib/i18n';
-import { exportPrintablePdfFile, triggerSmartPrint } from '../../lib/printDocument';
+import { downloadTextFile, exportPrintablePdfFile, triggerSmartPrint } from '../../lib/printDocument';
 import { EXAM_TERMS, examTermLabel } from '../../lib/reportCard';
 import {
   buildSubjectAnalyticsRows,
   mergeSubjectMarkIntoResult,
 } from '../../lib/v2/teacherTools';
+import {
+  buildBulkMarksJsonBackup,
+  formatBulkMarksCopyText,
+  parseBulkMarksCopyText,
+  readDurableBulkDrafts,
+  writeDurableBulkDrafts,
+} from '../../lib/v2/bulkMarksBackup';
+import {
+  loadExamMarksOutbox,
+  subscribeExamMarksOutbox,
+} from '../../lib/v2/examMarksOutbox';
 import type {
   AcademicClass,
   ExamResult,
@@ -40,6 +54,7 @@ import type {
 export type TeacherToolMode = 'bulk_entry' | 'analytics' | 'blank_sheet';
 
 interface TeacherExamToolsPanelProps {
+  workspaceId?: string;
   mode: TeacherToolMode;
   onModeChange: (next: TeacherToolMode) => void;
   lang: LangMode;
@@ -71,6 +86,7 @@ interface TeacherExamToolsPanelProps {
     entries: Array<{
       result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
       studentName: string;
+      studentRoll?: number | null;
       changedSubjectIds?: string[];
       removedSubjectIds?: string[];
     }>,
@@ -78,7 +94,7 @@ interface TeacherExamToolsPanelProps {
     options?: {
       onChunkSaved?: (savedStudentIds: string[], chunkMerged: ExamResult[]) => void;
     }
-  ) => Promise<void>;
+  ) => Promise<any>;
   onNotify?: (msg: string) => void;
 }
 
@@ -126,46 +142,8 @@ function buildInitialDraft(
   };
 }
 
-type PersistedDraftMap = Record<string, Pick<DraftRow, 'totalStr' | 'writtenStr' | 'mcqStr' | 'oralStr'>>;
-
-function readSessionDrafts(key: string): PersistedDraftMap {
-  if (!key || typeof window === 'undefined') return {};
-  try {
-    const raw = window.sessionStorage.getItem(key);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as PersistedDraftMap) : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeSessionDrafts(key: string, drafts: Record<string, DraftRow>): void {
-  if (!key || typeof window === 'undefined') return;
-  try {
-    const dirtyMap: PersistedDraftMap = {};
-    let count = 0;
-    for (const [stuId, row] of Object.entries(drafts)) {
-      if (!row?.dirty) continue;
-      dirtyMap[stuId] = {
-        totalStr: row.totalStr,
-        writtenStr: row.writtenStr,
-        mcqStr: row.mcqStr,
-        oralStr: row.oralStr,
-      };
-      count += 1;
-    }
-    if (count === 0) {
-      window.sessionStorage.removeItem(key);
-    } else {
-      window.sessionStorage.setItem(key, JSON.stringify(dirtyMap));
-    }
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 export function TeacherExamToolsPanel({
+  workspaceId = 'madrasa-annahda-global',
   mode,
   onModeChange,
   lang,
@@ -201,15 +179,37 @@ export function TeacherExamToolsPanel({
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(
     () => sortedSubjects[0]?.id || ''
   );
-  // Bulk entry uses clean direct total marks exclusively; component split remains available in single-student editor.
   const entryMode: 'total' | 'parts' = 'total';
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
   const [savingAll, setSavingAll] = useState(false);
   const [saveProgress, setSaveProgress] = useState<{ done: number; total: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [pasteModalOpen, setPasteModalOpen] = useState(false);
+  const [pasteInputText, setPasteInputText] = useState('');
+  const [outboxTick, setOutboxTick] = useState(0);
   const blankSheetRef = useRef<HTMLDivElement | null>(null);
   const lastDraftContextKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    return subscribeExamMarksOutbox(() => setOutboxTick((n) => n + 1));
+  }, []);
+
+  const outboxMap = useMemo(() => {
+    const map = new Map<string, string>(); // studentId -> status / error
+    const items = loadExamMarksOutbox(workspaceId);
+    for (const item of items) {
+      if (
+        item.classId === classObj?.id &&
+        item.subjectId === selectedSubjectId &&
+        item.examYear === examYear &&
+        item.term === term
+      ) {
+        map.set(item.studentId, item.lastError ? `error:${item.lastError}` : 'queued');
+      }
+    }
+    return map;
+  }, [workspaceId, classObj?.id, selectedSubjectId, examYear, term, outboxTick]);
 
   useEffect(() => {
     if (!sortedSubjects.some((s) => s.id === selectedSubjectId)) {
@@ -227,9 +227,6 @@ export function TeacherExamToolsPanel({
       ? `annahda_bulk_draft_v1:${classObj.id}|${activeSubject.id}|${examYear}|${term}`
       : '';
 
-  // Initialize drafts when switching class/subject/term/year/entryMode.
-  // Live Firestore snapshots (e.g. while saving mid-batch) MUST NOT wipe unsaved dirty rows,
-  // and transient activeSubject null flickers must preserve in-memory edits.
   useEffect(() => {
     if (!activeSubject) {
       return;
@@ -238,11 +235,11 @@ export function TeacherExamToolsPanel({
     const isContextSwitch = lastDraftContextKeyRef.current !== contextKey;
     if (isContextSwitch) {
       lastDraftContextKeyRef.current = contextKey;
-      const backedUp = readSessionDrafts(draftStorageKey);
+      const backedUp = readDurableBulkDrafts(draftStorageKey);
       const next: Record<string, DraftRow> = {};
       for (const stu of classStudents) {
         const savedBackup = backedUp[stu.id];
-        if (savedBackup) {
+        if (savedBackup && savedBackup.totalStr !== undefined) {
           next[stu.id] = {
             mode: entryMode,
             totalStr: savedBackup.totalStr ?? '',
@@ -288,8 +285,8 @@ export function TeacherExamToolsPanel({
 
   useEffect(() => {
     if (!draftStorageKey) return;
-    writeSessionDrafts(draftStorageKey, drafts);
-  }, [draftStorageKey, drafts]);
+    writeDurableBulkDrafts(draftStorageKey, drafts, classStudents);
+  }, [draftStorageKey, drafts, classStudents]);
 
   const analyticsRows = useMemo(
     () =>
@@ -512,9 +509,90 @@ export function TeacherExamToolsPanel({
       next[stu.id] = buildInitialDraft(activeSubject, existing, false);
     }
     setDrafts(next);
-    writeSessionDrafts(draftStorageKey, next);
+    writeDurableBulkDrafts(draftStorageKey, next, classStudents);
     setConfirmReset(false);
     setErrorMsg(null);
+  };
+
+  const handleCopyBackup = async () => {
+    if (!activeSubject || !classObj) return;
+    const text = formatBulkMarksCopyText({
+      classObj,
+      subject: activeSubject,
+      examTitle,
+      students: classStudents,
+      drafts,
+      lang,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify?.(
+        bn ? 'নম্বর ও শিক্ষার্থীর তালিকা ক্লিপবোর্ডে কপি হয়েছে' : 'Mark list copied to clipboard'
+      );
+    } catch {
+      setErrorMsg(bn ? 'ক্লিপবোর্ডে কপি করা যায়নি' : 'Failed to copy to clipboard');
+    }
+  };
+
+  const handleDownloadJson = () => {
+    if (!activeSubject || !classObj) return;
+    const backup = buildBulkMarksJsonBackup({
+      classObj,
+      subject: activeSubject,
+      examYear,
+      term,
+      students: classStudents,
+      drafts,
+    });
+    const filename = `marks_backup_${classObj.id}_${activeSubject.id}_${examYear}_${term}.json`;
+    downloadTextFile({
+      content: JSON.stringify(backup, null, 2),
+      filename,
+      mimeType: 'application/json',
+      lang,
+      onNotify,
+      successMessageBn: 'নম্বরের JSON ব্যাকআপ ফাইল ডাউনলোড হয়েছে',
+      successMessageEn: 'JSON backup file downloaded',
+    });
+  };
+
+  const handleApplyPastedMarks = () => {
+    if (!pasteInputText.trim() || !activeSubject) return;
+    const parsed = parseBulkMarksCopyText(pasteInputText, classStudents);
+    if (!parsed.length) {
+      setErrorMsg(bn ? 'কোনো শিক্ষার্থীর নম্বর মেলানো যায়নি। রোল বা নাম মিলিয়ে লিখুন।' : 'No marks matched. Check roll or student name.');
+      return;
+    }
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const p of parsed) {
+        const cur = next[p.studentId] || {
+          mode: entryMode,
+          totalStr: '',
+          writtenStr: '',
+          mcqStr: '',
+          oralStr: '',
+          dirty: false,
+        };
+        const num = parseOptionalMark(p.totalStr);
+        if (num !== null && Number.isFinite(num) && num >= 0 && num <= activeSubject.fullMarks) {
+          next[p.studentId] = {
+            ...cur,
+            mode: entryMode,
+            totalStr: String(num),
+            dirty: true,
+          };
+        }
+      }
+      return next;
+    });
+    setPasteModalOpen(false);
+    setPasteInputText('');
+    onNotify?.(
+      bn
+        ? `${formatNumber(parsed.length, 'bn')} জন শিক্ষার্থীর নম্বর বসানো হয়েছে (যাচাই করে সেভ করুন)`
+        : `Imported marks for ${parsed.length} student(s)`
+    );
   };
 
   const focusNextInput = (e: React.KeyboardEvent<HTMLInputElement>, rowIdx: number) => {
@@ -772,6 +850,34 @@ export function TeacherExamToolsPanel({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={handleCopyBackup}
+                title={bn ? 'ক্লিপবোর্ডে কপি রাখুন' : 'Copy backup to clipboard'}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 text-[#136F46]" />
+                <span>{bn ? 'কপি' : 'Copy'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPasteModalOpen(true)}
+                title={bn ? 'কপি বা লিষ্ট থেকে নম্বর বসান' : 'Paste / Import marks'}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#136F46]" />
+                <span>{bn ? 'বসাতাম' : 'Paste'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadJson}
+                title={bn ? 'JSON ব্যাকআপ ডাউনলোড' : 'Download JSON backup'}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 text-[#136F46]" />
+                <span>{bn ? 'JSON' : 'JSON'}</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={savingAll}
                 onClick={() => {
                   setErrorMsg(null);
@@ -905,7 +1011,43 @@ export function TeacherExamToolsPanel({
                           {formatNumber(stu.classRoll ?? '-', lang)}
                         </td>
                         <td className="py-3 px-4 text-sm sm:text-base font-medium text-slate-900">
-                          {bn ? stu.nameBn : stu.nameEn || stu.nameBn}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span>{bn ? stu.nameBn : stu.nameEn || stu.nameBn}</span>
+                            {(() => {
+                              const st = outboxMap.get(stu.id);
+                              if (st) {
+                                const isErr = st.startsWith('error:');
+                                return (
+                                  <span
+                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                      isErr
+                                        ? 'bg-red-50 text-red-800 border-red-200'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    }`}
+                                    title={isErr ? st.slice(6) : undefined}
+                                  >
+                                    {isErr ? (bn ? 'ত্রুটি' : 'Error') : (bn ? 'ফোনে জমা' : 'Queued')}
+                                  </span>
+                                );
+                              }
+                              if (draft.dirty) {
+                                return (
+                                  <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                    {bn ? 'অসংরক্ষিত' : 'Unsaved'}
+                                  </span>
+                                );
+                              }
+                              const hasServerMark = resultsByStudentId.get(stu.id)?.marksBySubject?.[activeSubject?.id || ''];
+                              if (hasServerMark) {
+                                return (
+                                  <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                    {bn ? 'সার্ভারে সেভ' : 'Saved'}
+                                  </span>
+                                );
+                              }
+                              return null;
+                            })()}
+                          </div>
                         </td>
                         <td className="py-2.5 px-4 text-center">
                           <div className="inline-flex flex-col items-center">
@@ -1262,6 +1404,56 @@ export function TeacherExamToolsPanel({
               <div className="border-t border-slate-500 pt-1.5">
                 {bn ? 'অধ্যক্ষ / পরীক্ষা নিয়ন্ত্রক' : 'Principal / Controller'}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Paste Import Modal */}
+      {pasteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 bg-[#092C44] text-white flex items-center justify-between">
+              <h3 className="font-display font-bold text-sm sm:text-base">
+                {bn ? 'নম্বর পেস্ট বা ইম্পোর্ট করুন' : 'Paste or Import Marks'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPasteModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-slate-600">
+                {bn
+                  ? 'রোল বা নামসহ নম্বর কপি করে নিচের ঘরে পেস্ট করুন (যেমন: "১। আক্তারিনা — ৮৫" বা "আক্তারিনা: ৮৫")।'
+                  : 'Paste list with roll/name and marks (e.g. "1. John - 85").'}
+              </p>
+              <textarea
+                value={pasteInputText}
+                onChange={(e) => setPasteInputText(e.target.value)}
+                rows={8}
+                placeholder={bn ? '১। রায়হান — ৮৫\n২। ফাতেমা — ৭৬' : '1. Rayhan — 85\n2. Fatima — 76'}
+                className="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-[#092C44]"
+              />
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPasteModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-100 cursor-pointer"
+              >
+                {bn ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyPastedMarks}
+                className="px-5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0f5838] cursor-pointer"
+              >
+                {bn ? 'নম্বর বসান' : 'Apply Marks'}
+              </button>
             </div>
           </div>
         </div>

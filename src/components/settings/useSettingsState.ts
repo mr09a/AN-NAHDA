@@ -1,6 +1,7 @@
 // এই ফাইলটি সেটিংস পেজের সকল লোকাল স্টেট, ফিল্টার ও সেকশন ট্যাব তালিকা পরিচালনা করে।
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   BookOpen,
   CalendarDays,
   Database,
@@ -43,6 +44,11 @@ export function useSettingsState(props: SettingsViewProps) {
   const canManageAcademicSettings = canAdmin || currentUserRole === 'head_teacher';
   const canManageSubjects =
     canAdmin || currentUserRole === 'head_teacher' || currentUserRole === 'moderator';
+  const canViewStaffActivity =
+    canManageSubjects ||
+    currentUserRole === 'class_teacher' ||
+    currentUserRole === 'teacher' ||
+    currentUserRole === 'subject_teacher';
 
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
@@ -54,6 +60,9 @@ export function useSettingsState(props: SettingsViewProps) {
   );
 
   const [section, setSection] = useState<SettingsSection>(() => {
+    if ((initialSection === 'activity' || initialSection === 'usage') && canViewStaffActivity) {
+      return initialSection;
+    }
     if (initialSection === 'subjects' && canManageSubjects) return 'subjects';
     if (
       (initialSection === 'documents' || initialSection === 'classes') &&
@@ -62,12 +71,20 @@ export function useSettingsState(props: SettingsViewProps) {
       return initialSection;
     }
     if (initialSection && canAdmin) return initialSection;
-    return canAdmin ? 'general' : canManageAcademicSettings ? 'classes' : 'subjects';
+    return canAdmin
+      ? 'general'
+      : canManageAcademicSettings
+        ? 'classes'
+        : canManageSubjects
+          ? 'subjects'
+          : 'activity';
   });
 
   useEffect(() => {
     if (initialSection) {
-      if (initialSection === 'subjects' && canManageSubjects) {
+      if ((initialSection === 'activity' || initialSection === 'usage') && canViewStaffActivity) {
+        setSection(initialSection);
+      } else if (initialSection === 'subjects' && canManageSubjects) {
         setSection('subjects');
       } else if (
         (initialSection === 'documents' || initialSection === 'classes') &&
@@ -78,17 +95,19 @@ export function useSettingsState(props: SettingsViewProps) {
         setSection(initialSection);
       }
     }
-  }, [initialSection, sectionNonce, canAdmin, canManageAcademicSettings, canManageSubjects]);
+  }, [initialSection, sectionNonce, canAdmin, canManageAcademicSettings, canManageSubjects, canViewStaffActivity]);
 
   useEffect(() => {
     if (canAdmin) return;
+    if ((section === 'activity' || section === 'usage') && canViewStaffActivity) return;
     if (canManageAcademicSettings && (section === 'documents' || section === 'classes' || section === 'subjects')) {
       return;
     }
-    if (section !== 'subjects') {
-      setSection('subjects');
+    if (canManageSubjects && section === 'subjects') return;
+    if (canViewStaffActivity) {
+      setSection(canManageSubjects ? 'subjects' : 'activity');
     }
-  }, [canAdmin, canManageAcademicSettings, section]);
+  }, [canAdmin, canManageAcademicSettings, canManageSubjects, canViewStaffActivity, section]);
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
@@ -295,9 +314,15 @@ export function useSettingsState(props: SettingsViewProps) {
     },
     {
       id: 'usage',
-      label: lang === 'bn' ? 'আরও সেটিংস' : 'More Settings',
+      label: lang === 'bn' ? 'রিড/রাইট ব্যবহার' : 'Usage & Health',
       icon: Database,
-      visible: canAdmin,
+      visible: canViewStaffActivity,
+    },
+    {
+      id: 'activity',
+      label: lang === 'bn' ? 'অ্যাক্টিভিটি লগ' : 'Activity Log',
+      icon: Activity,
+      visible: canViewStaffActivity,
     },
     {
       id: 'subjects',
@@ -308,7 +333,7 @@ export function useSettingsState(props: SettingsViewProps) {
   ];
 
   return {
-    t, canAdmin, canManageAcademicSettings, canManageSubjects,
+    t, canAdmin, canManageAcademicSettings, canManageSubjects, canViewStaffActivity,
     sortedClasses, sortedDocs, section, setSection,
     actionError, setActionError, confirmDeleteKey, setConfirmDeleteKey, deletingKey, setDeletingKey,
     madrasaNameBn, setMadrasaNameBn, madrasaNameEn, setMadrasaNameEn,

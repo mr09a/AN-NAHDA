@@ -32,6 +32,8 @@ import type {
   StudentAdmission,
 } from '../../types/madrasa';
 
+import type { BatchExamSaveOutcome } from '../../lib/workspaceService';
+
 interface SmartListMarksModalProps {
   open: boolean;
   onClose: () => void;
@@ -49,11 +51,12 @@ interface SmartListMarksModalProps {
     entries: Array<{
       result: Omit<ExamResult, 'id' | 'updatedBy' | 'updatedAt'>;
       studentName: string;
+      studentRoll?: number | null;
       changedSubjectIds?: string[];
       removedSubjectIds?: string[];
     }>,
     contextLabel?: string
-  ) => Promise<void>;
+  ) => Promise<BatchExamSaveOutcome | void>;
   onQuickAddStudent?: (classId: string, nameBn: string) => Promise<StudentAdmission | null>;
   onNotify?: (msg: string) => void;
 }
@@ -403,12 +406,14 @@ export function SmartListMarksModal({
     setSaving(true);
     try {
       const classNames = prepared.classBreakdown.map((b) => b.classNameBn).join(', ');
-      await onSaveResultsBatch(
+      const outcome = await onSaveResultsBatch(
         prepared.entries,
         `লিষ্ট থেকে নম্বর (${classNames}) — ${examTitle}`
       );
+      const queuedCount = outcome?.queuedStudentIds?.length ?? 0;
       const offlineQueued =
-        typeof navigator !== 'undefined' && navigator.onLine === false;
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        queuedCount > 0;
       setDoneSummary({
         studentCount: prepared.studentCount,
         skippedCount: prepared.skippedCount,
@@ -417,9 +422,13 @@ export function SmartListMarksModal({
       });
       setStep('done');
       onNotify?.(
-        bn
-          ? `${formatNumber(prepared.studentCount, 'bn')} জন শিক্ষার্থীর নম্বর একসাথে সেভ হয়েছে`
-          : `Saved marks for ${prepared.studentCount} student(s)`
+        offlineQueued
+          ? bn
+            ? `নেট সমস্যায় ${formatNumber(queuedCount || prepared.studentCount, 'bn')} জন শিক্ষার্থীর নম্বর ফোনে জমা আছে — নেট এলেই অটো সেভ হবে`
+            : `Offline/network issue — ${queuedCount || prepared.studentCount} mark(s) queued on device and will auto-sync`
+          : bn
+            ? `${formatNumber(prepared.studentCount, 'bn')} জন শিক্ষার্থীর নম্বর একসাথে সেভ হয়েছে`
+            : `Saved marks for ${prepared.studentCount} student(s)`
       );
     } catch (err) {
       setSaveError(

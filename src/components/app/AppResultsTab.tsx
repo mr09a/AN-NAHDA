@@ -1,6 +1,7 @@
 // এই ফাইলটি পরীক্ষা, রেজাল্ট এন্ট্রি, মার্কশীট প্রকাশ ও পরীক্ষার রুটিন ট্যাব পরিচালনা করে।
 import type { AppCtx } from '../../hooks/useAppController';
 import { dedupeExamResults, examResultId, normalizeExamYear, resultTerm } from '../../lib/reportCard';
+import { applyOutboxToExamResults } from '../../lib/v2/examMarksOutbox';
 import { withPendingWriteTracking } from '../../lib/v2/offlineQueue';
 import { mergeExamResultRows } from '../../lib/examSync';
 import { deleteExamScheduleEntry, saveExamScheduleEntry } from '../../lib/v2/v2Service';
@@ -13,6 +14,7 @@ import {
   saveExamResultsBatch,
   saveStudentAdmission,
   seedBoardSubjectsForClass,
+  type BatchExamSaveOutcome,
 } from '../../lib/workspaceService';
 import type { StudentAdmission, StudentFormPayload } from '../../types/madrasa';
 import { ExamResultsView } from './lazyViews';
@@ -51,8 +53,18 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
 
   if (activeTab !== 'results') return null;
 
+  const baseExamResults =
+    displayRole === 'guardian'
+      ? examResults.filter((r) => effectiveGuardianStudentIdSet.has(r.studentId))
+      : examResults;
+  const visibleExamResults =
+    displayRole === 'guardian'
+      ? baseExamResults
+      : applyOutboxToExamResults(workspace.id, baseExamResults, examSubjects);
+
   return (
     <ExamResultsView
+      workspaceId={workspace.id}
       madrasaNameBn={workspace.madrasaNameBn}
       madrasaNameEn={workspace.madrasaNameEn}
       academicYear={workspace.academicYear}
@@ -61,11 +73,7 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
       students={displayRole === 'guardian' ? effectiveGuardianStudents : students}
       examSubjects={examSubjects}
       subjectsLoaded={examSubjectsLoaded}
-      examResults={
-        displayRole === 'guardian'
-          ? examResults.filter((r) => effectiveGuardianStudentIdSet.has(r.studentId))
-          : examResults
-      }
+      examResults={visibleExamResults}
       editableClassIds={
         displayRole === 'guardian' || displayRole === 'viewer'
           ? []
@@ -151,11 +159,19 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
           );
         }
         setExamResults((prev) => dedupeExamResults(mergeExamResultRows(prev, [saved])));
-        showToast(
-          lang === 'bn'
-            ? `${studentName}-এর রেজাল্ট সংরক্ষণ হয়েছে`
-            : `Result saved for ${studentName}`
-        );
+        if (saved.offlineQueued) {
+          showToast(
+            lang === 'bn'
+              ? `ইন্টারনেট নেই — ${studentName}-এর নম্বর ফোনে নিরাপদে জমা আছে, নেট এলেই অটো সেভ হবে`
+              : `Offline — ${studentName}'s mark saved on device and will auto-sync online`
+          );
+        } else {
+          showToast(
+            lang === 'bn'
+              ? `${studentName}-এর রেজাল্ট সংরক্ষণ হয়েছে`
+              : `Result saved for ${studentName}`
+          );
+        }
       }}
       onSaveResultsBatch={async (entries, contextLabel, options) => {
         if (!verifyUnlockOrPrompt('রেজাল্ট সংরক্ষণ')) {
@@ -196,12 +212,15 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
         }
         if (outcome?.failedEntries?.length) {
           const firstFail = outcome.failedEntries[0];
-          throw new Error(
+          const err = new Error(
             lang === 'bn'
               ? `${firstFail.studentName}${outcome.failedEntries.length > 1 ? ` ও আরও ${outcome.failedEntries.length - 1} জন` : ''}: ${firstFail.reason}`
               : `${firstFail.studentName}${outcome.failedEntries.length > 1 ? ` +${outcome.failedEntries.length - 1} more` : ''}: ${firstFail.reason}`
-          );
+          ) as Error & { outcome?: BatchExamSaveOutcome };
+          err.outcome = outcome;
+          throw err;
         }
+        return outcome;
       }}
       onQuickAddStudent={async (classId, nameBn) => {
         if (!verifyUnlockOrPrompt('নতুন ছাত্র যোগ')) return null;
@@ -293,7 +312,7 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
           workspace.id,
           activeMember?.displayName || verifiedEmail || 'স্টাফ (অফিস)',
           hijriOffsetDays,
-          { ...input, subjects: input.subjects ?? examSubjects }
+          { ...input, publish: input.published, subjects: input.subjects ?? examSubjects }
         );
         if (outcome?.mergedResults?.length) {
           setExamResults((prev) =>

@@ -12,7 +12,7 @@ import { doc, increment, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
 
 export const DAILY_FREE_READ_LIMIT = 50000;
-export const DAILY_FREE_WRITE_LIMIT = 20000;
+export const DAILY_FREE_WRITE_LIMIT = 40000;
 export const FLUSH_INTERVAL_MS = 60 * 60_000; // ঘণ্টায় একবার
 const QUEUE_KEY = 'annahda-usage-queue-v1';
 const CACHE_KEY = 'annahda-usage-cache-v1';

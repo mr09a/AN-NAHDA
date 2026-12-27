@@ -1,0 +1,212 @@
+// এই ফাইলটি শিক্ষার্থী তালিকা, অসম্পূর্ণ ডকুমেন্ট, রুটিন, ছুটি/নোটিশ এবং দৈনিক কার্যক্রম ট্যাবগুলো পরিচালনা করে।
+import type { AppCtx } from '../../hooks/useAppController';
+import {
+  deleteHolidayEntry,
+  deleteNoticeEntry,
+  deleteRoutineEntry,
+  saveHolidayEntry,
+  saveNoticeEntry,
+  saveRoutineEntry,
+  seedDefaultHolidays,
+  seedDefaultRoutineForClass,
+  standardizeAllRoutineTimes,
+} from '../../lib/workspaceService';
+import {
+  DailyLogView,
+  HolidaysAndNoticesView,
+  RoutineView,
+  StudentsAndMissingView,
+} from './lazyViews';
+
+export function AppAcademicTabs({ app }: { app: AppCtx }) {
+  const {
+    activeMember,
+    activeTab,
+    activityLogs,
+    classes,
+    dailyLogs,
+    displayRole,
+    docTypes,
+    editableClassIds,
+    effectiveCanAdmin,
+    effectiveCanManageStudents,
+    effectiveIsOfficeManager,
+    enrollmentHistory,
+    filterClassId,
+    filterMissingDocId,
+    filterResetNonce,
+    focusedStudentId,
+    handleOpenAddModal,
+    handleOpenEditStudentModal,
+    handleRemoveStudent,
+    handleRestoreStudent,
+    handleToggleDoc,
+    hijriOffsetDays,
+    holidays,
+    isPreviewingOtherRole,
+    lang,
+    madrasaTitle,
+    members,
+    notices,
+    openUnlockModal,
+    refreshCachedCollections,
+    routines,
+    setFilterClassId,
+    setFilterMissingDocId,
+    setFocusedStudentId,
+    showToast,
+    studentEntryClassIds,
+    students,
+    verifiedEmail,
+    verifyUnlockOrPrompt,
+    workspace,
+    authUser,
+  } = app;
+
+  const isTeacherReadOnly =
+    displayRole === 'subject_teacher' || displayRole === 'class_teacher';
+
+  return (
+    <>
+      {(activeTab === 'students' || activeTab === 'missing_docs') && (
+        <StudentsAndMissingView
+          mode={activeTab === 'missing_docs' ? 'missing_docs' : 'students'}
+          madrasaName={madrasaTitle}
+          classes={classes}
+          docTypes={docTypes}
+          students={students}
+          enrollmentHistory={enrollmentHistory}
+          canArchive={effectiveCanAdmin || displayRole === 'head_teacher'}
+          onRestoreStudent={handleRestoreStudent}
+          editableClassIds={effectiveCanManageStudents ? studentEntryClassIds : []}
+          readOnly={isPreviewingOtherRole || (isTeacherReadOnly && !effectiveIsOfficeManager)}
+          lang={lang}
+          selectedClassId={filterClassId}
+          onClassFilterChange={setFilterClassId}
+          selectedMissingDocId={filterMissingDocId}
+          onMissingDocFilterChange={setFilterMissingDocId}
+          filterResetNonce={filterResetNonce}
+          onAddStudent={(classId) => handleOpenAddModal(classId)}
+          onEditStudent={handleOpenEditStudentModal}
+          onToggleDoc={handleToggleDoc}
+          onRemoveStudent={handleRemoveStudent}
+          focusedStudentId={focusedStudentId}
+          onClearFocusedStudent={() => setFocusedStudentId(null)}
+          onNotify={showToast}
+        />
+      )}
+
+      {activeTab === 'routine' && (
+        <RoutineView
+          madrasaName={madrasaTitle}
+          classes={classes}
+          routines={routines}
+          members={members}
+          canEdit={effectiveCanAdmin || displayRole === 'head_teacher' || displayRole === 'moderator'}
+          canDelete={effectiveCanAdmin || displayRole === 'head_teacher'}
+          readOnly={isPreviewingOtherRole}
+          isPreviewMode={isPreviewingOtherRole}
+          editableClassIds={editableClassIds}
+          currentUserName={activeMember?.displayName || ''}
+          currentUserEmail={verifiedEmail || ''}
+          lang={lang}
+          onSaveRoutine={async (routineId, payload) => {
+            if (!verifyUnlockOrPrompt('রুটিন সংরক্ষণ')) return;
+            await saveRoutineEntry(workspace.id, {
+              ...payload,
+              ...(routineId ? { id: routineId } : {}),
+            });
+            refreshCachedCollections('routines');
+            showToast(lang === 'bn' ? 'ক্লাস রুটিন সংরক্ষিত হয়েছে' : 'Routine saved');
+          }}
+          onDeleteRoutine={async (routineId) => {
+            if (!verifyUnlockOrPrompt('রুটিন মুছে ফেলা')) return;
+            await deleteRoutineEntry(workspace.id, routineId);
+            refreshCachedCollections('routines');
+            showToast(lang === 'bn' ? 'রুটিন মুছে ফেলা হয়েছে' : 'Routine deleted');
+          }}
+          onSeedDefaultRoutine={async (classId) => {
+            if (!verifyUnlockOrPrompt('ডিফল্ট রুটিন যোগ')) return;
+            await seedDefaultRoutineForClass(workspace.id, classId);
+            refreshCachedCollections('routines');
+            showToast(lang === 'bn' ? 'আদর্শ রুটিন যুক্ত হয়েছে' : 'Default routine seeded');
+          }}
+          onStandardizeTimes={async () => {
+            if (!verifyUnlockOrPrompt('রুটিনের সময় মানসম্মতকরণ')) return;
+            await standardizeAllRoutineTimes(workspace.id, routines);
+            refreshCachedCollections('routines');
+            showToast(lang === 'bn' ? 'সকল রুটিনের সময় হালনাগাদ হয়েছে' : 'Routine times standardized');
+          }}
+          onPromptUnlock={() => openUnlockModal('staff')}
+          onNotify={showToast}
+        />
+      )}
+
+      {activeTab === 'holidays' && (
+        <HolidaysAndNoticesView
+          madrasaName={madrasaTitle}
+          academicYear={workspace.academicYear}
+          holidays={holidays}
+          notices={notices}
+          canEdit={effectiveCanAdmin || displayRole === 'head_teacher' || displayRole === 'moderator'}
+          canDelete={effectiveCanAdmin || displayRole === 'head_teacher'}
+          portalRole={displayRole}
+          lang={lang}
+          onSaveHoliday={async (holidayId, payload) => {
+            if (!verifyUnlockOrPrompt('ছুটি সংরক্ষণ')) return;
+            await saveHolidayEntry(workspace.id, {
+              ...payload,
+              ...(holidayId ? { id: holidayId } : {}),
+            });
+            refreshCachedCollections('holidays');
+            showToast(lang === 'bn' ? 'ছুটির তথ্য সংরক্ষিত হয়েছে' : 'Holiday saved');
+          }}
+          onDeleteHoliday={async (holidayId) => {
+            if (!verifyUnlockOrPrompt('ছুটি মুছে ফেলা')) return;
+            await deleteHolidayEntry(workspace.id, holidayId);
+            refreshCachedCollections('holidays');
+          }}
+          onSeedDefaultHolidays={async () => {
+            if (!verifyUnlockOrPrompt('ডিফল্ট ছুটি যোগ')) return;
+            const yr = workspace.academicYear === '2027' ? '2027' : '2026';
+            await seedDefaultHolidays(workspace.id, yr);
+            refreshCachedCollections('holidays');
+            showToast(lang === 'bn' ? 'বার্ষিক ছুটির তালিকা যুক্ত হয়েছে' : 'Holidays seeded');
+          }}
+          onSaveNotice={async (noticeId, payload) => {
+            if (!verifyUnlockOrPrompt('নোটিশ প্রকাশ')) return;
+            await saveNoticeEntry(workspace.id, {
+              ...payload,
+              ...(noticeId ? { id: noticeId } : {}),
+            });
+            refreshCachedCollections('notices');
+            showToast(lang === 'bn' ? 'নোটিশ প্রকাশিত হয়েছে' : 'Notice posted');
+          }}
+          onDeleteNotice={async (noticeId) => {
+            if (!verifyUnlockOrPrompt('নোটিশ মুছে ফেলা')) return;
+            await deleteNoticeEntry(workspace.id, noticeId);
+            refreshCachedCollections('notices');
+          }}
+          onPromptUnlock={() => openUnlockModal('staff')}
+          onNotify={showToast}
+        />
+      )}
+
+      {activeTab === 'daily_log' && (
+        <DailyLogView
+          madrasaName={madrasaTitle}
+          classes={classes}
+          students={students}
+          dailyLogs={dailyLogs}
+          activityLogs={activityLogs}
+          portalRole={displayRole}
+          currentUserUid={authUser?.uid || ''}
+          isOfficeManager={effectiveIsOfficeManager}
+          hijriOffsetDays={hijriOffsetDays}
+          lang={lang}
+          onNotify={showToast}
+        />
+      )}
+    </>
+  );
+}

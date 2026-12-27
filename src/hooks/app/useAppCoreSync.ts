@@ -12,9 +12,16 @@ import {
   markCollectionSynced,
   shouldRefreshFromServer,
 } from '../../lib/v2/cachePolicy';
+import { dedupeExamResults } from '../../lib/reportCard';
+import { mergeExamResultRows } from '../../lib/examSync';
+import { flushExamMarksOutbox } from '../../lib/v2/examMarksOutbox';
 import { formatFirestoreLoadError } from '../../lib/v2/fastLoad';
 import { flushFeeOutbox } from '../../lib/v2/feeOutbox';
-import { getDefaultWorkspace, saveFeePayment } from '../../lib/workspaceService';
+import {
+  getDefaultWorkspace,
+  saveExamResultsBatch,
+  saveFeePayment,
+} from '../../lib/workspaceService';
 import type {
   AcademicClass,
   ExamScheduleEntry,
@@ -59,6 +66,9 @@ export function useAppCoreSync(state: AppStateBag) {
     setRoutines,
     setHolidays,
     setExamSchedules,
+    setExamResults,
+    examSubjects,
+    examResults,
   } = state;
 
   useEffect(() => {
@@ -111,12 +121,55 @@ export function useAppCoreSync(state: AppStateBag) {
           showToast(`অফলাইনে জমা ${sent}টি ফি পাঠানো হয়েছে${remaining ? `, ${remaining}টি বাকি` : ''}`);
         }
       }).catch(() => undefined);
+
+      if (authUser && workspace?.id) {
+        void flushExamMarksOutbox(workspace.id, async (items) => {
+          const first = items[0];
+          const outcome = await saveExamResultsBatch(
+            first.workspaceId,
+            first.actorName,
+            first.hijriOffsetDays,
+            items.map((x) => ({
+              result: x.result,
+              studentName: x.studentName,
+              studentRoll: x.studentRoll,
+              changedSubjectIds: x.changedSubjectIds,
+              removedSubjectIds: x.removedSubjectIds,
+            })),
+            first.contextLabel,
+            {
+              previousResults: examResults,
+              subjects: examSubjects,
+            }
+          );
+          return {
+            confirmedStudentIds: outcome.confirmedStudentIds,
+            mergedResults: outcome.mergedResults,
+            failedEntries: outcome.failedEntries,
+          };
+        })
+          .then(({ sent, remaining, mergedResults }) => {
+            if (mergedResults.length > 0) {
+              setExamResults((prev) =>
+                dedupeExamResults(mergeExamResultRows(prev, mergedResults))
+              );
+            }
+            if (sent > 0) {
+              showToast(
+                lang === 'bn'
+                  ? `অফলাইনে জমা ${sent}টি পরীক্ষার নম্বর সার্ভারে পাঠানো হয়েছে${remaining ? ` (${remaining}টি বাকি)` : ''}`
+                  : `Synced ${sent} queued exam mark(s)${remaining ? ` (${remaining} remaining)` : ''}`
+              );
+            }
+          })
+          .catch(() => undefined);
+      }
     };
     flush();
     window.addEventListener('online', flush);
     return () => window.removeEventListener('online', flush);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [workspace?.id, authUser?.uid]);
 
   const handleManualSync = () => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {

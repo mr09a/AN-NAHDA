@@ -127,7 +127,7 @@ export {
   removeExamSubject,
 } from './workspace/examSubjects';
 export { saveExamResult } from './workspace/examResultsSave';
-export { saveExamResultsBatch } from './workspace/examResultsBatch';
+export { saveExamResultsBatch, type BatchExamSaveOutcome } from './workspace/examResultsBatch';
 export { publishExamResults, backfillExamResultTerms } from './workspace/examResultsPublish';
 export {
   sendGuardianMessages,
