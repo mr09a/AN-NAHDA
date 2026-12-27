@@ -21,18 +21,34 @@ export function MembersDirectoryList({ ctx }: { ctx: SettingsCtx }) {
     toggleMemberStatus,
   } = ctx;
   const bn = lang === 'bn';
+  const uniqueMembers = (() => {
+    const seen = new Map<string, (typeof members)[number]>();
+    for (const m of members) {
+      const key = (m.email || m.uid || '').trim().toLowerCase();
+      if (!key) continue;
+      const existing = seen.get(key);
+      if (!existing) {
+        seen.set(key, m);
+      } else if (existing.status === 'suspended' && m.status !== 'suspended') {
+        seen.set(key, m);
+      }
+    }
+    return Array.from(seen.values());
+  })();
 
   return (
     <div className="space-y-3">
       <h3 className="text-sm sm:text-base font-bold text-slate-900">
-        {bn ? `বর্তমান স্টাফ সদস্যবৃন্দ (${members.length})` : `Staff Directory (${members.length})`}
+        {bn ? `বর্তমান স্টাফ সদস্যবৃন্দ (${uniqueMembers.length})` : `Staff Directory (${uniqueMembers.length})`}
       </h3>
       <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
-        {members.map((m) => {
+        {uniqueMembers.map((m) => {
           const roleLabel = ROLE_LABELS[m.role]?.[bn ? 'bn' : 'en'] || m.role;
           const isSelf = m.uid === currentUserUid;
           const delKey = `member:${m.email}`;
           const suspended = m.status === 'suspended';
+          const cleanName = (m.displayName || '').trim();
+          const showEmailSubtitle = Boolean(cleanName) && cleanName.toLowerCase() !== (m.email || '').trim().toLowerCase();
 
           return (
             <div
@@ -41,7 +57,7 @@ export function MembersDirectoryList({ ctx }: { ctx: SettingsCtx }) {
             >
               <div className="min-w-0">
                 <p className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                  <span className="truncate">{m.displayName || m.email}</span>
+                  <span className="truncate">{cleanName || m.email}</span>
                   <span className="rounded-md bg-[#092C44]/10 px-2 py-0.5 text-[11px] font-bold text-[#092C44]">
                     {roleLabel}
                   </span>
@@ -51,7 +67,9 @@ export function MembersDirectoryList({ ctx }: { ctx: SettingsCtx }) {
                     </span>
                   )}
                 </p>
-                <p className="text-xs text-slate-500 break-all">{m.email}</p>
+                {showEmailSubtitle && (
+                  <p className="text-xs text-slate-500 break-all">{m.email}</p>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">

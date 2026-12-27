@@ -947,7 +947,8 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(sheetJsx).toContain('marksheet-body-zone');
     expect(sheetJsx).not.toContain('grayscale');
     expect(sheetJsx).toContain('opacity-[0.22]');
-    expect(sheetJsx).toContain('mr09a.github.io/AN-NAHDA');
+    expect(sheetJsx).not.toContain('mr09a.github.io/AN-NAHDA');
+    expect(sheetJsx).not.toContain('item.verificationCode');
     expect(sheetJsx).toContain('Highest Marks');
     expect(sheetJsx).not.toContain('Pass Marks');
     expect(sheetJsx).toContain('Marks Obtained');
@@ -956,14 +957,25 @@ describe('official NCTB/BMEB curriculum accuracy', () => {
     expect(sheetJsx).toContain('Total Marks');
     expect(sheetJsx).toContain('item.resultStatusEn');
     expect(sheetJsx).toContain('Pending Marks (');
-    expect(sheetJsx).toContain('Student');
+    expect(sheetJsx).not.toContain('>Student<');
+    expect(sheetJsx).not.toContain('grid-cols-3');
     expect(sheetJsx).toContain('Class Teacher');
     expect(sheetJsx).toContain('Principal');
-    expect(sheetJsx.indexOf('>Student<') < 0 ? sheetJsx.indexOf('                                Student') : sheetJsx.indexOf('>Student<'))
-      .toBeLessThan(sheetJsx.indexOf('Class Teacher'));
     expect(sheetJsx.indexOf('Class Teacher')).toBeLessThan(sheetJsx.indexOf('Principal'));
     expect(sheetJsx).not.toContain('-translate-x-1/2');
     expect(sheetJsx).not.toContain('মুহতামিম');
+    expect(navSrc).toContain('মেধা তালিকা');
+    const sidebarSrc = readFileSync(new URL('../src/components/app/AppSidebar.tsx', import.meta.url), 'utf8');
+    expect(sidebarSrc).not.toContain('annahda-crest.png');
+    expect(sidebarSrc).toContain('madrasa-logo.png');
+    expect(sidebarSrc).toContain("document.body.style.overflow = 'hidden'");
+    const viewerSrc = readFileSync(new URL('../src/components/dashboards/ViewerDashboard.tsx', import.meta.url), 'utf8');
+    expect(viewerSrc).not.toContain('annahda-crest.png');
+    const matrixSrc = readFileSync(new URL('../src/components/dashboards/AdminOperationsMatrix.tsx', import.meta.url), 'utf8');
+    expect(matrixSrc).not.toContain('<AdminClassDistribution');
+    const overlaysSrc = readFileSync(new URL('../src/components/app/AppOverlays.tsx', import.meta.url), 'utf8');
+    expect(overlaysSrc).toContain('setSavedDocumentListener');
+    expect(overlaysSrc).toContain('openSavedDocument');
 
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
     const pd = readFileSync(new URL('../src/lib/printDocument.ts', import.meta.url), 'utf8');

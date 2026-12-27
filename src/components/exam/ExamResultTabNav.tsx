@@ -1,5 +1,6 @@
 // এই ফাইলটি রেজাল্ট ও পরীক্ষা পেজের উপরের ৫টি আলাদা বিভাগ বোতাম (নম্বর এন্ট্রি, ট্রান্সক্রিপ্ট, এডমিট কার্ড, পরীক্ষার রুটিন ও সিট প্ল্যান, QR ও সনদপত্র) দেখায়।
 import {
+  Award,
   CalendarDays,
   Edit3,
   FileSpreadsheet,
@@ -9,6 +10,7 @@ import {
 
 export type ExamResultSectionKey =
   | 'marks'
+  | 'merit'
   | 'transcript'
   | 'admit'
   | 'planner'
@@ -31,7 +33,7 @@ export function ExamResultTabNav({
     <nav
       aria-label={lang === 'bn' ? 'রেজাল্ট বিভাগসমূহ' : 'Result sections'}
       className={`no-print grid gap-2 bg-white border border-slate-200 rounded-xl p-2 ${
-        readOnlyGuardian ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+        readOnlyGuardian ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
       }`}
     >
       {!readOnlyGuardian && (
@@ -46,6 +48,20 @@ export function ExamResultTabNav({
         >
           <Edit3 className="w-4 h-4 shrink-0" />
           <span>{lang === 'bn' ? 'নম্বর এন্ট্রি' : 'Marks Entry'}</span>
+        </button>
+      )}
+      {!readOnlyGuardian && (
+        <button
+          type="button"
+          onClick={() => onSelectSection('merit')}
+          className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer ${
+            activeSection === 'merit'
+              ? 'bg-[#B48327] text-white border-[#B48327] shadow-xs'
+              : 'bg-amber-50/70 text-[#092C44] border-amber-200 hover:bg-amber-100'
+          }`}
+        >
+          <Award className="w-4 h-4 shrink-0" />
+          <span>{lang === 'bn' ? 'মেধা তালিকা' : 'Merit List'}</span>
         </button>
       )}
       <button
@@ -90,7 +106,7 @@ export function ExamResultTabNav({
         <button
           type="button"
           onClick={() => onSelectSection('cards')}
-          className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer col-span-2 sm:col-span-1 ${
+          className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold rounded-lg border transition cursor-pointer ${
             activeSection === 'cards'
               ? 'bg-[#136F46] text-white border-[#136F46] shadow-xs'
               : 'bg-slate-50 text-[#092C44] border-slate-200 hover:bg-slate-100'

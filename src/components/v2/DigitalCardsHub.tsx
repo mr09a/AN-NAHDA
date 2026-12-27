@@ -293,33 +293,17 @@ export function DigitalCardsHub({
             type="button"
             disabled={targetStudents.length === 0}
             onClick={() =>
-              exportPrintablePdfFile(
+              void exportPrintablePdfFile(
                 printRef.current,
                 `${madrasaTitle} - ${mode}_${classLabel}_${today}`,
                 lang,
                 onNotify
               )
             }
-            className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0f5838] disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
-            <span>{bn ? 'ফাইল' : 'File'}</span>
-          </button>
-          <button
-            type="button"
-            disabled={targetStudents.length === 0}
-            onClick={() =>
-              triggerSmartPrint({
-                targetElement: printRef.current,
-                title: `${madrasaTitle} - ${mode}_${classLabel}_${today}`,
-                lang,
-                onNotify,
-              })
-            }
-            className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-bold text-white bg-[#092C44] rounded-xl hover:bg-[#0E3D5E] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-          >
-            <Printer className="w-4 h-4" />
-            <span>{bn ? 'প্রিন্ট / PDF' : 'Print / PDF'}</span>
+            <span>{bn ? 'PDF ডাউনলোড' : 'Download PDF'}</span>
           </button>
         </div>
       </div>

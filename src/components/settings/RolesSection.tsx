@@ -88,7 +88,19 @@ export function RolesSection({ ctx }: { ctx: SettingsCtx }) {
           )}
 
           {(() => {
-            const pendingReqs = accessRequests.filter((r) => r.status === 'pending');
+            const memberEmailSet = new Set(
+              members.map((m) => (m.email || '').trim().toLowerCase()).filter(Boolean)
+            );
+            const seenReqEmails = new Set<string>();
+            const pendingReqs = accessRequests.filter((r) => {
+              if (r.status !== 'pending') return false;
+              const emailKey = (r.email || '').trim().toLowerCase();
+              if (!emailKey || memberEmailSet.has(emailKey) || seenReqEmails.has(emailKey)) {
+                return false;
+              }
+              seenReqEmails.add(emailKey);
+              return true;
+            });
             if (pendingReqs.length === 0 || !onApproveAccessRequest) return null;
             return (
               <div className="bg-sky-50 border-2 border-sky-300 rounded-xl p-4 sm:p-5 space-y-3">
@@ -112,14 +124,18 @@ export function RolesSection({ ctx }: { ctx: SettingsCtx }) {
                     const chosenRole = requestRoleMap[req.uid] || req.requestedRole || 'teacher';
                     const chosenClasses = requestClassesMap[req.uid] || [];
                     const busy = requestActionUid === req.uid;
+                    const cleanName = (req.displayName || '').trim();
+                    const showReqEmail = Boolean(cleanName) && cleanName.toLowerCase() !== (req.email || '').trim().toLowerCase();
                     return (
                       <div key={req.uid} className="bg-white border border-sky-200 rounded-xl p-3.5 space-y-3">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="font-bold text-slate-900 break-all">
-                              {req.displayName || req.email}
+                              {cleanName || req.email}
                             </p>
-                            <p className="text-xs text-slate-600 break-all">{req.email}</p>
+                            {showReqEmail && (
+                              <p className="text-xs text-slate-600 break-all">{req.email}</p>
+                            )}
                             {req.note && (
                               <p className="text-xs text-sky-900 mt-1 italic">“{req.note}”</p>
                             )}

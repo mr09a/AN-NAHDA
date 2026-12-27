@@ -874,17 +874,17 @@ export function FeesView({
                 <button
                   type="button"
                   onClick={() =>
-                    triggerSmartPrint({
-                      targetElement: feeRegisterRef.current,
-                      title: `${madrasaName} - ${activeHeadLabel} (${activePeriod.periodLabelBn})`,
+                    void exportPrintablePdfFile(
+                      feeRegisterRef.current,
+                      `${madrasaName} - ${activeHeadLabel} (${activePeriod.periodLabelBn})`,
                       lang,
-                      onNotify,
-                    })
+                      onNotify
+                    )
                   }
-                  className="min-h-[48px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="min-h-[48px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] border border-[#136F46] rounded-lg hover:bg-[#0f5838] cursor-pointer"
                 >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'তালিকা মুদ্রণ' : 'Print'}</span>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'PDF ডাউনলোড' : 'Download PDF'}</span>
                 </button>
               </div>
             </div>
@@ -2185,32 +2185,17 @@ export function FeesView({
                   <button
                     type="button"
                     onClick={() =>
-                      exportPrintablePdfFile(
+                      void exportPrintablePdfFile(
                         receiptSheetRef.current,
                         `Receipt_${printingReceipt.receiptNo}_${printingReceipt.student.nameBn}`,
                         lang,
                         onNotify
                       )
                     }
-                    className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] border border-[#136F46] rounded-lg hover:bg-[#0f5838] cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'PDF / ফাইল' : 'PDF / File'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerSmartPrint({
-                        targetElement: receiptSheetRef.current,
-                        title: `Receipt_${printingReceipt.receiptNo}_${printingReceipt.student.nameBn}`,
-                        lang,
-                        onNotify,
-                      })
-                    }
-                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'প্রিন্ট করুন' : 'Print'}</span>
+                    <span>{lang === 'bn' ? 'PDF ডাউনলোড' : 'Download PDF'}</span>
                   </button>
                   <button
                     type="button"

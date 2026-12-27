@@ -1,4 +1,5 @@
 // এই ফাইলটি ডেস্কটপ সাইডবার এবং মোবাইল স্লাইড-আউট নেভিগেশন মেনু পরিচালনা করে।
+import { useEffect } from 'react';
 import { LogIn, LogOut, RefreshCw, Shield, X } from 'lucide-react';
 import type { AppCtx } from '../../hooks/useAppController';
 import { getAssetUrl } from '../../lib/appVersion';
@@ -29,6 +30,21 @@ export function AppSidebar({ app }: { app: AppCtx }) {
 
   const isSignedIn = Boolean(authUser) && portalRole !== 'viewer';
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyTouch = document.body.style.touchAction;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.touchAction = 'none';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.touchAction = prevBodyTouch;
+    };
+  }, [mobileMenuOpen]);
+
   const renderSidebarBody = (isMobile: boolean) => (
     <div className="flex h-full flex-col bg-[#092C44] text-white">
       {/* Brand header */}
@@ -39,9 +55,9 @@ export function AppSidebar({ app }: { app: AppCtx }) {
           className="flex items-center gap-3 text-left min-w-0 cursor-pointer"
         >
           <img
-            src={getAssetUrl('assets/annahda-crest.png')}
+            src={getAssetUrl('assets/madrasa-logo.png')}
             alt={madrasaTitle}
-            className="h-10 w-10 rounded-full object-cover ring-2 ring-amber-300/40 shrink-0 bg-white"
+            className="h-10 w-10 rounded-full object-contain ring-2 ring-amber-300/40 shrink-0 bg-white p-0.5"
           />
           <div className="min-w-0">
             <p className="truncate text-sm font-bold leading-snug text-white">

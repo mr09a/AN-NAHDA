@@ -22,10 +22,19 @@ export function PendingInvitesAndRequestsCard({ ctx }: { ctx: SettingsCtx }) {
   return (
     <>
           {(() => {
-            const memberEmailSet = new Set(members.map((m) => m.email.toLowerCase()));
-            const pendingInvites = memberInvites.filter(
-              (inv) => inv.status === 'pending' && !memberEmailSet.has(inv.email.toLowerCase())
+            const memberEmailSet = new Set(
+              members.map((m) => (m.email || '').trim().toLowerCase()).filter(Boolean)
             );
+            const seenInviteEmails = new Set<string>();
+            const pendingInvites = memberInvites.filter((inv) => {
+              if (inv.status !== 'pending') return false;
+              const emailKey = (inv.email || '').trim().toLowerCase();
+              if (!emailKey || memberEmailSet.has(emailKey) || seenInviteEmails.has(emailKey)) {
+                return false;
+              }
+              seenInviteEmails.add(emailKey);
+              return true;
+            });
             if (pendingInvites.length === 0) return null;
             return (
               <div className="border border-amber-200 bg-amber-50/60 rounded-xl p-4 sm:p-5 space-y-3">
@@ -42,15 +51,25 @@ export function PendingInvitesAndRequestsCard({ ctx }: { ctx: SettingsCtx }) {
                   </p>
                 </div>
                 <div className="divide-y divide-amber-200/70 bg-white border border-amber-200 rounded-lg">
-                  {pendingInvites.map((inv) => (
+                  {pendingInvites.map((inv) => {
+                    const cleanName = (inv.displayName || '').trim();
+                    const showParenEmail =
+                      Boolean(cleanName) &&
+                      cleanName.toLowerCase() !== (inv.email || '').trim().toLowerCase();
+                    return (
                     <div
                       key={inv.id}
                       className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
                     >
                       <div className="min-w-0">
                         <p className="font-semibold text-slate-900 break-all">
-                          {inv.displayName || inv.email}{' '}
-                          <span className="font-normal text-slate-500">({inv.email})</span>
+                          {cleanName || inv.email}
+                          {showParenEmail && (
+                            <>
+                              {' '}
+                              <span className="font-normal text-slate-500">({inv.email})</span>
+                            </>
+                          )}
                         </p>
                         <p className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
                           <span className="font-semibold text-[#092C44]">
@@ -140,7 +159,8 @@ export function PendingInvitesAndRequestsCard({ ctx }: { ctx: SettingsCtx }) {
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             );

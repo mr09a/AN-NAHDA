@@ -11,6 +11,7 @@ import {
 import { MadrasaWisdomBanner } from '../MadrasaWisdomBanner';
 import type { SettingsSection } from '../SettingsView';
 import { formatNumber } from '../../lib/i18n';
+import { applyOutboxToExamResults } from '../../lib/v2/examMarksOutbox';
 import { saveBatchExistingStudents, type BatchExistingStudentInput } from '../../lib/workspaceService';
 import type {
   AcademicClass,
@@ -76,7 +77,11 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
               feePayments={feePayments}
               accountEntries={accountEntries}
               examSubjects={examSubjects}
-              examResults={examResults}
+              examResults={
+                displayRole === 'guardian'
+                  ? examResults
+                  : applyOutboxToExamResults(workspace.id, examResults, examSubjects)
+              }
               guardianMessages={guardianMessages}
               dailyLogs={dailyLogs}
               activityLogs={activityLogs}

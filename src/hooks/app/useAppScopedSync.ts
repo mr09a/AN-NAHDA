@@ -1,6 +1,6 @@
 // এই ফাইলটি রোল-ভিত্তিক ও ট্যাব-ভিত্তিক Firestore ডাটা লোডিং পরিচালনা করে।
 import { useEffect } from 'react';
-import { orderBy, query, where } from 'firebase/firestore';
+import { getDocsFromCache, orderBy, query, where } from 'firebase/firestore';
 import { sortActivityLogsNewestFirst } from '../../lib/activityLog';
 import { mergeExamResultRows } from '../../lib/examSync';
 import { dedupeExamResults } from '../../lib/reportCard';
@@ -204,6 +204,29 @@ export function useAppScopedSync(state: AppStateBag) {
         } else {
           setExamResults([]);
         }
+      } else if (kind === 'admin' || kind === 'head_teacher') {
+        // Zero-read device cache hydration so Dashboard displays accurate
+        // result percentage & published counts before opening the Results tab.
+        void getDocsFromCache(query(col('examSubjects'), orderBy('order', 'asc')))
+          .then((snap) => {
+            if (disposed || snap.empty) return;
+            const rows = snap.docs.map(
+              (d) => ({ id: d.id, ...(d.data() as Omit<ExamSubject, 'id'>) }) as ExamSubject
+            );
+            setExamSubjects((prev) => (prev.length > 0 ? prev : sortByOrder(rows)));
+          })
+          .catch(() => undefined);
+        void getDocsFromCache(query(col('examResults')))
+          .then((snap) => {
+            if (disposed || snap.empty) return;
+            const rows = snap.docs.map(
+              (d) => ({ id: d.id, ...(d.data() as Omit<ExamResult, 'id'>) }) as ExamResult
+            );
+            setExamResults((prev) =>
+              prev.length > 0 ? prev : dedupeExamResults(rows)
+            );
+          })
+          .catch(() => undefined);
       }
       if (hasScope('messages')) {
         loadCachedFirst<GuardianMessage>(

@@ -64,6 +64,7 @@ import { ExamMarksEntryModal } from './exam/ExamMarksEntryModal';
 import { ExamAdmitCardModal } from './exam/ExamAdmitCardModal';
 import { ExamTranscriptSection } from './exam/ExamTranscriptSection';
 import { ExamAdmitCardSection } from './exam/ExamAdmitCardSection';
+import { ExamMeritListSection } from './exam/ExamMeritListSection';
 
 const DigitalCardsHub = lazy(() =>
   import('./v2/DigitalCardsHub').then((m) => ({ default: m.DigitalCardsHub }))
@@ -220,7 +221,7 @@ export function ExamResultsView({
     normalizeExamYear(academicYear || String(new Date().getFullYear()))
   );
   const [activeSection, setActiveSection] = useState<
-    'marks' | 'transcript' | 'admit' | 'planner' | 'cards'
+    'marks' | 'merit' | 'transcript' | 'admit' | 'planner' | 'cards'
   >(() => (readOnlyGuardian ? 'transcript' : 'marks'));
   const [transcriptStudentId, setTranscriptStudentId] = useState<string | null>(null);
   const [transcriptViewAll, setTranscriptViewAll] = useState(false);
@@ -903,6 +904,31 @@ export function ExamResultsView({
         />
       )}
 
+      {/* Dedicated Class-wise Merit List Tab (partial ranking + বাকি + direct PDF download) */}
+      {activeSection === 'merit' && !readOnlyGuardian && (
+        <ExamMeritListSection
+          lang={lang}
+          madrasaNameBn={madrasaNameBn}
+          madrasaNameEn={madrasaNameEn}
+          examYear={examYear}
+          selectedTerm={selectedTerm}
+          yearOptions={yearOptions}
+          onChangeYear={setSelectedYear}
+          onChangeTerm={setSelectedTerm}
+          visibleClasses={visibleClasses}
+          selectedClassId={selectedClassId}
+          classObj={classObj}
+          examTitle={examTitle}
+          issueDateBn={todayCal.gregorian.fullBn}
+          issueDateEn={todayCal.gregorian.fullEn}
+          classStudents={classStudents}
+          configuredSubjects={classSubjects}
+          resultsByStudentId={resultsByStudentId}
+          onSelectClass={setSelectedClassId}
+          onNotify={onNotify}
+        />
+      )}
+
       {/* Header & Class Picker (hidden during distraction-free bulk marks entry) */}
       {!isBulkEntryFocused && activeSection === 'marks' && (
       <section className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-4">
@@ -1107,21 +1133,6 @@ export function ExamResultsView({
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'PDF ডাউনলোড' : 'Download PDF'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerSmartPrint({
-                      targetElement: tabulationRef.current,
-                      title: `${madrasaNameBn} - ${examTitle} - ${classObj?.nameBn || ''}`,
-                      lang,
-                      onNotify,
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'ট্যাবুলেশন শিট প্রিন্ট' : 'Print Tabulation'}</span>
                 </button>
               </>
             )}
@@ -1599,8 +1610,8 @@ export function ExamResultsView({
               {!readOnlyGuardian && classStudents.length > 0 && (
                 <p className="text-xs mt-1.5 font-mono-tabular text-slate-700 break-words">
                   {lang === 'bn'
-                    ? `বিষয় সম্পন্ন: ${formatNumber(selectedClassProgress.completedSubjectsCount, 'bn')}/${formatNumber(selectedClassProgress.totalSubjects, 'bn')}টি · বাকি: ${formatNumber(selectedClassProgress.remainingSubjectsCount, 'bn')}টি · শিক্ষার্থী সম্পূর্ণ: ${formatNumber(selectedClassProgress.completeCount, 'bn')}/${formatNumber(selectedClassProgress.studentCount, 'bn')} জন${selectedClassProgress.partialCount > 0 ? ` · আংশিক: ${formatNumber(selectedClassProgress.partialCount, 'bn')} জন` : ''} (${formatNumber(selectedClassProgress.completionPct, 'bn')}%)`
-                    : `Subjects done: ${selectedClassProgress.completedSubjectsCount}/${selectedClassProgress.totalSubjects} · Left: ${selectedClassProgress.remainingSubjectsCount} · Complete students: ${selectedClassProgress.completeCount}/${selectedClassProgress.studentCount}${selectedClassProgress.partialCount > 0 ? ` · Partial: ${selectedClassProgress.partialCount}` : ''} (${selectedClassProgress.completionPct}%)`}
+                    ? `বিষয় এন্ট্রি: ${formatNumber(selectedClassProgress.startedSubjectsCount, 'bn')}/${formatNumber(selectedClassProgress.totalSubjects, 'bn')}টি (পূর্ণ: ${formatNumber(selectedClassProgress.completedSubjectsCount, 'bn')}${selectedClassProgress.partialSubjectsCount > 0 ? `, আংশিক: ${formatNumber(selectedClassProgress.partialSubjectsCount, 'bn')}` : ''}, বাকি: ${formatNumber(selectedClassProgress.unstartedSubjectsCount, 'bn')}) · শিক্ষার্থী সম্পূর্ণ: ${formatNumber(selectedClassProgress.completeCount, 'bn')}/${formatNumber(selectedClassProgress.studentCount, 'bn')} জন${selectedClassProgress.partialCount > 0 ? ` · আংশিক: ${formatNumber(selectedClassProgress.partialCount, 'bn')} জন` : ''} (${formatNumber(selectedClassProgress.completionPct, 'bn')}%)`
+                    : `Subjects entered: ${selectedClassProgress.startedSubjectsCount}/${selectedClassProgress.totalSubjects} (Full: ${selectedClassProgress.completedSubjectsCount}${selectedClassProgress.partialSubjectsCount > 0 ? `, Partial: ${selectedClassProgress.partialSubjectsCount}` : ''}, Left: ${selectedClassProgress.unstartedSubjectsCount}) · Complete students: ${selectedClassProgress.completeCount}/${selectedClassProgress.studentCount}${selectedClassProgress.partialCount > 0 ? ` · Partial: ${selectedClassProgress.partialCount}` : ''} (${selectedClassProgress.completionPct}%)`}
                 </p>
               )}
             </div>
@@ -1900,18 +1911,11 @@ export function ExamResultsView({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  triggerSmartPrint({
-                    targetElement: meritRef.current,
-                    title: `${madrasaNameBn} - ${examTitle} - মেধাতালিকা - ${classObj?.nameBn || ''}`,
-                    lang,
-                    onNotify,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                onClick={() => setActiveSection('merit')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#092C44] bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer"
               >
-                <Printer className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'মেধাতালিকা প্রিন্ট' : 'Print Merit List'}</span>
+                <Award className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'পূর্ণ মেধা তালিকা ও বাকি' : 'Full Merit List'}</span>
               </button>
             </div>
           </div>
@@ -2176,48 +2180,6 @@ export function ExamResultsView({
                             ? 'পুরো শ্রেণির PDF ডাউনলোড'
                             : 'Download Class PDF'}
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-disabled={marksheetBundle.items.length === 0}
-                    onClick={() => {
-                      if (marksheetBundle.items.length === 0) {
-                        onNotify?.(
-                          lang === 'bn'
-                            ? 'এই নির্বাচনে কোনো মার্কশীট নেই — আগে শিক্ষার্থী/শ্রেণি বাছাই করুন'
-                            : 'No marksheet in this selection — choose a student/class first'
-                        );
-                        return;
-                      }
-                      const targetItem =
-                        marksheetModal.scope === 'student' ? marksheetBundle.items[0] : undefined;
-                      onLogActivity?.({
-                        actionType: 'marksheet_print',
-                        classId: selectedClassId,
-                        targetId: targetItem?.student.id || selectedClassId,
-                        targetLabel: marksheetDocTitle,
-                        summaryBn: targetItem
-                          ? `${targetItem.student.nameBn}-এর একক মার্কশীট প্রিন্ট খোলা হয়েছে`
-                          : `${marksheetDocTitle} মার্কশীট (${formatNumber(marksheetBundle.items.length, 'bn')}টি) প্রিন্ট খোলা হয়েছে`,
-                        summaryEn: targetItem
-                          ? `Opened print for ${targetItem.student.nameEn || targetItem.student.nameBn}'s marksheet`
-                          : `Opened print for ${marksheetBundle.items.length} marksheet(s) (${marksheetDocTitle})`,
-                      });
-                      void triggerSmartPrint({
-                        targetElement: marksheetSheetRef.current,
-                        title: marksheetDocTitle,
-                        lang,
-                        onNotify,
-                      });
-                    }}
-                    className={`min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
-                      marksheetBundle.items.length === 0
-                        ? 'text-slate-500 bg-slate-300'
-                        : 'text-white bg-[#092C44] hover:bg-[#0E3D5E]'
-                    }`}
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
                   </button>
                   <button
                     type="button"

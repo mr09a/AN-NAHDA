@@ -1,5 +1,12 @@
 // এই ফাইলটি শিক্ষার্থী ফর্ম মডাল, নোটিফিকেশন ড্রয়ার, অ্যান্ড্রয়েড গাইড মডাল ও টোস্ট মেসেজ পরিচালনা করে।
+import { useEffect, useState } from 'react';
+import { FileDown, X } from 'lucide-react';
 import type { AppCtx } from '../../hooks/useAppController';
+import {
+  openSavedDocument,
+  setSavedDocumentListener,
+  type SavedDocumentInfo,
+} from '../../lib/printDocument';
 import { AndroidAppGuideModal } from '../AndroidAppGuideModal';
 import { NotificationsSheet } from '../NotificationsSheet';
 import { StudentModal } from '../StudentModal';
@@ -43,6 +50,21 @@ export function AppOverlays({ app }: { app: AppCtx }) {
     workspace,
   } = app;
 
+  const [savedDoc, setSavedDoc] = useState<SavedDocumentInfo | null>(null);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    setSavedDocumentListener((info) => {
+      setSavedDoc(info);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setSavedDoc(null), 12000);
+    });
+    return () => {
+      setSavedDocumentListener(null);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
   const dismissAlert = (id: string) => {
     setDismissedAlertIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
   };
@@ -52,6 +74,26 @@ export function AppOverlays({ app }: { app: AppCtx }) {
     );
   };
   const restoreAlerts = () => setDismissedAlertIds([]);
+
+  const handleOpenSavedDoc = () => {
+    if (!savedDoc) return;
+    if (savedDoc.uri) {
+      void openSavedDocument(savedDoc.uri, savedDoc.mimeType);
+      setSavedDoc(null);
+      return;
+    }
+    if (savedDoc.blobUrl) {
+      const link = document.createElement('a');
+      link.href = savedDoc.blobUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setSavedDoc(null);
+    }
+  };
 
   return (
     <>
@@ -112,7 +154,34 @@ export function AppOverlays({ app }: { app: AppCtx }) {
         onNotify={showToast}
       />
 
-      {toastMsg && (
+      {savedDoc ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 z-[60] -translate-x-1/2 max-w-[94vw] flex items-center gap-2 rounded-xl bg-[#136F46] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-2xl border border-emerald-200/40"
+        >
+          <button
+            type="button"
+            onClick={handleOpenSavedDoc}
+            className="flex items-center gap-2 text-left cursor-pointer min-w-0"
+          >
+            <FileDown className="h-4 w-4 shrink-0 text-amber-200" />
+            <span className="truncate">
+              {lang === 'bn'
+                ? `ডাউনলোড হয়েছে: ${savedDoc.filename} (খুলতে চাপ দিন)`
+                : `Downloaded: ${savedDoc.filename} (Tap to open)`}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSavedDoc(null)}
+            aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Dismiss'}
+            className="p-0.5 rounded hover:bg-white/15 shrink-0 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : toastMsg ? (
         <div
           role="status"
           aria-live="polite"
@@ -120,7 +189,7 @@ export function AppOverlays({ app }: { app: AppCtx }) {
         >
           {toastMsg}
         </div>
-      )}
+      ) : null}
     </>
   );
 }

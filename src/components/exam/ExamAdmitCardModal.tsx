@@ -119,21 +119,6 @@ export function ExamAdmitCardModal({
             </button>
             <button
               type="button"
-              onClick={() =>
-                triggerSmartPrint({
-                  targetElement: admitSheetRef.current,
-                  title: docTitle,
-                  lang,
-                  onNotify,
-                })
-              }
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer whitespace-nowrap"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'প্রিন্ট করুন' : 'Print'}</span>
-            </button>
-            <button
-              type="button"
               onClick={onClose}
               className="p-1.5 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
               aria-label="Close"

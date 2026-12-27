@@ -1,5 +1,4 @@
 // এই ফাইলটি অ্যাডমিন ড্যাশবোর্ডের মাসিক লক্ষ্য, দ্রুত কার্যক্রম, অপারেশনাল ম্যাট্রিক্স ও বিভাগভিত্তিক সারসংক্ষেপ দেখায়।
-import { AdminClassDistribution } from './AdminClassDistribution';
 import {
   Award,
   Banknote,
@@ -427,8 +426,6 @@ export function AdminOperationsMatrix({ ctx, feePct, resultPct }: AdminOperation
           </div>
         </section>
       </div>
-
-      <AdminClassDistribution ctx={ctx} />
     </>
   );
 }

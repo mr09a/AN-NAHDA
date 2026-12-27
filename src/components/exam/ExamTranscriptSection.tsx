@@ -247,21 +247,6 @@ export function ExamTranscriptSection({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    triggerSmartPrint({
-                      targetElement: inlineMarksheetRef.current,
-                      title: `${classObj?.nameEn || classObj?.nameBn || selectedClassId}_Mark_Sheet_${examYear}`,
-                      lang,
-                      onNotify,
-                    })
-                  }
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
-                </button>
-                <button
-                  type="button"
                   onClick={onOpenFullscreen}
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#092C44] bg-slate-50 border border-slate-300 rounded-lg hover:bg-slate-100 cursor-pointer"
                 >
@@ -286,7 +271,7 @@ export function ExamTranscriptSection({
               : 'No students in this class.'}
         </div>
       ) : (
-        <div className="rounded-xl border border-slate-300 bg-slate-100 p-2 sm:p-5 overflow-x-auto">
+        <div className="rounded-xl border border-slate-300 bg-slate-100 p-1 sm:p-5 overflow-x-hidden sm:overflow-x-auto">
           <div ref={inlineMarksheetRef} className="mx-auto max-w-[794px] space-y-6">
             {inlineTranscriptBundle?.items.map((item) => renderMarksheetArticle(item))}
           </div>

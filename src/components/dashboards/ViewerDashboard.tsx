@@ -22,9 +22,9 @@ export function ViewerDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div className="flex items-start gap-4">
             <img
-              src={getAssetUrl('assets/annahda-crest.png')}
+              src={getAssetUrl('assets/madrasa-logo.png')}
               alt={madrasaTitle}
-              className="h-14 w-14 sm:h-16 sm:w-16 rounded-full bg-white object-cover ring-2 ring-amber-300/60 shrink-0"
+              className="h-14 w-14 sm:h-16 sm:w-16 rounded-full bg-white object-contain p-1 ring-2 ring-amber-300/60 shrink-0"
             />
             <div className="space-y-1">
               <h2 className="text-xl sm:text-3xl font-bold leading-tight">

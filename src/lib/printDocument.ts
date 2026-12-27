@@ -942,13 +942,28 @@ export async function openSavedDocument(uri: string, mimeType = 'application/pdf
   }
 }
 
+export interface SavedDocumentInfo {
+  filename: string;
+  folder?: string;
+  uri?: string;
+  blobUrl?: string;
+  mimeType: string;
+}
+
+type SavedDocumentListener = (info: SavedDocumentInfo) => void;
+let savedDocumentListener: SavedDocumentListener | null = null;
+
+export function setSavedDocumentListener(listener: SavedDocumentListener | null): void {
+  savedDocumentListener = listener;
+}
+
 export interface DownloadBinaryFileOptions {
   bytes: Uint8Array;
   filename: string;
   mimeType: string;
   lang: LangMode;
   onNotify?: (msg: string) => void;
-  onSaved?: (info: { filename: string; folder?: string; uri?: string; mimeType: string }) => void;
+  onSaved?: (info: SavedDocumentInfo) => void;
 }
 
 /**
@@ -970,12 +985,19 @@ export async function downloadBinaryFile(options: DownloadBinaryFileOptions): Pr
       });
       const savedName = res?.filename || filename;
       const folder = res?.folder || 'Downloads/An-Nahda';
+      const savedInfo: SavedDocumentInfo = {
+        filename: savedName,
+        folder,
+        uri: res?.uri,
+        mimeType,
+      };
       onNotify?.(
         lang === 'bn'
-          ? `ডাউনলোড হয়েছে (${folder}): ${savedName}`
-          : `Downloaded (${folder}): ${savedName}`
+          ? `ডাউনলোড হয়েছে: ${savedName}`
+          : `Downloaded: ${savedName}`
       );
-      onSaved?.({ filename: savedName, folder, uri: res?.uri, mimeType });
+      onSaved?.(savedInfo);
+      savedDocumentListener?.(savedInfo);
       return true;
     }
 
@@ -1010,13 +1032,19 @@ export async function downloadBinaryFile(options: DownloadBinaryFileOptions): Pr
 
     const url = URL.createObjectURL(blob);
     triggerAnchorDownload(url, filename);
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setTimeout(() => URL.revokeObjectURL(url), 180000);
+    const savedInfo: SavedDocumentInfo = {
+      filename,
+      blobUrl: url,
+      mimeType,
+    };
     onNotify?.(
       lang === 'bn'
         ? `ডাউনলোড হয়েছে: ${filename}`
         : `Downloaded: ${filename}`
     );
-    onSaved?.({ filename, mimeType });
+    onSaved?.(savedInfo);
+    savedDocumentListener?.(savedInfo);
     return true;
   } catch {
     onNotify?.(
@@ -1175,19 +1203,46 @@ export async function exportPrintablePdfFile(
         windowWidth: RENDER_PX_WIDTH,
       });
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.94);
       const canvasRatio = canvas.height / canvas.width;
-      let drawW = PRINT_W_MM;
-      let drawH = drawW * canvasRatio;
-      if (drawH > PRINT_H_MM) {
-        drawH = PRINT_H_MM;
-        drawW = drawH / canvasRatio;
-      }
-      const x = MARGIN_MM + (PRINT_W_MM - drawW) / 2;
-      const y = MARGIN_MM;
+      const drawW = PRINT_W_MM;
+      const fullDrawH = drawW * canvasRatio;
 
-      if (i > 0) pdf.addPage('a4', 'portrait');
-      pdf.addImage(imgData, 'JPEG', x, y, drawW, drawH, undefined, 'FAST');
+      if (!isMarksheet && fullDrawH > PRINT_H_MM * 1.15) {
+        // Slice tall tables (merit list, fee register, reports) cleanly across A4 pages
+        const pageSlicePx = Math.floor((canvas.width * PRINT_H_MM) / PRINT_W_MM);
+        let offsetY = 0;
+        let sliceIdx = 0;
+        while (offsetY < canvas.height) {
+          const sliceH = Math.min(pageSlicePx, canvas.height - offsetY);
+          const sliceCanvas = document.createElement('canvas');
+          sliceCanvas.width = canvas.width;
+          sliceCanvas.height = sliceH;
+          const sctx = sliceCanvas.getContext('2d');
+          if (sctx) {
+            sctx.fillStyle = '#ffffff';
+            sctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+            sctx.drawImage(canvas, 0, offsetY, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+          }
+          const sliceImg = sliceCanvas.toDataURL('image/jpeg', 0.94);
+          const sliceDrawH = (sliceH / canvas.width) * PRINT_W_MM;
+          if (i > 0 || sliceIdx > 0) pdf.addPage('a4', 'portrait');
+          pdf.addImage(sliceImg, 'JPEG', MARGIN_MM, MARGIN_MM, PRINT_W_MM, sliceDrawH, undefined, 'FAST');
+          offsetY += sliceH;
+          sliceIdx += 1;
+        }
+      } else {
+        const imgData = canvas.toDataURL('image/jpeg', 0.94);
+        let fitW = PRINT_W_MM;
+        let fitH = fitW * canvasRatio;
+        if (fitH > PRINT_H_MM) {
+          fitH = PRINT_H_MM;
+          fitW = fitH / canvasRatio;
+        }
+        const x = MARGIN_MM + (PRINT_W_MM - fitW) / 2;
+        const y = MARGIN_MM;
+        if (i > 0) pdf.addPage('a4', 'portrait');
+        pdf.addImage(imgData, 'JPEG', x, y, fitW, fitH, undefined, 'FAST');
+      }
     }
 
     const pdfArrayBuffer = pdf.output('arraybuffer');
@@ -1283,166 +1338,24 @@ function markActivePrintTarget(activeEl?: HTMLElement | null): void {
 }
 
 export function triggerSmartPrint(options: SmartPrintOptions): void {
-  const { targetElement, title, lang, onNotify, forceDownloadHtml } = options;
+  const { targetElement, title, lang, onNotify } = options;
 
   warmPrintableLogo();
 
   const activeEl = resolvePrintableTarget(targetElement);
 
-  if (forceDownloadHtml) {
-    exportPrintableHtmlFile(activeEl, title, lang, onNotify);
-    return;
-  }
-
   if (!activeEl) {
     onNotify?.(
       lang === 'bn'
-        ? 'প্রিন্ট করার মতো কোনো ডকুমেন্ট পাওয়া যায়নি'
-        : 'No printable document content found'
+        ? 'PDF তৈরির মতো কোনো ডকুমেন্ট পাওয়া যায়নি'
+        : 'No document content found for PDF'
     );
     return;
   }
 
-  // Last-resort fallback: hand over a standalone HTML file (native save,
-  // OS share sheet, or browser download) so the tap always produces
-  // something the user can open, print or save as PDF.
-  const exportFileFallback = () => {
-    cleanupPrintMarker();
-    exportPrintableHtmlFile(activeEl, title, lang, onNotify);
-  };
-
-  hydrateDomPrintLogos(activeEl);
-
-  if (activeEl) {
-    markActivePrintTarget(activeEl);
-    window.addEventListener('afterprint', cleanupPrintMarker, { once: true });
-  }
-
-  // Native Android print: Capacitor plugin (APK) or legacy WebView bridge.
-  // window.print() is a no-op inside Android WebView, so the APK must go
-  // through PrintManager, which opens the system print / Save-as-PDF screen.
-  const nativePrintHtml = resolveNativePrintHtml();
-  const nativePrint = resolveNativePrint();
-
-  const runLiveNativePrintFallback = () => {
-    const started = tryNativePrintFallback({
-      title,
-      target: activeEl,
-      lang,
-      onNotify,
-      onFailed: exportFileFallback,
-    });
-    if (!started) {
-      exportFileFallback();
-      return;
-    }
-    setTimeout(cleanupPrintMarker, 20000);
-  };
-
-  if (nativePrintHtml) {
-    try {
-      const standaloneHtml = buildStandalonePrintableHtml(activeEl, title, {
-        includeToolbar: false,
-        autoPrint: false,
-      });
-      // The native print WebView can stall without ever resolving (large
-      // HTML / image load inside the APK) — never leave the tap silent:
-      // after 8s fall back to printing the live page, then to a file.
-      let settled = false;
-      const stallTimer = window.setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        runLiveNativePrintFallback();
-      }, 8000);
-      void nativePrintHtml({ html: standaloneHtml, title })
-        .then(() => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(stallTimer);
-          setTimeout(cleanupPrintMarker, 20000);
-        })
-        .catch(() => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(stallTimer);
-          runLiveNativePrintFallback();
-        });
-      return;
-    } catch {
-      runLiveNativePrintFallback();
-      return;
-    }
-  }
-
-  if (nativePrint) {
-    runLiveNativePrintFallback();
-    return;
-  }
-
-  // Inside the Android app/WebView without a native print bridge,
-  // window.print() silently does nothing — go straight to the
-  // standalone-file share/save fallback instead of faking a dialog.
-  if (isNativeAndroidApp()) {
-    exportFileFallback();
-    return;
-  }
-
-  // Web / mobile browser: open the browser print screen directly.
-  // Do NOT second-guess with a timer: on mobile Chrome window.print()
-  // returns immediately while the print preview is still opening and
-  // beforeprint may not have fired yet.
-  const previousTitle = document.title;
-  document.title = title;
-  const restoreTitle = () => {
-    document.title = previousTitle;
-  };
-  window.addEventListener('afterprint', restoreTitle, { once: true });
-  const runBrowserPrint = () => {
-    try {
-      window.print();
-      onNotify?.(
-        lang === 'bn'
-          ? "প্রিন্ট পর্দা খোলা হয়েছে — PDF সেভ করতে ‘Save as PDF’ নির্বাচন করুন।"
-          : "Print dialog opened — choose 'Save as PDF' to download."
-      );
-    } catch {
-      window.removeEventListener('afterprint', restoreTitle);
-      restoreTitle();
-      // Print screen unavailable: deliver the standalone file instead.
-      exportFileFallback();
-    }
-  };
-  const fontsReady =
-    typeof document !== 'undefined' &&
-    'fonts' in document &&
-    document.fonts &&
-    typeof document.fonts.ready?.then === 'function'
-      ? document.fonts.ready
-      : null;
-  if (fontsReady) {
-    let printed = false;
-    const printOnce = () => {
-      if (printed) return;
-      printed = true;
-      runBrowserPrint();
-    };
-    const fallbackTimer = window.setTimeout(printOnce, 250);
-    void fontsReady
-      .then(() => {
-        window.clearTimeout(fallbackTimer);
-        printOnce();
-      })
-      .catch(() => {
-        window.clearTimeout(fallbackTimer);
-        printOnce();
-      });
-  } else {
-    runBrowserPrint();
-  }
-  setTimeout(() => {
-    restoreTitle();
-    cleanupPrintMarker();
-  }, 12000);
+  // Always save a real .pdf directly (APK Download folder or browser Downloads) —
+  // never open window.print(), print preview pages, or an external browser.
+  void exportPrintablePdfFile(activeEl, title, lang, onNotify);
 }
 
 type NativePrintFn = (title: string) => Promise<unknown> | void;
