@@ -393,3 +393,220 @@ export async function promoteStudentsToClass(
     return count;
   }
 }
+
+export interface AutoClassPromotionBatch {
+  fromClass: AcademicClass;
+  toClass: AcademicClass | null;
+  graduate?: boolean;
+  items: Array<{ student: StudentAdmission; newRoll: number; markAsExisting: boolean }>;
+}
+
+/**
+ * Promotes (or graduates) multiple classes at once from a pre-captured snapshot
+ * so Play -> Nursery -> KG -> ... -> Class 10 never double-promotes a student.
+ */
+export async function promoteAllClassesAuto(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  batches: AutoClassPromotionBatch[],
+  options?: { academicYear?: string }
+): Promise<number> {
+  const flatOps: Array<{
+    fromClass: AcademicClass;
+    toClass: AcademicClass | null;
+    graduate: boolean;
+    student: StudentAdmission;
+    newRoll: number;
+    markAsExisting: boolean;
+  }> = [];
+
+  for (const b of batches) {
+    if (!b.items.length) continue;
+    const isGrad = Boolean(b.graduate || !b.toClass || b.toClass.id === b.fromClass.id);
+    for (const item of b.items) {
+      flatOps.push({
+        fromClass: b.fromClass,
+        toClass: b.toClass,
+        graduate: isGrad,
+        student: item.student,
+        newRoll: item.newRoll,
+        markAsExisting: item.markAsExisting,
+      });
+    }
+  }
+  if (flatOps.length === 0) return 0;
+
+  const academicYear = normalizeAcademicYear(options?.academicYear);
+  const path = `workspaces/${workspaceId}/students`;
+  const hasUid = Boolean(auth.currentUser?.uid);
+  const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
+  let count = 0;
+
+  try {
+    const CHUNK = 100;
+    for (let i = 0; i < flatOps.length; i += CHUNK) {
+      const slice = flatOps.slice(i, i + CHUNK);
+      const batch = fsWriteBatch(db);
+      for (const op of slice) {
+        const sRef = doc(db, path, op.student.id);
+        const newRoll = Math.max(1, Math.min(5000, Math.round(Number(op.newRoll) || 1)));
+        const nextClassId = op.graduate ? op.fromClass.id : (op.toClass?.id || op.fromClass.id);
+        const nextStatus: EnrollmentStatus = op.graduate ? 'graduated' : 'active';
+        const nextStudentType = op.markAsExisting
+          ? 'existing'
+          : op.student.studentType === 'existing'
+            ? 'existing'
+            : 'new';
+        const enrId = generateCleanId('enr');
+
+        const updates: Record<string, unknown> = {
+          classId: nextClassId,
+          classRoll: newRoll,
+          academicYear,
+          enrollmentStatus: nextStatus,
+          updatedAt: serverTimestamp(),
+        };
+        if (op.markAsExisting) updates.studentType = 'existing';
+        if (hasUid) updates.currentEnrollmentId = enrId;
+        batch.update(sRef, updates);
+
+        batch.set(
+          doc(db, 'workspaces', workspaceId, 'studentDirectory', op.student.id),
+          buildStudentDirectoryFirestoreData(
+            {
+              ...op.student,
+              admissionNo: sanitizeText(op.student.admissionNo || '—', 40) || '—',
+              classId: nextClassId,
+              classRoll: newRoll,
+              studentType: nextStudentType,
+              nameBn: sanitizeText(op.student.nameBn, 120) || 'শিক্ষার্থী',
+              nameEn: sanitizeText(op.student.nameEn || '', 120),
+              section: sanitizeText(op.student.section || 'ক', 40),
+              admissionDate: sanitizeText(op.student.admissionDate || cal.dateKey, 30),
+              academicYear,
+              enrollmentStatus: nextStatus,
+              currentEnrollmentId: hasUid ? enrId : op.student.currentEnrollmentId || '',
+            },
+            serverTimestamp()
+          )
+        );
+
+        if (hasUid) {
+          batch.set(
+            doc(db, 'workspaces', workspaceId, 'enrollmentHistory', enrId),
+            buildEnrollmentHistoryWriteData({
+              studentId: op.student.id,
+              academicYear,
+              classId: nextClassId,
+              section: op.student.section || 'ক',
+              classRoll: newRoll,
+              studentType: nextStudentType,
+              status: op.graduate ? 'graduated' : 'promoted',
+              eventType: op.graduate ? 'graduated' : 'promoted',
+              startDate: cal.dateKey,
+              endDate: op.graduate ? cal.dateKey : '',
+              previousEnrollmentId: op.student.currentEnrollmentId || '',
+              reason: op.graduate
+                ? `${op.fromClass.nameBn} থেকে পাঠ সমাপ্ত / উত্তীর্ণ`
+                : `${op.fromClass.nameBn} থেকে ${op.toClass?.nameBn || ''}-তে উত্তীর্ণ`,
+              hijriOffsetDays,
+            })
+          );
+        }
+        count += 1;
+      }
+      await batch.commit();
+      recordUsageWrites(slice.length * (hasUid ? 3 : 2));
+    }
+
+    const activeBatches = batches.filter((b) => b.items.length > 0);
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'students',
+      locationBn: 'সকল শ্রেণি অটো প্রোমোশন',
+      locationEn: 'All-Class Auto Promotion',
+      actionType: 'promotion',
+      classId: activeBatches[0]?.toClass?.id || activeBatches[0]?.fromClass.id || '',
+      summaryBn: `${activeBatches.length}টি শ্রেণির মোট ${count} জন শিক্ষার্থী অটো প্রোমোশন সম্পন্ন হয়েছে`,
+      summaryEn: `Auto-promoted ${count} students across ${activeBatches.length} classes`,
+      scope: 'academic',
+      actorName,
+      hijriOffsetDays,
+    });
+    return count;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return count;
+  }
+}
+
+/**
+ * Updates classRoll values (e.g., separating merit/roll positions) in batches,
+ * writing only students whose roll number actually changed.
+ */
+export async function updateClassRollsAndPositions(
+  workspaceId: string,
+  actorName: string,
+  hijriOffsetDays: number,
+  cls: AcademicClass,
+  changes: Array<{ student: StudentAdmission; newRoll: number }>
+): Promise<number> {
+  const dirty = changes
+    .map((c) => ({
+      student: c.student,
+      newRoll: Math.max(1, Math.min(5000, Math.round(Number(c.newRoll) || 1))),
+    }))
+    .filter((c) => c.newRoll !== (Number(c.student.classRoll) || 0));
+
+  if (dirty.length === 0) return 0;
+  const path = `workspaces/${workspaceId}/students`;
+  let updated = 0;
+
+  try {
+    const CHUNK = 150;
+    for (let i = 0; i < dirty.length; i += CHUNK) {
+      const slice = dirty.slice(i, i + CHUNK);
+      const batch = fsWriteBatch(db);
+      for (const item of slice) {
+        batch.update(doc(db, path, item.student.id), {
+          classRoll: item.newRoll,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(
+          doc(db, 'workspaces', workspaceId, 'studentDirectory', item.student.id),
+          buildStudentDirectoryFirestoreData(
+            {
+              ...item.student,
+              admissionNo: sanitizeText(item.student.admissionNo || '—', 40) || '—',
+              nameBn: sanitizeText(item.student.nameBn, 120) || 'শিক্ষার্থী',
+              nameEn: sanitizeText(item.student.nameEn || '', 120),
+              section: sanitizeText(item.student.section || 'ক', 40),
+              classRoll: item.newRoll,
+            },
+            serverTimestamp()
+          )
+        );
+        updated += 1;
+      }
+      await batch.commit();
+      recordUsageWrites(slice.length * 2);
+    }
+
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'students',
+      locationBn: 'রোল ও পজিশন বিন্যাস',
+      locationEn: 'Roll & Position Update',
+      actionType: 'student_edit',
+      classId: cls.id,
+      summaryBn: `${cls.nameBn}-তে ${updated} জন শিক্ষার্থীর রোল ও পজিশন হালনাগাদ হয়েছে`,
+      summaryEn: `Updated rolls/positions for ${updated} students in ${cls.nameEn}`,
+      scope: 'academic',
+      actorName,
+      hijriOffsetDays,
+    });
+    return updated;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return updated;
+  }
+}

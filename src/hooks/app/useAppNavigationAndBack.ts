@@ -6,6 +6,7 @@ import {
   getBackStackDepth,
   getLastInteractionElement,
   installGestureHistoryGuard,
+  markBackGuardArmed,
   markBackGuardConsumed,
   popTopBackLayer,
   restoreScrollAndOrigin,
@@ -273,6 +274,7 @@ export function useAppNavigationAndBack(
           { annahdaGuard: true, annahdaNav: true, tag: nextTab, ts: Date.now() },
           ''
         );
+        markBackGuardArmed();
       } catch {
         // ignore history error
       }

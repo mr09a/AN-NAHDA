@@ -73,7 +73,19 @@ export function AppTopBar({ app }: { app: AppCtx }) {
               {activeNavTitle}
             </h1>
             <div className="hidden sm:block">
-              <LiveHeaderClock hijriOffsetDays={hijriOffsetDays} lang={lang} />
+              <LiveHeaderClock
+                hijriOffsetDays={hijriOffsetDays}
+                lang={lang}
+                onClick={() =>
+                  navigateTo(
+                    portalRole === 'admin' ||
+                      portalRole === 'moderator' ||
+                      portalRole === 'head_teacher'
+                      ? 'daily_log'
+                      : 'routine'
+                  )
+                }
+              />
             </div>
           </div>
         </div>
@@ -149,6 +161,23 @@ export function AppTopBar({ app }: { app: AppCtx }) {
             </button>
           )}
         </div>
+      </div>
+
+      {/* Mobile Live Date, Hijri & Solar Timetable Strip (previously hidden below sm) */}
+      <div className="sm:hidden border-t border-slate-200/70 bg-slate-50/75 px-3 py-1.5">
+        <LiveHeaderClock
+          hijriOffsetDays={hijriOffsetDays}
+          lang={lang}
+          onClick={() =>
+            navigateTo(
+              portalRole === 'admin' ||
+                portalRole === 'moderator' ||
+                portalRole === 'head_teacher'
+                ? 'daily_log'
+                : 'routine'
+            )
+          }
+        />
       </div>
     </header>
   );

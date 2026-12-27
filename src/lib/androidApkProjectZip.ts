@@ -383,15 +383,23 @@ public class MainActivity extends AppCompatActivity {
                             return;
                         }
                         if ("\"exit\"".equals(value)) {
-                            setEnabled(false);
-                            getOnBackPressedDispatcher().onBackPressed();
+                            try {
+                                setEnabled(false);
+                                getOnBackPressedDispatcher().onBackPressed();
+                            } finally {
+                                setEnabled(true);
+                            }
                             return;
                         }
                         if (webView.canGoBack()) {
                             webView.goBack();
                         } else {
-                            setEnabled(false);
-                            getOnBackPressedDispatcher().onBackPressed();
+                            try {
+                                setEnabled(false);
+                                getOnBackPressedDispatcher().onBackPressed();
+                            } finally {
+                                setEnabled(true);
+                            }
                         }
                     }
                 );

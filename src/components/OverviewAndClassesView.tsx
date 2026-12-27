@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
+  ArrowUpDown,
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   GraduationCap,
   Layers,
   MapPin,
@@ -21,7 +24,10 @@ import {
   UI_TEXT,
 } from '../lib/i18n';
 import { normalizeExamYear, resultTerm } from '../lib/reportCard';
-import type { BatchExistingStudentInput } from '../lib/workspaceService';
+import type {
+  AutoClassPromotionBatch,
+  BatchExistingStudentInput,
+} from '../lib/workspaceService';
 import type {
   AcademicClass,
   AccountEntry,
@@ -98,6 +104,7 @@ interface OverviewAndClassesViewProps {
     toClass: AcademicClass,
     items: Array<{ student: StudentAdmission; newRoll: number; markAsExisting: boolean }>
   ) => Promise<number>;
+  onPromoteAllClasses?: (batches: AutoClassPromotionBatch[]) => Promise<number>;
   onOpenAndroidGuide: () => void;
   onOpenFeesTab: () => void;
   onOpenAccountsTab?: () => void;
@@ -194,6 +201,7 @@ export function OverviewAndClassesView({
   onQuickAddStudent,
   onSaveBatchExistingStudents,
   onPromoteStudents,
+  onPromoteAllClasses,
   onOpenAndroidGuide,
   onOpenFeesTab,
   onOpenAccountsTab,
@@ -239,8 +247,9 @@ export function OverviewAndClassesView({
   const [batchError, setBatchError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Year-End 1-Click Promotion Wizard State
+  // Year-End 1-Click Promotion Wizard State (All Classes Auto + Single Class)
   const [promoModalOpen, setPromoModalOpen] = useState(false);
+  const [promoMode, setPromoMode] = useState<'all' | 'single'>('all');
   const [promoFromClassId, setPromoFromClassId] = useState<string>('');
   const [promoToClassId, setPromoToClassId] = useState<string>('');
   const [promoMarkExisting, setPromoMarkExisting] = useState<boolean>(true);
@@ -250,6 +259,21 @@ export function OverviewAndClassesView({
       result?: ExamResult;
       selected: boolean;
       newRoll: number;
+    }>
+  >([]);
+  const [allPromoSortBy, setAllPromoSortBy] = useState<'merit' | 'roll'>('merit');
+  const [allPromoGroups, setAllPromoGroups] = useState<
+    Array<{
+      fromClassId: string;
+      toClassId: string; // '__graduate__' or target class id
+      enabled: boolean;
+      expanded: boolean;
+      rows: Array<{
+        student: StudentAdmission;
+        result?: ExamResult;
+        selected: boolean;
+        newRoll: number;
+      }>;
     }>
   >([]);
   const [promoBusy, setPromoBusy] = useState(false);
@@ -312,7 +336,25 @@ export function OverviewAndClassesView({
     }));
   };
 
-  const openPromotionWizard = (initialFromId?: string) => {
+  const buildAllClassPromoGroups = (sortBy: 'merit' | 'roll' = 'merit') => {
+    const groups: typeof allPromoGroups = [];
+    for (let idx = 0; idx < sortedClasses.length; idx += 1) {
+      const cls = sortedClasses[idx];
+      const rows = buildPromotionRows(cls.id, sortBy);
+      if (rows.length === 0) continue;
+      const nextCls = sortedClasses[idx + 1] || null;
+      groups.push({
+        fromClassId: cls.id,
+        toClassId: nextCls ? nextCls.id : '__graduate__',
+        enabled: Boolean(nextCls),
+        expanded: false,
+        rows,
+      });
+    }
+    return groups;
+  };
+
+  const openPromotionWizard = (initialFromId?: string, forcedMode?: 'all' | 'single') => {
     const defaultFrom =
       initialFromId ||
       sortedClasses.find((c) => (studentsByClass.get(c.id)?.length || 0) > 0)?.id ||
@@ -323,6 +365,11 @@ export function OverviewAndClassesView({
       (fromIdx >= 0 && sortedClasses[fromIdx + 1]?.id) ||
       sortedClasses[sortedClasses.length - 1]?.id ||
       '';
+    const chosenMode: 'all' | 'single' =
+      forcedMode || (!initialFromId && onPromoteAllClasses ? 'all' : 'single');
+    setPromoMode(chosenMode);
+    setAllPromoSortBy('merit');
+    setAllPromoGroups(buildAllClassPromoGroups('merit'));
     setPromoFromClassId(defaultFrom);
     setPromoToClassId(defaultTo);
     setPromoMarkExisting(true);
@@ -359,6 +406,15 @@ export function OverviewAndClassesView({
     return list.map((r) =>
       r.selected ? { ...r, newRoll: rollCounter++ } : r
     );
+  };
+
+  const movePromoRow = (rows: typeof promoRows, index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= rows.length) return rows;
+    const copy = [...rows];
+    const [moved] = copy.splice(index, 1);
+    copy.splice(target, 0, moved);
+    return renumberSelectedPromoRows(copy);
   };
 
   const studentsByClass = useMemo(() => {
@@ -603,7 +659,7 @@ export function OverviewAndClassesView({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {canEditClasses && (portalRole === 'admin' || portalRole === 'head_teacher' || portalRole === 'moderator') && onPromoteStudents && (
+              {canEditClasses && (portalRole === 'admin' || portalRole === 'head_teacher' || portalRole === 'moderator') && (onPromoteStudents || onPromoteAllClasses) && (
                 <button
                   type="button"
                   onClick={() => openPromotionWizard()}
@@ -611,7 +667,7 @@ export function OverviewAndClassesView({
                 >
                   <ArrowUpRight className="w-3.5 h-3.5" />
                   <span>
-                    {lang === 'bn' ? 'বার্ষিক প্রোমোশন (শ্রেণি উত্তীর্ণ)' : 'Year-End Promotion'}
+                    {lang === 'bn' ? 'বার্ষিক অটো প্রোমোশন (সব শ্রেণি)' : 'Auto Class Promotion'}
                   </span>
                 </button>
               )}
@@ -726,7 +782,16 @@ export function OverviewAndClassesView({
                               <span />
                             )}
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {canEditClasses && (portalRole === 'admin' || portalRole === 'head_teacher' || portalRole === 'moderator') && (onPromoteStudents || onPromoteAllClasses) && classStudents.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openPromotionWizard(cls.id, 'single')}
+                                  className="px-2.5 py-1.5 text-xs font-semibold text-[#136F46] bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 cursor-pointer"
+                                >
+                                  {lang === 'bn' ? 'প্রোমোশন' : 'Promote'}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => onSelectClassForStudents(cls.id, false)}
@@ -805,6 +870,15 @@ export function OverviewAndClassesView({
                                   >
                                     {lang === 'bn' ? 'তালিকা' : 'List'}
                                   </button>
+                                  {canEditClasses && (portalRole === 'admin' || portalRole === 'head_teacher' || portalRole === 'moderator') && (onPromoteStudents || onPromoteAllClasses) && classStudents.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openPromotionWizard(cls.id, 'single')}
+                                      className="text-xs font-semibold text-[#136F46] hover:underline cursor-pointer"
+                                    >
+                                      {lang === 'bn' ? 'প্রোমোশন' : 'Promote'}
+                                    </button>
+                                  )}
                                   {canModifyClass(cls.id) && (
                                     <>
                                       <button
@@ -1196,7 +1270,7 @@ export function OverviewAndClassesView({
               </button>
             </div>
 
-            <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto text-xs">
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto text-xs flex-1">
               {promoError && (
                 <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-3.5 py-2.5 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1204,45 +1278,36 @@ export function OverviewAndClassesView({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F6F8FA] border border-slate-200 rounded-xl p-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {lang === 'bn' ? 'বর্তমান শ্রেণি (যেখান থেকে প্রোমোশন হবে)' : 'From Class'}
-                  </label>
-                  <select
-                    value={promoFromClassId}
-                    onChange={(e) => handlePromoFromClassChange(e.target.value)}
-                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+              {/* Mode Switch: All Classes Auto vs Single Class */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 p-1.5 rounded-xl">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {onPromoteAllClasses && (
+                    <button
+                      type="button"
+                      onClick={() => setPromoMode('all')}
+                      className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                        promoMode === 'all'
+                          ? 'bg-[#092C44] text-white shadow-xs'
+                          : 'text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      {lang === 'bn' ? 'সমস্ত শ্রেণি অটো (১ ক্লিকে)' : 'All Classes Auto (1-Click)'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPromoMode('single')}
+                    className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      promoMode === 'single'
+                        ? 'bg-[#092C44] text-white shadow-xs'
+                        : 'text-slate-700 hover:bg-white'
+                    }`}
                   >
-                    {sortedClasses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {lang === 'bn' ? c.nameBn : c.nameEn} (
-                        {formatNumber(studentsByClass.get(c.id)?.length || 0, lang)})
-                      </option>
-                    ))}
-                  </select>
+                    {lang === 'bn' ? '১টি শ্রেণি আলাদা' : 'Single Class'}
+                  </button>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {lang === 'bn' ? 'উত্তীর্ণ শ্রেণি (যে শ্রেণিতে যাবে)' : 'Promote To Class'}
-                  </label>
-                  <select
-                    value={promoToClassId}
-                    onChange={(e) => setPromoToClassId(e.target.value)}
-                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
-                  >
-                    {sortedClasses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {lang === 'bn' ? c.nameBn : c.nameEn}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 px-2 text-xs font-medium text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={promoMarkExisting}
@@ -1251,214 +1316,617 @@ export function OverviewAndClassesView({
                   />
                   <span>
                     {lang === 'bn'
-                      ? 'উত্তীর্ণ শিক্ষার্থীদের নতুন শ্রেণিতে "পূর্ববর্তী শিক্ষার্থী" হিসেবে চিহ্নিত করুন'
-                      : 'Mark promoted students as Continuing in target class'}
+                      ? 'উত্তীর্ণদের "পূর্ববর্তী শিক্ষার্থী" করুন'
+                      : 'Mark as Continuing'}
                   </span>
                 </label>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setPromoRows((prev) => renumberSelectedPromoRows(prev, 'merit'))}
-                    className="px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                  >
-                    {lang === 'bn' ? 'মেধাক্রম অনুযায়ী রোল' : 'Sort by Merit'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPromoRows((prev) => renumberSelectedPromoRows(prev, 'roll'))}
-                    className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                  >
-                    {lang === 'bn' ? 'পূর্বের রোল অনুযায়ী' : 'Sort by Old Roll'}
-                  </button>
-                </div>
               </div>
 
               <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs text-emerald-950 font-medium">
                 {lang === 'bn'
-                  ? 'নতুন শিক্ষাবর্ষের হিসাব নীতি: পরবর্তী শিক্ষাবর্ষে পূর্ববর্তী বছরের কোনো বকেয়া টাকা যুক্ত হবে না — উত্তীর্ণ ও সব শিক্ষার্থীর জন্য নতুন বছরে নতুন হিসাব (৳০ থেকে) শুরু হবে।'
-                  : 'New Academic Year Accounting: Prior-year unpaid fee dues never carry forward into the next academic year — every student starts with a fresh ৳0 ledger.'}
+                  ? 'নতুন শিক্ষাবর্ষের হিসাব নীতি: প্রোমোশনের পর পূর্ববর্তী বছরের কোনো বকেয়া টাকা নতুন বছরে যুক্ত হবে না — এবং পরে যেকোনো শ্রেণির "শিক্ষার্থী তালিকা → রোল ও পজিশন সাজান" থেকে রোল আলাদা করে বদলানো যাবে।'
+                  : 'New Year Accounting: Prior-year dues do not carry forward — and you can adjust individual student rolls & positions anytime from Students → Reorder Rolls.'}
               </div>
 
-              {promoRows.length === 0 ? (
-                <div className="p-8 text-center bg-slate-50 border border-slate-200 rounded-xl text-slate-500">
-                  {lang === 'bn'
-                    ? 'এই শ্রেণিতে প্রোমোশনের জন্য কোনো শিক্ষার্থী পাওয়া যায়নি।'
-                    : 'No students found in the source class.'}
+              {promoMode === 'all' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700">
+                      {lang === 'bn'
+                        ? 'প্রতিটি শ্রেণি স্বয়ংক্রিয়ভাবে পরবর্তী শ্রেণির সাথে যুক্ত হয়েছে — প্রয়োজনে রোল বা শ্রেণি পরিবর্তন করুন:'
+                        : 'All active classes are paired to their next class automatically:'}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllPromoSortBy('merit');
+                          setAllPromoGroups((prev) =>
+                            prev.map((g) => ({
+                              ...g,
+                              rows: renumberSelectedPromoRows(g.rows, 'merit'),
+                            }))
+                          );
+                        }}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                          allPromoSortBy === 'merit'
+                            ? 'bg-[#136F46] text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {lang === 'bn' ? 'সব শ্রেণি: মেধাক্রম রোল' : 'All: Sort by Merit'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllPromoSortBy('roll');
+                          setAllPromoGroups((prev) =>
+                            prev.map((g) => ({
+                              ...g,
+                              rows: renumberSelectedPromoRows(g.rows, 'roll'),
+                            }))
+                          );
+                        }}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer ${
+                          allPromoSortBy === 'roll'
+                            ? 'bg-[#136F46] text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {lang === 'bn' ? 'সব শ্রেণি: পূর্বের রোল' : 'All: Sort by Old Roll'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {allPromoGroups.length === 0 ? (
+                    <div className="p-8 text-center bg-slate-50 border border-slate-200 rounded-xl text-slate-500">
+                      {lang === 'bn'
+                        ? 'প্রোমোশনের জন্য কোনো সক্রিয় শ্রেণিতে শিক্ষার্থী পাওয়া যায়নি।'
+                        : 'No active students found in any class.'}
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {allPromoGroups.map((grp, gIdx) => {
+                        const fromCls = classMap.get(grp.fromClassId);
+                        if (!fromCls) return null;
+                        const selectedCount = grp.rows.filter((r) => r.selected).length;
+                        return (
+                          <div
+                            key={grp.fromClassId}
+                            className={`border rounded-xl overflow-hidden ${
+                              grp.enabled ? 'border-emerald-200 bg-white' : 'border-slate-200 bg-slate-50/70 opacity-75'
+                            }`}
+                          >
+                            <div className="p-3 flex flex-wrap items-center justify-between gap-2.5">
+                              <label className="inline-flex items-center gap-2 font-bold text-[#092C44] cursor-pointer min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={grp.enabled}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setAllPromoGroups((prev) =>
+                                      prev.map((item, idx) =>
+                                        idx === gIdx ? { ...item, enabled: checked } : item
+                                      )
+                                    );
+                                  }}
+                                  className="w-4 h-4 rounded border-slate-300 text-[#136F46]"
+                                />
+                                <span className="truncate">
+                                  {lang === 'bn' ? fromCls.nameBn : fromCls.nameEn}
+                                </span>
+                                <span className="text-[11px] font-semibold text-slate-500 font-mono-tabular">
+                                  ({formatNumber(selectedCount, lang)}/{formatNumber(grp.rows.length, lang)})
+                                </span>
+                              </label>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-slate-400">→</span>
+                                <select
+                                  value={grp.toClassId}
+                                  disabled={!grp.enabled}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setAllPromoGroups((prev) =>
+                                      prev.map((item, idx) =>
+                                        idx === gIdx ? { ...item, toClassId: val } : item
+                                      )
+                                    );
+                                  }}
+                                  className="min-h-[34px] px-2.5 py-1 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg disabled:opacity-50"
+                                >
+                                  {sortedClasses
+                                    .filter((c) => c.id !== grp.fromClassId)
+                                    .map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {lang === 'bn' ? c.nameBn : c.nameEn}
+                                      </option>
+                                    ))}
+                                  <option value="__graduate__">
+                                    {lang === 'bn' ? 'পাঠ সমাপ্ত (Graduated)' : 'Graduated'}
+                                  </option>
+                                </select>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAllPromoGroups((prev) =>
+                                      prev.map((item, idx) =>
+                                        idx === gIdx ? { ...item, expanded: !item.expanded } : item
+                                      )
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#092C44] bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                                >
+                                  <ArrowUpDown className="w-3.5 h-3.5" />
+                                  <span>{lang === 'bn' ? 'রোল/পজিশন' : 'Rolls'}</span>
+                                  {grp.expanded ? (
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            {grp.expanded && (
+                              <div className="border-t border-slate-200 bg-slate-50/50 p-2.5 space-y-2 max-h-64 overflow-y-auto">
+                                {grp.rows.map((row, rIdx) => (
+                                  <div
+                                    key={row.student.id}
+                                    className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <input
+                                        type="checkbox"
+                                        checked={row.selected}
+                                        onChange={() =>
+                                          setAllPromoGroups((prev) =>
+                                            prev.map((g, gi) =>
+                                              gi === gIdx
+                                                ? {
+                                                    ...g,
+                                                    rows: renumberSelectedPromoRows(
+                                                      g.rows.map((r, ri) =>
+                                                        ri === rIdx ? { ...r, selected: !r.selected } : r
+                                                      )
+                                                    ),
+                                                  }
+                                                : g
+                                            )
+                                          )
+                                        }
+                                        className="rounded border-slate-300 text-[#136F46]"
+                                      />
+                                      <div className="min-w-0">
+                                        <p className="font-semibold text-slate-900 truncate">
+                                          {row.student.nameBn}
+                                        </p>
+                                        <p className="text-[11px] text-slate-500">
+                                          {lang === 'bn' ? 'পূর্বের রোল' : 'Old'}: {formatNumber(row.student.classRoll ?? '-', lang)}
+                                          {row.result
+                                            ? ` · ${row.result.passed ? 'পাশ' : 'ফেল'} (${formatNumber(row.result.totalObtained, lang)})`
+                                            : ''}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        disabled={rIdx === 0}
+                                        onClick={() =>
+                                          setAllPromoGroups((prev) =>
+                                            prev.map((g, gi) =>
+                                              gi === gIdx ? { ...g, rows: movePromoRow(g.rows, rIdx, -1) } : g
+                                            )
+                                          )
+                                        }
+                                        className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                                        title={lang === 'bn' ? 'উপরে নিন' : 'Move Up'}
+                                      >
+                                        <ChevronUp className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={rIdx === grp.rows.length - 1}
+                                        onClick={() =>
+                                          setAllPromoGroups((prev) =>
+                                            prev.map((g, gi) =>
+                                              gi === gIdx ? { ...g, rows: movePromoRow(g.rows, rIdx, 1) } : g
+                                            )
+                                          )
+                                        }
+                                        className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                                        title={lang === 'bn' ? 'নিচে নিন' : 'Move Down'}
+                                      >
+                                        <ChevronDown className="w-3.5 h-3.5" />
+                                      </button>
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        disabled={!row.selected}
+                                        value={row.newRoll}
+                                        onChange={(e) => {
+                                          const val = Math.max(
+                                            1,
+                                            Math.min(5000, parseInt(toLatinDigits(e.target.value), 10) || 1)
+                                          );
+                                          setAllPromoGroups((prev) =>
+                                            prev.map((g, gi) =>
+                                              gi === gIdx
+                                                ? {
+                                                    ...g,
+                                                    rows: g.rows.map((r, ri) =>
+                                                      ri === rIdx ? { ...r, newRoll: val } : r
+                                                    ),
+                                                  }
+                                                : g
+                                            )
+                                          );
+                                        }}
+                                        className="w-14 px-2 py-1 text-right text-xs font-mono-tabular font-bold bg-slate-50 border border-slate-300 rounded disabled:opacity-45"
+                                      />
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs font-semibold text-slate-700">
+                      {(() => {
+                        const enabledGroups = allPromoGroups.filter((g) => g.enabled);
+                        const totalSel = enabledGroups.reduce(
+                          (acc, g) => acc + g.rows.filter((r) => r.selected).length,
+                          0
+                        );
+                        return lang === 'bn'
+                          ? `নির্বাচিত: ${formatNumber(enabledGroups.length, 'bn')}টি শ্রেণি · মোট ${formatNumber(totalSel, 'bn')} জন শিক্ষার্থী`
+                          : `Selected: ${enabledGroups.length} classes · ${totalSel} students`;
+                      })()}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPromoModalOpen(false)}
+                        className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+                      >
+                        {t.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          promoBusy ||
+                          !onPromoteAllClasses ||
+                          allPromoGroups.filter((g) => g.enabled && g.rows.some((r) => r.selected)).length === 0
+                        }
+                        onClick={async () => {
+                          if (!onPromoteAllClasses) return;
+                          const batches: AutoClassPromotionBatch[] = [];
+                          for (const g of allPromoGroups) {
+                            if (!g.enabled) continue;
+                            const fromCls = classMap.get(g.fromClassId);
+                            if (!fromCls) continue;
+                            const isGrad = g.toClassId === '__graduate__';
+                            const toCls = isGrad ? null : classMap.get(g.toClassId) || null;
+                            if (!isGrad && (!toCls || toCls.id === fromCls.id)) continue;
+                            const items = g.rows
+                              .filter((r) => r.selected)
+                              .map((r) => ({
+                                student: r.student,
+                                newRoll: r.newRoll,
+                                markAsExisting: promoMarkExisting,
+                              }));
+                            if (items.length > 0) {
+                              batches.push({ fromClass: fromCls, toClass: toCls, graduate: isGrad, items });
+                            }
+                          }
+                          if (batches.length === 0) return;
+                          setPromoBusy(true);
+                          setPromoError(null);
+                          try {
+                            await onPromoteAllClasses(batches);
+                            setPromoModalOpen(false);
+                          } catch (err) {
+                            setPromoError(
+                              err instanceof Error
+                                ? err.message
+                                : lang === 'bn'
+                                  ? 'সকল শ্রেণির প্রোমোশন সংরক্ষণ করা যায়নি'
+                                  : 'Failed to auto-promote classes'
+                            );
+                          } finally {
+                            setPromoBusy(false);
+                          }
+                        }}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#136F46] rounded-xl hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        <ArrowUpRight className="w-4 h-4" />
+                        <span>
+                          {promoBusy
+                            ? lang === 'bn'
+                              ? 'প্রোমোশন হচ্ছে...'
+                              : 'Promoting...'
+                            : lang === 'bn'
+                              ? '১ ক্লিকে সব শ্রেণি প্রোমোশন দিন'
+                              : 'Auto-Promote All Classes'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               ) : (
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                        <th className="py-2.5 pl-3 pr-2 w-10">
-                          <input
-                            type="checkbox"
-                            checked={promoRows.length > 0 && promoRows.every((r) => r.selected)}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              setPromoRows((prev) =>
-                                renumberSelectedPromoRows(
-                                  prev.map((r) => ({ ...r, selected: checked }))
-                                )
-                              );
-                            }}
-                          />
-                        </th>
-                        <th className="py-2.5 px-2">{lang === 'bn' ? 'পূর্বের রোল' : 'Old Roll'}</th>
-                        <th className="py-2.5 px-2">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student'}</th>
-                        <th className="py-2.5 px-2">{lang === 'bn' ? 'বার্ষিক ফলাফল' : 'Exam Result'}</th>
-                        <th className="py-2.5 pl-2 pr-3 text-right">{lang === 'bn' ? 'নতুন রোল' : 'New Roll'}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {promoRows.map((row, idx) => (
-                        <tr key={row.student.id} className={row.selected ? 'bg-white' : 'bg-slate-50/70 opacity-65'}>
-                          <td className="py-2.5 pl-3 pr-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPromoRows((prev) =>
-                                  renumberSelectedPromoRows(
-                                    prev.map((item, i) =>
-                                      i === idx ? { ...item, selected: !item.selected } : item
-                                    )
-                                  )
-                                )
-                              }
-                              className={`w-4 h-4 rounded flex items-center justify-center border cursor-pointer ${
-                                row.selected
-                                  ? 'bg-[#136F46] border-[#136F46] text-white'
-                                  : 'bg-white border-slate-300'
-                              }`}
-                            >
-                              {row.selected && <Check className="w-3 h-3" />}
-                            </button>
-                          </td>
-                          <td className="py-2.5 px-2 font-mono-tabular font-semibold text-slate-700">
-                            {formatNumber(row.student.classRoll ?? '-', lang)}
-                          </td>
-                          <td className="py-2.5 px-2">
-                            <p className="font-semibold text-slate-900">{row.student.nameBn}</p>
-                            <p className="text-xs text-slate-500">
-                              {row.student.fatherName || row.student.guardianName}
-                            </p>
-                          </td>
-                          <td className="py-2.5 px-2">
-                            {row.result ? (
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold ${
-                                  row.result.passed
-                                    ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
-                                    : 'bg-red-50 text-red-700 border border-red-200'
-                                }`}
-                              >
-                                {row.result.passed ? 'পাশ' : 'ফেল'} · {row.result.letterGrade} (
-                                {formatNumber(row.result.totalObtained, lang)})
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-400">
-                                {lang === 'bn' ? 'রেজাল্ট এন্ট্রি নেই' : 'No exam entry'}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 pl-2 pr-3 text-right">
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              disabled={!row.selected}
-                              value={row.newRoll}
-                              onChange={(e) => {
-                                const val = Math.max(1, Math.min(5000, parseInt(toLatinDigits(e.target.value), 10) || 1));
-                                setPromoRows((prev) =>
-                                  prev.map((item, i) => (i === idx ? { ...item, newRoll: val } : item))
-                                );
-                              }}
-                              className="w-16 px-2 py-1 text-right text-xs font-mono-tabular font-bold bg-slate-50 border border-slate-300 rounded disabled:opacity-50"
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F6F8FA] border border-slate-200 rounded-xl p-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {lang === 'bn' ? 'বর্তমান শ্রেণি (যেখান থেকে প্রোমোশন হবে)' : 'From Class'}
+                      </label>
+                      <select
+                        value={promoFromClassId}
+                        onChange={(e) => handlePromoFromClassChange(e.target.value)}
+                        className="w-full min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                      >
+                        {sortedClasses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {lang === 'bn' ? c.nameBn : c.nameEn} (
+                            {formatNumber(studentsByClass.get(c.id)?.length || 0, lang)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-              <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs font-semibold text-slate-700">
-                  {lang === 'bn'
-                    ? `নির্বাচিত: ${formatNumber(promoRows.filter((r) => r.selected).length, 'bn')} জন শিক্ষার্থী`
-                    : `Selected: ${promoRows.filter((r) => r.selected).length} students`}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPromoModalOpen(false)}
-                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={
-                      promoBusy ||
-                      !onPromoteStudents ||
-                      !promoFromClassId ||
-                      !promoToClassId ||
-                      promoFromClassId === promoToClassId ||
-                      promoRows.filter((r) => r.selected).length === 0
-                    }
-                    onClick={async () => {
-                      const fromCls = classMap.get(promoFromClassId);
-                      const toCls = classMap.get(promoToClassId);
-                      if (!fromCls || !toCls || !onPromoteStudents) return;
-                      if (fromCls.id === toCls.id) {
-                        setPromoError(
-                          lang === 'bn'
-                            ? 'বর্তমান শ্রেণি ও উত্তীর্ণ শ্রেণি আলাদা হতে হবে।'
-                            : 'Source and target classes must be different.'
-                        );
-                        return;
-                      }
-                      const items = promoRows
-                        .filter((r) => r.selected)
-                        .map((r) => ({
-                          student: r.student,
-                          newRoll: r.newRoll,
-                          markAsExisting: promoMarkExisting,
-                        }));
-                      setPromoBusy(true);
-                      setPromoError(null);
-                      try {
-                        await onPromoteStudents(fromCls, toCls, items);
-                        setPromoModalOpen(false);
-                      } catch (err) {
-                        setPromoError(
-                          err instanceof Error
-                            ? err.message
-                            : lang === 'bn'
-                              ? 'প্রোমোশন সংরক্ষণ করা যায়নি'
-                              : 'Failed to promote students'
-                        );
-                      } finally {
-                        setPromoBusy(false);
-                      }
-                    }}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#136F46] rounded-xl hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
-                  >
-                    <ArrowUpRight className="w-4 h-4" />
-                    <span>
-                      {promoBusy
-                        ? lang === 'bn'
-                          ? 'প্রোমোশন হচ্ছে...'
-                          : 'Promoting...'
-                        : lang === 'bn'
-                          ? `১ ক্লিকে ${formatNumber(promoRows.filter((r) => r.selected).length, 'bn')} জনকে প্রোমোশন দিন`
-                          : `Promote ${promoRows.filter((r) => r.selected).length} Students`}
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {lang === 'bn' ? 'উত্তীর্ণ শ্রেণি (যে শ্রেণিতে যাবে)' : 'Promote To Class'}
+                      </label>
+                      <select
+                        value={promoToClassId}
+                        onChange={(e) => setPromoToClassId(e.target.value)}
+                        className="w-full min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#092C44]"
+                      >
+                        {sortedClasses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {lang === 'bn' ? c.nameBn : c.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPromoRows((prev) => renumberSelectedPromoRows(prev, 'merit'))}
+                      className="px-2.5 py-1 text-xs font-semibold text-[#092C44] bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'মেধাক্রম অনুযায়ী রোল' : 'Sort by Merit'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPromoRows((prev) => renumberSelectedPromoRows(prev, 'roll'))}
+                      className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'পূর্বের রোল অনুযায়ী' : 'Sort by Old Roll'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPromoRows((prev) => renumberSelectedPromoRows(prev))}
+                      className="px-2.5 py-1 text-xs font-semibold text-[#136F46] bg-emerald-50 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'ক্রমিক ১, ২, ৩... সাজান' : 'Renumber 1, 2, 3...'}
+                    </button>
+                  </div>
+
+                  {promoRows.length === 0 ? (
+                    <div className="p-8 text-center bg-slate-50 border border-slate-200 rounded-xl text-slate-500">
+                      {lang === 'bn'
+                        ? 'এই শ্রেণিতে প্রোমোশনের জন্য কোনো শিক্ষার্থী পাওয়া যায়নি।'
+                        : 'No students found in the source class.'}
+                    </div>
+                  ) : (
+                    <div className="border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                            <th className="py-2.5 pl-3 pr-2 w-10">
+                              <input
+                                type="checkbox"
+                                checked={promoRows.length > 0 && promoRows.every((r) => r.selected)}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setPromoRows((prev) =>
+                                    renumberSelectedPromoRows(
+                                      prev.map((r) => ({ ...r, selected: checked }))
+                                    )
+                                  );
+                                }}
+                              />
+                            </th>
+                            <th className="py-2.5 px-2">{lang === 'bn' ? 'পূর্বের রোল' : 'Old Roll'}</th>
+                            <th className="py-2.5 px-2">{lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student'}</th>
+                            <th className="py-2.5 px-2">{lang === 'bn' ? 'বার্ষিক ফলাফল' : 'Exam Result'}</th>
+                            <th className="py-2.5 px-2 text-center">{lang === 'bn' ? 'পজিশন' : 'Pos'}</th>
+                            <th className="py-2.5 pl-2 pr-3 text-right">{lang === 'bn' ? 'নতুন রোল' : 'New Roll'}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {promoRows.map((row, idx) => (
+                            <tr key={row.student.id} className={row.selected ? 'bg-white' : 'bg-slate-50/70 opacity-65'}>
+                              <td className="py-2.5 pl-3 pr-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPromoRows((prev) =>
+                                      renumberSelectedPromoRows(
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, selected: !item.selected } : item
+                                        )
+                                      )
+                                    )
+                                  }
+                                  className={`w-4 h-4 rounded flex items-center justify-center border cursor-pointer ${
+                                    row.selected
+                                      ? 'bg-[#136F46] border-[#136F46] text-white'
+                                      : 'bg-white border-slate-300'
+                                  }`}
+                                >
+                                  {row.selected && <Check className="w-3 h-3" />}
+                                </button>
+                              </td>
+                              <td className="py-2.5 px-2 font-mono-tabular font-semibold text-slate-700">
+                                {formatNumber(row.student.classRoll ?? '-', lang)}
+                              </td>
+                              <td className="py-2.5 px-2">
+                                <p className="font-semibold text-slate-900">{row.student.nameBn}</p>
+                                <p className="text-xs text-slate-500">
+                                  {row.student.fatherName || row.student.guardianName}
+                                </p>
+                              </td>
+                              <td className="py-2.5 px-2">
+                                {row.result ? (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold ${
+                                      row.result.passed
+                                        ? 'bg-emerald-50 text-[#136F46] border border-emerald-200'
+                                        : 'bg-red-50 text-red-700 border border-red-200'
+                                    }`}
+                                  >
+                                    {row.result.passed ? 'পাশ' : 'ফেল'} · {row.result.letterGrade} (
+                                    {formatNumber(row.result.totalObtained, lang)})
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-slate-400">
+                                    {lang === 'bn' ? 'রেজাল্ট এন্ট্রি নেই' : 'No exam entry'}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => setPromoRows((prev) => movePromoRow(prev, idx, -1))}
+                                    className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                                    title={lang === 'bn' ? 'উপরে নিন' : 'Move Up'}
+                                  >
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === promoRows.length - 1}
+                                    onClick={() => setPromoRows((prev) => movePromoRow(prev, idx, 1))}
+                                    className="p-1 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                                    title={lang === 'bn' ? 'নিচে নিন' : 'Move Down'}
+                                  >
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="py-2.5 pl-2 pr-3 text-right">
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  disabled={!row.selected}
+                                  value={row.newRoll}
+                                  onChange={(e) => {
+                                    const val = Math.max(1, Math.min(5000, parseInt(toLatinDigits(e.target.value), 10) || 1));
+                                    setPromoRows((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, newRoll: val } : item))
+                                    );
+                                  }}
+                                  className="w-16 px-2 py-1 text-right text-xs font-mono-tabular font-bold bg-slate-50 border border-slate-300 rounded disabled:opacity-50"
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs font-semibold text-slate-700">
+                      {lang === 'bn'
+                        ? `নির্বাচিত: ${formatNumber(promoRows.filter((r) => r.selected).length, 'bn')} জন শিক্ষার্থী`
+                        : `Selected: ${promoRows.filter((r) => r.selected).length} students`}
                     </span>
-                  </button>
-                </div>
-              </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPromoModalOpen(false)}
+                        className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 cursor-pointer"
+                      >
+                        {t.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          promoBusy ||
+                          !onPromoteStudents ||
+                          !promoFromClassId ||
+                          !promoToClassId ||
+                          promoFromClassId === promoToClassId ||
+                          promoRows.filter((r) => r.selected).length === 0
+                        }
+                        onClick={async () => {
+                          const fromCls = classMap.get(promoFromClassId);
+                          const toCls = classMap.get(promoToClassId);
+                          if (!fromCls || !toCls || !onPromoteStudents) return;
+                          if (fromCls.id === toCls.id) {
+                            setPromoError(
+                              lang === 'bn'
+                                ? 'বর্তমান শ্রেণি ও উত্তীর্ণ শ্রেণি আলাদা হতে হবে।'
+                                : 'Source and target classes must be different.'
+                            );
+                            return;
+                          }
+                          const items = promoRows
+                            .filter((r) => r.selected)
+                            .map((r) => ({
+                              student: r.student,
+                              newRoll: r.newRoll,
+                              markAsExisting: promoMarkExisting,
+                            }));
+                          setPromoBusy(true);
+                          setPromoError(null);
+                          try {
+                            await onPromoteStudents(fromCls, toCls, items);
+                            setPromoModalOpen(false);
+                          } catch (err) {
+                            setPromoError(
+                              err instanceof Error
+                                ? err.message
+                                : lang === 'bn'
+                                  ? 'প্রোমোশন সংরক্ষণ করা যায়নি'
+                                  : 'Failed to promote students'
+                            );
+                          } finally {
+                            setPromoBusy(false);
+                          }
+                        }}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#136F46] rounded-xl hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                      >
+                        <ArrowUpRight className="w-4 h-4" />
+                        <span>
+                          {promoBusy
+                            ? lang === 'bn'
+                              ? 'প্রোমোশন হচ্ছে...'
+                              : 'Promoting...'
+                            : lang === 'bn'
+                              ? `১ ক্লিকে ${formatNumber(promoRows.filter((r) => r.selected).length, 'bn')} জনকে প্রোমোশন দিন`
+                              : `Promote ${promoRows.filter((r) => r.selected).length} Students`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

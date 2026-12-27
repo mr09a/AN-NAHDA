@@ -120,6 +120,9 @@ export {
   deleteStudentAdmission,
   restoreStudentAdmission,
   promoteStudentsToClass,
+  promoteAllClassesAuto,
+  updateClassRollsAndPositions,
+  type AutoClassPromotionBatch,
 } from './workspace/studentLifecycle';
 export {
   seedBoardSubjectsForClass,

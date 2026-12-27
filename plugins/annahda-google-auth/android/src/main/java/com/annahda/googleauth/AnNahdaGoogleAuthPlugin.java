@@ -104,6 +104,14 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
         });
     }
 
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (nativeBackCallback != null && !nativeBackCallback.isEnabled()) {
+            nativeBackCallback.setEnabled(true);
+        }
+    }
+
     private void registerNativeBackGuard(Activity activity, WebView webView) {
         if (!(activity instanceof ComponentActivity) || nativeBackCallback != null) {
             return;
@@ -119,8 +127,12 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
                             return;
                         }
                         if ("\"exit\"".equals(value)) {
-                            setEnabled(false);
-                            componentActivity.getOnBackPressedDispatcher().onBackPressed();
+                            try {
+                                setEnabled(false);
+                                componentActivity.getOnBackPressedDispatcher().onBackPressed();
+                            } finally {
+                                setEnabled(true);
+                            }
                             return;
                         }
                         // Web app is still booting or returned an unexpected state: never exit on first press.
@@ -130,8 +142,12 @@ public class AnNahdaGoogleAuthPlugin extends Plugin {
                         }
                         long now = System.currentTimeMillis();
                         if (now - lastFallbackBackAtMs <= 2500L) {
-                            setEnabled(false);
-                            componentActivity.getOnBackPressedDispatcher().onBackPressed();
+                            try {
+                                setEnabled(false);
+                                componentActivity.getOnBackPressedDispatcher().onBackPressed();
+                            } finally {
+                                setEnabled(true);
+                            }
                         } else {
                             lastFallbackBackAtMs = now;
                             showToast("অ্যাপ থেকে বের হতে আবার ব্যাক চাপুন");

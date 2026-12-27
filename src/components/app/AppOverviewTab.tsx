@@ -51,7 +51,7 @@ import { OverviewAndClassesView } from './lazyViews';
 
 export function AppOverviewTab({ app }: { app: AppCtx }) {
   const {
-    accessRequests, accountEntries, activeMember, activeTab, activityLogs, ambiencePrefs, canAdmin, classes, dailyLogs, displayRole, docTypes, editableClassIds, enrollmentHistory, examResults, examSubjects, feePayments, guardianLinks, guardianMessages, guardianStudents, handleOpenAddModal, handlePromoteStudents, hijriOffsetDays, holidays, isPreviewingOtherRole, lang, navItems, navigateTo, notices, openUnlockModal, portalRole, routines, setAndroidGuideOpen, setPreviewRole, showToast, solar, studentEntryClassIds, students, verifiedEmail, verifyUnlockOrPrompt, workspace,
+    accessRequests, accountEntries, activeMember, activeTab, activityLogs, ambiencePrefs, canAdmin, classes, dailyLogs, displayRole, docTypes, editableClassIds, enrollmentHistory, examResults, examSubjects, feePayments, guardianLinks, guardianMessages, guardianStudents, handleOpenAddModal, handlePromoteAllClasses, handlePromoteStudents, hijriOffsetDays, holidays, isPreviewingOtherRole, lang, navItems, navigateTo, notices, openUnlockModal, portalRole, routines, setAndroidGuideOpen, setPreviewRole, showToast, solar, studentEntryClassIds, students, verifiedEmail, verifyUnlockOrPrompt, workspace,
   } = app;
 
   return (
@@ -134,6 +134,7 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
                 return created;
               }}
               onPromoteStudents={handlePromoteStudents}
+              onPromoteAllClasses={handlePromoteAllClasses}
               onOpenAndroidGuide={() => setAndroidGuideOpen(true)}
               onOpenFeesTab={() => navigateTo('fees')}
               onOpenAccountsTab={() => navigateTo('accounts')}

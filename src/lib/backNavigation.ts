@@ -99,17 +99,26 @@ export function popTopBackLayer(): boolean {
   return true;
 }
 
-export function ensureBackHistoryGuard(stateTag = 'annahdaLayer'): void {
+export function ensureBackHistoryGuard(
+  stateTag = 'annahdaLayer',
+  fromUserGesture = false
+): void {
   if (typeof window === 'undefined') return;
   try {
     window.history.pushState(
       { annahdaGuard: true, tag: stateTag, ts: Date.now() },
       ''
     );
-    gestureGuardArmed = true;
+    if (fromUserGesture) {
+      gestureGuardArmed = true;
+    }
   } catch {
     // ignore history errors inside restricted frames
   }
+}
+
+export function markBackGuardArmed(): void {
+  gestureGuardArmed = true;
 }
 
 export function markBackGuardConsumed(): void {

@@ -2,6 +2,7 @@ import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUpDown,
   Award,
   Check,
   CheckCircle2,
@@ -31,8 +32,10 @@ import {
   isPhoneLikeQuery,
   resolveSiblingFeePlan,
   studentMatchesSearch,
+  toLatinDigits,
   UI_TEXT,
 } from '../lib/i18n';
+import { normalizeExamYear, resultTerm } from '../lib/reportCard';
 import { getAssetUrl } from '../lib/appVersion';
 import { trashDaysLeft } from '../lib/trash';
 import {
@@ -47,6 +50,7 @@ import { EnrollmentTimeline } from './EnrollmentTimeline';
 import type {
   AcademicClass,
   DocumentType,
+  ExamResult,
   LangMode,
   EnrollmentStatus,
   StudentAdmission,
@@ -60,8 +64,13 @@ interface StudentsAndMissingViewProps {
   docTypes: DocumentType[];
   students: StudentAdmission[];
   enrollmentHistory?: StudentEnrollmentHistory[];
+  examResults?: ExamResult[];
   canArchive?: boolean;
   onRestoreStudent?: (student: StudentAdmission) => Promise<void>;
+  onUpdateClassRolls?: (
+    cls: AcademicClass,
+    changes: Array<{ student: StudentAdmission; newRoll: number }>
+  ) => Promise<number>;
   editableClassIds: string[] | null;
   /** Teacher directory view: all classes, basic fields only, no edits. */
   readOnly?: boolean;
@@ -108,8 +117,10 @@ export function StudentsAndMissingView({
   docTypes,
   students,
   enrollmentHistory = [],
+  examResults = [],
   canArchive = false,
   onRestoreStudent,
+  onUpdateClassRolls,
   editableClassIds,
   readOnly = false,
   lang,
@@ -167,6 +178,16 @@ export function StudentsAndMissingView({
     conduct: string;
     issueDate: string;
   } | null>(null);
+  const [rollModalClass, setRollModalClass] = useState<AcademicClass | null>(null);
+  const [rollRows, setRollRows] = useState<
+    Array<{
+      student: StudentAdmission;
+      result?: ExamResult;
+      newRoll: number;
+    }>
+  >([]);
+  const [rollBusy, setRollBusy] = useState(false);
+  const [rollError, setRollError] = useState<string | null>(null);
 
   const [enteredClassFromAll, setEnteredClassFromAll] = useState(false);
 
@@ -216,6 +237,114 @@ export function StudentsAndMissingView({
   });
   useBackLayer(Boolean(removingStudent), 'student-remove-modal', closeRemovingToProfile);
   useBackLayer(Boolean(tcModal), 'student-tc-modal', closeTcModal);
+  useBackLayer(Boolean(rollModalClass), 'students-roll-position-modal', () =>
+    setRollModalClass(null)
+  );
+
+  const openRollModal = (cls: AcademicClass) => {
+    const latestAnnualByStudent = new Map<string, ExamResult>();
+    for (const r of examResults) {
+      if (resultTerm(r) !== 'annual') continue;
+      const prev = latestAnnualByStudent.get(r.studentId);
+      if (!prev) {
+        latestAnnualByStudent.set(r.studentId, r);
+        continue;
+      }
+      if (r.classId === cls.id && prev.classId !== cls.id) {
+        latestAnnualByStudent.set(r.studentId, r);
+        continue;
+      }
+      if (
+        prev.classId === r.classId &&
+        normalizeExamYear(r.examYear) > normalizeExamYear(prev.examYear)
+      ) {
+        latestAnnualByStudent.set(r.studentId, r);
+      }
+    }
+    const activeInClass = students
+      .filter((s) => s.classId === cls.id && isActiveStudent(s))
+      .sort((a, b) => {
+        const rA = a.classRoll ?? 9999;
+        const rB = b.classRoll ?? 9999;
+        if (rA !== rB) return rA - rB;
+        return (a.nameBn || '').localeCompare(b.nameBn || '', 'bn');
+      });
+    setRollRows(
+      activeInClass.map((student, idx) => ({
+        student,
+        result: latestAnnualByStudent.get(student.id),
+        newRoll: Number(student.classRoll) > 0 ? Number(student.classRoll) : idx + 1,
+      }))
+    );
+    setRollError(null);
+    setRollModalClass(cls);
+  };
+
+  const applyRollPreset = (preset: 'merit' | 'name' | 'sequential' | 'current_order') => {
+    setRollRows((prev) => {
+      const next = [...prev];
+      if (preset === 'merit') {
+        next.sort((a, b) => {
+          const passA = a.result ? (a.result.passed ? 1 : 0) : 1;
+          const passB = b.result ? (b.result.passed ? 1 : 0) : 1;
+          if (passB !== passA) return passB - passA;
+          const scoreA = a.result?.totalObtained ?? -1;
+          const scoreB = b.result?.totalObtained ?? -1;
+          if (scoreB !== scoreA) return scoreB - scoreA;
+          return (a.student.classRoll ?? 9999) - (b.student.classRoll ?? 9999);
+        });
+      } else if (preset === 'name') {
+        next.sort((a, b) => (a.student.nameBn || '').localeCompare(b.student.nameBn || '', 'bn'));
+      } else if (preset === 'sequential') {
+        next.sort((a, b) => a.newRoll - b.newRoll);
+      }
+      return next.map((row, idx) => ({ ...row, newRoll: idx + 1 }));
+    });
+  };
+
+  const moveRollRow = (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= rollRows.length) return;
+    setRollRows((prev) => {
+      const copy = [...prev];
+      const a = copy[index];
+      const b = copy[targetIdx];
+      const rollA = a.newRoll;
+      const rollB = b.newRoll;
+      copy[index] = {
+        ...b,
+        newRoll: rollA !== rollB ? rollA : index + 1,
+      };
+      copy[targetIdx] = {
+        ...a,
+        newRoll: rollA !== rollB ? rollB : targetIdx + 1,
+      };
+      return copy;
+    });
+  };
+
+  const handleSaveClassRolls = async () => {
+    if (!rollModalClass || !onUpdateClassRolls) return;
+    setRollBusy(true);
+    setRollError(null);
+    try {
+      await onUpdateClassRolls(
+        rollModalClass,
+        rollRows.map((r) => ({ student: r.student, newRoll: r.newRoll }))
+      );
+      setRollModalClass(null);
+    } catch (err) {
+      setRollError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'রোল সংরক্ষণ করা যায়নি।'
+            : 'Could not save rolls.'
+      );
+    } finally {
+      setRollBusy(false);
+    }
+  };
 
   useEffect(() => {
     setShowDangerActions(false);
@@ -731,6 +860,21 @@ export function StudentsAndMissingView({
               <Printer className="w-3.5 h-3.5" />
               <span>{t.printReport}</span>
             </button>
+            {mode === 'students' &&
+              isInsideClassMode &&
+              selectedClassObj &&
+              !readOnly &&
+              canModifyClass(selectedClassId) &&
+              onUpdateClassRolls && (
+                <button
+                  type="button"
+                  onClick={() => openRollModal(selectedClassObj)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-amber-50 border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'রোল ও পজিশন সাজান' : 'Rolls & Positions'}</span>
+                </button>
+              )}
             {!readOnly && (!editableClassIds || editableClassIds.length > 0) && (
               <button
                 type="button"
@@ -2615,6 +2759,242 @@ export function StudentsAndMissingView({
                   <div className="border-t border-slate-400 pt-1.5 px-4 text-right font-semibold text-[#092C44]">
                     {lang === 'bn' ? 'অধ্যক্ষ (সিল ও স্বাক্ষর)' : 'Principal'}
                   </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {rollModalClass && (() => {
+        const rollCounts = new Map<number, number>();
+        for (const r of rollRows) {
+          rollCounts.set(r.newRoll, (rollCounts.get(r.newRoll) || 0) + 1);
+        }
+        const duplicateCount = Array.from(rollCounts.values()).filter((c) => c > 1).length;
+        const changedCount = rollRows.filter(
+          (r) => r.newRoll !== (Number(r.student.classRoll) || 0)
+        ).length;
+
+        return (
+          <div className="no-print fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh]">
+              <div className="bg-[#092C44] text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ArrowUpDown className="w-5 h-5 text-[#E5A913] shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm sm:text-base font-bold truncate">
+                      {lang === 'bn'
+                        ? `রোল ও পজিশন সাজান — ${rollModalClass.nameBn}`
+                        : `Rolls & Positions — ${rollModalClass.nameEn}`}
+                    </h3>
+                    <p className="text-[11px] text-slate-300 truncate">
+                      {lang === 'bn'
+                        ? 'প্রোমোশনের পরে বা যেকোনো সময় রোল নম্বর ও মেধা/অবস্থান আলাদা করুন'
+                        : 'Adjust student roll numbers and positions anytime after promotion'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRollModalClass(null)}
+                  className="p-1.5 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-3 flex-1">
+                {rollError && (
+                  <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                    <span>{rollError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyRollPreset('merit')}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-[#136F46] border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'মেধাক্রম অনুযায়ী' : 'By Merit'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyRollPreset('sequential')}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'ক্রমিক ১, ২, ৩... সাজান' : 'Sequential 1, 2, 3...'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyRollPreset('name')}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'নামের ক্রমে' : 'By Name'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyRollPreset('current_order')}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'বর্তমান সারি অনুযায়ী ১..N' : 'Renumber List 1..N'}
+                  </button>
+                </div>
+
+                {duplicateCount > 0 && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      {lang === 'bn'
+                        ? `সতর্কতা: ${formatNumber(duplicateCount, 'bn')}টি একই রোল একাধিক শিক্ষার্থীর ঘরে আছে। সংরক্ষণের আগে রোল আলাদা করে নিতে পারেন।`
+                        : `Warning: ${duplicateCount} duplicate roll number(s) detected.`}
+                    </span>
+                  </div>
+                )}
+
+                {rollRows.length === 0 ? (
+                  <p className="text-center text-sm text-slate-500 py-8">
+                    {lang === 'bn'
+                      ? 'এই শ্রেণিতে কোনো সক্রিয় শিক্ষার্থী নেই।'
+                      : 'No active students in this class.'}
+                  </p>
+                ) : (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                          <th className="py-2 px-2.5 text-left font-semibold">
+                            {lang === 'bn' ? 'পজিশন' : 'Pos'}
+                          </th>
+                          <th className="py-2 px-2 text-left font-semibold">
+                            {lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student'}
+                          </th>
+                          <th className="py-2 px-2 text-center font-semibold">
+                            {lang === 'bn' ? 'বর্তমান' : 'Curr'}
+                          </th>
+                          <th className="py-2 px-2.5 text-right font-semibold">
+                            {lang === 'bn' ? 'নতুন রোল' : 'New Roll'}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {rollRows.map((row, idx) => {
+                          const isDup = (rollCounts.get(row.newRoll) || 0) > 1;
+                          const isModified = row.newRoll !== (Number(row.student.classRoll) || 0);
+                          return (
+                            <tr
+                              key={row.student.id}
+                              className={isModified ? 'bg-amber-50/40' : 'bg-white'}
+                            >
+                              <td className="py-2 px-2.5 whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1">
+                                  <span className="font-mono-tabular font-bold text-slate-500 w-5">
+                                    #{formatNumber(idx + 1, lang)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => moveRollRow(idx, -1)}
+                                    title={lang === 'bn' ? 'উপরে নিন' : 'Move up'}
+                                    className="p-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                  >
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === rollRows.length - 1}
+                                    onClick={() => moveRollRow(idx, 1)}
+                                    title={lang === 'bn' ? 'নিচে নিন' : 'Move down'}
+                                    className="p-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                  >
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="py-2 px-2 min-w-0">
+                                <p className="font-semibold text-slate-900 truncate">
+                                  {row.student.nameBn}
+                                </p>
+                                {row.result && (
+                                  <p className="text-[11px] text-slate-500">
+                                    {row.result.passed
+                                      ? lang === 'bn'
+                                        ? `পাশ · ${row.result.letterGrade} (${formatNumber(row.result.totalObtained, 'bn')})`
+                                        : `Pass · ${row.result.letterGrade} (${row.result.totalObtained})`
+                                      : lang === 'bn'
+                                        ? `অকৃতকার্য (${formatNumber(row.result.totalObtained, 'bn')})`
+                                        : `Fail (${row.result.totalObtained})`}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="py-2 px-2 text-center font-mono-tabular text-slate-600">
+                                {formatNumber(row.student.classRoll ?? '-', lang)}
+                              </td>
+                              <td className="py-2 px-2.5 text-right">
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={String(row.newRoll)}
+                                  onChange={(e) => {
+                                    const raw = Number(
+                                      toLatinDigits(e.target.value).replace(/[^\d]/g, '')
+                                    );
+                                    const val = Math.max(1, Math.min(5000, raw || 1));
+                                    setRollRows((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, newRoll: val } : item
+                                      )
+                                    );
+                                  }}
+                                  className={`w-16 px-2 py-1.5 text-right font-mono-tabular font-bold border rounded-md bg-white focus:outline-none ${
+                                    isDup
+                                      ? 'border-rose-400 text-rose-700 bg-rose-50'
+                                      : 'border-slate-300 text-[#092C44] focus:border-[#092C44]'
+                                  }`}
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-4 sm:px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-600">
+                  {lang === 'bn'
+                    ? `পরিবর্তিত: ${formatNumber(changedCount, 'bn')} জন`
+                    : `Modified: ${changedCount}`}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRollModalClass(null)}
+                    className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={rollBusy || rollRows.length === 0}
+                    onClick={handleSaveClassRolls}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>
+                      {rollBusy
+                        ? lang === 'bn'
+                          ? 'সংরক্ষণ হচ্ছে...'
+                          : 'Saving...'
+                        : lang === 'bn'
+                          ? 'রোল সংরক্ষণ করুন'
+                          : 'Save Rolls'}
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>

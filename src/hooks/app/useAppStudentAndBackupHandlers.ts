@@ -10,12 +10,15 @@ import {
   backfillStudentDirectory,
   exportFullWorkspaceBackup,
   logWorkspaceActivity,
+  promoteAllClassesAuto,
   promoteStudentsToClass,
   rebuildGuardianAccess,
   restoreFullWorkspaceBackup,
   restoreStudentAdmission,
   saveStudentAdmission,
   toggleStudentDocument,
+  updateClassRollsAndPositions,
+  type AutoClassPromotionBatch,
   type FullWorkspaceBackup,
 } from '../../lib/workspaceService';
 import type {
@@ -238,6 +241,60 @@ export function useAppStudentAndBackupHandlers(
     return count;
   };
 
+  const handlePromoteAllClasses = async (
+    batches: AutoClassPromotionBatch[]
+  ): Promise<number> => {
+    if (!workspace) return 0;
+    if (!verifyUnlockOrPrompt('সকল শ্রেণি অটো প্রোমোশন')) return 0;
+    const count = await promoteAllClassesAuto(
+      workspace.id,
+      verifiedEmail || 'স্টাফ (অফিস)',
+      hijriOffsetDays,
+      batches,
+      { academicYear: workspace.academicYear }
+    );
+    if (count > 0) {
+      refreshCachedCollections('students', 'studentDirectory', 'enrollmentHistory', 'classes');
+      const clsCount = batches.filter((b) => b.items.length > 0).length;
+      showToast(
+        lang === 'bn'
+          ? `${formatNumber(clsCount, 'bn')}টি শ্রেণির মোট ${formatNumber(count, 'bn')} জন শিক্ষার্থীর প্রোমোশন সম্পন্ন হয়েছে`
+          : `Promoted ${count} students across ${clsCount} classes`
+      );
+    }
+    return count;
+  };
+
+  const handleUpdateClassRolls = async (
+    cls: AcademicClass,
+    changes: Array<{ student: StudentAdmission; newRoll: number }>
+  ): Promise<number> => {
+    if (!workspace) return 0;
+    if (!verifyUnlockOrPrompt('রোল ও পজিশন বিন্যাস')) return 0;
+    const updated = await updateClassRollsAndPositions(
+      workspace.id,
+      verifiedEmail || 'স্টাফ (অফিস)',
+      hijriOffsetDays,
+      cls,
+      changes
+    );
+    if (updated > 0) {
+      refreshCachedCollections('students', 'studentDirectory', 'classes');
+      showToast(
+        lang === 'bn'
+          ? `${cls.nameBn}-তে ${formatNumber(updated, 'bn')} জন শিক্ষার্থীর রোল সংরক্ষণ হয়েছে`
+          : `Saved updated rolls for ${updated} students in ${cls.nameEn}`
+      );
+    } else {
+      showToast(
+        lang === 'bn'
+          ? 'কোনো রোলে পরিবর্তন করা হয়নি'
+          : 'No roll changes detected'
+      );
+    }
+    return updated;
+  };
+
   const handleDownloadFullBackup = async (password?: string) => {
     if (!workspace) return;
     try {
@@ -358,6 +415,8 @@ export function useAppStudentAndBackupHandlers(
     handleRemoveStudent,
     handleRestoreStudent,
     handlePromoteStudents,
+    handlePromoteAllClasses,
+    handleUpdateClassRolls,
     handleDownloadFullBackup,
     handleDownloadV2Backup,
     handleBackfillStudentDirectory,
