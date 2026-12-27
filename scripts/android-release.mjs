@@ -12,12 +12,81 @@
 // (epoch-seconds/10 was ~179,700,000 in Dec 2026) and far below Android's
 // 2,100,000,000 limit. Re-running CI for the same commit reproduces the
 // exact same version; every merge to main increases it.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const PACKAGE_ID = 'com.annahda.madrasa.portal';
 export const VERSION_CODE_BASE = 200_000_000;
 export const VERSION_CODE_MAX = 2_100_000_000;
+
+
+const SAVE_PLUGIN_JAVA = `package com.annahda.madrasa.portal;
+import android.content.ContentValues;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.widget.Toast;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.OutputStream;
+@CapacitorPlugin(name = "AnNahdaGoogleAuth")
+public class SaveDocumentPlugin extends Plugin {
+    @PluginMethod
+    public void saveDocument(PluginCall call) {
+        String filename = call.getString("filename", "document.pdf");
+        String base64 = call.getString("contentBase64", "");
+        String content = call.getString("content", "");
+        String mimeType = call.getString("mimeType", "application/pdf");
+        try {
+            byte[] bytes = base64 != null && !base64.isEmpty()
+                ? Base64.decode(base64, Base64.DEFAULT)
+                : content.getBytes("UTF-8");
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+            values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/An-Nahda");
+            Uri uri = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) { call.reject("save/failed"); return; }
+            try (OutputStream out = getContext().getContentResolver().openOutputStream(uri)) {
+                if (out == null) { call.reject("save/failed"); return; }
+                out.write(bytes);
+            }
+            getActivity().runOnUiThread(() -> Toast.makeText(getContext(), "\u09a1\u09be\u0989\u09a8\u09b2\u09cb\u09a1 \u09b9\u09af\u09bc\u09c7\u099b\u09c7: " + filename, Toast.LENGTH_LONG).show());
+            JSObject ret = new JSObject();
+            ret.put("filename", filename);
+            ret.put("folder", "Downloads/An-Nahda");
+            ret.put("uri", uri.toString());
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("save/failed", e);
+        }
+    }
+}
+`;
+
+function injectNativeSavePlugin(gradlePath) {
+  const appDir = dirname(dirname(gradlePath));
+  const pkgDir = join(appDir, 'src/main/java/com/annahda/madrasa/portal');
+  mkdirSync(pkgDir, { recursive: true });
+  writeFileSync(join(pkgDir, 'SaveDocumentPlugin.java'), SAVE_PLUGIN_JAVA);
+  const mainPath = join(pkgDir, 'MainActivity.java');
+  if (existsSync(mainPath)) {
+    let main = readFileSync(mainPath, 'utf8');
+    if (!main.includes('SaveDocumentPlugin')) {
+      main = main.replace(
+        'public class MainActivity extends BridgeActivity {',
+        'public class MainActivity extends BridgeActivity {\n    @Override public void onCreate(android.os.Bundle savedInstanceState) { registerPlugin(SaveDocumentPlugin.class); super.onCreate(savedInstanceState); }'
+      );
+      writeFileSync(mainPath, main);
+    }
+  }
+  console.log('Injected native PDF save plugin');
+}
 
 export function computeAndroidVersion(commitCount) {
   const count = Number(commitCount);
@@ -162,6 +231,7 @@ function main(argv) {
       versionName,
     });
     writeFileSync(path, patched);
+    injectNativeSavePlugin(path);
     console.log(`Patched ${path}: versionCode=${versionCode} versionName=${versionName} package=${PACKAGE_ID}`);
   } else if (command === 'verify-badging') {
     const [versionCode, versionName] = args;
