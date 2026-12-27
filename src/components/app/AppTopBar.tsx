@@ -125,10 +125,11 @@ export function AppTopBar({ app }: { app: AppCtx }) {
             <button
               type="button"
               onClick={() => {
+                const totalDocs = students.length + classes.length + routines.length + holidays.length + notices.length;
                 const ok = window.confirm(
                   lang === 'bn'
-                    ? 'শুধু বদলানো অংশগুলো আনা হবে। আনুমানিক রিড: বদল না থাকলে ০, বদল থাকলে শুধু বদলানো কয়েকটি। চালাবেন?'
-                    : 'Only changed data will be fetched. Estimated reads: 0 if nothing changed, otherwise only the changed few. Continue?'
+                    ? `শুধু বদলানো অংশগুলো আনা হবে। ফুল হিসাব: ছাত্র ${students.length} + শ্রেণি ${classes.length} + রুটিন ${routines.length} + ছুটি ${holidays.length} + নোটিশ ${notices.length} = মোট ${totalDocs}টি রেকর্ড যাচাই হবে, বদল না থাকলে রিড ০, বদল থাকলে শুধু বদলানো রেকর্ডের সমান রিড। চালাবেন?`
+                    : `Only changed data will be fetched. Full count: students ${students.length} + classes ${classes.length} + routines ${routines.length} + holidays ${holidays.length} + notices ${notices.length} = ${totalDocs} records checked; 0 reads if nothing changed, otherwise reads equal to changed records. Continue?`
                 );
                 if (ok) void handleManualSync();
               }}
