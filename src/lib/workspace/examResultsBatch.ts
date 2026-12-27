@@ -58,8 +58,29 @@ export async function commitExamResultsBatchDirect(
         merge: true,
       });
     }
+    // প্যাকেট ব্যবস্থা: এক ক্লাসের সব নম্বর এক রেকর্ডেও রাখা হয়,
+    // যাতে পড়ার সময় ১ রিডে পুরো ক্লাস আসে। পুরনো রেকর্ডও থাকে।
+    const packetBatch = fsWriteBatch(db);
+    const byClass = new Map<string, Record<string, unknown>>();
+    for (const row of slice) {
+      const classId = String((row.payload as { classId?: unknown }).classId || 'unknown');
+      const term = String((row.payload as { term?: unknown }).term || 'annual');
+      const year = String((row.payload as { examYear?: unknown }).examYear || '');
+      const key = `${classId}_${year}_${term}`;
+      const packet = byClass.get(key) || {};
+      packet[row.resultId] = row.payload;
+      byClass.set(key, packet);
+    }
+    for (const [key, packet] of byClass) {
+      packetBatch.set(
+        doc(db, 'workspaces', workspaceId, 'examResultPackets', key),
+        { results: packet, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+    }
     await batch.commit();
-    recordUsageWrites(slice.length);
+    await packetBatch.commit();
+    recordUsageWrites(slice.length + byClass.size);
     committed += slice.length;
   }
   return committed;
