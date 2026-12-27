@@ -1,3 +1,4 @@
+// স্থায়ী — বদলানো নিষেধ: অ্যাপে সরাসরি PDF ডাউনলোডের ব্যবস্থা। কেউ এখানে হাত দেবে না।
 // Universal Print + Mobile WebView / APK Printable HTML & PDF Export Helper
 import type { LangMode } from '../types/madrasa';
 import { getAssetUrl, isNativeAndroidApp } from './appVersion';

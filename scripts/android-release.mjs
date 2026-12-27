@@ -1,3 +1,4 @@
+// স্থায়ী — বদলানো নিষেধ: APK-তে PDF সরাসরি Download/An-Nahda ফোল্ডারে সেভ ও ব্যাক বাটনের ব্যবস্থা। কেউ এখানে হাত দেবে না।
 // Android release identity helpers.
 //
 // PERMANENT IDENTITY — never change PACKAGE_ID. Android treats a different
