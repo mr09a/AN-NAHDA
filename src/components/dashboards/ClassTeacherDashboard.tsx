@@ -1,4 +1,5 @@
 // এই ফাইলটি নতুন শিক্ষাবর্ষের শ্রেণি শিক্ষকের ড্যাশবোর্ড (নির্ধারিত শ্রেণি, রুটিন, নম্বর এন্ট্রি, নোটিশ ও অভিভাবক বার্তা) দেখায়।
+import { TeacherPanelSection } from './TeacherPanelSection';
 import { Award, Calendar, Mail, Users } from 'lucide-react';
 import { formatNumber } from '../../lib/i18n';
 import type { RoleDashboardCtx } from './useRoleDashboardData';
@@ -21,6 +22,7 @@ export function ClassTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
   return (
     <div className="space-y-5">
       {previewBanner}
+        <TeacherPanelSection lang={lang} />
 
       <section className="rounded-2xl bg-gradient-to-br from-[#092C44] via-[#0E3D5E] to-[#136F46] p-5 sm:p-6 text-white">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">

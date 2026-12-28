@@ -1,4 +1,5 @@
 // এই ফাইলটি বিষয় শিক্ষকের ড্যাশবোর্ড, লাইভ পিরিয়ড রাডার ও রুটিন গ্রিড প্রদর্শন করে।
+import { TeacherPanelSection } from './TeacherPanelSection';
 import { SubjectTeacherKpis } from './SubjectTeacherKpis';
 import { SubjectTeacherScheduleGrid } from "./SubjectTeacherScheduleGrid";
 import {
@@ -202,6 +203,7 @@ export function SubjectTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
     return (
       <div className="space-y-5 animate-crest-fade-up">
         {previewBanner}
+        <TeacherPanelSection lang={lang} />
 
         {/* Official Emerald-Navy Teacher Command Hero */}
         <section className="rounded-2xl bg-gradient-to-br from-[#092C44] via-[#0E3D5E] to-[#136F46] text-white p-5 sm:p-6">

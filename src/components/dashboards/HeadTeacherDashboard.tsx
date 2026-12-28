@@ -1,4 +1,5 @@
 // এই ফাইলটি প্রধান শিক্ষকের নতুন শিক্ষাবর্ষের ড্যাশবোর্ড (ভর্তি, শ্রেণি-রোল, ফি, হিসাব, ফলাফল তদারকি ও দ্রুত অ্যাকশন) দেখায়।
+import { TeacherPanelSection } from './TeacherPanelSection';
 import {
   Activity,
   Award,
@@ -77,6 +78,7 @@ export function HeadTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
   return (
     <div className="space-y-5">
       {previewBanner}
+        <TeacherPanelSection lang={lang} />
 
       <section className="rounded-2xl bg-gradient-to-br from-[#092C44] via-[#0E3D5E] to-[#136F46] p-5 sm:p-6 text-white">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
