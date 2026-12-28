@@ -298,37 +298,464 @@ export function RoutineView({
     }
     return (
       <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse border border-slate-300 text-xs">
+          <thead>
+            <tr className="bg-slate-100 border-b border-slate-300 text-[#092C44] font-bold">
+              <th className="py-2.5 px-2.5 border-r border-slate-300 text-center w-16">
+                {lang === 'bn' ? 'পিরিয়ড' : 'Period'}
+              </th>
+              {data.workDays.map((d) => (
+                <th
+                  key={d.key}
+                  className="py-2.5 px-2.5 border-r border-slate-300 last:border-r-0 text-center"
+                >
+                  {lang === 'bn' ? d.bn : d.en}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-300">
+            {data.periods.map((periodNum) => (
+              <tr key={periodNum}>
+                <td className="py-2.5 px-2 border-r border-slate-300 bg-slate-50 text-center font-mono-tabular font-bold text-[#092C44]">
+                  {formatNumber(periodNum, lang)}
+                </td>
+                {data.workDays.map((d) => {
+                  const cellSlots = data.map.get(`${d.key}_${periodNum}`) || [];
+                  return (
+                    <td
+                      key={d.key}
+                      className="py-2 px-2.5 border-r border-slate-300 last:border-r-0 align-top min-w-[115px]"
+                    >
+                      {cellSlots.length ? (
+                        <div className="space-y-1.5">
+                          {cellSlots.map((slot) => (
+                            <div key={slot.id} className="space-y-0.5">
+                              <p className="font-bold text-slate-900">
+                                {lang === 'bn'
+                                  ? slot.subjectBn
+                                  : slot.subjectEn || slot.subjectBn}
+                              </p>
+                              <p className="text-xs font-medium text-[#136F46]">
+                                {variant === 'teacher'
+                                  ? (() => {
+                                      const cls = classMap.get(slot.classId);
+                                      return cls
+                                        ? lang === 'bn'
+                                          ? cls.nameBn
+                                          : cls.nameEn
+                                        : slot.classId;
+                                    })()
+                                  : slot.teacherName}
+                              </p>
+                              <p className="text-xs font-mono-tabular text-slate-500">
+                                {slot.startTime}–{slot.endTime}
+                                {slot.room ? ` · ${slot.room}` : ''}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  const conflictMap = useMemo(() => buildRoutineConflictMap(routines), [routines]);
+
+  const conflictHighlights = useMemo(() => {
+    const items: Array<{
+      id: string;
+      dayOfWeek: WeekdayKey;
+      dayLabel: string;
+      periodOrder: number;
+      type: 'teacher' | 'room' | 'class';
+      matchedValue: string;
+      otherSubjectBn: string;
+      classIdA: string;
+      classA: string;
+      classB: string;
+    }> = [];
+    const seenPairs = new Set<string>();
+    for (const r of routines) {
+      const list = conflictMap.get(r.id);
+      if (!list) continue;
+      for (const c of list) {
+        const pairKey = [r.id, c.otherEntryId].sort().join('_') + '_' + c.type;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+        const dayObj = WEEKDAY_OPTIONS.find((w) => w.key === r.dayOfWeek);
+        const clsA = classMap.get(r.classId);
+        const clsB = classMap.get(c.otherClassId);
+        items.push({
+          id: pairKey,
+          dayOfWeek: r.dayOfWeek,
+          dayLabel: dayObj ? (lang === 'bn' ? dayObj.bn : dayObj.en) : r.dayOfWeek,
+          periodOrder: r.periodOrder,
+          type: c.type,
+          matchedValue: c.matchedValue,
+          otherSubjectBn: c.otherSubjectBn,
+          classIdA: r.classId,
+          classA: clsA ? (lang === 'bn' ? clsA.nameBn : clsA.nameEn) : r.classId,
+          classB: clsB ? (lang === 'bn' ? clsB.nameBn : clsB.nameEn) : c.otherClassId,
+        });
+      }
+    }
+    return items;
+  }, [routines, conflictMap, classMap, lang]);
+
+  const draftConflicts = useMemo(() => {
+    if (!modalOpen) return [];
+    return findRoutineConflictsForEntry(
+      {
+        id: editingEntry?.id || null,
+        dayOfWeek: formDay,
+        periodOrder: Math.max(1, Math.min(20, parseInt(toLatinDigits(formPeriod), 10) || 1)),
+        startTime: formStartTime.trim() || '09:00',
+        endTime: formEndTime.trim() || '09:15',
+        classId: formClassId,
+        teacherName: formTeacherName,
+        room: formRoom,
+        subjectBn: formSubjectBn,
+      },
+      routines
+    );
+  }, [
+    modalOpen,
+    editingEntry?.id,
+    formDay,
+    formPeriod,
+    formStartTime,
+    formEndTime,
+    formClassId,
+    formTeacherName,
+    formRoom,
+    formSubjectBn,
+    routines,
+  ]);
+
+  const openAddModal = (presetClassId?: string, presetDay?: WeekdayKey) => {
+    if (!canEdit) {
+      onPromptUnlock();
+      return;
+    }
+    setEditingEntry(null);
+    setFormClassId(presetClassId || selectedClassId || sortedClasses[0]?.id || 'class-6');
+    setFormDay(presetDay || (selectedDay === 'all' ? 'sat' : selectedDay));
+    const existingPeriods = routines.filter(
+      (r) =>
+        r.classId === (presetClassId || selectedClassId) &&
+        r.dayOfWeek === (presetDay || (selectedDay === 'all' ? 'sat' : selectedDay))
+    );
+    const nextPeriod = existingPeriods.length > 0
+      ? Math.max(...existingPeriods.map((p) => p.periodOrder)) + 1
+      : 1;
+    const clampedPeriod = Math.min(10, nextPeriod);
+    const [suggestedStart, suggestedEnd] = STANDARD_ROUTINE_TIME_SLOTS[clampedPeriod] || ['14:00', '14:45'];
+    setFormPeriod(String(clampedPeriod));
+    setFormStartTime(suggestedStart);
+    setFormEndTime(suggestedEnd);
+    setFormSubjectBn('');
+    setFormSubjectEn('');
+    setFormTeacherName(selectedTeacher !== 'all' ? selectedTeacher : '');
+    setFormTeacherEmail('');
+    setFormRoom('');
+    setActionError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (entry: RoutineEntry) => {
+    if (!canModifyClass(entry.classId)) {
+      onPromptUnlock();
+      return;
+    }
+    setEditingEntry(entry);
+    setFormDay(entry.dayOfWeek);
+    setFormPeriod(String(entry.periodOrder));
+    setFormStartTime(entry.startTime);
+    setFormEndTime(entry.endTime);
+    setFormClassId(entry.classId);
+    setFormSubjectBn(entry.subjectBn);
+    setFormSubjectEn(entry.subjectEn);
+    setFormTeacherName(entry.teacherName);
+    setFormTeacherEmail(entry.teacherEmail);
+    setFormRoom(entry.room);
+    setActionError(null);
+    setModalOpen(true);
+  };
+
+  useEffect(() => {
+    setConfirmConflictSave(false);
+  }, [
+    modalOpen,
+    formDay,
+    formPeriod,
+    formStartTime,
+    formEndTime,
+    formClassId,
+    formTeacherName,
+    formTeacherEmail,
+    formRoom,
+  ]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formSubjectBn.trim() || !formTeacherName.trim()) return;
+    const hasTeacherConflict = draftConflicts.some((c) => c.type === 'teacher');
+    if (hasTeacherConflict && !confirmConflictSave) {
+      setConfirmConflictSave(true);
+      setActionError(
+        lang === 'bn'
+          ? 'শিক্ষকের সময়-সংঘর্ষ পাওয়া গেছে। অন্য ক্লাসের রুটিন বদলানো হয়নি — তবুও সেভ করতে চাইলে আবার “সংঘর্ষ জেনেও সংরক্ষণ করুন” চাপুন।'
+          : 'Teacher time conflict detected. Existing routines were not modified — click confirm again if you still want to save.'
+      );
+      return;
+    }
+    setSaving(true);
+    setActionError(null);
+    try {
+      await onSaveRoutine(editingEntry?.id || null, {
+        dayOfWeek: formDay,
+        periodOrder: Math.max(1, Math.min(20, parseInt(toLatinDigits(formPeriod), 10) || 1)),
+        startTime: formStartTime.trim() || '09:00',
+        endTime: formEndTime.trim() || '09:15',
+        classId: formClassId,
+        subjectBn: formSubjectBn.trim(),
+        subjectEn: formSubjectEn.trim() || formSubjectBn.trim(),
+        teacherName: formTeacherName.trim(),
+        teacherEmail: formTeacherEmail.trim(),
+        room: formRoom.trim(),
+      });
+      setModalOpen(false);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'রুটিন সংরক্ষণ করা যায়নি'
+            : 'Failed to save routine entry'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // বোতাম চাপলেই লোড নয়: আগে সতর্কতা দেখিয়ে সম্মতি নাও, কারণ টেমপ্লেট
+  // বসলে ওই শ্রেণির হাতে-ঠিক-করা পুরনো রুটিন মুছে/বদলে যাবে।
+  const requestSeedRoutine = () => {
+    if (!canModifyClass(selectedClassId)) {
+      onPromptUnlock();
+      return;
+    }
+    setActionError(null);
+    setConfirmSeedClassId(selectedClassId);
+  };
+
+  const handleSeedRoutine = async () => {
+    const classId = confirmSeedClassId;
+    if (!classId) return;
+    if (!canModifyClass(classId)) {
+      setConfirmSeedClassId(null);
+      onPromptUnlock();
+      return;
+    }
+    setSeeding(true);
+    setActionError(null);
+    try {
+      await onSeedDefaultRoutine(classId);
+      setConfirmSeedClassId(null);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'আদর্শ রুটিন লোড করা যায়নি'
+            : 'Failed to seed default routine'
+      );
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setDeletingId(id);
+    setActionError(null);
+    try {
+      await onDeleteRoutine(id);
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'রুটিন এন্ট্রি মুছে ফেলা যায়নি'
+            : 'Failed to delete entry'
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const selectedClass = classMap.get(selectedClassId);
+  const confirmSeedClass = confirmSeedClassId
+    ? classMap.get(confirmSeedClassId)
+    : undefined;
+  const confirmSeedExistingCount = confirmSeedClassId
+    ? routines.filter((r) => r.classId === confirmSeedClassId).length
+    : 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Header Control Bar */}
+      <section className={`${weeklyMatrixOpen ? 'no-print ' : ''}bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4`}>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+          <div>
+            <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-[#092C44]" />
+              <span>
+                {lang === 'bn'
+                  ? 'ক্লাস রুটিন ও শিক্ষক সময়সূচি'
+                  : 'Class Routine & Teacher Schedule'}
+              </span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              {lang === 'bn'
+                ? 'কোন শিক্ষক কোন শ্রেণিতে কখন ও কোন কক্ষে ক্লাস নেবেন তা দেখুন ও পরিচালনা করুন'
+                : 'Manage weekly class timetables and see which teacher teaches which class & time'}
+            </p>
+          </div>
+
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => { setPrintMode('class'); setWeeklyMatrixOpen(true); }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'শ্রেণির রুটিন ছাপান' : 'Print Class Routine'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPrintMode('teacher'); setWeeklyMatrixOpen(true); }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'শিক্ষকের রুটিন ছাপান' : 'Print Teacher Routine'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPrintMode('all'); setWeeklyMatrixOpen(true); }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'সব ক্লাস ছাপান' : 'Print All Classes'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportRoutineCsv(routines, classes, lang, onNotify)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                triggerSmartPrint({
+                  targetElement: routineTableRef.current,
+                  title: `${madrasaName} - Routine`,
+                  lang,
+                  onNotify,
+                })
+              }
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
+            </button>
+            {canEdit && routines.length > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = window.confirm(
+                    lang === 'bn'
+                      ? `পুরনো রুটিনের সব ${routines.length}টি পিরিয়ড মুছে ফেলা হবে। ক্লাস টিচারদের নাম টিচার তালিকায় থাকবে। নতুন সেশনে সহজে রুটিন তৈরি করা যাবে। মুছবেন?`
+                      : `All ${routines.length} old routine periods will be deleted. Class teachers stay in the teacher list. Delete?`
+                  );
+                  if (!ok) return;
+                  const typed = window.prompt(lang === 'bn' ? 'নিশ্চিত হতে "মুছুন" লিখুন' : 'Type DELETE to confirm');
+                  if (typed !== (lang === 'bn' ? 'মুছুন' : 'DELETE')) return;
+                  const ok2 = window.confirm(lang === 'bn' ? 'শেষবার জিজ্ঞেস করছি — সত্যিই সব পুরনো রুটিন মুছবেন? ফেরত আনা যাবে না।' : 'Final confirmation — delete all old routine?');
+                  if (!ok2) return;
+                  for (const r of routines) await onDeleteRoutine(r.id);
+                  onNotify?.(lang === 'bn' ? 'পুরনো রুটিন মুছে ফেলা হয়েছে' : 'Old routine deleted');
+                }}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+              >
+                <span>{lang === 'bn' ? 'পুরনো রুটিন মুছুন' : 'Delete Old Routine'}</span>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => openAddModal()}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'নতুন ক্লাস / পিরিয়ড যোগ' : 'Add Class Slot'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {canEdit && (
+          <section className="no-print bg-[#092C44] text-white rounded-xl p-4 sm:p-5 space-y-3">
+            <h3 className="text-sm font-bold">{lang === 'bn' ? 'আদর্শ রুটিন তৈরি করুন' : 'Build Ideal Routine'}</h3>
+            <p className="text-xs text-white/80">
+              {lang === 'bn'
+                ? 'সব শিক্ষক একসঙ্গে বসে ক্লাস বেছে নিন, তারপর পিরিয়ড যোগ করুন। শিক্ষকের নাম তালিকা থেকে বেছে নিলেই হবে, একই সময়ে দুই ক্লাস হলে সতর্ক করবে।'
+                : 'Pick a class together, then add periods. Choose teachers from the list; conflicts are warned.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {sortedClasses.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => { setSelectedClassId(c.id); openAddModal(c.id); }}
+                  className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-white text-[#092C44] rounded-lg hover:bg-amber-100 cursor-pointer"
+                >
+                  {lang === 'bn' ? c.nameBn : c.nameEn}
+                </button>
+              ))}
+            </div>
+            <div className="overflow-x-auto">
               {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
                 <div key={w.key} className="mb-4">
                   <h4 className="text-xs font-bold mb-1">{w[lang]}</h4>
                   <table className="w-full text-[11px] border-collapse">
-                    <thead>
-                      <tr>
-                        <th className="border border-white/30 px-2 py-1 text-left">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
-                        {[1,2,3,4,5,6,7,8].map((n) => (
-                          <th key={n} className="border border-white/30 px-2 py-1">{lang === 'bn' ? `পিরিয়ড ${n}` : `Period ${n}`}</th>
-                        ))}
-                      </tr>
-                    </thead>
+                    <thead><tr>
+                      <th className="border border-white/30 px-2 py-1 text-left">{lang === 'bn' ? 'শ্রেণি' : 'Class'}</th>
+                      {[1,2,3,4,5,6,7,8].map((n) => (<th key={n} className="border border-white/30 px-2 py-1">{lang === 'bn' ? `পিরিয়ড ${n}` : `Period ${n}`}</th>))}
+                    </tr></thead>
                     <tbody>
                       {sortedClasses.map((c) => (
                         <tr key={c.id}>
                           <td className="border border-white/30 px-2 py-1 font-semibold whitespace-nowrap">{lang === 'bn' ? c.nameBn : c.nameEn}</td>
                           {[1,2,3,4,5,6,7,8].map((n) => {
                             const entry = routines.find((r) => r.classId === c.id && r.dayOfWeek === w.key && r.periodOrder === n);
-                            const conflict = entry && routines.some((r) => r.id !== entry.id && r.dayOfWeek === w.key && r.periodOrder === n && r.teacherName.trim() === entry.teacherName.trim() && entry.teacherName.trim());
+                            const conflict = entry && entry.teacherName.trim() && routines.some((r) => r.id !== entry.id && r.dayOfWeek === w.key && r.periodOrder === n && r.teacherName.trim() === entry.teacherName.trim());
                             return (
                               <td key={n} className={`border border-white/30 p-0 ${conflict ? 'bg-red-500/40' : ''}`}>
-                                <button
-                                  type="button"
-                                  onClick={() => entry ? openEditModal(entry) : openAddModal(c.id, w.key)}
-                                  className="w-full min-h-[44px] px-1 py-1 text-left hover:bg-white/10 cursor-pointer"
-                                >
-                                  {entry ? (
-                                    <span>{entry.subjectBn}<br /><span className="text-white/70">{entry.teacherName}</span>{conflict ? <span className="block text-red-200 font-bold">{lang === 'bn' ? 'সংঘর্ষ!' : 'Conflict!'}</span> : null}</span>
-                                  ) : (
-                                    <span className="text-white/50">+</span>
-                                  )}
+                                <button type="button" onClick={() => entry ? openEditModal(entry) : openAddModal(c.id, w.key)} className="w-full min-h-[44px] px-1 py-1 text-left hover:bg-white/10 cursor-pointer">
+                                  {entry ? (<span>{entry.subjectBn}<br /><span className="text-white/70">{entry.teacherName}</span>{conflict ? <span className="block text-red-200 font-bold">{lang === 'bn' ? 'সংঘর্ষ!' : 'Conflict!'}</span> : null}</span>) : (<span className="text-white/50">+</span>)}
                                 </button>
                               </td>
                             );
