@@ -180,6 +180,10 @@ export function RoutineView({
   // Unique teachers across routine entries + registered staff members
   const teacherList = useMemo(() => {
     const map = new Map<string, { name: string; count: number; classes: Set<string> }>();
+    // ক্লাস টিচাররা সবসময় টিচার তালিকায় থাকবেন, রুটিন খালি থাকলেও।
+    for (const name of ['নীলুফা', 'রেজাউল করিম', 'উম্মে হাবিবা', 'ছাব্বির ইসলাম', 'জেরিন', 'মোক্তার ইসলাম', 'সেকেন্দার আলী', 'আল আমিন', 'মোঃ শহিদুজ্জামান', 'দুলি আক্তার']) {
+      if (!map.has(name)) map.set(name, { name, count: 0, classes: new Set<string>() });
+    }
     for (const r of routines) {
       const name = r.teacherName.trim();
       if (!isAssignedTeacherName(name)) continue;
