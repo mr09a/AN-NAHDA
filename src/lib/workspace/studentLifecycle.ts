@@ -5,6 +5,7 @@ import { getDualCalendarSnapshot } from '../calendar';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { computeDocStatus, getApplicableDocs } from '../i18n';
 import { normalizeAcademicYear } from '../enrollmentHistory';
+import { getNextPromotionYear } from '../promotionLifecycle';
 import { buildEnrollmentHistoryWriteData } from './enrollmentAndDirectory';
 import {
   fsDeleteDoc,
@@ -298,7 +299,9 @@ export async function promoteStudentsToClass(
   options?: { academicYear?: string }
 ): Promise<number> {
   if (items.length === 0) return 0;
-  const academicYear = normalizeAcademicYear(options?.academicYear);
+  const fromYear = normalizeAcademicYear(options?.academicYear);
+  const toYear = getNextPromotionYear(fromYear);
+  const batchId = generateCleanId('promo');
   const path = `workspaces/${workspaceId}/students`;
   const hasUid = Boolean(auth.currentUser?.uid);
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
@@ -312,17 +315,28 @@ export async function promoteStudentsToClass(
       for (const item of slice) {
         const sRef = doc(db, path, item.student.id);
         const newRoll = Math.max(1, Math.min(5000, Math.round(Number(item.newRoll) || 1)));
-        const nextStudentType = item.markAsExisting
-          ? 'existing'
-          : item.student.studentType === 'existing'
-            ? 'existing'
-            : 'new';
+        const oldRoll = Math.max(1, Math.min(5000, Math.round(Number(item.student.classRoll) || 1)));
+        const oldType: 'existing' | 'new' =
+          item.student.studentType === 'existing' ? 'existing' : 'new';
+        const nextStudentType: 'existing' | 'new' = item.markAsExisting ? 'existing' : oldType;
+        const oldEnrollmentId = item.student.currentEnrollmentId || '';
         const enrId = generateCleanId('enr');
+        const promoSnapshot = {
+          promotedFromClassId: fromClass.id,
+          promotedFromRoll: oldRoll,
+          promotedFromYear: fromYear,
+          promotedToYear: toYear,
+          promotedAt: cal.dateKey,
+          promotedFromStudentType: oldType,
+          previousEnrollmentId: oldEnrollmentId,
+          promotionBatchId: batchId,
+        };
         const updates: Record<string, unknown> = {
           classId: toClass.id,
           classRoll: newRoll,
-          academicYear,
+          academicYear: toYear,
           enrollmentStatus: 'active',
+          ...promoSnapshot,
           updatedAt: serverTimestamp(),
         };
         if (item.markAsExisting) updates.studentType = 'existing';
@@ -342,9 +356,10 @@ export async function promoteStudentsToClass(
               nameEn: sanitizeText(item.student.nameEn || '', 120),
               section: sanitizeText(item.student.section || 'ক', 40),
               admissionDate: sanitizeText(item.student.admissionDate || cal.dateKey, 30),
-              academicYear,
+              academicYear: toYear,
               enrollmentStatus: 'active',
-              currentEnrollmentId: hasUid ? enrId : item.student.currentEnrollmentId || '',
+              ...promoSnapshot,
+              currentEnrollmentId: hasUid ? enrId : oldEnrollmentId,
             },
             serverTimestamp()
           )
@@ -355,7 +370,7 @@ export async function promoteStudentsToClass(
             doc(db, 'workspaces', workspaceId, 'enrollmentHistory', enrId),
             buildEnrollmentHistoryWriteData({
               studentId: item.student.id,
-              academicYear,
+              academicYear: toYear,
               classId: toClass.id,
               section: item.student.section || 'ক',
               classRoll: newRoll,
@@ -363,8 +378,8 @@ export async function promoteStudentsToClass(
               status: 'promoted',
               eventType: 'promoted',
               startDate: cal.dateKey,
-              previousEnrollmentId: item.student.currentEnrollmentId || '',
-              reason: `${fromClass.nameBn} থেকে ${toClass.nameBn}-তে উত্তীর্ণ`,
+              previousEnrollmentId: oldEnrollmentId,
+              reason: `${fromClass.nameBn} থেকে ${toClass.nameBn}-তে উত্তীর্ণ (${fromYear}→${toYear})`,
               hijriOffsetDays,
             })
           );
@@ -381,8 +396,8 @@ export async function promoteStudentsToClass(
       locationEn: 'Class Promotion',
       actionType: 'promotion',
       classId: toClass.id,
-      summaryBn: `${fromClass.nameBn} থেকে ${count} জন শিক্ষার্থী ${toClass.nameBn}-তে উত্তীর্ণ হয়েছে`,
-      summaryEn: `Promoted ${count} students from ${fromClass.nameEn} to ${toClass.nameEn}`,
+      summaryBn: `${fromClass.nameBn} থেকে ${count} জন শিক্ষার্থী ${toClass.nameBn}-তে উত্তীর্ণ হয়েছে (${fromYear}→${toYear})`,
+      summaryEn: `Promoted ${count} students from ${fromClass.nameEn} to ${toClass.nameEn} (${fromYear}→${toYear})`,
       scope: 'academic',
       actorName,
       hijriOffsetDays,
@@ -437,7 +452,9 @@ export async function promoteAllClassesAuto(
   }
   if (flatOps.length === 0) return 0;
 
-  const academicYear = normalizeAcademicYear(options?.academicYear);
+  const fromYear = normalizeAcademicYear(options?.academicYear);
+  const toYear = getNextPromotionYear(fromYear);
+  const batchId = generateCleanId('promo');
   const path = `workspaces/${workspaceId}/students`;
   const hasUid = Boolean(auth.currentUser?.uid);
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
@@ -451,20 +468,35 @@ export async function promoteAllClassesAuto(
       for (const op of slice) {
         const sRef = doc(db, path, op.student.id);
         const newRoll = Math.max(1, Math.min(5000, Math.round(Number(op.newRoll) || 1)));
+        const oldRoll = Math.max(1, Math.min(5000, Math.round(Number(op.student.classRoll) || 1)));
+        const oldType: 'existing' | 'new' =
+          op.student.studentType === 'existing' ? 'existing' : 'new';
         const nextClassId = op.graduate ? op.fromClass.id : (op.toClass?.id || op.fromClass.id);
         const nextStatus: EnrollmentStatus = op.graduate ? 'graduated' : 'active';
-        const nextStudentType = op.markAsExisting
-          ? 'existing'
-          : op.student.studentType === 'existing'
-            ? 'existing'
-            : 'new';
+        const nextYear = op.graduate ? fromYear : toYear;
+        const nextStudentType: 'existing' | 'new' = op.markAsExisting ? 'existing' : oldType;
+        const oldEnrollmentId = op.student.currentEnrollmentId || '';
         const enrId = generateCleanId('enr');
+
+        const promoSnapshot = op.graduate
+          ? {}
+          : {
+              promotedFromClassId: op.fromClass.id,
+              promotedFromRoll: oldRoll,
+              promotedFromYear: fromYear,
+              promotedToYear: toYear,
+              promotedAt: cal.dateKey,
+              promotedFromStudentType: oldType,
+              previousEnrollmentId: oldEnrollmentId,
+              promotionBatchId: batchId,
+            };
 
         const updates: Record<string, unknown> = {
           classId: nextClassId,
           classRoll: newRoll,
-          academicYear,
+          academicYear: nextYear,
           enrollmentStatus: nextStatus,
+          ...promoSnapshot,
           updatedAt: serverTimestamp(),
         };
         if (op.markAsExisting) updates.studentType = 'existing';
@@ -484,9 +516,10 @@ export async function promoteAllClassesAuto(
               nameEn: sanitizeText(op.student.nameEn || '', 120),
               section: sanitizeText(op.student.section || 'ক', 40),
               admissionDate: sanitizeText(op.student.admissionDate || cal.dateKey, 30),
-              academicYear,
+              academicYear: nextYear,
               enrollmentStatus: nextStatus,
-              currentEnrollmentId: hasUid ? enrId : op.student.currentEnrollmentId || '',
+              ...promoSnapshot,
+              currentEnrollmentId: hasUid ? enrId : oldEnrollmentId,
             },
             serverTimestamp()
           )
@@ -497,7 +530,7 @@ export async function promoteAllClassesAuto(
             doc(db, 'workspaces', workspaceId, 'enrollmentHistory', enrId),
             buildEnrollmentHistoryWriteData({
               studentId: op.student.id,
-              academicYear,
+              academicYear: nextYear,
               classId: nextClassId,
               section: op.student.section || 'ক',
               classRoll: newRoll,
@@ -506,10 +539,10 @@ export async function promoteAllClassesAuto(
               eventType: op.graduate ? 'graduated' : 'promoted',
               startDate: cal.dateKey,
               endDate: op.graduate ? cal.dateKey : '',
-              previousEnrollmentId: op.student.currentEnrollmentId || '',
+              previousEnrollmentId: oldEnrollmentId,
               reason: op.graduate
-                ? `${op.fromClass.nameBn} থেকে পাঠ সমাপ্ত / উত্তীর্ণ`
-                : `${op.fromClass.nameBn} থেকে ${op.toClass?.nameBn || ''}-তে উত্তীর্ণ`,
+                ? `${op.fromClass.nameBn} থেকে পাঠ সমাপ্ত / উত্তীর্ণ (${fromYear})`
+                : `${op.fromClass.nameBn} থেকে ${op.toClass?.nameBn || ''}-তে উত্তীর্ণ (${fromYear}→${toYear})`,
               hijriOffsetDays,
             })
           );
@@ -527,8 +560,8 @@ export async function promoteAllClassesAuto(
       locationEn: 'All-Class Auto Promotion',
       actionType: 'promotion',
       classId: activeBatches[0]?.toClass?.id || activeBatches[0]?.fromClass.id || '',
-      summaryBn: `${activeBatches.length}টি শ্রেণির মোট ${count} জন শিক্ষার্থী অটো প্রোমোশন সম্পন্ন হয়েছে`,
-      summaryEn: `Auto-promoted ${count} students across ${activeBatches.length} classes`,
+      summaryBn: `${activeBatches.length}টি শ্রেণির মোট ${count} জন শিক্ষার্থী অটো প্রোমোশন সম্পন্ন হয়েছে (${fromYear}→${toYear})`,
+      summaryEn: `Auto-promoted ${count} students across ${activeBatches.length} classes (${fromYear}→${toYear})`,
       scope: 'academic',
       actorName,
       hijriOffsetDays,
@@ -634,7 +667,7 @@ export async function rollbackPromotedStudents(
         const sRef = doc(db, path, stu.id);
         const restoredClassId = stu.promotedFromClassId;
         const restoredRoll = stu.promotedFromRoll ?? 1;
-        const restoredYear = stu.promotedFromYear || '2026';
+        const restoredYear = normalizeAcademicYear(stu.promotedFromYear, cal.dateKey);
         const restoredType = stu.promotedFromStudentType || 'existing';
         const enrId = generateCleanId('enr');
 

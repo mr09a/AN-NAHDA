@@ -25,12 +25,10 @@ rules_version = '2';
 //
 // Public reads: classes (fee structure), routines, holidays, notices with
 // audience='all'. The workspace doc itself is private (owner/staff fields).
-// Active teachers may READ academic data for every class: all routines and
-// teacher schedules, studentDirectory basic roster entries, exam subjects,
-// exam results, document types, holidays, and notices. Their EDIT scope is
-// narrower: assignedClassIds only for subject/result academic work. Full
-// students records and feePayments are never teacher-readable; the separate
-// studentDirectory collection prevents sensitive student fields leaking.
+// Active teachers may READ, ADD, and directly EDIT full student records
+// across every class (user rule 2026-12-28), with every change logged in
+// activityLogs. Archiving/status removal, hard delete, feePayments, and
+// staff role management remain strictly restricted.
 // List queries must include a limit (<= 500); guardian queries remain scoped
 // to linked students.
 // Guardian messages are one document per recipient student
@@ -238,27 +236,17 @@ service cloud.firestore {
         || isWorkspaceOwner(workspaceId);
     }
 
-    // Student update scope: office (admin/moderator) and head_teacher may
-    // edit every field; subject/class teacher may change only basic academic
-    // fields, never guardian phone/address/birth-registration/parents/notes/
-    // sibling-fee hints. Class teacher additionally stays inside assigned classes.
+    // Student update scope (user rule 2026-12-28): all active staff and
+    // teachers (class_teacher and subject teacher) may directly edit full
+    // student records across all classes after the 2-step confirmation flow.
+    // Archive/status removal stays restricted to office/admin/head_teacher;
+    // hard delete remains permanently denied on /students.
     function canUpdateStudent(workspaceId) {
       let role = memberRole(workspaceId);
       return role in ['admin', 'moderator', 'head_teacher']
         || isWorkspaceOwner(workspaceId)
         || (role in ['teacher', 'class_teacher']
-            && (role == 'teacher'
-                || (existing().get('classId', '') in memberData(workspaceId).get('assignedClassIds', [])
-                    && incoming().get('classId', '') in memberData(workspaceId).get('assignedClassIds', [])))
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'admissionNo', 'classRoll', 'studentType', 'nameBn', 'nameEn',
-              'classId', 'section', 'admissionDate', 'hijriDateLabel',
-              'entryTime24', 'submittedDocIds', 'docStatus', 'academicYear',
-              'enrollmentStatus', 'currentEnrollmentId',
-              'promotedFromClassId', 'promotedFromRoll', 'promotedFromYear',
-              'promotedToYear', 'promotedAt', 'promotedFromStudentType',
-              'previousEnrollmentId', 'promotionBatchId', 'updatedAt'
-            ]));
+            && incoming().get('enrollmentStatus', 'active') == existing().get('enrollmentStatus', 'active'));
     }
 
     function isAnyMember(workspaceId) {
@@ -1510,13 +1498,14 @@ service cloud.firestore {
           && (isAdmin(workspaceId) || isHeadTeacher(workspaceId));
       }
 
-      // ---- students (full private record; never subject/class teacher-readable)
+      // ---- students (full record readable by all active staff & teachers) ---
       match /students/{studentId} {
-        // Teachers use studentDirectory below. Guardian access is per linked
-        // student (get, or list by doc ids).
+        // Active teachers across all classes may READ, CREATE, and directly
+        // UPDATE full student records (user rule 2026-12-28). Status/archive
+        // changes remain restricted via canUpdateStudent; hard delete denied.
         allow get: if isValidId(workspaceId) && isValidId(studentId)
-          && (isStaff(workspaceId) || isHeadTeacher(workspaceId) || guardianCanAccess(workspaceId, studentId));
-        allow list: if isValidId(workspaceId) && listLimitOk() && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
+          && (isAnyMember(workspaceId) || guardianCanAccess(workspaceId, studentId));
+        allow list: if isValidId(workspaceId) && listLimitOk() && isAnyMember(workspaceId);
         allow create: if isValidId(workspaceId) && isValidId(studentId)
           && canEnterStudentClass(workspaceId, incoming().get('classId', ''))
           && isValidStudent(incoming())
@@ -2039,6 +2028,7 @@ service cloud.firestore {
         allow delete: if isValidId(workspaceId) && isValidId(requestId)
           && isAdmin(workspaceId);
       }
+
     }
   }
 }

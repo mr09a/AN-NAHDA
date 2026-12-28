@@ -1,9 +1,16 @@
 // এই ফাইলটি অভিভাবক পোর্টাল ড্যাশবোর্ডের মূল অংশ ও সন্তানদের ফলাফল প্রদর্শন করে।
+import { useRef, useState } from 'react';
 import { GuardianDetailsSection } from './GuardianDetailsSection';
-import { Award, Receipt } from 'lucide-react';
+import { Award, Receipt, Sparkles } from 'lucide-react';
 import { filterPaymentsForAcademicYear } from '../../lib/feeLedger';
 import { latestPublishedResult, studentMonthlyDueNet } from '../../lib/guardianMessages';
 import { summarizeOutstandingDues } from '../../lib/dues';
+import {
+  findPriorAnnualResultForPromotedStudent,
+  isPromotedStudent,
+  summarizePriorYearDues,
+} from '../../lib/promotionLifecycle';
+import { PromotionSlipModal } from '../v2/PromotionSlipModal';
 import { formatNumber, getClassFeeRates, getMissingDocs } from '../../lib/i18n';
 import type {
   AcademicClass,
@@ -61,6 +68,9 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
     onQuickAddStudent, onOpenBatchPrevModal, onOpenAndroidGuide, onOpenLoginModal,
     onSwitchRolePreview,
   } = props;
+  const [slipModalOpen, setSlipModalOpen] = useState(false);
+  const [generatingSlipPdf, setGeneratingSlipPdf] = useState(false);
+  const slipSheetRef = useRef<HTMLDivElement | null>(null);
     if (!activeChild) {
       return (
         <div className="space-y-4">
@@ -109,6 +119,20 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
     const childMissing = getMissingDocs(activeChild, sortedDocs);
     // Latest published report only; unpublished marks never reach guardians.
     const childResult = latestPublishedResult(activeChild.id, examResults);
+    const childIsPromoted = isPromotedStudent(activeChild);
+    const childFromClass = activeChild.promotedFromClassId
+      ? classMap.get(activeChild.promotedFromClassId)
+      : undefined;
+    const childPriorAnnualResult = childIsPromoted
+      ? findPriorAnnualResultForPromotedStudent(activeChild, examResults)
+      : null;
+    const childPriorDues = childIsPromoted
+      ? summarizePriorYearDues({
+          studentId: activeChild.id,
+          feePayments,
+          currentAcademicYear: activeChild.promotedToYear || academicYear,
+        })
+      : null;
     const openGuardianReportCard = (classId?: string) => {
       if (isPreviewMode) {
         setShowGuardianReportCard((v) => !v);
@@ -140,10 +164,36 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                   {formatNumber(activeChild.classRoll ?? activeChild.admissionNo, lang)} ·{' '}
                   {lang === 'bn' ? 'ভর্তি নং' : 'Adm.'} {activeChild.admissionNo}
                 </p>
+                {childIsPromoted && (
+                  <div className="mt-2 inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1 rounded-lg bg-[#E5A913]/20 border border-[#E5A913]/50 text-[11px] sm:text-xs font-bold text-amber-100">
+                    <Sparkles className="w-3.5 h-3.5 text-[#E8C97A] shrink-0" />
+                    <span>
+                      {lang === 'bn'
+                        ? `উত্তীর্ণ শিক্ষার্থী (${formatNumber(activeChild.promotedToYear || academicYear, 'bn')})`
+                        : `Promoted Student (${activeChild.promotedToYear || academicYear})`}
+                    </span>
+                    <span className="font-medium text-white/90">
+                      {childFromClass
+                        ? `${lang === 'bn' ? childFromClass.nameBn : childFromClass.nameEn} (${lang === 'bn' ? 'রোল' : 'Roll'} ${formatNumber(activeChild.promotedFromRoll ?? '-', lang)}) → `
+                        : ''}
+                      {childClass ? (lang === 'bn' ? childClass.nameBn : childClass.nameEn) : activeChild.classId} ({lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(activeChild.classRoll ?? '-', lang)})
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {childIsPromoted && (
+                <button
+                  type="button"
+                  onClick={() => setSlipModalOpen(true)}
+                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-[#092C44] bg-[#E8C97A] rounded-xl hover:bg-[#E5A913] cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 text-[#092C44]" />
+                  <span>{lang === 'bn' ? 'উত্তীর্ণ স্লিপ দেখুন / ডাউনলোড' : 'Promotion Slip'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenFeesTab}
@@ -304,7 +354,14 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-bold text-sm text-[#092C44] truncate">{child.nameBn}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-bold text-sm text-[#092C44] truncate">{child.nameBn}</p>
+                            {isPromotedStudent(child) && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 rounded px-1.5 py-0.5 shrink-0">
+                                {lang === 'bn' ? 'উত্তীর্ণ' : 'Promoted'}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
                             {cCls ? (lang === 'bn' ? cCls.nameBn : cCls.nameEn) : child.classId} ·{' '}
                             {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
@@ -341,7 +398,39 @@ export function GuardianDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
           );
         })()}
 
-        <GuardianDetailsSection ctx={ctx} activeChild={activeChild} childClass={childClass} childSibling={childSibling} childMonthlyExpected={childMonthlyExpected} childPayments={childPayments} childMonthDue={childMonthDue} childSessionPaid={childSessionPaid} childMissing={childMissing} childResult={childResult} openGuardianReportCard={openGuardianReportCard} />
+        <GuardianDetailsSection
+          ctx={ctx}
+          activeChild={activeChild}
+          childClass={childClass}
+          childSibling={childSibling}
+          childMonthlyExpected={childMonthlyExpected}
+          childPayments={childPayments}
+          childMonthDue={childMonthDue}
+          childSessionPaid={childSessionPaid}
+          childMissing={childMissing}
+          childResult={childResult}
+          childIsPromoted={childIsPromoted}
+          childPriorAnnualResult={childPriorAnnualResult}
+          childPriorDues={childPriorDues}
+          onOpenPromotionSlip={() => setSlipModalOpen(true)}
+          openGuardianReportCard={openGuardianReportCard}
+        />
+
+        {slipModalOpen && (
+          <PromotionSlipModal
+            lang={lang}
+            students={[activeChild]}
+            slipSheetRef={slipSheetRef}
+            onClose={() => setSlipModalOpen(false)}
+            madrasaNameBn={madrasaNameBn}
+            madrasaNameEn={madrasaNameEn}
+            academicYear={academicYear}
+            classes={classes}
+            examResults={examResults}
+            generatingPdf={generatingSlipPdf}
+            setGeneratingPdf={setGeneratingSlipPdf}
+          />
+        )}
       </div>
     );
 }

@@ -13,7 +13,6 @@ import {
   type DataScope,
 } from '../../lib/v2/cachePolicy';
 import { formatFirestoreLoadError } from '../../lib/v2/fastLoad';
-import { sanitizeStudentDirectoryRecord, studentDirectoryToAdmission } from '../../lib/workspaceService';
 import type {
   AccountCustomCategory,
   AccountEntry,
@@ -32,7 +31,6 @@ import type {
   NoticeEntry,
   StaffAccessRequest,
   StudentAdmission,
-  StudentDirectoryEntry,
   StudentEnrollmentHistory,
   WorkspaceMember,
 } from '../../types/madrasa';
@@ -381,20 +379,16 @@ export function useAppScopedSync(state: AppStateBag) {
         );
       }
       if (hasScope('students')) {
-        loadPaged<StudentDirectoryEntry>(
-          query(col('studentDirectory')),
-          'studentDirectory',
-          (rows) =>
-            setStudents(
-              rows.map((row) =>
-                studentDirectoryToAdmission(
-                  sanitizeStudentDirectoryRecord(row.id, row)
-                )
-              )
-            ),
+        // Active teachers across all classes read and directly edit full
+        // student records through the 2-step confirmation flow; every change
+        // is recorded automatically in activityLogs.
+        loadPaged<StudentAdmission>(
+          query(col('students')),
+          'students',
+          setStudents,
           {
             ttlMs: MEDIUM_CHURN_TTL_MS,
-            deltaCollection: 'studentDirectory',
+            deltaCollection: 'students',
             deltaField: 'updatedAt',
           }
         );

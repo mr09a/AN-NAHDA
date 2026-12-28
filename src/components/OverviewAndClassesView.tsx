@@ -24,6 +24,8 @@ import {
   UI_TEXT,
 } from '../lib/i18n';
 import { normalizeExamYear, resultTerm } from '../lib/reportCard';
+import { normalizeAcademicYear } from '../lib/enrollmentHistory';
+import { getNextPromotionYear, isPromotedStudent } from '../lib/promotionLifecycle';
 import type {
   AutoClassPromotionBatch,
   BatchExistingStudentInput,
@@ -259,6 +261,7 @@ export function OverviewAndClassesView({
       result?: ExamResult;
       selected: boolean;
       newRoll: number;
+      alreadyPromoted?: boolean;
     }>
   >([]);
   const [allPromoSortBy, setAllPromoSortBy] = useState<'merit' | 'roll'>('merit');
@@ -273,11 +276,21 @@ export function OverviewAndClassesView({
         result?: ExamResult;
         selected: boolean;
         newRoll: number;
+        alreadyPromoted?: boolean;
       }>;
     }>
   >([]);
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoSummary, setPromoSummary] = useState<{
+    count: number;
+    classCount: number;
+    fromYear: string;
+    toYear: string;
+  } | null>(null);
+
+  const promoFromYear = normalizeAcademicYear(academicYear);
+  const promoToYear = getNextPromotionYear(promoFromYear);
 
   useBackLayer(batchModalOpen, 'overview-batch-modal', () =>
     setBatchModalOpen(false)
@@ -309,11 +322,13 @@ export function OverviewAndClassesView({
 
     const combined = classStudents.map((stu) => {
       const res = resultByStudent.get(stu.id);
-      const selected = res ? Boolean(res.passed) : true;
+      const alreadyPromoted = isPromotedStudent(stu, promoToYear);
+      const selected = alreadyPromoted ? false : res ? Boolean(res.passed) : true;
       return {
         student: stu,
         result: res,
         selected,
+        alreadyPromoted,
       };
     });
 
@@ -374,6 +389,7 @@ export function OverviewAndClassesView({
     setPromoToClassId(defaultTo);
     setPromoMarkExisting(true);
     setPromoError(null);
+    setPromoSummary(null);
     setPromoRows(buildPromotionRows(defaultFrom, 'merit'));
     setPromoModalOpen(true);
   };
@@ -1322,6 +1338,57 @@ export function OverviewAndClassesView({
                 </label>
               </div>
 
+              <div className="bg-sky-50 border border-sky-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-950">
+                <span className="font-bold">
+                  {lang === 'bn'
+                    ? `শিক্ষাবর্ষ রূপান্তর: ${formatNumber(promoFromYear, 'bn')} → ${formatNumber(promoToYear, 'bn')}`
+                    : `Session Transition: ${promoFromYear} → ${promoToYear}`}
+                </span>
+                <span className="text-[11px] text-sky-900 font-medium">
+                  {lang === 'bn'
+                    ? 'পূর্বের রেকর্ড অটুট থাকবে · নতুন বছরে বকেয়া ৳০ থেকে শুরু · ইতোমধ্যে উত্তীর্ণরা স্বয়ংক্রিয়ভাবে বাদ'
+                    : 'Prior records preserved · New year starts at ৳0 · Already promoted skipped'}
+                </span>
+              </div>
+
+              {promoSummary && (
+                <div className="bg-emerald-50 border-2 border-emerald-300 rounded-xl p-4 space-y-2.5 text-emerald-950">
+                  <p className="font-bold text-sm">
+                    {lang === 'bn'
+                      ? `✅ প্রোমোশন সম্পন্ন হয়েছে: ${formatNumber(promoSummary.classCount, 'bn')}টি শ্রেণির মোট ${formatNumber(promoSummary.count, 'bn')} জন শিক্ষার্থী ${formatNumber(promoSummary.toYear, 'bn')} শিক্ষাবর্ষে উত্তীর্ণ হয়েছে।`
+                      : `✅ Promotion complete: ${promoSummary.count} students across ${promoSummary.classCount} classes moved to ${promoSummary.toYear}.`}
+                  </p>
+                  <p className="text-xs text-emerald-900">
+                    {lang === 'bn'
+                      ? 'শিক্ষার্থী তালিকার "উত্তীর্ণ" ট্যাব থেকে স্লিপ প্রিন্ট/PDF, অভিনন্দন বার্তা বা প্রয়োজনে রোলব্যাক করা যাবে।'
+                      : 'Visit the Promoted tab in Students to print promotion slips, send notices, or rollback if needed.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromoModalOpen(false);
+                        setPromoSummary(null);
+                        onSelectClassForStudents('all', false);
+                      }}
+                      className="min-h-[36px] px-3.5 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-emerald-800 cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'শিক্ষার্থী তালিকায় যান →' : 'Open Student Roster →'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromoSummary(null);
+                        setPromoModalOpen(false);
+                      }}
+                      className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs text-emerald-950 font-medium">
                 {lang === 'bn'
                   ? 'নতুন শিক্ষাবর্ষের হিসাব নীতি: প্রোমোশনের পর পূর্ববর্তী বছরের কোনো বকেয়া টাকা নতুন বছরে যুক্ত হবে না — এবং পরে যেকোনো শ্রেণির "শিক্ষার্থী তালিকা → রোল ও পজিশন সাজান" থেকে রোল আলাদা করে বদলানো যাবে।'
@@ -1480,7 +1547,9 @@ export function OverviewAndClassesView({
                                       <input
                                         type="checkbox"
                                         checked={row.selected}
-                                        onChange={() =>
+                                        disabled={Boolean(row.alreadyPromoted)}
+                                        onChange={() => {
+                                          if (row.alreadyPromoted) return;
                                           setAllPromoGroups((prev) =>
                                             prev.map((g, gi) =>
                                               gi === gIdx
@@ -1494,13 +1563,18 @@ export function OverviewAndClassesView({
                                                   }
                                                 : g
                                             )
-                                          )
-                                        }
-                                        className="rounded border-slate-300 text-[#136F46]"
+                                          );
+                                        }}
+                                        className="rounded border-slate-300 text-[#136F46] disabled:opacity-40"
                                       />
                                       <div className="min-w-0">
-                                        <p className="font-semibold text-slate-900 truncate">
-                                          {row.student.nameBn}
+                                        <p className="font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                                          <span>{row.student.nameBn}</span>
+                                          {row.alreadyPromoted && (
+                                            <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-full shrink-0">
+                                              {lang === 'bn' ? 'ইতোমধ্যে উত্তীর্ণ' : 'Already Promoted'}
+                                            </span>
+                                          )}
                                         </p>
                                         <p className="text-[11px] text-slate-500">
                                           {lang === 'bn' ? 'পূর্বের রোল' : 'Old'}: {formatNumber(row.student.classRoll ?? '-', lang)}
@@ -1630,8 +1704,15 @@ export function OverviewAndClassesView({
                           setPromoBusy(true);
                           setPromoError(null);
                           try {
-                            await onPromoteAllClasses(batches);
-                            setPromoModalOpen(false);
+                            const promotedCount = await onPromoteAllClasses(batches);
+                            if (promotedCount > 0) {
+                              setPromoSummary({
+                                count: promotedCount,
+                                classCount: batches.length,
+                                fromYear: promoFromYear,
+                                toYear: promoToYear,
+                              });
+                            }
                           } catch (err) {
                             setPromoError(
                               err instanceof Error
@@ -1761,19 +1842,23 @@ export function OverviewAndClassesView({
                               <td className="py-2.5 pl-3 pr-2">
                                 <button
                                   type="button"
-                                  onClick={() =>
+                                  disabled={Boolean(row.alreadyPromoted)}
+                                  onClick={() => {
+                                    if (row.alreadyPromoted) return;
                                     setPromoRows((prev) =>
                                       renumberSelectedPromoRows(
                                         prev.map((item, i) =>
                                           i === idx ? { ...item, selected: !item.selected } : item
                                         )
                                       )
-                                    )
-                                  }
-                                  className={`w-4 h-4 rounded flex items-center justify-center border cursor-pointer ${
-                                    row.selected
-                                      ? 'bg-[#136F46] border-[#136F46] text-white'
-                                      : 'bg-white border-slate-300'
+                                    );
+                                  }}
+                                  className={`w-4 h-4 rounded flex items-center justify-center border ${
+                                    row.alreadyPromoted
+                                      ? 'bg-slate-200 border-slate-300 opacity-50 cursor-not-allowed'
+                                      : row.selected
+                                        ? 'bg-[#136F46] border-[#136F46] text-white cursor-pointer'
+                                        : 'bg-white border-slate-300 cursor-pointer'
                                   }`}
                                 >
                                   {row.selected && <Check className="w-3 h-3" />}
@@ -1783,7 +1868,14 @@ export function OverviewAndClassesView({
                                 {formatNumber(row.student.classRoll ?? '-', lang)}
                               </td>
                               <td className="py-2.5 px-2">
-                                <p className="font-semibold text-slate-900">{row.student.nameBn}</p>
+                                <p className="font-semibold text-slate-900 flex flex-wrap items-center gap-1.5">
+                                  <span>{row.student.nameBn}</span>
+                                  {row.alreadyPromoted && (
+                                    <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-full">
+                                      {lang === 'bn' ? 'ইতোমধ্যে উত্তীর্ণ' : 'Already Promoted'}
+                                    </span>
+                                  )}
+                                </p>
                                 <p className="text-xs text-slate-500">
                                   {row.student.fatherName || row.student.guardianName}
                                 </p>
@@ -1896,8 +1988,15 @@ export function OverviewAndClassesView({
                           setPromoBusy(true);
                           setPromoError(null);
                           try {
-                            await onPromoteStudents(fromCls, toCls, items);
-                            setPromoModalOpen(false);
+                            const promotedCount = await onPromoteStudents(fromCls, toCls, items);
+                            if (promotedCount > 0) {
+                              setPromoSummary({
+                                count: promotedCount,
+                                classCount: 1,
+                                fromYear: promoFromYear,
+                                toYear: promoToYear,
+                              });
+                            }
                           } catch (err) {
                             setPromoError(
                               err instanceof Error

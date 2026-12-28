@@ -102,6 +102,7 @@ export function AppMessagesAndSettingsTabs({ app }: { app: AppCtx }) {
         <GuardianMessagesView
           lang={lang}
           academicYear={workspace.academicYear}
+          madrasaNameBn={workspace.madrasaNameBn}
           classes={classes}
           students={isGuardian ? effectiveGuardianStudents : students}
           feePayments={feePayments}

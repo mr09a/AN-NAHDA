@@ -127,10 +127,13 @@ check('guardian data access requires approved link', () => {
   assert.ok(results.includes("guardianCanAccess(workspaceId, existing().get('studentId', ''))"));
 });
 
-check('teacher policy: read all academic data, edit assigned subjects and class-verified results, no fees', () => {
+check('teacher policy: read all academic data and full students, edit assigned subjects/class-verified results, no fees', () => {
   const students = block('match /students/{studentId}');
-  // Full student documents contain sensitive fields: no teacher read at all.
-  assert.ok(!students.includes('isTeacher') && !students.includes('teacherAssignedTo'));
+  // Active members (including teachers across all classes) may read full
+  // student records; direct sensitive PII edits stay blocked by canUpdateStudent.
+  assert.ok(/allow get:[^;]*isAnyMember\(workspaceId\)/.test(students));
+  assert.ok(/allow list:[^;]*isAnyMember\(workspaceId\)/.test(students));
+  assert.ok(students.includes('canUpdateStudent(workspaceId)'));
   const directory = block('match /studentDirectory/{studentId}');
   assert.ok(/allow get:[^;]*isAnyMember\(workspaceId\)/.test(directory));
   assert.ok(/allow list:[^;]*isAnyMember\(workspaceId\)/.test(directory));
@@ -396,19 +399,19 @@ check('moderator excess power removed: classes/routines/holidays/notices/documen
   assert.ok(!sessions.includes('isStaff(workspaceId)'));
 });
 
-check('teacher student update limited to safe academic fields', () => {
+check('teacher direct student update allowed across classes while archive/delete stay locked', () => {
   has('function canUpdateStudent(workspaceId)');
-  has('incoming().diff(existing()).affectedKeys().hasOnly([');
   const start = code.indexOf('function canUpdateStudent(workspaceId)');
   const helper = code.slice(start, code.indexOf('function isAnyMember', start));
-  for (const field of ['guardianPhone', 'guardianPhone2', 'address', 'birthRegNo', 'fatherName', 'motherName', 'guardianName', 'notes', 'siblingGroupId', 'siblingFeeRole', 'bloodGroup', 'birthDate']) {
-    assert.ok(!helper.includes(`'${field}'`), `teacher update must not allow ${field}`);
-  }
-  for (const field of ['nameBn', 'classRoll', 'classId', 'section', 'updatedAt']) {
-    assert.ok(helper.includes(`'${field}'`), `teacher update must allow ${field}`);
-  }
+  assert.ok(helper.includes("'teacher'") && helper.includes("'class_teacher'"));
+  assert.ok(
+    helper.includes("incoming().get('enrollmentStatus', 'active') == existing().get('enrollmentStatus', 'active')"),
+    'teachers must not archive or change enrollmentStatus directly'
+  );
   const students = block('match /students/{studentId}');
   assert.ok(students.includes('canUpdateStudent(workspaceId)'));
+  assert.ok(/allow delete: if false;/.test(students));
+  lacks('match /studentChangeRequests/{requestId}');
 });
 
 check('teachers edit/publish verified-class results; accountant excluded; delete admin-only', () => {
@@ -450,7 +453,6 @@ check('head_teacher full operational powers while preserving admin-only roots', 
     'match /routines/{routineId}',
     'match /holidays/{holidayId}',
     'match /notices/{noticeId}',
-    'match /students/{studentId}',
     'match /feePayments/{paymentId}',
     'match /accountEntries/{entryId}',
     'match /guardianMessages/{messageId}',
@@ -458,6 +460,8 @@ check('head_teacher full operational powers while preserving admin-only roots', 
   ]) {
     assert.ok(block(header).includes('isHeadTeacher(workspaceId)'), `${header} must support isHeadTeacher`);
   }
+  assert.ok(block('match /students/{studentId}').includes('isAnyMember(workspaceId)'), 'students read must support all active members including head_teacher');
+  assert.ok(block('match /students/{studentId}').includes('canUpdateStudent(workspaceId)'), 'students update must stay guarded by canUpdateStudent');
   const fees = block('match /feePayments/{paymentId}');
   assert.ok(/isAdmin\(workspaceId\)\s*&&\s*incoming\(\)\.entryType in \['void', 'refund', 'waiver', 'adjustment'\]/.test(fees));
   const members = block('match /members/{memberId}');

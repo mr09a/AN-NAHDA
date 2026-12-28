@@ -9,11 +9,13 @@ import {
   FileSpreadsheet,
   FileWarning,
   Receipt,
+  Sparkles,
 } from 'lucide-react';
 import { getFeeHeadLabel } from '../../lib/feeLedger';
 import { formatReceiptNo } from '../../lib/accounts';
 import { EnrollmentTimeline } from '../EnrollmentTimeline';
 import { formatNumber, WEEKDAY_OPTIONS } from '../../lib/i18n';
+import type { StudentPriorDuesSummary } from '../../lib/promotionLifecycle';
 import type {
   AcademicClass,
   AccountEntry,
@@ -39,21 +41,27 @@ import type { RoleDashboardCtx } from './useRoleDashboardData';
 
 export interface GuardianDetailsSectionProps {
   ctx: RoleDashboardCtx;
-  activeChild: any;
-  childClass: any;
-  childSibling: any;
+  activeChild: StudentAdmission;
+  childClass?: AcademicClass;
+  childSibling?: { isLinked: boolean; effectiveRole: 'full' | 'half'; feeFactor: number };
   childMonthlyExpected: number;
-  childPayments: any[];
+  childPayments: FeePayment[];
   childMonthDue: number;
   childSessionPaid: number;
-  childMissing: any;
-  childResult: any;
+  childMissing: { missingRequired: DocumentType[] };
+  childResult: ExamResult | null;
+  childIsPromoted?: boolean;
+  childPriorAnnualResult?: ExamResult | null;
+  childPriorDues?: StudentPriorDuesSummary | null;
+  onOpenPromotionSlip?: () => void;
   openGuardianReportCard: (classId?: string) => void;
 }
 
 export function GuardianDetailsSection({
   ctx, activeChild, childClass, childSibling, childMonthlyExpected, childPayments,
-  childMonthDue, childSessionPaid, childMissing, childResult, openGuardianReportCard,
+  childMonthDue, childSessionPaid, childMissing, childResult,
+  childIsPromoted = false, childPriorAnnualResult = null, childPriorDues = null,
+  onOpenPromotionSlip, openGuardianReportCard,
 }: GuardianDetailsSectionProps) {
   const {
     sortedClasses, classMap, sortedDocs, todayDate, todayCal, todayKey,
@@ -89,6 +97,73 @@ export function GuardianDetailsSection({
   } = props;
   return (
     <>
+        {/* Promoted Student Summary Card (prior annual result + isolated prior-year dues) */}
+        {childIsPromoted && (
+          <section className="rounded-2xl border border-emerald-300 bg-gradient-to-r from-emerald-50 via-white to-sky-50 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-xs font-bold text-[#136F46] flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? `বার্ষিক উত্তীর্ণ তথ্য · ${formatNumber(activeChild.promotedToYear || academicYear, 'bn')} শিক্ষাবর্ষ`
+                      : `Promotion Summary · Session ${activeChild.promotedToYear || academicYear}`}
+                  </span>
+                </p>
+                {childPriorAnnualResult ? (
+                  <p className="text-sm font-bold text-[#092C44] tabular-nums">
+                    {lang === 'bn'
+                      ? `${formatNumber(childPriorAnnualResult.examYear, 'bn')} বার্ষিক ফলাফল: ${childPriorAnnualResult.letterGrade} (GPA ${formatNumber(childPriorAnnualResult.gpa.toFixed(2), 'bn')})${childPriorAnnualResult.meritPosition ? ` · মেধাক্রম #${formatNumber(childPriorAnnualResult.meritPosition, 'bn')}` : ''}`
+                      : `${childPriorAnnualResult.examYear} Annual Result: ${childPriorAnnualResult.letterGrade} (GPA ${childPriorAnnualResult.gpa.toFixed(2)})${childPriorAnnualResult.meritPosition ? ` · Merit #${childPriorAnnualResult.meritPosition}` : ''}`}
+                  </p>
+                ) : (
+                  <p className="text-xs sm:text-sm font-medium text-slate-700">
+                    {lang === 'bn'
+                      ? 'পূর্ববর্তী শ্রেণি থেকে সফলভাবে নতুন শ্রেণিতে উত্তীর্ণ হয়েছে।'
+                      : 'Successfully promoted to the new class.'}
+                  </p>
+                )}
+              </div>
+              {onOpenPromotionSlip && (
+                <button
+                  type="button"
+                  onClick={onOpenPromotionSlip}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-xl hover:bg-[#0F5A38] cursor-pointer shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'উত্তীর্ণ স্লিপ ও PDF' : 'Promotion Slip & PDF'}</span>
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs pt-2 border-t border-emerald-200/70">
+              <div className="bg-white/80 border border-slate-200 rounded-xl px-3.5 py-2.5">
+                <p className="text-slate-500 font-semibold">
+                  {lang === 'bn' ? 'নতুন শিক্ষাবর্ষের হিসাব' : 'New Year Accounting'}
+                </p>
+                <p className="font-bold text-[#136F46] mt-0.5 tabular-nums">
+                  {lang === 'bn'
+                    ? `${formatNumber(activeChild.promotedToYear || academicYear, 'bn')} শিক্ষাবর্ষের বেতন ও সেশন ফি ৳০ থেকে শুরু`
+                    : `${activeChild.promotedToYear || academicYear} tuition & session fee starts at ৳0`}
+                </p>
+              </div>
+              <div className="bg-white/80 border border-slate-200 rounded-xl px-3.5 py-2.5">
+                <p className="text-slate-500 font-semibold">
+                  {lang === 'bn' ? 'পূর্ববর্তী বছরের আলাদা বকেয়া' : 'Separate Prior-Year Dues'}
+                </p>
+                <p className={`font-bold mt-0.5 tabular-nums ${childPriorDues && childPriorDues.totalPriorDue > 0 ? 'text-amber-700' : 'text-[#136F46]'}`}>
+                  {childPriorDues && childPriorDues.totalPriorDue > 0
+                    ? lang === 'bn'
+                      ? `৳${formatNumber(childPriorDues.totalPriorDue, 'bn')} (${childPriorDues.byYear.map((y) => `${formatNumber(y.year, 'bn')}: ৳${formatNumber(y.dueAmount, 'bn')}`).join(', ')})`
+                      : `৳${childPriorDues.totalPriorDue} (${childPriorDues.byYear.map((y) => `${y.year}: ৳${y.dueAmount}`).join(', ')})`
+                    : lang === 'bn'
+                      ? 'কোনো পূর্ববর্তী বকেয়া নেই (৳০)'
+                      : 'No prior-year dues (৳0)'}
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* December Annual Exam Guardian Highlight */}
         {season.key === 'annual_exam' && (
           <section className="rounded-2xl border border-[#D4AF37]/70 bg-gradient-to-r from-[#FFFDF5] via-white to-[#ECFDF5] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -240,7 +315,7 @@ export function GuardianDetailsSection({
                 ? lang === 'bn'
                   ? 'সব আবশ্যিক কাগজপত্র জমা হয়েছে'
                   : 'All required docs received'
-                : childMissing.missingRequired.map((d: any) => d.nameBn).join(', ')}
+                : childMissing.missingRequired.map((d) => d.nameBn).join(', ')}
             </p>
           </div>
         </section>

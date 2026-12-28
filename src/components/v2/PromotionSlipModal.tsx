@@ -1,7 +1,9 @@
 // এই ফাইলটি একক বা একাধিক উত্তীর্ণ শিক্ষার্থীর সরকারি প্রমোশন স্লিপ ও অভিনন্দন নোটিশ প্রিভিউ, QR ভেরিফিকেশন ও প্রিন্ট মডাল দেখায়।
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import { ArrowLeft, Award, Check, Download, Printer, X } from 'lucide-react';
 import { getAssetUrl } from '../../lib/appVersion';
+import { useBackLayer } from '../../lib/backNavigation';
+import { normalizeAcademicYear } from '../../lib/enrollmentHistory';
 import { formatNumber } from '../../lib/i18n';
 import { exportPrintablePdfFile, triggerSmartPrint } from '../../lib/printDocument';
 import { generateQrDataUrl } from '../../lib/v2/qrVerify';
@@ -15,6 +17,7 @@ interface PromotionSlipModalProps {
   onClose: () => void;
   madrasaNameBn: string;
   madrasaNameEn: string;
+  academicYear?: string;
   classes: AcademicClass[];
   examResults: ExamResult[];
   generatingPdf: boolean;
@@ -29,6 +32,7 @@ export function PromotionSlipModal({
   onClose,
   madrasaNameBn,
   madrasaNameEn,
+  academicYear,
   classes,
   examResults,
   generatingPdf,
@@ -37,37 +41,59 @@ export function PromotionSlipModal({
 }: PromotionSlipModalProps) {
   const bn = lang === 'bn';
   const classMap = new Map(classes.map((c) => [c.id, c]));
+  const fallbackYear = normalizeAcademicYear(academicYear);
+  const resolveTargetYear = (stu: StudentAdmission) =>
+    normalizeAcademicYear(stu.promotedToYear || stu.academicYear || fallbackYear);
   const docTitle =
     students.length === 1
-      ? `PromotionSlip_${students[0].nameBn}_${students[0].promotedToYear || '2027'}`
+      ? `PromotionSlip_${students[0].nameBn}_${resolveTargetYear(students[0])}`
       : `PromotionSlips_Batch_${students.length}`;
 
+  useBackLayer(true, 'promotion-slip-modal', onClose);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const [qrMap, setQrMap] = useState<Map<string, string>>(new Map());
+  const [qrFailed, setQrFailed] = useState<boolean>(false);
 
   useEffect(() => {
     let active = true;
+    setQrFailed(false);
     void (async () => {
       const nextMap = new Map<string, string>();
-      for (const stu of students) {
-        const targetYear = stu.promotedToYear || '2027';
-        const url = await generateQrDataUrl(
-          `PROMO:${stu.id}:${targetYear}:${stu.classId}:${stu.classRoll || 1}`,
-          200
-        );
-        nextMap.set(stu.id, url);
+      try {
+        for (const stu of students) {
+          const targetYear = normalizeAcademicYear(stu.promotedToYear || stu.academicYear || fallbackYear);
+          const url = await generateQrDataUrl(
+            `PROMO:${stu.id}:${targetYear}:${stu.classId}:${stu.classRoll || 1}`,
+            200
+          );
+          if (url) nextMap.set(stu.id, url);
+        }
+        if (active) setQrMap(nextMap);
+      } catch {
+        if (active) setQrFailed(true);
       }
-      if (active) setQrMap(nextMap);
     })();
     return () => {
       active = false;
     };
-  }, [students]);
+  }, [students, fallbackYear]);
 
   return (
     <div
       className="print-modal-backdrop fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-start sm:items-center justify-center p-2 sm:p-4 pt-safe overflow-y-auto"
       role="dialog"
       aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         ref={slipSheetRef}
@@ -142,7 +168,7 @@ export function PromotionSlipModal({
           {students.map((stu) => {
             const fromCls = stu.promotedFromClassId ? classMap.get(stu.promotedFromClassId) : undefined;
             const toCls = classMap.get(stu.classId);
-            const targetYear = stu.promotedToYear || '2027';
+            const targetYear = resolveTargetYear(stu);
             const priorResult = findPriorAnnualResultForPromotedStudent(stu, examResults);
             const qrUrl = qrMap.get(stu.id);
 
@@ -173,8 +199,12 @@ export function PromotionSlipModal({
                   </div>
 
                   <div className="flex items-center gap-3 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 shrink-0">
-                    {qrUrl && (
+                    {qrUrl ? (
                       <img src={qrUrl} alt="QR" className="w-12 h-12 object-contain shrink-0" />
+                    ) : (
+                      <div className="w-12 h-12 rounded-lg border border-dashed border-emerald-300 bg-white flex items-center justify-center text-[9px] font-bold text-emerald-700 text-center shrink-0">
+                        {qrFailed ? (bn ? 'QR ব্যর্থ' : 'No QR') : (bn ? 'QR...' : '...')}
+                      </div>
                     )}
                     <div className="text-[11px] font-mono-tabular text-emerald-950">
                       <p className="font-bold">{bn ? 'অনুমোদিত ও যাচাইকৃত' : 'Verified Promotion'}</p>

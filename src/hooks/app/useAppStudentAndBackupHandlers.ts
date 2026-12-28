@@ -396,7 +396,7 @@ export function useAppStudentAndBackupHandlers(
     reasonBn?: string
   ): Promise<number> => {
     if (!workspace) return 0;
-    if (!verifyUnlockOrPrompt('প্রোমোশন রোলব্যাক (পূর্বের শ্রেণিতে ফেরানো)')) return 0;
+    if (!verifyAcademicLeaderOrPrompt('প্রোমোশন রোলব্যাক (পূর্বের শ্রেণিতে ফেরানো)')) return 0;
     const count = await rollbackPromotedStudents(
       workspace.id,
       verifiedEmail || 'স্টাফ (অফিস)',

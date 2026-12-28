@@ -113,6 +113,15 @@ export {
   backfillStudentDirectory,
 } from './workspace/enrollmentAndDirectory';
 export { saveStudentAdmission } from './workspace/studentSave';
+export {
+  ALLOWED_STUDENT_CHANGE_KEYS,
+  STUDENT_CHANGE_FIELD_LABELS,
+  sanitizeProposedStudentPayload,
+  diffStudentFormChanges,
+  formatStudentChangeFieldValue,
+  type StudentChangeFieldKey,
+  type StudentChangeDiffResult,
+} from './studentChangeDiff';
 export { type BatchExistingStudentInput, saveBatchExistingStudents } from './workspace/studentBatchSave';
 export {
   toggleStudentDocument,

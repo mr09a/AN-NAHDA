@@ -18,6 +18,7 @@ import {
   Phone,
   Plus,
   Printer,
+  RotateCcw,
   Search,
   UserMinus,
   Users,
@@ -46,7 +47,13 @@ import {
 import { todayLocalDateKey } from '../lib/calendar';
 import { exportPrintablePdfFile, triggerSmartPrint } from '../lib/printDocument';
 import { exportStudentsCsv } from '../lib/workspaceService';
+import {
+  findPromotionRollbackConflicts,
+  isPromotedStudent,
+} from '../lib/promotionLifecycle';
 import { EnrollmentTimeline } from './EnrollmentTimeline';
+import { PromotionSlipModal } from './v2/PromotionSlipModal';
+import { TeacherStudentDirectModal } from './v2/TeacherStudentDirectModal';
 import type {
   AcademicClass,
   DocumentType,
@@ -56,6 +63,7 @@ import type {
   EnrollmentStatus,
   StudentAdmission,
   StudentEnrollmentHistory,
+  StudentFormPayload,
 } from '../types/madrasa';
 
 interface StudentsAndMissingViewProps {
@@ -73,8 +81,17 @@ interface StudentsAndMissingViewProps {
     changes: Array<{ student: StudentAdmission; newRoll: number }>
   ) => Promise<number>;
   editableClassIds: string[] | null;
-  /** Teacher directory view: all classes, basic fields only, no edits. */
+  /** Teacher directory view: blocks admin/destructive mutations when true. */
   readOnly?: boolean;
+  /** Allows viewing full student details (parents, guardian phone, address, DOB, birth reg) even when readOnly is true. */
+  canViewFullDetails?: boolean;
+  /** Enables 2-step direct add/edit modal for teachers across all classes without approval wait. */
+  directEditMode?: boolean;
+  onDirectSaveStudent?: (input: {
+    mode: 'add' | 'edit';
+    existingStudent: StudentAdmission | null;
+    payload: StudentFormPayload;
+  }) => Promise<void>;
   lang: LangMode;
   selectedClassId: string;
   onClassFilterChange: (classId: string) => void;
@@ -86,6 +103,7 @@ interface StudentsAndMissingViewProps {
   onToggleDoc: (student: StudentAdmission, docId: string) => Promise<void>;
   onRemoveStudent?: (student: StudentAdmission, reasonBn?: string, status?: 'transferred' | 'dropped' | 'graduated' | 'archived') => Promise<void>;
   feePayments?: FeePayment[];
+  academicYear?: string;
   canRollbackPromotion?: boolean;
   onRollbackPromotion?: (students: StudentAdmission[], reasonBn?: string) => Promise<number>;
   focusedStudentId?: string | null;
@@ -127,6 +145,9 @@ export function StudentsAndMissingView({
   onUpdateClassRolls,
   editableClassIds,
   readOnly = false,
+  canViewFullDetails,
+  directEditMode = false,
+  onDirectSaveStudent,
   lang,
   selectedClassId,
   onClassFilterChange,
@@ -137,11 +158,22 @@ export function StudentsAndMissingView({
   onEditStudent,
   onToggleDoc,
   onRemoveStudent,
+  feePayments = [],
+  academicYear,
+  canRollbackPromotion = false,
+  onRollbackPromotion,
   focusedStudentId,
   onClearFocusedStudent,
   onNotify,
 }: StudentsAndMissingViewProps) {
   const t = UI_TEXT[lang];
+  const showFullInfo = canViewFullDetails ?? !readOnly;
+  const [directModal, setDirectModal] = useState<{
+    open: boolean;
+    mode: 'add' | 'edit';
+    student: StudentAdmission | null;
+    classId?: string;
+  }>({ open: false, mode: 'add', student: null });
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
     [classes]
@@ -162,7 +194,15 @@ export function StudentsAndMissingView({
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [visibleCount, setVisibleCount] = useState(50);
-  const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new' | 'archived'>('all');
+  const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new' | 'promoted' | 'archived'>('all');
+  const [selectedPromoIds, setSelectedPromoIds] = useState<string[]>([]);
+  const [slipModalStudents, setSlipModalStudents] = useState<StudentAdmission[] | null>(null);
+  const [generatingSlipPdf, setGeneratingSlipPdf] = useState(false);
+  const [rollbackTargets, setRollbackTargets] = useState<StudentAdmission[] | null>(null);
+  const [rollbackReason, setRollbackReason] = useState('ভুল শ্রেণিতে প্রোমোশন হওয়ায় পূর্বের শ্রেণিতে ফেরানো');
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [rollbackError, setRollbackError] = useState<string | null>(null);
+  const slipSheetRef = useRef<HTMLDivElement | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | 'complete' | 'incomplete'>('all');
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -244,6 +284,68 @@ export function StudentsAndMissingView({
   useBackLayer(Boolean(rollModalClass), 'students-roll-position-modal', () =>
     setRollModalClass(null)
   );
+  useBackLayer(Boolean(rollbackTargets), 'students-rollback-modal', () =>
+    setRollbackTargets(null)
+  );
+
+  // Fallback index for students promoted before snapshot fields existed.
+  const historyPromotedStudentIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const h of enrollmentHistory) {
+      if (h.eventType === 'promoted') {
+        const stu = students.find((s) => s.id === h.studentId);
+        if (stu && stu.classId === h.classId && isActiveStudent(stu)) {
+          ids.add(h.studentId);
+        }
+      }
+    }
+    return ids;
+  }, [enrollmentHistory, students]);
+
+  const isStudentPromotedDisplay = (stu: StudentAdmission) =>
+    isPromotedStudent(stu) || historyPromotedStudentIds.has(stu.id);
+
+  const promotedRollbackConflicts = useMemo(() => {
+    if (!rollbackTargets || rollbackTargets.length === 0) return null;
+    return findPromotionRollbackConflicts({
+      students: rollbackTargets,
+      examResults,
+      feePayments,
+    });
+  }, [rollbackTargets, examResults, feePayments]);
+
+  const handleConfirmRollback = async () => {
+    if (!rollbackTargets || !onRollbackPromotion) return;
+    const eligible = rollbackTargets.filter((s) => Boolean(s.promotedFromClassId));
+    if (eligible.length === 0) {
+      setRollbackError(
+        lang === 'bn'
+          ? 'নির্বাচিত শিক্ষার্থীদের পূর্বের শ্রেণির স্ন্যাপশট তথ্য নেই।'
+          : 'Selected students do not have prior-class snapshot data.'
+      );
+      return;
+    }
+    setRollbackBusy(true);
+    setRollbackError(null);
+    try {
+      const done = await onRollbackPromotion(eligible, rollbackReason.trim() || undefined);
+      if (done > 0) {
+        setSelectedPromoIds((prev) => prev.filter((id) => !eligible.some((s) => s.id === id)));
+        setRollbackTargets(null);
+        setProfileStudent(null);
+      }
+    } catch (err) {
+      setRollbackError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'রোলব্যাক করা যায়নি।'
+            : 'Could not rollback promotion.'
+      );
+    } finally {
+      setRollbackBusy(false);
+    }
+  };
 
   const openRollModal = (cls: AcademicClass) => {
     const latestAnnualByStudent = new Map<string, ExamResult>();
@@ -485,6 +587,8 @@ export function StudentsAndMissingView({
       const isArchived = !isActiveStudent(s);
       if (effectiveRosterFilter === 'archived') {
         if (!isArchived) return false;
+      } else if (effectiveRosterFilter === 'promoted') {
+        if (isArchived || !isStudentPromotedDisplay(s)) return false;
       } else {
         if (isArchived) return false;
         if (effectiveRosterFilter !== 'all' && sType !== effectiveRosterFilter) return false;
@@ -725,7 +829,9 @@ export function StudentsAndMissingView({
     }
   };
 
-  const anyPrintOverlayOpen = Boolean(profileStudent || tcModal);
+  const anyPrintOverlayOpen = Boolean(
+    profileStudent || tcModal || slipModalStudents || directModal.open
+  );
 
   return (
     <div className="space-y-4">
@@ -743,7 +849,7 @@ export function StudentsAndMissingView({
                 ? lang === 'bn'
                   ? 'নতুন ভর্তির বাকি ডকুমেন্ট তালিকা'
                   : 'Pending Documents Report'
-                : readOnly
+                : !showFullInfo
                   ? lang === 'bn'
                     ? 'সব শ্রেণির মৌলিক শিক্ষার্থী তালিকা — ব্যক্তিগত যোগাযোগের তথ্য ছাড়া'
                     : 'Basic roster for every class — without private contact details'
@@ -891,6 +997,23 @@ export function StudentsAndMissingView({
                 <span>{t.newAdmission}</span>
               </button>
             )}
+            {readOnly && directEditMode && onDirectSaveStudent && (
+              <button
+                type="button"
+                onClick={() =>
+                  setDirectModal({
+                    open: true,
+                    mode: 'add',
+                    student: null,
+                    classId: selectedClassId !== 'all' ? selectedClassId : undefined,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'নতুন শিক্ষার্থী' : 'Add Student'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -910,19 +1033,23 @@ export function StudentsAndMissingView({
             </select>
 
             {mode === 'students' && (
-              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
                 {(
                   [
                     { id: 'all', bn: 'মোট তালিকা', en: 'All Students' },
                     { id: 'existing', bn: 'পূর্ববর্তী', en: 'Previous' },
                     { id: 'new', bn: 'নতুন ভর্তি', en: 'New Admissions' },
+                    { id: 'promoted', bn: 'উত্তীর্ণ', en: 'Promoted' },
                     { id: 'archived', bn: 'মোছা/আর্কাইভ (৩০ দিন ফেরত)', en: 'Trash / Archive (30d restore)' },
                   ] as const
                 ).map((seg) => (
                   <button
                     key={seg.id}
                     type="button"
-                    onClick={() => setRosterFilter(seg.id)}
+                    onClick={() => {
+                      setRosterFilter(seg.id);
+                      if (seg.id !== 'promoted') setSelectedPromoIds([]);
+                    }}
                     className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                       rosterFilter === seg.id
                         ? 'bg-white text-slate-900 shadow-sm'
@@ -1000,15 +1127,117 @@ export function StudentsAndMissingView({
           </div>
         )}
 
+        {mode === 'students' && rosterFilter === 'promoted' && filteredStudents.length > 0 && (
+          <div className="no-print bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 font-bold text-[#092C44] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={filteredStudents.length > 0 && filteredStudents.every((s) => selectedPromoIds.includes(s.id))}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setSelectedPromoIds(filteredStudents.map((s) => s.id));
+                    } else {
+                      setSelectedPromoIds([]);
+                    }
+                  }}
+                  className="w-4 h-4 accent-[#136F46] cursor-pointer"
+                />
+                <span>
+                  {lang === 'bn'
+                    ? `সব নির্বাচন (${formatNumber(selectedPromoIds.length, 'bn')}/${formatNumber(filteredStudents.length, 'bn')})`
+                    : `Select All (${selectedPromoIds.length}/${filteredStudents.length})`}
+                </span>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  triggerSmartPrint({
+                    targetElement: rosterPrintRef.current,
+                    title: lang === 'bn' ? 'উত্তীর্ণ_শিক্ষার্থী_তালিকা' : 'Promoted_Students_List',
+                    lang,
+                    onNotify,
+                  })
+                }
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#092C44] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'তালিকা প্রিন্ট' : 'Print List'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={generatingSlipPdf}
+                onClick={() => {
+                  const targets = selectedPromoIds.length > 0
+                    ? filteredStudents.filter((s) => selectedPromoIds.includes(s.id))
+                    : filteredStudents;
+                  setSlipModalStudents(targets);
+                }}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] disabled:opacity-60 cursor-pointer"
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'bn'
+                    ? selectedPromoIds.length > 0
+                      ? `উত্তীর্ণ স্লিপ (${formatNumber(selectedPromoIds.length, 'bn')} জন)`
+                      : 'সব উত্তীর্ণ স্লিপ / PDF'
+                    : selectedPromoIds.length > 0
+                      ? `Promotion Slips (${selectedPromoIds.length})`
+                      : 'All Slips / PDF'}
+                </span>
+              </button>
+              {canRollbackPromotion && onRollbackPromotion && selectedPromoIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRollbackError(null);
+                    setRollbackTargets(
+                      filteredStudents.filter((s) => selectedPromoIds.includes(s.id) && Boolean(s.promotedFromClassId))
+                    );
+                  }}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-red-700 bg-white border border-red-300 rounded-lg hover:bg-red-50 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'bn'
+                      ? `পূর্বের শ্রেণিতে ফেরান (${formatNumber(selectedPromoIds.length, 'bn')})`
+                      : `Rollback (${selectedPromoIds.length})`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {readOnly && !isClassOverviewMode && (
-          <div className="no-print bg-indigo-50/70 border border-indigo-200/80 rounded-lg px-3.5 py-2 text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2">
+          <div className="no-print bg-emerald-50/70 border border-emerald-200/80 rounded-lg px-3.5 py-2 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
             <span>
-              {lang === 'bn'
-                ? 'একাডেমিক শিক্ষার্থী তালিকা — অভিভাবকের ব্যক্তিগত মোবাইল নম্বর ও ঠিকানা শুধু অফিসে সংরক্ষিত।'
-                : 'Academic student roster — private guardian phone numbers & addresses are kept with the office.'}
+              {showFullInfo
+                ? directEditMode
+                  ? lang === 'bn'
+                    ? 'সকল শ্রেণির শিক্ষার্থীর পূর্ণ তথ্য দেখা ও ২ ধাপে সরাসরি পরিবর্তন/সংযোজন করা যাবে। প্রতিটি পরিবর্তন স্বয়ংক্রিয়ভাবে অ্যাক্টিভিটি লগে সংরক্ষিত হয়।'
+                    : 'Full student details are visible across all classes with direct 2-step editing. Every change is recorded automatically in the activity log.'
+                  : lang === 'bn'
+                    ? 'সকল শ্রেণির শিক্ষার্থীর পূর্ণ তথ্য দেখা যাচ্ছে (শুধু দেখার মোড)।'
+                    : 'Viewing full student details across all classes (read-only mode).'
+                : lang === 'bn'
+                  ? 'একাডেমিক শিক্ষার্থী তালিকা — অভিভাবকের ব্যক্তিগত মোবাইল নম্বর ও ঠিকানা শুধু অফিসে সংরক্ষিত।'
+                  : 'Academic student roster — private guardian phone numbers & addresses are kept with the office.'}
             </span>
-            <span className="font-semibold text-indigo-800">
-              {lang === 'bn' ? 'সকল শ্রেণি দেখার অনুমতি' : 'All classes visible'}
+            <span className="font-semibold text-emerald-800">
+              {showFullInfo
+                ? directEditMode
+                  ? lang === 'bn'
+                    ? 'সরাসরি সম্পাদনা চালু'
+                    : 'Direct edit enabled'
+                  : lang === 'bn'
+                    ? 'পূর্ণ তথ্য দৃশ্যমান'
+                    : 'Full details visible'
+                : lang === 'bn'
+                  ? 'সকল শ্রেণি দেখার অনুমতি'
+                  : 'All classes visible'}
             </span>
           </div>
         )}
@@ -1129,7 +1358,7 @@ export function StudentsAndMissingView({
                   ? `"${searchQuery}" দিয়ে কোনো সক্রিয় শিক্ষার্থী পাওয়া যায়নি`
                   : `No active student found for "${searchQuery}"`}
               </h3>
-              {readOnly && isPhoneLikeQuery(searchQuery) && (
+              {!showFullInfo && isPhoneLikeQuery(searchQuery) && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 max-w-md mx-auto">
                   {lang === 'bn'
                     ? 'অভিভাবকের মোবাইল নম্বর দিয়ে খোঁজার সুবিধা নিরাপত্তার কারণে শুধু অফিস / অ্যাডমিন অ্যাকাউন্টে চালু আছে। নাম বা রোল দিয়ে খুঁজুন।'
@@ -1177,7 +1406,7 @@ export function StudentsAndMissingView({
                           <span className="text-slate-700 font-medium">{group.guardianLabel}</span>
                         )}
                       </div>
-                      {!readOnly && (group.primaryPhone || group.secondaryPhone) && (
+                      {showFullInfo && (group.primaryPhone || group.secondaryPhone) && (
                         <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-xs font-bold text-[#092C44]">
                           {group.primaryPhone && (
                             <a href={`tel:${group.primaryPhone}`} className="inline-flex items-center gap-1 hover:underline">
@@ -1244,7 +1473,7 @@ export function StudentsAndMissingView({
                                 <FileText className="w-3.5 h-3.5" />
                                 <span>{lang === 'bn' ? 'বিস্তারিত' : 'Details'}</span>
                               </button>
-                              {canModifyClass(sib.classId) && (
+                              {canModifyClass(sib.classId) ? (
                                 <button
                                   type="button"
                                   onClick={() => onEditStudent(sib)}
@@ -1253,7 +1482,22 @@ export function StudentsAndMissingView({
                                   <Edit3 className="w-3 h-3" />
                                   <span>{t.edit}</span>
                                 </button>
-                              )}
+                              ) : directEditMode && onDirectSaveStudent ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDirectModal({
+                                      open: true,
+                                      mode: 'edit',
+                                      student: sib,
+                                    })
+                                  }
+                                  className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>{lang === 'bn' ? 'সম্পাদনা' : 'Edit'}</span>
+                                </button>
+                              ) : null}
                             </div>
                           </div>
                         );
@@ -1288,7 +1532,7 @@ export function StudentsAndMissingView({
                           {lang === 'bn' ? 'পিতা:' : 'Father:'} {stu.fatherName}
                         </span>
                       )}
-                      {!readOnly && stu.guardianPhone && (
+                      {showFullInfo && stu.guardianPhone && (
                         <a
                           href={`tel:${stu.guardianPhone}`}
                           className="inline-flex items-center gap-1 font-mono-tabular font-semibold text-[#092C44] hover:underline"
@@ -1308,7 +1552,7 @@ export function StudentsAndMissingView({
                       <FileText className="w-3.5 h-3.5" />
                       <span>{lang === 'bn' ? 'বিস্তারিত' : 'Details'}</span>
                     </button>
-                    {canModifyClass(stu.classId) && (
+                    {canModifyClass(stu.classId) ? (
                       <button
                         type="button"
                         onClick={() => onEditStudent(stu)}
@@ -1317,7 +1561,22 @@ export function StudentsAndMissingView({
                         <Edit3 className="w-3 h-3" />
                         <span>{t.edit}</span>
                       </button>
-                    )}
+                    ) : directEditMode && onDirectSaveStudent ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDirectModal({
+                            open: true,
+                            mode: 'edit',
+                            student: stu,
+                          })
+                        }
+                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>{lang === 'bn' ? 'সম্পাদনা' : 'Edit'}</span>
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               );
@@ -1354,14 +1613,16 @@ export function StudentsAndMissingView({
                 ? t.allClearTitle
                 : rosterFilter === 'new'
                   ? lang === 'bn' ? 'কোনো নতুন ভর্তি শিক্ষার্থী নেই' : 'No new-admission students'
-                  : rosterFilter === 'archived'
-                    ? lang === 'bn' ? 'আর্কাইভে কোনো শিক্ষার্থী নেই' : 'No archived students'
-                    : rosterFilter === 'existing'
-                      ? lang === 'bn' ? 'কোনো পূর্ববর্তী শিক্ষার্থী নেই' : 'No continuing students'
-                      : t.noStudentsTitle}
+                  : rosterFilter === 'promoted'
+                    ? lang === 'bn' ? 'কোনো উত্তীর্ণ শিক্ষার্থী পাওয়া যায়নি' : 'No promoted students found'
+                    : rosterFilter === 'archived'
+                      ? lang === 'bn' ? 'আর্কাইভে কোনো শিক্ষার্থী নেই' : 'No archived students'
+                      : rosterFilter === 'existing'
+                        ? lang === 'bn' ? 'কোনো পূর্ববর্তী শিক্ষার্থী নেই' : 'No continuing students'
+                        : t.noStudentsTitle}
             </h3>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              {readOnly && isPhoneLikeQuery(searchQuery)
+              {!showFullInfo && isPhoneLikeQuery(searchQuery)
                 ? lang === 'bn'
                   ? 'অভিভাবকের মোবাইল নম্বর দিয়ে খোঁজার সুবিধা নিরাপত্তার কারণে শুধু অফিস / অ্যাডমিন অ্যাকাউন্টে চালু আছে। নাম বা রোল দিয়ে খুঁজুন।'
                   : 'Searching by private guardian mobile number is available only in Office / Admin accounts. Please search by name or roll.'
@@ -1369,9 +1630,11 @@ export function StudentsAndMissingView({
                   ? t.allClearDesc
                   : rosterFilter === 'new'
                     ? lang === 'bn' ? 'এই নির্বাচনে নতুন ভর্তি কেউ নেই। পূর্ববর্তী শিক্ষার্থীরা “মোট তালিকা” বা “পূর্ববর্তী”-তে আছেন।' : 'No new admissions match this selection. Continuing students are under All Students / Previous.'
-                    : rosterFilter === 'archived'
-                      ? lang === 'bn' ? 'বিদায়/ছাড়পত্র নেওয়া কেউ আর্কাইভে নেই। সক্রিয় শিক্ষার্থীরা মূল তালিকাতেই আছেন।' : 'Nobody has been archived yet. Active students remain in the main list.'
-                      : t.noStudentsDesc}
+                    : rosterFilter === 'promoted'
+                      ? lang === 'bn' ? 'বার্ষিক শ্রেণি প্রোমোশন সম্পন্ন হলে উত্তীর্ণ শিক্ষার্থীদের তালিকা, স্লিপ ও রোলব্যাক অপশন এখানে দেখা যাবে।' : 'Once annual class promotion is run, promoted students, slips, and rollback options appear here.'
+                      : rosterFilter === 'archived'
+                        ? lang === 'bn' ? 'বিদায়/ছাড়পত্র নেওয়া কেউ আর্কাইভে নেই। সক্রিয় শিক্ষার্থীরা মূল তালিকাতেই আছেন।' : 'Nobody has been archived yet. Active students remain in the main list.'
+                        : t.noStudentsDesc}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               {archivedSearchCount > 0 && (
@@ -1430,6 +1693,19 @@ export function StudentsAndMissingView({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular">
+                          {rosterFilter === 'promoted' && (
+                            <input
+                              type="checkbox"
+                              checked={selectedPromoIds.includes(stu.id)}
+                              onChange={() =>
+                                setSelectedPromoIds((prev) =>
+                                  prev.includes(stu.id) ? prev.filter((id) => id !== stu.id) : [...prev, stu.id]
+                                )
+                              }
+                              className="w-4 h-4 accent-[#136F46] cursor-pointer mr-1"
+                              aria-label={stu.nameBn}
+                            />
+                          )}
                           <span className="font-bold text-[#092C44]">
                             {lang === 'bn' ? 'রোল' : 'Roll'} {formatNumber(stu.classRoll ?? '-', lang)}
                           </span>
@@ -1447,6 +1723,12 @@ export function StudentsAndMissingView({
                                 ? 'নতুন'
                                 : 'New'}
                           </span>
+                          {isStudentPromotedDisplay(stu) && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-sans text-[11px] font-bold bg-emerald-50 text-[#136F46] border border-emerald-200">
+                              <Award className="w-2.5 h-2.5" />
+                              {lang === 'bn' ? 'উত্তীর্ণ শিক্ষার্থী' : 'Promoted'}
+                            </span>
+                          )}
                           {sibInfo?.isLinked && (
                             <span
                               className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-sans text-xs font-bold ${
@@ -1473,6 +1755,17 @@ export function StudentsAndMissingView({
                         >
                           {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
                         </button>
+                        {stu.promotedFromClassId && (
+                          <p className="text-[11px] font-medium text-[#136F46] mt-0.5">
+                            {(() => {
+                              const prevCls = classMap.get(stu.promotedFromClassId);
+                              const prevName = prevCls ? (lang === 'bn' ? prevCls.nameBn : prevCls.nameEn) : stu.promotedFromClassId;
+                              return lang === 'bn'
+                                ? `${prevName} (রোল ${formatNumber(stu.promotedFromRoll ?? '-', 'bn')}) → ${cls ? cls.nameBn : stu.classId} (রোল ${formatNumber(stu.classRoll ?? '-', 'bn')})`
+                                : `${prevName} (Roll ${stu.promotedFromRoll ?? '-'}) → ${cls ? cls.nameEn : stu.classId} (Roll ${stu.classRoll ?? '-'})`;
+                            })()}
+                          </p>
+                        )}
                         {renderSiblingInlineList(stu)}
                       </div>
                       <button
@@ -1488,14 +1781,14 @@ export function StudentsAndMissingView({
                     <div className="bg-[#F6F8FA] border border-slate-200 rounded-lg px-3 py-2 text-xs space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-slate-700 font-medium">
-                          {readOnly
+                          {!showFullInfo
                             ? stu.fatherName
                               ? `${lang === 'bn' ? 'পিতা:' : 'Father:'} ${stu.fatherName}`
                               : `${lang === 'bn' ? 'ভর্তি নং:' : 'Adm:'} ${stu.admissionNo}`
                             : stu.guardianName}
-                          {!readOnly && stu.guardianRelation ? ` (${formatGuardianRelation(stu.guardianRelation, lang)})` : ''}
+                          {showFullInfo && stu.guardianRelation ? ` (${formatGuardianRelation(stu.guardianRelation, lang)})` : ''}
                         </span>
-                        {readOnly ? (
+                        {!showFullInfo ? (
                           <span className="font-mono-tabular text-slate-500">
                             {stu.admissionNo}
                           </span>
@@ -1539,7 +1832,7 @@ export function StudentsAndMissingView({
                             {stu.motherName ? ` · ${lang === 'bn' ? 'মাতা:' : 'Mother:'} ${stu.motherName}` : ''}
                           </p>
                         )}
-                        {!readOnly && (
+                        {showFullInfo && (
                         <p className="text-slate-600 flex items-start gap-1.5">
                           <MapPin className="w-3.5 h-3.5 text-[#092C44] shrink-0 mt-0.5" />
                           <span>{stu.address || (lang === 'bn' ? 'ঠিকানা যুক্ত নেই' : 'No address')}</span>
@@ -1608,7 +1901,7 @@ export function StudentsAndMissingView({
                           <span>{copiedId === stu.id ? t.copied : t.copyReminder}</span>
                         </button>
                       )}
-                      {editable && (
+                      {editable ? (
                         <button
                           type="button"
                           onClick={() => onEditStudent(stu)}
@@ -1617,7 +1910,22 @@ export function StudentsAndMissingView({
                           <Edit3 className="w-3 h-3" />
                           <span>{t.edit}</span>
                         </button>
-                      )}
+                      ) : directEditMode && onDirectSaveStudent ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDirectModal({
+                              open: true,
+                              mode: 'edit',
+                              student: stu,
+                            })
+                          }
+                          className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>{lang === 'bn' ? 'সম্পাদনা' : 'Edit'}</span>
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -1633,7 +1941,7 @@ export function StudentsAndMissingView({
                     <th className="py-3 px-3">{t.colStudent}</th>
                     <th className="py-3 px-3">{t.colClass}</th>
                     <th className="py-3 px-3">
-                      {readOnly
+                      {!showFullInfo
                         ? lang === 'bn'
                           ? 'পিতা ও ভর্তির তথ্য'
                           : 'Father & Admission'
@@ -1661,19 +1969,36 @@ export function StudentsAndMissingView({
                     <Fragment key={stu.id}>
                       <tr className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 pl-5 pr-3 whitespace-nowrap">
-                          <div className="font-mono-tabular font-bold text-[#092C44]">
-                            {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
-                            {formatNumber(stu.classRoll ?? '-', lang)}
-                          </div>
-                          <div className="font-mono-tabular text-xs text-slate-500">
-                            {stu.admissionNo} ·{' '}
-                            {isExisting
-                              ? lang === 'bn'
-                                ? 'পূর্ববর্তী'
-                                : 'Prev'
-                              : lang === 'bn'
-                                ? 'নতুন'
-                                : 'New'}
+                          <div className="flex items-center gap-2">
+                            {rosterFilter === 'promoted' && (
+                              <input
+                                type="checkbox"
+                                checked={selectedPromoIds.includes(stu.id)}
+                                onChange={() =>
+                                  setSelectedPromoIds((prev) =>
+                                    prev.includes(stu.id) ? prev.filter((id) => id !== stu.id) : [...prev, stu.id]
+                                  )
+                                }
+                                className="w-4 h-4 accent-[#136F46] cursor-pointer"
+                                aria-label={stu.nameBn}
+                              />
+                            )}
+                            <div>
+                              <div className="font-mono-tabular font-bold text-[#092C44]">
+                                {lang === 'bn' ? 'রোল' : 'Roll'}{' '}
+                                {formatNumber(stu.classRoll ?? '-', lang)}
+                              </div>
+                              <div className="font-mono-tabular text-xs text-slate-500">
+                                {stu.admissionNo} ·{' '}
+                                {isExisting
+                                  ? lang === 'bn'
+                                    ? 'পূর্ববর্তী'
+                                    : 'Prev'
+                                  : lang === 'bn'
+                                    ? 'নতুন'
+                                    : 'New'}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="py-3 px-3">
@@ -1685,6 +2010,12 @@ export function StudentsAndMissingView({
                             >
                               {lang === 'bn' ? stu.nameBn : stu.nameEn || stu.nameBn}
                             </button>
+                            {isStudentPromotedDisplay(stu) && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-[#136F46] border border-emerald-200">
+                                <Award className="w-2.5 h-2.5" />
+                                {lang === 'bn' ? 'উত্তীর্ণ' : 'Promoted'}
+                              </span>
+                            )}
                             {siblingPlan.byStudentId.get(stu.id)?.isLinked && (
                               <span
                                 className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-bold ${
@@ -1704,6 +2035,17 @@ export function StudentsAndMissingView({
                               </span>
                             )}
                           </div>
+                          {stu.promotedFromClassId && (
+                            <p className="text-[11px] font-medium text-[#136F46] mt-0.5">
+                              {(() => {
+                                const prevCls = classMap.get(stu.promotedFromClassId);
+                                const prevName = prevCls ? (lang === 'bn' ? prevCls.nameBn : prevCls.nameEn) : stu.promotedFromClassId;
+                                return lang === 'bn'
+                                  ? `${prevName} (রোল ${formatNumber(stu.promotedFromRoll ?? '-', 'bn')}) → ${cls ? cls.nameBn : stu.classId} (রোল ${formatNumber(stu.classRoll ?? '-', 'bn')})`
+                                  : `${prevName} (Roll ${stu.promotedFromRoll ?? '-'}) → ${cls ? cls.nameEn : stu.classId} (Roll ${stu.classRoll ?? '-'})`;
+                              })()}
+                            </p>
+                          )}
                           {renderSiblingInlineList(stu)}
                           <div className="text-xs text-slate-500 mt-0.5">
                             {stu.admissionDate}
@@ -1716,21 +2058,21 @@ export function StudentsAndMissingView({
                         </td>
                         <td className="py-3 px-3 text-slate-700 min-w-[200px] max-w-[260px]">
                           <div className="font-medium text-slate-900">
-                            {readOnly
+                            {!showFullInfo
                               ? stu.fatherName
                                 ? `${lang === 'bn' ? 'পিতা:' : 'Father:'} ${stu.fatherName}`
                                 : stu.academicYear
                                   ? `${lang === 'bn' ? 'শিক্ষাবর্ষ:' : 'Year:'} ${formatNumber(stu.academicYear, lang)}`
                                   : stu.admissionNo
                               : stu.guardianName}
-                            {!readOnly && stu.guardianRelation ? (
+                            {showFullInfo && stu.guardianRelation ? (
                               <span className="text-slate-500 font-normal">
                                 {' '}
                                 ({formatGuardianRelation(stu.guardianRelation, lang)})
                               </span>
                             ) : null}
                           </div>
-                          {!readOnly && (
+                          {showFullInfo && (
                           <div className="font-mono-tabular text-xs text-[#092C44] mt-0.5 flex flex-wrap items-center gap-2">
                             {stu.guardianPhone?.trim() ? (
                             <a
@@ -1753,7 +2095,7 @@ export function StudentsAndMissingView({
                             )}
                           </div>
                           )}
-                          {readOnly ? (
+                          {!showFullInfo ? (
                             <p className="text-xs text-slate-500 mt-0.5 font-mono-tabular">
                               {lang === 'bn' ? 'ভর্তি:' : 'Adm:'} {stu.admissionNo}
                               {stu.section ? ` · ${stu.section}` : ''}
@@ -1894,6 +2236,22 @@ export function StudentsAndMissingView({
                                 <Edit3 className="w-3 h-3" />
                                 <span>{t.edit}</span>
                               </button>
+                            ) : directEditMode && onDirectSaveStudent ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDirectModal({
+                                    open: true,
+                                    mode: 'edit',
+                                    student: stu,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                                title={lang === 'bn' ? 'তথ্য সম্পাদনা' : 'Edit'}
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>{lang === 'bn' ? 'সম্পাদনা' : 'Edit'}</span>
+                              </button>
                             ) : (
                               <span className="text-xs text-slate-400">
                                 {lang === 'bn' ? 'শুধু দেখা' : 'Read-only'}
@@ -1911,7 +2269,7 @@ export function StudentsAndMissingView({
                                 <p className="font-semibold text-slate-900">
                                   {stu.nameBn}
                                   {stu.nameEn ? ` (${stu.nameEn})` : ''}
-                                  {!readOnly && (
+                                  {showFullInfo && (
                                     <>
                                       {' '}· {lang === 'bn' ? 'অভিভাবক:' : 'Guardian:'} {stu.guardianName}{' '}
                                       {stu.guardianRelation ? `(${formatGuardianRelation(stu.guardianRelation, lang)})` : ''}
@@ -1949,7 +2307,7 @@ export function StudentsAndMissingView({
                                     )}
                                   </div>
                                 )}
-                                {!readOnly && (
+                                {showFullInfo && (
                                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600">
                                   <span className="inline-flex items-center gap-1 font-mono-tabular">
                                     <Phone className="w-3.5 h-3.5 text-[#092C44]" />
@@ -1981,7 +2339,7 @@ export function StudentsAndMissingView({
                               </div>
 
                               <div className="flex items-center gap-2">
-                                {editable && (
+                                {editable ? (
                                   <button
                                     type="button"
                                     onClick={() => onEditStudent(stu)}
@@ -1989,7 +2347,21 @@ export function StudentsAndMissingView({
                                   >
                                     {lang === 'bn' ? 'পূর্ণ প্রোফাইল এডিট' : 'Edit Full Profile'}
                                   </button>
-                                )}
+                                ) : directEditMode && onDirectSaveStudent ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDirectModal({
+                                        open: true,
+                                        mode: 'edit',
+                                        student: stu,
+                                      })
+                                    }
+                                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                                  >
+                                    {lang === 'bn' ? 'পূর্ণ প্রোফাইল এডিট' : 'Edit Full Profile'}
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   onClick={() => setExpandedStudentId(null)}
@@ -2097,6 +2469,24 @@ export function StudentsAndMissingView({
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {directEditMode && onDirectSaveStudent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const stu = profileStudent;
+                        setProfileStudent(null);
+                        setDirectModal({
+                          open: true,
+                          mode: 'edit',
+                          student: stu,
+                        });
+                      }}
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'সম্পাদনা' : 'Edit'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -2247,7 +2637,7 @@ export function StudentsAndMissingView({
                       </span>
                     </div>
                   )}
-                  {!readOnly && (
+                  {showFullInfo && (
                   <>
                   <div>
                     <span className="text-slate-500">{lang === 'bn' ? 'অভিভাবক:' : 'Guardian:'} </span>
@@ -2276,6 +2666,55 @@ export function StudentsAndMissingView({
                     </div>
                   )}
                 </div>
+
+                {isStudentPromotedDisplay(profileStudent) && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="font-bold text-[#136F46] flex items-center gap-1.5">
+                        <Award className="w-4 h-4 shrink-0" />
+                        <span>
+                          {lang === 'bn'
+                            ? `উত্তীর্ণ শিক্ষার্থী${profileStudent.promotedToYear ? ` · শিক্ষাবর্ষ ${formatNumber(profileStudent.promotedToYear, 'bn')}` : ''}`
+                            : `Promoted Student${profileStudent.promotedToYear ? ` · Session ${profileStudent.promotedToYear}` : ''}`}
+                        </span>
+                      </p>
+                      {profileStudent.promotedFromClassId && (
+                        <p className="text-slate-700 font-medium">
+                          {(() => {
+                            const prevCls = classMap.get(profileStudent.promotedFromClassId);
+                            const prevName = prevCls ? (lang === 'bn' ? prevCls.nameBn : prevCls.nameEn) : profileStudent.promotedFromClassId;
+                            return lang === 'bn'
+                              ? `পূর্বের শ্রেণি: ${prevName} (রোল ${formatNumber(profileStudent.promotedFromRoll ?? '-', 'bn')}) → নতুন শ্রেণি: ${cls ? cls.nameBn : profileStudent.classId} (রোল ${formatNumber(profileStudent.classRoll ?? '-', 'bn')})`
+                              : `From: ${prevName} (Roll ${profileStudent.promotedFromRoll ?? '-'}) → To: ${cls ? cls.nameEn : profileStudent.classId} (Roll ${profileStudent.classRoll ?? '-'})`;
+                          })()}
+                        </p>
+                      )}
+                    </div>
+                    <div className="no-print flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSlipModalStudents([profileStudent])}
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] cursor-pointer"
+                      >
+                        <Award className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'উত্তীর্ণ স্লিপ' : 'Promotion Slip'}</span>
+                      </button>
+                      {canRollbackPromotion && onRollbackPromotion && profileStudent.promotedFromClassId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRollbackError(null);
+                            setRollbackTargets([profileStudent]);
+                          }}
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-red-700 bg-white border border-red-300 rounded-lg hover:bg-red-50 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>{lang === 'bn' ? 'পূর্বের শ্রেণিতে ফেরান' : 'Rollback'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {(() => {
                   const sibRes = siblingPlan.byStudentId.get(profileStudent.id);
@@ -3005,6 +3444,131 @@ export function StudentsAndMissingView({
           </div>
         );
       })()}
+
+      {slipModalStudents && slipModalStudents.length > 0 && (
+        <PromotionSlipModal
+          lang={lang}
+          students={slipModalStudents}
+          slipSheetRef={slipSheetRef}
+          onClose={() => setSlipModalStudents(null)}
+          madrasaNameBn={madrasaName}
+          madrasaNameEn={madrasaName}
+          academicYear={academicYear}
+          classes={classes}
+          examResults={examResults}
+          generatingPdf={generatingSlipPdf}
+          setGeneratingPdf={setGeneratingSlipPdf}
+          onNotify={onNotify}
+        />
+      )}
+
+      {rollbackTargets && rollbackTargets.length > 0 && (
+        <div
+          className="no-print fixed inset-0 z-[60] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-red-200 rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-red-700">
+                <RotateCcw className="w-5 h-5 shrink-0" />
+                <h3 className="font-display text-base font-bold">
+                  {lang === 'bn'
+                    ? `প্রোমোশন রোলব্যাক নিশ্চিত করুন (${formatNumber(rollbackTargets.length, 'bn')} জন)`
+                    : `Confirm Promotion Rollback (${rollbackTargets.length})`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRollbackTargets(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {promotedRollbackConflicts?.hasConflicts && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-950 space-y-1">
+                <p className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'সতর্কতা: নতুন শিক্ষাবর্ষে ইতোমধ্যে রেকর্ড পাওয়া গেছে!'
+                      : 'Warning: Active records found in the promoted year!'}
+                  </span>
+                </p>
+                <p>
+                  {lang === 'bn'
+                    ? `প্রভাবিত শিক্ষার্থী: ${formatNumber(promotedRollbackConflicts.affectedStudentIds.length, 'bn')} জন (পরীক্ষার নম্বর: ${formatNumber(promotedRollbackConflicts.examResultCount, 'bn')} · ফি রসিদ: ${formatNumber(promotedRollbackConflicts.feePaymentCount, 'bn')})। রোলব্যাক করলে পূর্বের শ্রেণিতে ফিরে গেলেও ঐ রেকর্ডগুলো মুছে যাবে না।`
+                    : `Affected students: ${promotedRollbackConflicts.affectedStudentIds.length} (exam results: ${promotedRollbackConflicts.examResultCount}, fee receipts: ${promotedRollbackConflicts.feePaymentCount}). Existing records will not be deleted.`}
+                </p>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-700 leading-relaxed">
+              {lang === 'bn'
+                ? 'এই শিক্ষার্থীরা তাদের পূর্বের শ্রেণি, রোল, ধরন ও শিক্ষাবর্ষে ফিরে যাবে এবং ভর্তি ইতিহাসে রোলব্যাকের রেকর্ড সংরক্ষিত থাকবে।'
+                : 'These students will be restored to their previous class, roll, type, and academic year, with a rollback entry logged in enrollment history.'}
+            </p>
+
+            <label className="block text-xs font-semibold text-slate-700 space-y-1">
+              <span>{lang === 'bn' ? 'রোলব্যাকের কারণ' : 'Reason'}</span>
+              <input
+                type="text"
+                value={rollbackReason}
+                onChange={(e) => setRollbackReason(e.target.value)}
+                maxLength={200}
+                className="w-full min-h-[40px] px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg"
+              />
+            </label>
+
+            {rollbackError && (
+              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                {rollbackError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRollbackTargets(null)}
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={rollbackBusy}
+                onClick={() => void handleConfirmRollback()}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>
+                  {rollbackBusy
+                    ? lang === 'bn' ? 'ফেরানো হচ্ছে...' : 'Rolling back...'
+                    : lang === 'bn' ? 'পূর্বের শ্রেণিতে ফিরিয়ে নিন' : 'Confirm Rollback'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {onDirectSaveStudent && (
+        <TeacherStudentDirectModal
+          open={directModal.open}
+          mode={directModal.mode}
+          student={directModal.student}
+          defaultClassId={directModal.classId}
+          classes={sortedClasses}
+          docTypes={sortedDocs}
+          lang={lang}
+          onClose={() =>
+            setDirectModal((prev) => ({ ...prev, open: false, student: null }))
+          }
+          onSave={onDirectSaveStudent}
+        />
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
   saveHolidayEntry,
   saveNoticeEntry,
   saveRoutineEntry,
+  saveStudentAdmission,
   seedDefaultHolidays,
   seedDefaultRoutineForClass,
   standardizeAllRoutineTimes,
@@ -82,6 +83,7 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
           enrollmentHistory={enrollmentHistory}
           examResults={examResults}
           feePayments={feePayments}
+          academicYear={workspace.academicYear}
           canArchive={effectiveCanAdmin || displayRole === 'head_teacher'}
           canRollbackPromotion={effectiveCanAdmin || displayRole === 'head_teacher'}
           onRestoreStudent={handleRestoreStudent}
@@ -93,6 +95,35 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
           }
           editableClassIds={effectiveCanManageStudents ? studentEntryClassIds : []}
           readOnly={isPreviewingOtherRole || (isTeacherReadOnly && !effectiveIsOfficeManager)}
+          canViewFullDetails={true}
+          directEditMode={!isPreviewingOtherRole && isTeacherReadOnly && !effectiveIsOfficeManager}
+          onDirectSaveStudent={async ({ mode: editMode, existingStudent, payload }) => {
+            if (!authUser?.uid) {
+              throw new Error(lang === 'bn' ? 'তথ্য সেভ করতে লগইন করুন।' : 'Please sign in first.');
+            }
+            await saveStudentAdmission(
+              workspace.id,
+              activeMember?.displayName || verifiedEmail || 'শিক্ষক',
+              editMode === 'edit' ? existingStudent : null,
+              payload,
+              docTypes,
+              hijriOffsetDays,
+              {
+                academicYear: workspace.academicYear,
+                canEditSensitiveFields: true,
+              }
+            );
+            refreshCachedCollections('students', 'enrollmentHistory', 'activityLogs-own', 'activityLogs-scope');
+            showToast(
+              lang === 'bn'
+                ? editMode === 'add'
+                  ? `“${payload.nameBn}” যুক্ত হয়েছে`
+                  : `“${payload.nameBn}”-এর তথ্য হালনাগাদ হয়েছে`
+                : editMode === 'add'
+                  ? `Added ${payload.nameEn || payload.nameBn}`
+                  : `Updated ${payload.nameEn || payload.nameBn}`
+            );
+          }}
           lang={lang}
           selectedClassId={filterClassId}
           onClassFilterChange={setFilterClassId}

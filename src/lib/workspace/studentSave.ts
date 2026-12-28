@@ -18,6 +18,10 @@ import {
 } from './firestoreCounted';
 import { buildEnrollmentHistoryWriteData } from './enrollmentAndDirectory';
 import { logWorkspaceActivity } from './activityAndDailyLogs';
+import {
+  diffStudentFormChanges,
+  STUDENT_CHANGE_FIELD_LABELS,
+} from '../studentChangeDiff';
 import type {
   DocumentType,
   StudentAdmission,
@@ -168,7 +172,12 @@ export async function saveStudentAdmission(
       Number(existingStudent?.classRoll) !== Number(mergedStudent.classRoll) ||
       existingStudent?.admissionNo !== mergedStudent.admissionNo ||
       existingStudent?.enrollmentStatus !== mergedStudent.enrollmentStatus ||
-      existingStudent?.docStatus !== mergedStudent.docStatus;
+      existingStudent?.docStatus !== mergedStudent.docStatus ||
+      existingStudent?.studentType !== mergedStudent.studentType ||
+      existingStudent?.academicYear !== mergedStudent.academicYear ||
+      existingStudent?.promotedFromClassId !== mergedStudent.promotedFromClassId ||
+      existingStudent?.promotedToYear !== mergedStudent.promotedToYear ||
+      existingStudent?.promotedFromRoll !== mergedStudent.promotedFromRoll;
 
     if (directoryChanged) {
       try {
@@ -260,6 +269,21 @@ export async function saveStudentAdmission(
       }
     }
 
+    const changedFieldNamesBn = isEdit && existingStudent
+      ? diffStudentFormChanges(existingStudent, payload)
+          .changedFields.map((k) => STUDENT_CHANGE_FIELD_LABELS[k]?.bn || k)
+          .slice(0, 8)
+      : [];
+    const changedFieldNamesEn = isEdit && existingStudent
+      ? diffStudentFormChanges(existingStudent, payload)
+          .changedFields.map((k) => STUDENT_CHANGE_FIELD_LABELS[k]?.en || k)
+          .slice(0, 8)
+      : [];
+    const bnDetail =
+      changedFieldNamesBn.length > 0 ? ` (${changedFieldNamesBn.join(', ')})` : '';
+    const enDetail =
+      changedFieldNamesEn.length > 0 ? ` (${changedFieldNamesEn.join(', ')})` : '';
+
     void logWorkspaceActivity(workspaceId, {
       moduleKey: 'students',
       locationBn: isEdit ? 'শিক্ষার্থীর তথ্য হালনাগাদ' : 'নতুন শিক্ষার্থী ভর্তি',
@@ -268,12 +292,16 @@ export async function saveStudentAdmission(
       classId: mergedStudent.classId,
       targetId: id,
       targetLabel: mergedStudent.nameBn,
-      summaryBn: isEdit
-        ? `${mergedStudent.nameBn} (রোল ${mergedStudent.classRoll})-এর তথ্য হালনাগাদ হয়েছে`
-        : `নতুন শিক্ষার্থী ভর্তি হয়েছে: ${mergedStudent.nameBn} (রোল ${mergedStudent.classRoll})`,
-      summaryEn: isEdit
-        ? `Updated student ${mergedStudent.nameEn || mergedStudent.nameBn} (Roll ${mergedStudent.classRoll})`
-        : `Admitted student ${mergedStudent.nameEn || mergedStudent.nameBn} (Roll ${mergedStudent.classRoll})`,
+      summaryBn: (
+        isEdit
+          ? `${mergedStudent.nameBn} (রোল ${mergedStudent.classRoll})-এর তথ্য হালনাগাদ হয়েছে${bnDetail}`
+          : `নতুন শিক্ষার্থী ভর্তি হয়েছে: ${mergedStudent.nameBn} (রোল ${mergedStudent.classRoll})`
+      ).slice(0, 300),
+      summaryEn: (
+        isEdit
+          ? `Updated student ${mergedStudent.nameEn || mergedStudent.nameBn} (Roll ${mergedStudent.classRoll})${enDetail}`
+          : `Admitted student ${mergedStudent.nameEn || mergedStudent.nameBn} (Roll ${mergedStudent.classRoll})`
+      ).slice(0, 300),
       scope: 'academic',
       actorName,
       hijriOffsetDays,

@@ -9,7 +9,13 @@ import {
   unreadGuardianMessageCount,
 } from '../lib/guardianMessages';
 import { formatNumber } from '../lib/i18n';
+import { Sparkles } from 'lucide-react';
 import { expectedMonthlyFeeByStudentId } from '../lib/dues';
+import {
+  buildCongratulatoryPromotionMessage,
+  buildMadrasaPromotionNoticeText,
+  isPromotedStudent,
+} from '../lib/promotionLifecycle';
 import { buildAppShareMessage, buildGuardianAppGuideBlock } from '../lib/v2/appShareGuide';
 import { GuardianRequestBox } from './v2/GuardianRequestBox';
 import { countPendingGuardianRequests } from '../lib/v2/guardianRequests';
@@ -32,6 +38,7 @@ import type {
 interface GuardianMessagesViewProps {
   lang: LangMode;
   academicYear?: string;
+  madrasaNameBn?: string;
   classes: AcademicClass[];
   /** Role-scoped: office = all students, teacher = basic roster, guardian = linked children. */
   students: StudentAdmission[];
@@ -62,7 +69,7 @@ interface GuardianMessagesViewProps {
   onDeleteGuardianRequest?: (request: GuardianRequest) => Promise<void>;
 }
 
-type Scope = 'all' | 'class' | 'student';
+type Scope = 'all' | 'class' | 'promoted' | 'student';
 
 const TYPE_BADGE: Record<GuardianMessageType, string> = {
   notice: 'bg-sky-50 text-sky-700 border-sky-200',
@@ -87,6 +94,7 @@ function messageDateLabel(message: GuardianMessage, lang: LangMode): string {
 export function GuardianMessagesView({
   lang,
   academicYear,
+  madrasaNameBn = 'মাদ্রাসা',
   classes,
   students,
   feePayments,
@@ -155,9 +163,9 @@ export function GuardianMessagesView({
     const month = parts.find((x) => x.type === 'month')?.value || '01';
     return {
       periodKey: `${year}-${month}`,
-      expectedByStudentId: expectedMonthlyFeeByStudentId(sendableStudents, classes),
+      expectedByStudentId: expectedMonthlyFeeByStudentId(sendableStudents, classes, academicYear),
     };
-  }, [sendableStudents, classes]);
+  }, [sendableStudents, classes, academicYear]);
 
   const [scope, setScope] = useState<Scope>(() => (assignedClassIds ? 'class' : 'all'));
   const [classId, setClassId] = useState<string>(sendableClasses[0]?.id || '');
@@ -166,6 +174,7 @@ export function GuardianMessagesView({
   const [titleBn, setTitleBn] = useState('');
   const [bodyBn, setBodyBn] = useState('');
   const [includeAppGuide, setIncludeAppGuide] = useState(true);
+  const [personalizePromo, setPersonalizePromo] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | GuardianMessageType>('all');
@@ -188,11 +197,17 @@ export function GuardianMessagesView({
     ? studentId
     : classStudents[0]?.id || '';
 
+  const promotedStudents = useMemo(
+    () => sendableStudents.filter((s) => isPromotedStudent(s)),
+    [sendableStudents]
+  );
+
   const scopedStudents = useMemo(() => {
     if (scope === 'all') return sendableStudents;
     if (scope === 'class') return classStudents;
+    if (scope === 'promoted') return promotedStudents;
     return classStudents.filter((s) => s.id === effectiveStudentId);
-  }, [scope, sendableStudents, classStudents, effectiveStudentId]);
+  }, [scope, sendableStudents, classStudents, promotedStudents, effectiveStudentId]);
 
   const withGuideBody = (raw: string) => {
     if (!includeAppGuide) return raw;
@@ -203,23 +218,75 @@ export function GuardianMessagesView({
   };
 
   const recipients = useMemo(
-    () =>
-      senderRole
-        ? resolveGuardianMessageRecipients({
-            type,
-            students: scopedStudents,
-            feePayments,
+    () => {
+      if (!senderRole) return [];
+      if (scope === 'promoted' && personalizePromo && type === 'notice') {
+        return scopedStudents.map((student) => {
+          const tpl = buildCongratulatoryPromotionMessage({
+            student,
+            classes,
+            madrasaNameBn,
             examResults,
-            academicYear,
-            currentMonth: currentMonthDuesInput,
-            titleBn,
-            bodyBn,
-            personalize: false,
-          }).map((r) => ({ ...r, bodyBn: withGuideBody(r.bodyBn) }))
-        : [],
+            lang,
+          });
+          return {
+            student,
+            titleBn: tpl.titleBn,
+            bodyBn: withGuideBody(tpl.bodyBn),
+          };
+        });
+      }
+      return resolveGuardianMessageRecipients({
+        type,
+        students: scopedStudents,
+        feePayments,
+        examResults,
+        academicYear,
+        currentMonth: currentMonthDuesInput,
+        titleBn,
+        bodyBn,
+        personalize: false,
+      }).map((r) => ({ ...r, bodyBn: withGuideBody(r.bodyBn) }));
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [senderRole, type, scopedStudents, feePayments, examResults, academicYear, currentMonthDuesInput, titleBn, bodyBn, includeAppGuide]
+    [senderRole, scope, personalizePromo, classes, madrasaNameBn, lang, type, scopedStudents, feePayments, examResults, academicYear, currentMonthDuesInput, titleBn, bodyBn, includeAppGuide]
   );
+
+  const applyPromotionTemplate = () => {
+    setType('notice');
+    setError(null);
+    if (scope === 'promoted' && promotedStudents.length > 0) {
+      setPersonalizePromo(true);
+      const targetYear =
+        promotedStudents[0].promotedToYear ||
+        promotedStudents[0].academicYear ||
+        academicYear ||
+        '';
+      const notice = buildMadrasaPromotionNoticeText({
+        promotedStudents,
+        classes,
+        madrasaNameBn,
+        targetYear,
+      });
+      setTitleBn(notice.titleBn);
+      setBodyBn(notice.bodyBn);
+      return;
+    }
+    const targetStu =
+      scopedStudents.find((s) => isPromotedStudent(s)) || scopedStudents[0];
+    if (targetStu) {
+      const tpl = buildCongratulatoryPromotionMessage({
+        student: targetStu,
+        classes,
+        madrasaNameBn,
+        examResults,
+        lang,
+      });
+      setPersonalizePromo(false);
+      setTitleBn(tpl.titleBn);
+      setBodyBn(tpl.bodyBn);
+    }
+  };
 
   const [duesClassId, setDuesClassId] = useState<string>('');
   const [duesSending, setDuesSending] = useState(false);
@@ -581,13 +648,17 @@ export function GuardianMessagesView({
               [
                 ['all', assignedClassIds ? (bn ? 'আমার শ্রেণির সবাই' : 'My classes') : bn ? 'সব অভিভাবক' : 'All guardians'],
                 ['class', bn ? 'একটি শ্রেণি' : 'One class'],
+                ['promoted', bn ? `উত্তীর্ণ শিক্ষার্থী (${formatNumber(promotedStudents.length, 'bn')})` : `Promoted (${promotedStudents.length})`],
                 ['student', bn ? 'একজন শিক্ষার্থী' : 'One student'],
               ] as Array<[Scope, string]>
             ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
-                onClick={() => setScope(key)}
+                onClick={() => {
+                  setScope(key);
+                  if (key !== 'promoted') setPersonalizePromo(false);
+                }}
                 className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
                   scope === key
                     ? 'bg-[#092C44] text-white border-[#092C44]'
@@ -599,7 +670,44 @@ export function GuardianMessagesView({
             ))}
           </div>
 
-          {scope !== 'all' && (
+          {scope === 'promoted' && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-[#136F46] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {bn
+                      ? `উত্তীর্ণ শিক্ষার্থীর অভিনন্দন বার্তা (${formatNumber(promotedStudents.length, 'bn')} জন)`
+                      : `Promotion congratulations (${promotedStudents.length} student(s))`}
+                  </span>
+                </p>
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={personalizePromo}
+                    onChange={(e) => setPersonalizePromo(e.target.checked)}
+                    className="w-4 h-4 accent-[#136F46] cursor-pointer"
+                  />
+                  <span>
+                    {bn
+                      ? 'প্রত্যেক শিক্ষার্থীর নাম, নতুন শ্রেণি, রোল ও বার্ষিক ফলাফলসহ আলাদা অভিনন্দন বার্তা পাঠান'
+                      : 'Personalize each message with student name, new class, roll & annual result'}
+                  </span>
+                </label>
+              </div>
+              <button
+                type="button"
+                disabled={promotedStudents.length === 0}
+                onClick={applyPromotionTemplate}
+                className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#136F46] rounded-lg hover:bg-[#0F5A38] disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{bn ? 'অভিনন্দন টেমপ্লেট বসান' : 'Use Promotion Template'}</span>
+              </button>
+            </div>
+          )}
+
+          {(scope === 'class' || scope === 'student') && (
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="text-xs font-semibold text-slate-700 flex flex-col gap-1">
                 <span>{bn ? 'শ্রেণি' : 'Class'}</span>
@@ -685,7 +793,7 @@ export function GuardianMessagesView({
             )}
           </label>
 
-          {type !== 'dues' && type !== 'result' && (
+          {type !== 'dues' && type !== 'result' && !(scope === 'promoted' && personalizePromo && type === 'notice') && (
             <label className="text-xs font-semibold text-slate-700 flex flex-col gap-1">
               <span>{bn ? 'বার্তা' : 'Message'}</span>
               <textarea
