@@ -712,6 +712,34 @@ export function RoutineView({
           </div>
         </div>
 
+        {canEdit && (
+          <section className="no-print bg-[#092C44] text-white rounded-xl p-4 sm:p-5 space-y-3">
+            <h3 className="text-sm font-bold">{lang === 'bn' ? 'আদর্শ রুটিন তৈরি করুন' : 'Build Ideal Routine'}</h3>
+            <p className="text-xs text-white/80">
+              {lang === 'bn'
+                ? 'সব শিক্ষক একসঙ্গে বসে ক্লাস বেছে নিন, তারপর পিরিয়ড যোগ করুন। শিক্ষকের নাম তালিকা থেকে বেছে নিলেই হবে, একই সময়ে দুই ক্লাস হলে সতর্ক করবে।'
+                : 'Pick a class together, then add periods. Choose teachers from the list; conflicts are warned.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {sortedClasses.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => { setSelectedClassId(c.id); openAddModal(c.id); }}
+                  className="min-h-[40px] px-3 py-2 text-xs font-semibold bg-white text-[#092C44] rounded-lg hover:bg-amber-100 cursor-pointer"
+                >
+                  {lang === 'bn' ? c.nameBn : c.nameEn}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-white/70">
+              {lang === 'bn'
+                ? 'ক্লাস টিচার: প্লে নীলুফা · নার্সারি রেজাউল করিম · ১ম উম্মে হাবিবা · ২য় ছাব্বির ইসলাম · ৩য় জেরিন · ৪র্থ মোক্তার ইসলাম · ৫ম সেকেন্দার আলী · ৬ষ্ঠ আল আমিন'
+                : 'Class teachers are listed in the teacher list.'}
+            </p>
+          </section>
+        )}
+
         {canEdit &&
           editableClassIds === null &&
           onStandardizeTimes &&
@@ -831,7 +859,7 @@ export function RoutineView({
                     </option>
                   ))}
                 </select>
-                {canModifyClass(selectedClassId) && (
+                {false && canModifyClass(selectedClassId) && (
                   <button
                     type="button"
                     disabled={seeding}
