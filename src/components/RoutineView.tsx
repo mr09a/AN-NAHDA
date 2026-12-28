@@ -677,6 +677,24 @@ export function RoutineView({
               <Printer className="w-3.5 h-3.5" />
               <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
             </button>
+            {canEdit && routines.length > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = window.confirm(
+                    lang === 'bn'
+                      ? `পুরনো রুটিনের সব ${routines.length}টি পিরিয়ড মুছে ফেলা হবে। ক্লাস টিচারদের নাম টিচার তালিকায় থাকবে। নতুন সেশনে সহজে রুটিন তৈরি করা যাবে। মুছবেন?`
+                      : `All ${routines.length} old routine periods will be deleted. Class teachers stay in the teacher list. Delete?`
+                  );
+                  if (!ok) return;
+                  for (const r of routines) await onDeleteRoutine(r.id);
+                  onNotify?.(lang === 'bn' ? 'পুরনো রুটিন মুছে ফেলা হয়েছে' : 'Old routine deleted');
+                }}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 cursor-pointer"
+              >
+                <span>{lang === 'bn' ? 'পুরনো রুটিন মুছুন' : 'Delete Old Routine'}</span>
+              </button>
+            )}
             {canEdit && (
               <button
                 type="button"
