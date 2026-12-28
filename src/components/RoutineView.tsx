@@ -732,6 +732,43 @@ export function RoutineView({
                 </button>
               ))}
             </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] border-collapse">
+                <thead>
+                  <tr>
+                    <th className="border border-white/30 px-2 py-1 text-left">{lang === 'bn' ? 'দিন' : 'Day'}</th>
+                    {[1,2,3,4,5,6,7,8].map((n) => (
+                      <th key={n} className="border border-white/30 px-2 py-1">{lang === 'bn' ? `পিরিয়ড ${n}` : `Period ${n}`}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {WEEKDAY_OPTIONS.filter((w) => !w.isWeekend).map((w) => (
+                    <tr key={w.key}>
+                      <td className="border border-white/30 px-2 py-1 font-semibold">{w[lang]}</td>
+                      {[1,2,3,4,5,6,7,8].map((n) => {
+                        const entry = routines.find((r) => r.classId === selectedClassId && r.dayOfWeek === w.key && r.periodOrder === n);
+                        return (
+                          <td key={n} className="border border-white/30 p-0">
+                            <button
+                              type="button"
+                              onClick={() => entry ? openEditModal(entry) : openAddModal(selectedClassId, w.key)}
+                              className="w-full min-h-[44px] px-1 py-1 text-left hover:bg-white/10 cursor-pointer"
+                            >
+                              {entry ? (
+                                <span>{entry.subjectBn}<br /><span className="text-white/70">{entry.teacherName}</span></span>
+                              ) : (
+                                <span className="text-white/50">+</span>
+                              )}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <p className="text-xs text-white/70">
               {lang === 'bn'
                 ? 'ক্লাস টিচার: প্লে নীলুফা · নার্সারি রেজাউল করিম · ১ম উম্মে হাবিবা · ২য় ছাব্বির ইসলাম · ৩য় জেরিন · ৪র্থ মোক্তার ইসলাম · ৫ম সেকেন্দার আলী · ৬ষ্ঠ আল আমিন'
