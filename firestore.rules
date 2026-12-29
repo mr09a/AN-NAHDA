@@ -903,6 +903,35 @@ service cloud.firestore {
         && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20;
     }
 
+    function isValidTeacherProfile(data) {
+      return data.keys().hasAll(['name', 'duty', 'order', 'active', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly([
+          'name', 'duty', 'assignedClassLabel', 'phone', 'order', 'active', 'updatedBy', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.duty is string && data.duty.size() >= 1 && data.duty.size() <= 120
+        && (!('assignedClassLabel' in data) || (data.assignedClassLabel is string && data.assignedClassLabel.size() <= 80))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 25))
+        && data.order is number && data.order >= 0 && data.order <= 500
+        && data.active is bool
+        && isValidId(data.updatedBy);
+    }
+
+    function isValidMeetingNote(data) {
+      return data.keys().hasAll([
+          'title', 'body', 'category', 'status', 'authorUid', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'body', 'category', 'status', 'authorUid', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() <= 1500
+        && data.category in ['discussion', 'decision', 'task']
+        && data.status in ['open', 'done']
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120;
+    }
+
     function isValidGuardian(data) {
       return data.keys().hasAll([
           'uid', 'email', 'phone', 'displayName', 'status', 'createdAt', 'updatedAt'
@@ -2027,6 +2056,57 @@ service cloud.firestore {
           && (incoming().status == 'pending' || incoming().repliedAt == request.time);
         allow delete: if isValidId(workspaceId) && isValidId(requestId)
           && isAdmin(workspaceId);
+      }
+
+      // ---- teacher panel profiles (member-only read; admin/head write) --------
+      match /teacherProfiles/{profileId} {
+        allow get: if isValidId(workspaceId) && isValidId(profileId)
+          && isAnyMember(workspaceId);
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && isAnyMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(profileId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId))
+          && isValidTeacherProfile(incoming())
+          && incoming().updatedBy == authUid()
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(profileId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId));
+      }
+
+      // ---- round meeting notes (active staff board) ---------------------------
+      match /meetingNotes/{noteId} {
+        allow get: if isValidId(workspaceId) && isValidId(noteId)
+          && isAnyMember(workspaceId);
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && isAnyMember(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(noteId)
+          && isAnyMember(workspaceId)
+          && isValidMeetingNote(incoming())
+          && incoming().authorUid == authUid()
+          && incoming().status == 'open'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(noteId)
+          && isAnyMember(workspaceId)
+          && isValidMeetingNote(incoming())
+          && incoming().authorUid == existing().authorUid
+          && incoming().authorName == existing().authorName
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            existing().get('authorUid', '') == authUid()
+            || isAdmin(workspaceId)
+            || isHeadTeacher(workspaceId)
+            || (incoming().title == existing().title
+                && incoming().body == existing().body
+                && incoming().category == existing().category)
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(noteId)
+          && (
+            existing().get('authorUid', '') == authUid()
+            || isAdmin(workspaceId)
+            || isHeadTeacher(workspaceId)
+          );
       }
 
     }

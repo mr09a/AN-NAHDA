@@ -94,4 +94,8 @@ export interface RoleDashboardProps {
   onOpenAndroidGuide: () => void;
   onOpenLoginModal: () => void;
   onSwitchRolePreview?: (role: ActivePortalRole) => void;
+  workspaceId?: string;
+  currentUserUid?: string;
+  currentUserName?: string;
+  onNotify?: (msg: string) => void;
 }

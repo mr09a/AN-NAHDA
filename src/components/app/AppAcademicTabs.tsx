@@ -1,6 +1,7 @@
 // এই ফাইলটি শিক্ষার্থী তালিকা, অসম্পূর্ণ ডকুমেন্ট, রুটিন, ছুটি/নোটিশ এবং দৈনিক কার্যক্রম ট্যাবগুলো পরিচালনা করে।
 import type { AppCtx } from '../../hooks/useAppController';
 import {
+  deleteAllRoutineEntriesBatch,
   deleteHolidayEntry,
   deleteNoticeEntry,
   deleteRoutineEntry,
@@ -168,6 +169,17 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
             await deleteRoutineEntry(workspace.id, routineId);
             refreshCachedCollections('routines');
             showToast(lang === 'bn' ? 'রুটিন মুছে ফেলা হয়েছে' : 'Routine deleted');
+          }}
+          onDeleteAllRoutines={async (routineIds) => {
+            if (!verifyUnlockOrPrompt('পুরনো সব রুটিন মুছে ফেলা')) return 0;
+            const deleted = await deleteAllRoutineEntriesBatch(workspace.id, routineIds);
+            refreshCachedCollections('routines');
+            showToast(
+              lang === 'bn'
+                ? `পুরনো রুটিনের ${deleted}টি পিরিয়ড ব্যাচ আকারে মুছে ফেলা হয়েছে`
+                : `Deleted ${deleted} routine periods`
+            );
+            return deleted;
           }}
           onSeedDefaultRoutine={async (classId) => {
             if (!verifyUnlockOrPrompt('ডিফল্ট রুটিন যোগ')) return;

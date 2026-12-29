@@ -119,6 +119,10 @@ interface OverviewAndClassesViewProps {
   onOpenLoginModal: (tab?: 'admin_pin' | 'staff_pin' | 'google' | 'guardian') => void;
   onSwitchRolePreview?: (role: ActivePortalRole) => void;
   afterDashboardSlot?: React.ReactNode;
+  workspaceId?: string;
+  currentUserUid?: string;
+  currentUserName?: string;
+  onNotify?: (msg: string) => void;
 }
 
 const MONTH_NAMES_BN = [
@@ -213,6 +217,10 @@ export function OverviewAndClassesView({
   onOpenApprovalsTab,
   pendingAccessCount = 0,
   pendingGuardianLinkCount = 0,
+  workspaceId,
+  currentUserUid,
+  currentUserName,
+  onNotify,
   onOpenLoginModal,
   onSwitchRolePreview,
   afterDashboardSlot,
@@ -641,6 +649,10 @@ export function OverviewAndClassesView({
           onOpenAndroidGuide={onOpenAndroidGuide}
           onOpenLoginModal={onOpenLoginModal}
           onSwitchRolePreview={onSwitchRolePreview}
+          workspaceId={workspaceId}
+          currentUserUid={currentUserUid}
+          currentUserName={currentUserName}
+          onNotify={onNotify}
         />
       )}
 

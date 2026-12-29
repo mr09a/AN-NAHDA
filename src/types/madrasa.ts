@@ -955,3 +955,47 @@ export interface GuardianRequestPayload {
   subject: string;
   message: string;
 }
+
+// ---------- Teacher Panel & Round Meeting Board ----------
+export interface TeacherProfile {
+  id: string;
+  name: string;
+  duty: string;
+  assignedClassLabel?: string;
+  phone?: string;
+  order: number;
+  active: boolean;
+  updatedBy: string;
+  updatedAt: Timestamp | null;
+}
+
+export interface TeacherProfilePayload {
+  name: string;
+  duty: string;
+  assignedClassLabel?: string;
+  phone?: string;
+  order: number;
+  active: boolean;
+}
+
+export type MeetingNoteCategory = 'discussion' | 'decision' | 'task';
+export type MeetingNoteStatus = 'open' | 'done';
+
+export interface MeetingNote {
+  id: string;
+  title: string;
+  body: string;
+  category: MeetingNoteCategory;
+  status: MeetingNoteStatus;
+  authorUid: string;
+  authorName: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface MeetingNotePayload {
+  title: string;
+  body: string;
+  category: MeetingNoteCategory;
+}
+

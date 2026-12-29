@@ -51,7 +51,7 @@ import { OverviewAndClassesView } from './lazyViews';
 
 export function AppOverviewTab({ app }: { app: AppCtx }) {
   const {
-    accessRequests, accountEntries, activeMember, activeTab, activityLogs, ambiencePrefs, canAdmin, classes, dailyLogs, displayRole, docTypes, editableClassIds, enrollmentHistory, examResults, examSubjects, feePayments, guardianLinks, guardianMessages, guardianStudents, handleOpenAddModal, handlePromoteAllClasses, handlePromoteStudents, hijriOffsetDays, holidays, isPreviewingOtherRole, lang, navItems, navigateTo, notices, openUnlockModal, portalRole, routines, setAndroidGuideOpen, setPreviewRole, showToast, solar, studentEntryClassIds, students, verifiedEmail, verifyUnlockOrPrompt, workspace,
+    accessRequests, accountEntries, activeMember, activeTab, activityLogs, ambiencePrefs, authUser, canAdmin, classes, dailyLogs, displayRole, docTypes, editableClassIds, enrollmentHistory, examResults, examSubjects, feePayments, guardianLinks, guardianMessages, guardianStudents, handleOpenAddModal, handlePromoteAllClasses, handlePromoteStudents, hijriOffsetDays, holidays, isPreviewingOtherRole, lang, navItems, navigateTo, notices, openUnlockModal, portalRole, routines, setAndroidGuideOpen, setPreviewRole, showToast, solar, studentEntryClassIds, students, verifiedEmail, verifyUnlockOrPrompt, workspace,
   } = app;
 
   return (
@@ -69,6 +69,10 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
               madrasaNameBn={workspace.madrasaNameBn}
               madrasaNameEn={workspace.madrasaNameEn}
               academicYear={workspace.academicYear}
+              workspaceId={workspace.id}
+              currentUserUid={authUser?.uid || ''}
+              currentUserName={activeMember?.displayName || verifiedEmail || ''}
+              onNotify={showToast}
               classes={classes}
               docTypes={docTypes}
               students={students}

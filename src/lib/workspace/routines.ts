@@ -82,6 +82,44 @@ export async function deleteRoutineEntry(workspaceId: string, entryId: string): 
   }
 }
 
+export async function deleteAllRoutineEntriesBatch(
+  workspaceId: string,
+  entryIds: string[]
+): Promise<number> {
+  const uniqueIds = Array.from(new Set(entryIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+  const path = `workspaces/${workspaceId}/routines`;
+  const CHUNK = 400;
+  let deleted = 0;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK) {
+      const slice = uniqueIds.slice(i, i + CHUNK);
+      const batch = fsWriteBatch(db);
+      for (const id of slice) {
+        batch.delete(doc(db, path, id));
+      }
+      await batch.commit();
+      deleted += slice.length;
+      recordUsageWrites(slice.length);
+    }
+    void logWorkspaceActivity(workspaceId, {
+      moduleKey: 'routine',
+      locationBn: 'ক্লাস রুটিন',
+      locationEn: 'Class Routine',
+      actionType: 'routine',
+      targetId: 'batch_delete_all',
+      targetLabel: `${deleted} periods`,
+      summaryBn: `পুরনো রুটিনের মোট ${deleted}টি পিরিয়ড ব্যাচ আকারে মুছে ফেলা হয়েছে`,
+      summaryEn: `Batch deleted ${deleted} routine periods`,
+      scope: 'academic',
+    });
+    return deleted;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+    return deleted;
+  }
+}
+
 export async function seedDefaultRoutineForClass(
   workspaceId: string,
   classId: string

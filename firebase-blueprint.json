@@ -475,6 +475,38 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["studentId", "studentName", "classId", "guardianUid", "guardianName", "type", "subject", "message", "status", "replyText", "repliedByName", "repliedByUid", "dateKey", "createdAt", "updatedAt"]
+    },
+    "TeacherProfile": {
+      "title": "Teacher Panel Profile",
+      "description": "Editable permanent teacher panel card shown across head, class, and subject teacher dashboards.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "duty": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "assignedClassLabel": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 25 },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "duty", "order", "active", "updatedBy", "updatedAt"]
+    },
+    "MeetingNote": {
+      "title": "Round Meeting Note",
+      "description": "Shared teacher round-meeting agenda item, decision, or action task.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 1500 },
+        "category": { "type": "string", "enum": ["discussion", "decision", "task"] },
+        "status": { "type": "string", "enum": ["open", "done"] },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "category", "status", "authorUid", "authorName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -541,6 +573,14 @@
     "/workspaces/{workspaceId}/guardianRequests/{requestId}": {
       "schema": { "$ref": "#/entities/GuardianRequest" },
       "description": "Two-way guardian feedback, complaint, inquiry, and certificate requests."
+    },
+    "/workspaces/{workspaceId}/teacherProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/TeacherProfile" },
+      "description": "Editable teacher panel roster cards."
+    },
+    "/workspaces/{workspaceId}/meetingNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/MeetingNote" },
+      "description": "Shared round-meeting discussion items, decisions, and tasks for active staff."
     }
   }
 }

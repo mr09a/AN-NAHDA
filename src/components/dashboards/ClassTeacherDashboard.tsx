@@ -22,7 +22,15 @@ export function ClassTeacherDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
   return (
     <div className="space-y-5">
       {previewBanner}
-        <TeacherPanelSection lang={lang} />
+      <TeacherPanelSection
+        lang={props.lang}
+        workspaceId={props.workspaceId}
+        portalRole={props.portalRole}
+        currentUserUid={props.currentUserUid}
+        currentUserName={props.currentUserName}
+        isPreviewMode={props.isPreviewMode}
+        onNotify={props.onNotify}
+      />
 
       <section className="rounded-2xl bg-gradient-to-br from-[#092C44] via-[#0E3D5E] to-[#136F46] p-5 sm:p-6 text-white">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">

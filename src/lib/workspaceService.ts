@@ -159,10 +159,22 @@ export {
 export {
   saveRoutineEntry,
   deleteRoutineEntry,
+  deleteAllRoutineEntriesBatch,
   seedDefaultRoutineForClass,
   standardizeAllRoutineTimes,
   exportRoutineCsv,
 } from './workspace/routines';
+export {
+  DEFAULT_TEACHER_PROFILES,
+  listTeacherProfiles,
+  seedDefaultTeacherProfiles,
+  saveTeacherProfile,
+  deleteTeacherProfile,
+  listMeetingNotes,
+  saveMeetingNote,
+  toggleMeetingNoteStatus,
+  deleteMeetingNote,
+} from './workspace/teacherPanel';
 export {
   saveHolidayEntry,
   deleteHolidayEntry,

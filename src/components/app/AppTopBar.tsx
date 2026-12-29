@@ -7,10 +7,12 @@ import {
   Menu,
   RefreshCw,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { AppCtx } from '../../hooks/useAppController';
 import { LiveHeaderClock } from '../LiveHeaderClock';
 import { GlobalSearch } from '../GlobalSearch';
 import { OfflineIndicator } from '../PWAInstallModal';
+import { ConfirmActionModal } from '../v2/ConfirmActionModal';
 
 export function AppTopBar({ app }: { app: AppCtx }) {
   const {
@@ -41,7 +43,10 @@ export function AppTopBar({ app }: { app: AppCtx }) {
     students,
   } = app;
 
+  const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
   const isSignedIn = Boolean(authUser) && portalRole !== 'viewer';
+  const totalSyncRecords =
+    students.length + classes.length + routines.length + holidays.length + notices.length;
   const unreadAlertsCount = notificationAlerts.filter((a) => !dismissedAlertIds.includes(a.id)).length;
   const allowedTabs = navItems.map((n) => n.id);
   const darkHeader = solar.headerDarkSurface;
@@ -124,15 +129,7 @@ export function AppTopBar({ app }: { app: AppCtx }) {
 
             <button
               type="button"
-              onClick={() => {
-                const totalDocs = students.length + classes.length + routines.length + holidays.length + notices.length;
-                const ok = window.confirm(
-                  lang === 'bn'
-                    ? `শুধু বদলানো অংশগুলো আনা হবে। ফুল হিসাব: ছাত্র ${students.length} + শ্রেণি ${classes.length} + রুটিন ${routines.length} + ছুটি ${holidays.length} + নোটিশ ${notices.length} = মোট ${totalDocs}টি রেকর্ড যাচাই হবে, বদল না থাকলে রিড ০, বদল থাকলে শুধু বদলানো রেকর্ডের সমান রিড। চালাবেন?`
-                    : `Only changed data will be fetched. Full count: students ${students.length} + classes ${classes.length} + routines ${routines.length} + holidays ${holidays.length} + notices ${notices.length} = ${totalDocs} records checked; 0 reads if nothing changed, otherwise reads equal to changed records. Continue?`
-                );
-                if (ok) void handleManualSync();
-              }}
+              onClick={() => setSyncConfirmOpen(true)}
               disabled={manualSyncing}
               className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border disabled:opacity-60 cursor-pointer ${iconBtnCls}`}
               title={lang === 'bn' ? 'সিঙ্ক করুন' : 'Sync'}
@@ -193,6 +190,25 @@ export function AppTopBar({ app }: { app: AppCtx }) {
           />
         </div>
       </div>
+
+      <ConfirmActionModal
+        open={syncConfirmOpen}
+        lang={lang}
+        title={lang === 'bn' ? 'সর্বশেষ তথ্য সিঙ্ক করবেন?' : 'Sync latest data?'}
+        description={
+          lang === 'bn'
+            ? `শুধু বদলানো অংশগুলো আনা হবে। হিসাব: ছাত্র ${students.length} + শ্রেণি ${classes.length} + রুটিন ${routines.length} + ছুটি ${holidays.length} + নোটিশ ${notices.length} = মোট ${totalSyncRecords}টি রেকর্ড যাচাই হবে। কোনো পরিবর্তন না থাকলে রিড খরচ হবে ০।`
+            : `Only changed records will be fetched (${totalSyncRecords} checked: students ${students.length}, classes ${classes.length}, routines ${routines.length}, holidays ${holidays.length}, notices ${notices.length}). 0 reads if unchanged.`
+        }
+        confirmLabel={lang === 'bn' ? 'সিঙ্ক করুন' : 'Sync Now'}
+        danger={false}
+        busy={manualSyncing}
+        onCancel={() => setSyncConfirmOpen(false)}
+        onConfirm={async () => {
+          setSyncConfirmOpen(false);
+          await handleManualSync();
+        }}
+      />
     </>
   );
 }

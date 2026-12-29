@@ -468,4 +468,18 @@ check('head_teacher full operational powers while preserving admin-only roots', 
   assert.ok(!members.includes('isHeadTeacher'), 'members management stays admin-only');
 });
 
+check('teacherProfiles and meetingNotes enforce member-only reads and role-scoped writes', () => {
+  const profiles = block('match /teacherProfiles/{profileId}');
+  assert.ok(profiles.includes('isAnyMember(workspaceId)'));
+  assert.ok(profiles.includes('isAdmin(workspaceId) || isHeadTeacher(workspaceId)'));
+  assert.ok(profiles.includes('isValidTeacherProfile(incoming())'));
+
+  const notes = block('match /meetingNotes/{noteId}');
+  assert.ok(notes.includes('isAnyMember(workspaceId)'));
+  assert.ok(notes.includes('isValidMeetingNote(incoming())'));
+  assert.ok(notes.includes("incoming().authorUid == authUid()"));
+  assert.ok(notes.includes("incoming().status == 'open'"));
+  assert.ok(notes.includes("existing().get('authorUid', '') == authUid()"));
+});
+
 console.log(`\n${passed} static rules checks passed.`);
