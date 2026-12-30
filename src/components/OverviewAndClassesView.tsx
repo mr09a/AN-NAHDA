@@ -51,11 +51,6 @@ import type {
   WorkspaceMember,
 } from '../types/madrasa';
 import { RoleDashboards } from './RoleDashboards';
-import {
-  MadrasaFeaturesSection,
-  PosterFeeStructureSection,
-  PublicAdmissionInfoSection,
-} from './MadrasaInfoSections';
 
 interface OverviewAndClassesViewProps {
   mode: 'overview' | 'classes';
@@ -118,6 +113,7 @@ interface OverviewAndClassesViewProps {
   pendingGuardianLinkCount?: number;
   onOpenLoginModal: (tab?: 'admin_pin' | 'staff_pin' | 'google' | 'guardian') => void;
   onSwitchRolePreview?: (role: ActivePortalRole) => void;
+  beforeDashboardSlot?: React.ReactNode;
   afterDashboardSlot?: React.ReactNode;
   workspaceId?: string;
   currentUserUid?: string;
@@ -223,6 +219,7 @@ export function OverviewAndClassesView({
   onNotify,
   onOpenLoginModal,
   onSwitchRolePreview,
+  beforeDashboardSlot,
   afterDashboardSlot,
 }: OverviewAndClassesViewProps) {
   const t = UI_TEXT[lang];
@@ -601,6 +598,8 @@ export function OverviewAndClassesView({
         </div>
       )}
 
+      {mode === 'overview' && beforeDashboardSlot}
+
       {mode === 'overview' && isPreviewMode && dashboardPreview}
 
       {mode === 'overview' && (
@@ -656,16 +655,8 @@ export function OverviewAndClassesView({
         />
       )}
 
-      {/* Quick Actions 4-box grid & 6 Dashboard Preview placed right below the main dashboard boxes */}
+      {/* Neat cupboard drawers & modals are rendered below the doorway */}
       {mode === 'overview' && afterDashboardSlot}
-
-      {mode === 'overview' && (
-        <>
-          <MadrasaFeaturesSection lang={lang} />
-          <PosterFeeStructureSection classes={classes} lang={lang} />
-          <PublicAdmissionInfoSection lang={lang} />
-        </>
-      )}
 
       {/* DEDICATED CLASSES OPTION PAGE (mode === 'classes') */}
       {mode === 'classes' && (

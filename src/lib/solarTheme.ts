@@ -105,32 +105,17 @@ export const DEFAULT_MADRASA_AMBIENCE_PREFS: MadrasaAmbiencePrefs = {
 const MADRASA_AMBIENCE_STORAGE_KEY = 'an_nahda_madrasa_ambience_v1';
 
 export function loadMadrasaAmbiencePrefs(): MadrasaAmbiencePrefs {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return DEFAULT_MADRASA_AMBIENCE_PREFS;
-    }
-    const raw = window.localStorage.getItem(MADRASA_AMBIENCE_STORAGE_KEY);
-    if (!raw) return DEFAULT_MADRASA_AMBIENCE_PREFS;
-    const parsed = JSON.parse(raw) as Partial<MadrasaAmbiencePrefs>;
-    const validModes: BackdropIntensityMode[] = ['auto', 'subtle', 'vivid', 'off'];
-    const backdropMode =
-      parsed.backdropMode && validModes.includes(parsed.backdropMode)
-        ? parsed.backdropMode
-        : 'auto';
-    return {
-      backdropMode,
-      showWisdomBanner:
-        typeof parsed.showWisdomBanner === 'boolean' ? parsed.showWisdomBanner : true,
-    };
-  } catch {
-    return DEFAULT_MADRASA_AMBIENCE_PREFS;
-  }
+  // Dashboard design and Dua/Wisdom banner are permanently fixed and cannot be turned off.
+  return DEFAULT_MADRASA_AMBIENCE_PREFS;
 }
 
-export function saveMadrasaAmbiencePrefs(prefs: MadrasaAmbiencePrefs): void {
+export function saveMadrasaAmbiencePrefs(_prefs: MadrasaAmbiencePrefs): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(MADRASA_AMBIENCE_STORAGE_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(
+      MADRASA_AMBIENCE_STORAGE_KEY,
+      JSON.stringify(DEFAULT_MADRASA_AMBIENCE_PREFS)
+    );
   } catch {
     // Ignore storage quota/privacy failures
   }

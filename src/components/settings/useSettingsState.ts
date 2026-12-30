@@ -8,6 +8,7 @@ import {
   FileCheck2,
   GraduationCap,
   Shield,
+  Users,
 } from 'lucide-react';
 import {
   BUILT_GITHUB_REPO,
@@ -299,6 +300,12 @@ export function useSettingsState(props: SettingsViewProps) {
       id: 'roles',
       label: lang === 'bn' ? 'Admin / শিক্ষক যোগ' : 'Add Admin / Teacher',
       icon: Shield,
+      visible: canAdmin,
+    },
+    {
+      id: 'teachers',
+      label: lang === 'bn' ? 'শিক্ষক তালিকা ব্যবস্থাপনা' : 'Teacher Roster',
+      icon: Users,
       visible: canAdmin,
     },
     {

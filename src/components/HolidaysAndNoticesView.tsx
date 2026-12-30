@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Bell,
   CalendarDays,
+  ChevronDown,
+  ChevronUp,
   Download,
   Edit3,
   Pin,
@@ -15,6 +17,11 @@ import {
 import { useBackLayer } from '../lib/backNavigation';
 import { toLocalDateKey } from '../lib/calendar';
 import { getAssetUrl } from '../lib/appVersion';
+import {
+  formatMonthHeading,
+  partitionHolidaysByScope,
+  type HolidayTimeScope,
+} from '../lib/holidayFilters';
 import { exportPrintablePdfFile, triggerSmartPrint } from '../lib/printDocument';
 import {
   formatNumber,
@@ -83,6 +90,8 @@ export function HolidaysAndNoticesView({
   const effectiveCanDelete = canDelete ?? canEdit;
   const todayKey = toLocalDateKey(new Date());
   const [subTab, setSubTab] = useState<'holidays' | 'notices'>('holidays');
+  const [timeScope, setTimeScope] = useState<HolidayTimeScope>('current_month');
+  const [showPastInMonth, setShowPastInMonth] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<HolidayCategory | 'all'>('all');
   const [audienceFilter, setAudienceFilter] = useState<NoticeAudience | 'all'>('all');
   const [seeding, setSeeding] = useState(false);
@@ -116,17 +125,18 @@ export function HolidaysAndNoticesView({
   useBackLayer(holidayModalOpen, 'holiday-modal', () => setHolidayModalOpen(false));
   useBackLayer(noticeModalOpen, 'notice-modal', () => setNoticeModalOpen(false));
 
-  const sortedHolidays = useMemo(() => {
-    return [...holidays]
-      .filter((h) => categoryFilter === 'all' || h.category === categoryFilter)
-      .sort((a, b) => {
-        // Today/upcoming first, past holidays last.
-        const aPast = a.endDate < todayKey ? 1 : 0;
-        const bPast = b.endDate < todayKey ? 1 : 0;
-        if (aPast !== bPast) return aPast - bPast;
-        return a.startDate.localeCompare(b.startDate);
-      });
-  }, [holidays, categoryFilter, todayKey]);
+  const holidayPartition = useMemo(
+    () =>
+      partitionHolidaysByScope(holidays, {
+        todayKey,
+        timeScope,
+        categoryFilter,
+      }),
+    [holidays, todayKey, timeScope, categoryFilter]
+  );
+
+  const sortedHolidays = holidayPartition.activeHolidays;
+  const currentMonthLabel = formatMonthHeading(todayKey, lang);
 
   const isPublicOrGuardian = portalRole === 'guardian' || portalRole === 'viewer';
 
@@ -366,8 +376,8 @@ export function HolidaysAndNoticesView({
               <CalendarDays className="w-4 h-4" />
               <span>
                 {lang === 'bn'
-                  ? `সরকারি ও মাদ্রাসা ছুটি (${formatNumber(holidays.length, 'bn')})`
-                  : `Holidays (${holidays.length})`}
+                  ? `সরকারি ও মাদ্রাসা ছুটি (${formatNumber(holidayPartition.currentMonthTotal, 'bn')})`
+                  : `Holidays (${holidayPartition.currentMonthTotal})`}
               </span>
             </button>
             <button
@@ -466,25 +476,79 @@ export function HolidaysAndNoticesView({
 
         {/* Filter Row */}
         {subTab === 'holidays' ? (
-          <div className="flex flex-wrap gap-1.5">
-            {(['all', 'govt', 'islamic', 'madrasa', 'exam'] as const).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategoryFilter(cat)}
-                className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
-                  categoryFilter === cat
-                    ? 'bg-[#092C44] text-white border-[#092C44]'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {cat === 'all'
-                  ? lang === 'bn'
-                    ? 'সব ছুটি'
-                    : 'All Holidays'
-                  : HOLIDAY_CATEGORY_LABELS[cat][lang]}
-              </button>
-            ))}
+          <div className="space-y-3">
+            {/* Time scope segmented control: default Current Month only */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {(
+                  [
+                    {
+                      id: 'current_month' as const,
+                      bn: `চলতি মাস (${formatNumber(holidayPartition.currentMonthTotal, 'bn')})`,
+                      en: `This Month (${holidayPartition.currentMonthTotal})`,
+                    },
+                    {
+                      id: 'upcoming' as const,
+                      bn: `আসন্ন (${formatNumber(holidayPartition.upcomingTotal, 'bn')})`,
+                      en: `Upcoming (${holidayPartition.upcomingTotal})`,
+                    },
+                    {
+                      id: 'all_year' as const,
+                      bn: `পূর্ণ বছর (${formatNumber(holidayPartition.totalInCategory, 'bn')})`,
+                      en: `Full Year (${holidayPartition.totalInCategory})`,
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setTimeScope(opt.id);
+                      setShowPastInMonth(false);
+                    }}
+                    className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      timeScope === opt.id
+                        ? 'bg-white text-[#092C44] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {lang === 'bn' ? opt.bn : opt.en}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-slate-500 font-medium">
+                {timeScope === 'current_month'
+                  ? currentMonthLabel
+                  : timeScope === 'upcoming'
+                    ? lang === 'bn'
+                      ? 'আজ ও পরবর্তী ছুটিগুলো'
+                      : 'Today & upcoming holidays'
+                    : lang === 'bn'
+                      ? `শিক্ষাবর্ষ ${formatNumber(academicYear, 'bn')}`
+                      : `Session ${academicYear}`}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(['all', 'govt', 'islamic', 'madrasa', 'exam'] as const).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer ${
+                    categoryFilter === cat
+                      ? 'bg-[#092C44] text-white border-[#092C44]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {cat === 'all'
+                    ? lang === 'bn'
+                      ? 'সব ধরন'
+                      : 'All Types'
+                    : HOLIDAY_CATEGORY_LABELS[cat][lang]}
+                </button>
+              ))}
+            </div>
           </div>
         ) : portalRole === 'viewer' ? null : (
           <div className="flex flex-wrap gap-1.5">
@@ -548,11 +612,19 @@ export function HolidaysAndNoticesView({
               </div>
             </div>
           </div>
-          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display text-sm font-bold text-slate-900">
-              {lang === 'bn'
-                ? `${madrasaName} — সরকারি ও মাদ্রাসা ছুটির তালিকা`
-                : `${madrasaName} — Official Holidays`}
+              {timeScope === 'current_month'
+                ? lang === 'bn'
+                  ? `${currentMonthLabel} — সরকারি ও মাদ্রাসা ছুটি`
+                  : `${currentMonthLabel} — Official Holidays`
+                : timeScope === 'upcoming'
+                  ? lang === 'bn'
+                    ? `${madrasaName} — আসন্ন ছুটির তালিকা`
+                    : `${madrasaName} — Upcoming Holidays`
+                  : lang === 'bn'
+                    ? `${madrasaName} — পূর্ণ বছরের ছুটির তালিকা`
+                    : `${madrasaName} — Full-Year Holidays`}
             </h3>
             <span className="text-xs text-slate-500 font-mono-tabular">
               {lang === 'bn' ? 'শুক্রবার সাপ্তাহিক ছুটি' : 'Friday Weekly Off'}
@@ -565,9 +637,13 @@ export function HolidaysAndNoticesView({
               <div className="space-y-1">
                 <p className="text-base font-semibold text-slate-800">
                   {holidays.length > 0
-                    ? lang === 'bn'
-                      ? 'এই ধরনের কোনো ছুটি পাওয়া যায়নি'
-                      : 'No holiday of this type found'
+                    ? timeScope === 'current_month'
+                      ? lang === 'bn'
+                        ? `${currentMonthLabel} মাসে আর কোনো আসন্ন সরকারি বা মাদ্রাসা ছুটি বাকি নেই`
+                        : `No remaining holidays in ${currentMonthLabel}`
+                      : lang === 'bn'
+                        ? 'এই ফিল্টারে কোনো ছুটি পাওয়া যায়নি'
+                        : 'No holidays match this filter'
                     : lang === 'bn'
                       ? 'এখনো কোনো ছুটির তালিকা যুক্ত করা হয়নি'
                       : 'No holidays added yet'}
@@ -580,6 +656,28 @@ export function HolidaysAndNoticesView({
                   </p>
                 )}
               </div>
+              {holidays.length > 0 && timeScope === 'current_month' && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {holidayPartition.upcomingTotal > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTimeScope('upcoming')}
+                      className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#092C44] rounded-lg hover:bg-[#0E3D5E] cursor-pointer"
+                    >
+                      {lang === 'bn'
+                        ? `আসন্ন ছুটি দেখুন (${formatNumber(holidayPartition.upcomingTotal, 'bn')})`
+                        : `View Upcoming (${holidayPartition.upcomingTotal})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTimeScope('all_year')}
+                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#092C44] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'পূর্ণ বছর দেখুন' : 'View Full Year'}
+                  </button>
+                </div>
+              )}
               {canEdit && holidays.length === 0 && (
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   <button
@@ -715,6 +813,100 @@ export function HolidaysAndNoticesView({
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {timeScope === 'current_month' && holidayPartition.pastInCurrentMonth.length > 0 && (
+            <div className="border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setShowPastInMonth((v) => !v)}
+                className="no-print w-full min-h-[44px] px-6 py-3 flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 bg-slate-50/70 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <span>
+                  {lang === 'bn'
+                    ? `${currentMonthLabel}-এর শেষ হওয়া ছুটি দেখুন (${formatNumber(holidayPartition.pastInCurrentMonth.length, 'bn')}টি)`
+                    : `Ended holidays in ${currentMonthLabel} (${holidayPartition.pastInCurrentMonth.length})`}
+                </span>
+                {showPastInMonth ? (
+                  <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                )}
+              </button>
+              {showPastInMonth && (
+                <div className="divide-y divide-slate-100 bg-slate-50/30">
+                  {holidayPartition.pastInCurrentMonth.map((h) => {
+                    const durationDays = Math.max(1, daysBetween(h.startDate, h.endDate) + 1);
+                    const delKey = `hol:${h.id}`;
+                    const isConfirming = confirmDeleteKey === delKey;
+                    return (
+                      <div
+                        key={h.id}
+                        className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 opacity-75"
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="text-sm font-semibold text-slate-700">
+                            {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}{' '}
+                            <span className="text-xs font-normal text-slate-400">
+                              · {lang === 'bn' ? 'সম্পন্ন' : 'Ended'}
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-500 font-mono-tabular">
+                            {h.startDate}
+                            {h.endDate !== h.startDate ? ` – ${h.endDate}` : ''} ·{' '}
+                            {formatNumber(durationDays, lang)}{' '}
+                            {lang === 'bn' ? 'দিন' : durationDays > 1 ? 'days' : 'day'} ·{' '}
+                            <span className="font-sans">{HOLIDAY_CATEGORY_LABELS[h.category][lang]}</span>
+                          </p>
+                        </div>
+                        {canEdit && (
+                          <div className="no-print flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openHolidayModal(h)}
+                              className="p-2 text-slate-500 hover:text-[#092C44] rounded-lg hover:bg-slate-100 cursor-pointer"
+                              title={lang === 'bn' ? 'সম্পাদনা' : 'Edit'}
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            {effectiveCanDelete && (isConfirming ? (
+                              <span className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingKey === delKey}
+                                  onClick={() =>
+                                    void handleConfirmDelete(delKey, () => onDeleteHoliday(h.id))
+                                  }
+                                  className="px-2.5 py-1 text-xs font-semibold text-white bg-red-600 rounded hover:bg-red-700 cursor-pointer"
+                                >
+                                  {deletingKey === delKey ? '...' : lang === 'bn' ? 'মুছুন' : 'Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(null)}
+                                  className="px-2 py-1 text-xs text-slate-600 border border-slate-200 rounded cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteIdSafe(setConfirmDeleteKey, delKey)}
+                                className="p-2 text-slate-400 hover:text-red-700 rounded-lg hover:bg-red-50 cursor-pointer"
+                                title={lang === 'bn' ? 'মুছুন' : 'Delete'}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>

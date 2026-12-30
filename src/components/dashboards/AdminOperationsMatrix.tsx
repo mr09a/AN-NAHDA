@@ -14,6 +14,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { WEEKDAY_OPTIONS, formatNumber, HOLIDAY_CATEGORY_LABELS } from '../../lib/i18n';
+import { formatMonthHeading, partitionHolidaysByScope } from '../../lib/holidayFilters';
 import type {
   AcademicClass,
   AccountEntry,
@@ -271,39 +272,61 @@ export function AdminOperationsMatrix({ ctx, feePct, resultPct }: AdminOperation
             </div>
 
             <div className="px-5 pt-3.5 pb-2">
-              <div className="flex items-center justify-between mb-1.5">
-                <h3 className="text-xs font-bold text-slate-700">
-                  {lang === 'bn' ? 'আসন্ন ছুটি' : 'Upcoming Holidays'}
-                </h3>
-                {nextHolidayDays !== null && nextHolidayDays > 0 && (
-                  <span className="text-xs font-mono-tabular font-semibold text-[#136F46]">
-                    {lang === 'bn'
-                      ? `${formatNumber(nextHolidayDays, 'bn')} দিন পর`
-                      : `In ${nextHolidayDays}d`}
-                  </span>
-                )}
-              </div>
-              {upcomingHolidays.length === 0 ? (
-                <p className="py-2 text-xs text-slate-500">
-                  {lang === 'bn' ? 'আসন্ন কোনো ছুটি নির্ধারিত নেই।' : 'No upcoming holidays.'}
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {upcomingHolidays.slice(0, 3).map((h) => (
-                    <div key={h.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-slate-800 truncate">
-                        {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}{' '}
-                        <span className="text-xs text-slate-400">
-                          · {HOLIDAY_CATEGORY_LABELS[h.category][lang]}
+              {(() => {
+                const monthPart = partitionHolidaysByScope(holidays, {
+                  todayKey,
+                  timeScope: 'current_month',
+                  categoryFilter: 'all',
+                });
+                const monthHeading = formatMonthHeading(todayKey, lang);
+                return (
+                  <>
+                    <div className="flex items-center justify-between mb-1.5 gap-2">
+                      <h3 className="text-xs font-bold text-slate-700">
+                        {lang === 'bn'
+                          ? `${monthHeading}-এর ছুটি`
+                          : `${monthHeading} Holidays`}
+                      </h3>
+                      {monthPart.pastInCurrentMonth.length > 0 ? (
+                        <span className="text-xs text-slate-500 tabular-nums">
+                          {lang === 'bn'
+                            ? `শেষ ${formatNumber(monthPart.pastInCurrentMonth.length, 'bn')}টি লুকানো`
+                            : `${monthPart.pastInCurrentMonth.length} ended hidden`}
                         </span>
-                      </span>
-                      <span className="font-mono-tabular text-xs font-semibold text-[#092C44] shrink-0">
-                        {h.startDate}
-                      </span>
+                      ) : nextHolidayDays !== null && nextHolidayDays > 0 ? (
+                        <span className="text-xs font-mono-tabular font-semibold text-[#136F46]">
+                          {lang === 'bn'
+                            ? `${formatNumber(nextHolidayDays, 'bn')} দিন পর`
+                            : `In ${nextHolidayDays}d`}
+                        </span>
+                      ) : null}
                     </div>
-                  ))}
-                </div>
-              )}
+                    {monthPart.activeHolidays.length === 0 ? (
+                      <p className="py-2 text-xs text-slate-500">
+                        {lang === 'bn'
+                          ? `${monthHeading} মাসে সামনে কোনো ছুটি নেই।`
+                          : `No remaining holidays in ${monthHeading}.`}
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {monthPart.activeHolidays.slice(0, 3).map((h) => (
+                          <div key={h.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-slate-800 truncate">
+                              {lang === 'bn' ? h.titleBn : h.titleEn || h.titleBn}{' '}
+                              <span className="text-xs text-slate-500">
+                                · {HOLIDAY_CATEGORY_LABELS[h.category][lang]}
+                              </span>
+                            </span>
+                            <span className="font-mono-tabular text-xs font-semibold text-[#092C44] shrink-0">
+                              {h.startDate}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
 
             <div className="px-5 py-3.5 border-t border-slate-100">

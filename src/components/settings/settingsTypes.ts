@@ -24,6 +24,7 @@ import type { GithubCommitUpdateInfo, GithubReleaseInfo, LiveWebUpdateInfo } fro
 export type SettingsSection =
   | 'general'
   | 'roles'
+  | 'teachers'
   | 'documents'
   | 'classes'
   | 'usage'

@@ -7,6 +7,7 @@ import { AppUpdateCard } from './settings/AppUpdateCard';
 import { NotificationsStorageCard } from './settings/NotificationsStorageCard';
 import { BackupRestoreCard } from './settings/BackupRestoreCard';
 import { RolesSection } from './settings/RolesSection';
+import { TeacherRosterManager } from './settings/TeacherRosterManager';
 import { DocumentsSection } from './settings/DocumentsSection';
 import { ClassesSection } from './settings/ClassesSection';
 import { UsageSection } from './settings/UsageSection';
@@ -152,6 +153,11 @@ export function SettingsView(props: SettingsViewProps) {
       {/* SECTION 2: Staff invite/UID roles + guardian approval */}
       {section === 'roles' && canAdmin && (
         <RolesSection ctx={ctx} />
+      )}
+
+      {/* SECTION 2B: Guarded Teacher Roster Manager (Admin-only) */}
+      {section === 'teachers' && canAdmin && (
+        <TeacherRosterManager ctx={ctx} />
       )}
 
       {/* SECTION 3: Document Types Manager */}
