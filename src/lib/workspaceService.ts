@@ -167,10 +167,12 @@ export {
 export {
   DEFAULT_TEACHER_PROFILES,
   listTeacherProfiles,
+  subscribeTeacherProfiles,
   seedDefaultTeacherProfiles,
   saveTeacherProfile,
   deleteTeacherProfile,
   listMeetingNotes,
+  subscribeMeetingNotes,
   saveMeetingNote,
   toggleMeetingNoteStatus,
   deleteMeetingNote,

@@ -91,7 +91,9 @@ export function ViewerDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
                   key={notice.id}
                   className="rounded-xl border border-slate-100 bg-slate-50 p-3"
                 >
-                  <p className="text-sm font-bold text-slate-900">{notice.titleBn}</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    {bn ? notice.titleBn : notice.titleEn || notice.titleBn}
+                  </p>
                   <p className="text-xs text-slate-600 mt-1 line-clamp-2">{notice.bodyBn}</p>
                 </div>
               ))}

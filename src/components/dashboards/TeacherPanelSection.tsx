@@ -5,10 +5,10 @@ import { useBackLayer } from '../../lib/backNavigation';
 import {
   DEFAULT_TEACHER_PROFILES,
   deleteTeacherProfile,
-  listMeetingNotes,
-  listTeacherProfiles,
   saveTeacherProfile,
   seedDefaultTeacherProfiles,
+  subscribeMeetingNotes,
+  subscribeTeacherProfiles,
 } from '../../lib/workspaceService';
 import { ConfirmActionModal } from '../v2/ConfirmActionModal';
 import { RoundMeetingBoard } from './RoundMeetingBoard';
@@ -71,28 +71,31 @@ export function TeacherPanelSection({
     setEditorOpen(false)
   );
 
-  const refreshProfiles = useCallback(async () => {
-    if (!workspaceId || !currentUserUid) return;
-    const rows = await listTeacherProfiles(workspaceId);
-    setSavedProfiles(rows);
-  }, [workspaceId, currentUserUid]);
-
-  const refreshNotes = useCallback(async () => {
-    if (!workspaceId || !currentUserUid) return;
-    setLoadingNotes(true);
-    try {
-      const rows = await listMeetingNotes(workspaceId);
-      setMeetingNotes(rows);
-    } finally {
-      setLoadingNotes(false);
-    }
-  }, [workspaceId, currentUserUid]);
+  const noopRefresh = useCallback(async () => {
+    // Live onSnapshot listeners keep teacher profiles and meeting notes synced automatically.
+  }, []);
 
   useEffect(() => {
-    if (!canLiveSync) return;
-    void refreshProfiles();
-    void refreshNotes();
-  }, [canLiveSync, refreshProfiles, refreshNotes]);
+    if (!canLiveSync || !workspaceId) return;
+    setLoadingNotes(true);
+    const unsubProfiles = subscribeTeacherProfiles(
+      workspaceId,
+      (rows) => setSavedProfiles(rows),
+      () => setSavedProfiles((prev) => prev ?? [])
+    );
+    const unsubNotes = subscribeMeetingNotes(
+      workspaceId,
+      (rows) => {
+        setMeetingNotes(rows);
+        setLoadingNotes(false);
+      },
+      () => setLoadingNotes(false)
+    );
+    return () => {
+      unsubProfiles();
+      unsubNotes();
+    };
+  }, [canLiveSync, workspaceId]);
 
   const usingDefaults = savedProfiles === null || savedProfiles.length === 0;
   const displayedTeachers: TeacherProfile[] = useMemo(() => {
@@ -111,7 +114,6 @@ export function TeacherPanelSection({
     setSeeding(true);
     try {
       await seedDefaultTeacherProfiles(workspaceId, currentUserUid);
-      await refreshProfiles();
       onNotify?.(
         bn
           ? 'স্থায়ী শিক্ষকদের তালিকা সংরক্ষিত হয়েছে — এখন যেকোনো কার্ড এডিট করতে পারবেন'
@@ -170,7 +172,6 @@ export function TeacherPanelSection({
         }
       );
       setEditorOpen(false);
-      await refreshProfiles();
       onNotify?.(
         bn
           ? editingProfile
@@ -197,7 +198,6 @@ export function TeacherPanelSection({
     try {
       await deleteTeacherProfile(workspaceId, deletingProfile.id);
       setDeletingProfile(null);
-      await refreshProfiles();
       onNotify?.(bn ? 'শিক্ষকের কার্ডটি সরানো হয়েছে' : 'Teacher card removed');
     } catch {
       onNotify?.(bn ? 'কার্ডটি সরানো যায়নি।' : 'Could not remove teacher card.');
@@ -307,7 +307,7 @@ export function TeacherPanelSection({
           currentUserUid={currentUserUid}
           currentUserName={currentUserName}
           lang={lang}
-          onRefresh={refreshNotes}
+          onRefresh={noopRefresh}
           onNotify={onNotify}
         />
       ) : (

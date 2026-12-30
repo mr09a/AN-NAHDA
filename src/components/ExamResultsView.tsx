@@ -122,6 +122,8 @@ interface ExamResultsViewProps {
   canPublish?: boolean;
   /** Admin and assigned class teachers may edit exam schedules. */
   canManageSchedules?: boolean;
+  /** null = all classes (admin/head_teacher); string[] = assigned classes only (class_teacher). */
+  scheduleManageableClassIds?: string[] | null;
   readOnlyGuardian?: boolean;
   lang: LangMode;
   onSeedBoardSubjects: (classId: string) => Promise<void>;
@@ -193,6 +195,7 @@ export function ExamResultsView({
   canManageSubjects,
   canPublish = false,
   canManageSchedules,
+  scheduleManageableClassIds,
   readOnlyGuardian = false,
   lang,
   onSeedBoardSubjects,
@@ -2774,6 +2777,7 @@ export function ExamResultsView({
           canManage={Boolean(
             onSaveExamSchedule && (canManageSchedules ?? (canManageSubjects || canPublish))
           )}
+          manageableClassIds={scheduleManageableClassIds}
           onSaveSchedule={async (payload) => {
             if (!onSaveExamSchedule) return;
             await onSaveExamSchedule(payload);

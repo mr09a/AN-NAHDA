@@ -139,7 +139,7 @@ export function AdminDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
 
         <button
           type="button"
-          onClick={() => props.onOpenReportsTab?.()}
+          onClick={() => props.onOpenFeesTab()}
           className="rounded-2xl border border-slate-200 bg-white p-4 text-left hover:border-red-300 transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">

@@ -13,6 +13,7 @@ import {
   getAcademicSeasonPhase,
   getPortalRoleMeta,
   getTodayWeekdayKey,
+  isActiveStudent,
   resolveSiblingFeePlan,
 } from '../../lib/i18n';
 import type {
@@ -174,14 +175,16 @@ export function useRoleDashboardData(props: RoleDashboardProps) {
     [students, classes]
   );
 
-  // Scoped students for Class Teacher vs full roster
+  const activeStudents = useMemo(() => students.filter(isActiveStudent), [students]);
+
+  // Scoped active students for Class Teacher vs full active roster
   const scopedStudents = useMemo(() => {
     if (portalRole === 'class_teacher' && effectiveEditableClassIds) {
       const set = new Set(effectiveEditableClassIds);
-      return students.filter((s) => set.has(s.classId));
+      return activeStudents.filter((s) => set.has(s.classId));
     }
-    return students;
-  }, [portalRole, effectiveEditableClassIds, students]);
+    return activeStudents;
+  }, [portalRole, effectiveEditableClassIds, activeStudents]);
 
   const scopedClasses = useMemo(() => {
     if (portalRole === 'class_teacher' && effectiveEditableClassIds) {
@@ -320,11 +323,11 @@ export function useRoleDashboardData(props: RoleDashboardProps) {
   const studentsByClass = useMemo(() => {
     const map = new Map<string, StudentAdmission[]>();
     for (const c of sortedClasses) map.set(c.id, []);
-    for (const s of students) {
+    for (const s of activeStudents) {
       map.get(s.classId)?.push(s);
     }
     return map;
-  }, [sortedClasses, students]);
+  }, [sortedClasses, activeStudents]);
 
   const routineConflictsMap = useMemo(
     () => buildRoutineConflictMap(routines),

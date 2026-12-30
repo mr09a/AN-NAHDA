@@ -101,7 +101,14 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
       canManageSchedules={
         displayRole === 'admin' ||
         displayRole === 'head_teacher' ||
-        displayRole === 'class_teacher'
+        (displayRole === 'class_teacher' && Array.isArray(editableClassIds) && editableClassIds.length > 0)
+      }
+      scheduleManageableClassIds={
+        displayRole === 'admin' || displayRole === 'head_teacher'
+          ? null
+          : displayRole === 'class_teacher'
+            ? (editableClassIds || [])
+            : []
       }
       readOnlyGuardian={displayRole === 'guardian'}
       lang={lang}

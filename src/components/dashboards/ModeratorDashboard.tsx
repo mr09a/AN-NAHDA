@@ -108,7 +108,7 @@ export function ModeratorDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
 
         <button
           type="button"
-          onClick={() => props.onOpenReportsTab?.()}
+          onClick={() => props.onOpenFeesTab()}
           className="rounded-2xl border border-slate-200 bg-white p-4 text-left hover:border-red-300 cursor-pointer"
         >
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
@@ -192,10 +192,10 @@ export function ModeratorDashboard({ ctx }: { ctx: RoleDashboardCtx }) {
           <Calendar className="h-5 w-5 text-[#136F46] shrink-0" />
           <div className="min-w-0">
             <p className="text-sm font-bold text-[#092C44] truncate">
-              {bn ? 'রুটিন ও নোটিশ' : 'Routine & Notices'}
+              {bn ? 'ক্লাস রুটিন' : 'Class Routine'}
             </p>
             <p className="text-xs text-slate-500 truncate">
-              {bn ? 'ক্লাস সূচি ও ছুটি দেখুন' : 'Daily schedule & holidays'}
+              {bn ? 'দৈনিক ক্লাস সূচি দেখুন' : 'Daily class schedule'}
             </p>
           </div>
         </button>

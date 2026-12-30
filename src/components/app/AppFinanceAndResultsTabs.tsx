@@ -89,7 +89,7 @@ export function AppFinanceAndResultsTabs({ app }: { app: AppCtx }) {
             if (!verifyAdminOrPrompt('ফি বাতিল/ফেরত/ছাড়')) return;
             await reverseFeePayment(
               workspace.id,
-              canAdmin && verifiedEmail ? verifiedEmail : 'অ্যাডমিন',
+              effectiveCanAdmin && verifiedEmail ? verifiedEmail : 'অ্যাডমিন',
               hijriOffsetDays,
               payment,
               entryType,
@@ -120,7 +120,7 @@ export function AppFinanceAndResultsTabs({ app }: { app: AppCtx }) {
           entries={accountEntries}
           feePayments={feePayments}
           customCategories={accountCategories}
-          isAdmin={canAdmin}
+          isAdmin={effectiveCanAdmin}
           onAddCategory={async (kind, nameBn) => {
             if (!authUser) throw new Error('লগইন করুন');
             if (!verifyUnlockOrPrompt('আয়-ব্যয়ের খাত যোগ')) throw new Error('অনুমতি নেই।');

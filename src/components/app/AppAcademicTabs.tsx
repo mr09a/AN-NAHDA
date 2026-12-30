@@ -147,8 +147,8 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
           classes={classes}
           routines={routines}
           members={members}
-          canEdit={effectiveCanAdmin || displayRole === 'head_teacher' || displayRole === 'moderator'}
-          canDelete={effectiveCanAdmin || displayRole === 'head_teacher'}
+          canEdit={!isPreviewingOtherRole && (effectiveCanAdmin || displayRole === 'head_teacher')}
+          canDelete={!isPreviewingOtherRole && (effectiveCanAdmin || displayRole === 'head_teacher')}
           readOnly={isPreviewingOtherRole}
           isPreviewMode={isPreviewingOtherRole}
           editableClassIds={editableClassIds}
@@ -204,8 +204,8 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
           academicYear={workspace.academicYear}
           holidays={holidays}
           notices={notices}
-          canEdit={effectiveCanAdmin || displayRole === 'head_teacher' || displayRole === 'moderator'}
-          canDelete={effectiveCanAdmin || displayRole === 'head_teacher'}
+          canEdit={!isPreviewingOtherRole && (effectiveCanAdmin || displayRole === 'head_teacher')}
+          canDelete={!isPreviewingOtherRole && (effectiveCanAdmin || displayRole === 'head_teacher')}
           portalRole={displayRole}
           lang={lang}
           onSaveHoliday={async (holidayId, payload) => {

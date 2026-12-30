@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -41,29 +42,56 @@ export const DEFAULT_TEACHER_PROFILES: Array<Omit<TeacherProfile, 'updatedBy' | 
   { id: 'tpl_duli', name: 'দুলি আক্তার', duty: 'শিক্ষক', order: 10, active: true },
 ];
 
+function mapTeacherProfileDoc(id: string, data: Record<string, unknown>): TeacherProfile {
+  return {
+    id,
+    name: String(data.name || ''),
+    duty: String(data.duty || ''),
+    assignedClassLabel: typeof data.assignedClassLabel === 'string' ? data.assignedClassLabel : '',
+    phone: typeof data.phone === 'string' ? data.phone : '',
+    order: typeof data.order === 'number' ? data.order : 99,
+    active: data.active !== false,
+    updatedBy: String(data.updatedBy || ''),
+    updatedAt: (data.updatedAt as TeacherProfile['updatedAt']) ?? null,
+  };
+}
+
+function sortTeacherProfiles(items: TeacherProfile[]): TeacherProfile[] {
+  return items.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+}
+
 export async function listTeacherProfiles(workspaceId: string): Promise<TeacherProfile[]> {
   const path = `workspaces/${workspaceId}/teacherProfiles`;
   try {
     const snap = await fsGetDocs(query(collection(db, path), limit(100)));
-    const items: TeacherProfile[] = snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      return {
-        id: d.id,
-        name: String(data.name || ''),
-        duty: String(data.duty || ''),
-        assignedClassLabel: typeof data.assignedClassLabel === 'string' ? data.assignedClassLabel : '',
-        phone: typeof data.phone === 'string' ? data.phone : '',
-        order: typeof data.order === 'number' ? data.order : 99,
-        active: data.active !== false,
-        updatedBy: String(data.updatedBy || ''),
-        updatedAt: (data.updatedAt as TeacherProfile['updatedAt']) ?? null,
-      };
-    });
-    return items.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+    const items = snap.docs.map((d) => mapTeacherProfileDoc(d.id, d.data() as Record<string, unknown>));
+    return sortTeacherProfiles(items);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
     return [];
   }
+}
+
+export function subscribeTeacherProfiles(
+  workspaceId: string,
+  onData: (profiles: TeacherProfile[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = `workspaces/${workspaceId}/teacherProfiles`;
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) =>
+        mapTeacherProfileDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      onData(sortTeacherProfiles(items));
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
 }
 
 export async function seedDefaultTeacherProfiles(
@@ -155,34 +183,54 @@ export async function deleteTeacherProfile(workspaceId: string, profileId: strin
   }
 }
 
+function mapMeetingNoteDoc(id: string, data: Record<string, unknown>): MeetingNote {
+  const cat = data.category;
+  const category: MeetingNoteCategory =
+    cat === 'decision' || cat === 'task' ? cat : 'discussion';
+  const status: MeetingNoteStatus = data.status === 'done' ? 'done' : 'open';
+  return {
+    id,
+    title: String(data.title || ''),
+    body: String(data.body || ''),
+    category,
+    status,
+    authorUid: String(data.authorUid || ''),
+    authorName: String(data.authorName || ''),
+    createdAt: (data.createdAt as MeetingNote['createdAt']) ?? null,
+    updatedAt: (data.updatedAt as MeetingNote['updatedAt']) ?? null,
+  };
+}
+
 export async function listMeetingNotes(workspaceId: string): Promise<MeetingNote[]> {
   const path = `workspaces/${workspaceId}/meetingNotes`;
   try {
     const snap = await fsGetDocs(
       query(collection(db, path), orderBy('createdAt', 'desc'), limit(50))
     );
-    return snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const cat = data.category;
-      const category: MeetingNoteCategory =
-        cat === 'decision' || cat === 'task' ? cat : 'discussion';
-      const status: MeetingNoteStatus = data.status === 'done' ? 'done' : 'open';
-      return {
-        id: d.id,
-        title: String(data.title || ''),
-        body: String(data.body || ''),
-        category,
-        status,
-        authorUid: String(data.authorUid || ''),
-        authorName: String(data.authorName || ''),
-        createdAt: (data.createdAt as MeetingNote['createdAt']) ?? null,
-        updatedAt: (data.updatedAt as MeetingNote['updatedAt']) ?? null,
-      };
-    });
+    return snap.docs.map((d) => mapMeetingNoteDoc(d.id, d.data() as Record<string, unknown>));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
     return [];
   }
+}
+
+export function subscribeMeetingNotes(
+  workspaceId: string,
+  onData: (notes: MeetingNote[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = `workspaces/${workspaceId}/meetingNotes`;
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => mapMeetingNoteDoc(d.id, d.data() as Record<string, unknown>)));
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
 }
 
 export async function saveMeetingNote(

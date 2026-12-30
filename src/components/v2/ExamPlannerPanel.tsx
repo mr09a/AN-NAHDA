@@ -27,6 +27,8 @@ interface ExamPlannerPanelProps {
   students: StudentAdmission[];
   examSchedules: ExamScheduleEntry[];
   canManage: boolean;
+  /** null = all classes; string[] = only these classIds may be created/deleted. */
+  manageableClassIds?: string[] | null;
   onSaveSchedule: (payload: ExamSchedulePayload) => Promise<void>;
   onDeleteSchedule: (entry: ExamScheduleEntry) => Promise<void>;
   onNotify?: (msg: string) => void;
@@ -40,6 +42,7 @@ export function ExamPlannerPanel({
   students,
   examSchedules,
   canManage,
+  manageableClassIds = null,
   onSaveSchedule,
   onDeleteSchedule,
   onNotify,
@@ -53,7 +56,13 @@ export function ExamPlannerPanel({
 
   const [subTab, setSubTab] = useState<'routine' | 'seat_plan'>('routine');
   const [term, setTerm] = useState<ExamTerm>('annual');
-  const [classFilter, setClassFilter] = useState<string>(sortedClasses[0]?.id || 'all');
+  const [classFilter, setClassFilter] = useState<string>(() => {
+    if (Array.isArray(manageableClassIds) && manageableClassIds.length > 0) {
+      const firstMatch = sortedClasses.find((c) => manageableClassIds.includes(c.id));
+      if (firstMatch) return firstMatch.id;
+    }
+    return sortedClasses[0]?.id || 'all';
+  });
 
   // Schedule creation form
   const [dateKey, setDateKey] = useState<string>(todayLocalDateKey());
@@ -78,6 +87,10 @@ export function ExamPlannerPanel({
     () => filterExamSchedules(examSchedules, { examYear: year, term, classId: classFilter }),
     [examSchedules, year, term, classFilter]
   );
+
+  const canManageClass = (clsId: string) =>
+    canManage && (manageableClassIds === null || manageableClassIds.includes(clsId));
+  const canAddSelectedClass = canManageClass(classFilter);
 
   const parsedRooms = useMemo(() => {
     return roomsText
@@ -259,7 +272,7 @@ export function ExamPlannerPanel({
             </div>
           </div>
 
-          {canManage && (
+          {canAddSelectedClass && (
             <form
               onSubmit={handleAdd}
               noValidate
@@ -362,14 +375,16 @@ export function ExamPlannerPanel({
                         <td className="py-2.5 px-3">{row.room || '—'}</td>
                         {canManage && (
                           <td className="no-print py-2.5 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(row)}
-                              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center p-2 text-red-700 hover:bg-red-50 rounded-xl cursor-pointer"
-                              aria-label={bn ? 'মুছুন' : 'Delete'}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {canManageClass(row.classId) && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(row)}
+                                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center p-2 text-red-700 hover:bg-red-50 rounded-xl cursor-pointer"
+                                aria-label={bn ? 'মুছুন' : 'Delete'}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </td>
                         )}
                       </tr>

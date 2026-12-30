@@ -192,14 +192,14 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
                     {/* 6 Distinct Role Dashboards Selector (Directly beneath Quick Actions) */}
                     {canAdmin && (
                       <section
-                        aria-label={lang === 'bn' ? '৬টি মূল ড্যাশবোর্ড প্রিভিউ' : 'Six Role Dashboards'}
+                        aria-label={lang === 'bn' ? '৭টি মূল ড্যাশবোর্ড প্রিভিউ' : 'Seven Role Dashboards'}
                         className="no-print rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <Eye className="w-4 h-4 text-[#092C44] shrink-0" />
                             <h2 className="text-sm font-bold text-[#092C44]">
-                              {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ (৬টি আলাদা স্টাইল)' : 'Dashboard Preview (6 Styles)'}
+                              {lang === 'bn' ? 'ড্যাশবোর্ড প্রিভিউ (৭টি আলাদা স্টাইল)' : 'Dashboard Preview (7 Styles)'}
                             </h2>
                           </div>
                           <span className="text-xs text-slate-500">

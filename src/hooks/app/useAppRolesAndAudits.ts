@@ -133,7 +133,7 @@ export function useAppRolesAndAudits(state: AppStateBag) {
     canManageStudentsRaw(portalRole);
   const effectiveCanAdminOrMod =
     (displayRole === 'admin' || displayRole === 'head_teacher' || displayRole === 'moderator') &&
-    (canAdmin || canManageSubjects);
+    isOfficeManagerRaw(portalRole);
   const effectiveGuardianStudents = useMemo(() => {
     if (guardianStudents.length > 0) return guardianStudents;
     if (displayRole === 'guardian' && isPreviewingOtherRole) {

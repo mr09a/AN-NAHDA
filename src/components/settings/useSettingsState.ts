@@ -43,9 +43,10 @@ export function useSettingsState(props: SettingsViewProps) {
   const canAdmin = isOwner || currentUserRole === 'admin';
   const canManageAcademicSettings = canAdmin || currentUserRole === 'head_teacher';
   const canManageSubjects =
-    canAdmin || currentUserRole === 'head_teacher' || currentUserRole === 'moderator';
+    canAdmin || currentUserRole === 'head_teacher';
   const canViewStaffActivity =
     canManageSubjects ||
+    currentUserRole === 'moderator' ||
     currentUserRole === 'class_teacher' ||
     currentUserRole === 'teacher' ||
     currentUserRole === 'subject_teacher';
