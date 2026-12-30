@@ -1078,3 +1078,48 @@ export interface TeacherComplaintPayload {
   subject: string;
   message: string;
 }
+
+// ---------- Fee Discount / Waiver Approval Requests ----------
+export type FeeDiscountRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface FeeDiscountRequest {
+  id: string;
+  studentId: string;
+  studentName: string;
+  classId: string;
+  feeType: FeeType;
+  periodKey: string;
+  periodLabelBn: string;
+  periodLabelEn: string;
+  baseAmount: number;
+  requestedDiscount: number;
+  reason: string;
+  requestedByUid: string;
+  requestedByName: string;
+  requestedByRole: string;
+  status: FeeDiscountRequestStatus;
+  reviewedByUid: string;
+  reviewedByName: string;
+  reviewNote: string;
+  approvedPaymentId: string;
+  reviewedAt: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface FeeDiscountRequestPayload {
+  studentId: string;
+  studentName: string;
+  classId: string;
+  feeType: FeeType;
+  periodKey: string;
+  periodLabelBn: string;
+  periodLabelEn: string;
+  baseAmount: number;
+  requestedDiscount: number;
+  reason: string;
+  requestedByUid: string;
+  requestedByName: string;
+  requestedByRole: string;
+}
+

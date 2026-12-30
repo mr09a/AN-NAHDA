@@ -190,6 +190,12 @@ export {
   respondTeacherComplaint,
 } from './workspace/teacherComplaints';
 export {
+  subscribeFeeDiscountRequests,
+  submitFeeDiscountRequest,
+  approveFeeDiscountRequest,
+  rejectFeeDiscountRequest,
+} from './workspace/feeDiscountRequests';
+export {
   saveHolidayEntry,
   deleteHolidayEntry,
   seedDefault2026Holidays,

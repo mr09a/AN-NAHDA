@@ -40,6 +40,7 @@ export async function saveExamResult(
     subjects?: ExamSubject[];
     changedSubjectIds?: string[];
     removedSubjectIds?: string[];
+    allowOverridePublished?: boolean;
   }
 ): Promise<(ExamResult & { offlineQueued?: boolean }) | null> {
   const term = resultTerm(result);
@@ -167,6 +168,11 @@ export async function saveExamResult(
           const serverData = snap.exists()
             ? ({ id: snap.id, ...(snap.data() as Omit<ExamResult, 'id'>) } as ExamResult)
             : null;
+          if (serverData?.published === true && !audit?.allowOverridePublished) {
+            throw new Error(
+              'এই ফলাফলটি ইতিমধ্যে প্রকাশিত ও তালাবদ্ধ। পরিবর্তন করতে অ্যাডমিন বা প্রধান শিক্ষকের অনুমতি প্রয়োজন।'
+            );
+          }
           const mergedMarks = mergeSubjectMarksMap(
             serverData?.marksBySubject,
             result.marksBySubject,

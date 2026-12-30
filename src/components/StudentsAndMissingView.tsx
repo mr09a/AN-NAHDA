@@ -39,6 +39,7 @@ import {
 import { normalizeExamYear, resultTerm } from '../lib/reportCard';
 import { getAssetUrl } from '../lib/appVersion';
 import { trashDaysLeft } from '../lib/trash';
+import { isMissingGuardianPhone } from '../lib/governance';
 import {
   getLastInteractionElement,
   restoreScrollAndOrigin,
@@ -198,7 +199,7 @@ export function StudentsAndMissingView({
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [visibleCount, setVisibleCount] = useState(50);
-  const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new' | 'promoted' | 'archived'>('all');
+  const [rosterFilter, setRosterFilter] = useState<'all' | 'existing' | 'new' | 'promoted' | 'no_phone' | 'archived'>('all');
   const [selectedPromoIds, setSelectedPromoIds] = useState<string[]>([]);
   const [slipModalStudents, setSlipModalStudents] = useState<StudentAdmission[] | null>(null);
   const [generatingSlipPdf, setGeneratingSlipPdf] = useState(false);
@@ -593,6 +594,8 @@ export function StudentsAndMissingView({
         if (!isArchived) return false;
       } else if (effectiveRosterFilter === 'promoted') {
         if (isArchived || !isStudentPromotedDisplay(s)) return false;
+      } else if (effectiveRosterFilter === 'no_phone') {
+        if (isArchived || !isMissingGuardianPhone(s)) return false;
       } else {
         if (isArchived) return false;
         if (effectiveRosterFilter !== 'all' && sType !== effectiveRosterFilter) return false;
@@ -1044,7 +1047,31 @@ export function StudentsAndMissingView({
                     { id: 'existing', bn: 'পূর্ববর্তী', en: 'Previous' },
                     { id: 'new', bn: 'নতুন ভর্তি', en: 'New Admissions' },
                     { id: 'promoted', bn: 'উত্তীর্ণ', en: 'Promoted' },
-                    { id: 'archived', bn: 'মোছা/আর্কাইভ (৩০ দিন ফেরত)', en: 'Trash / Archive (30d restore)' },
+                    {
+                      id: 'no_phone',
+                      bn: `মোবাইল নেই (${formatNumber(
+                        students.filter(
+                          (s) =>
+                            isActiveStudent(s) &&
+                            (selectedClassId === 'all' || s.classId === selectedClassId) &&
+                            isMissingGuardianPhone(s)
+                        ).length,
+                        'bn'
+                      )})`,
+                      en: `No Phone (${
+                        students.filter(
+                          (s) =>
+                            isActiveStudent(s) &&
+                            (selectedClassId === 'all' || s.classId === selectedClassId) &&
+                            isMissingGuardianPhone(s)
+                        ).length
+                      })`,
+                    },
+                    {
+                      id: 'archived',
+                      bn: `মোছা/আর্কাইভ (${formatNumber(totalSummary.archived, 'bn')})`,
+                      en: `Archive (${totalSummary.archived})`,
+                    },
                   ] as const
                 ).map((seg) => (
                   <button
@@ -1619,6 +1646,8 @@ export function StudentsAndMissingView({
                   ? lang === 'bn' ? 'কোনো নতুন ভর্তি শিক্ষার্থী নেই' : 'No new-admission students'
                   : rosterFilter === 'promoted'
                     ? lang === 'bn' ? 'কোনো উত্তীর্ণ শিক্ষার্থী পাওয়া যায়নি' : 'No promoted students found'
+                    : rosterFilter === 'no_phone'
+                      ? lang === 'bn' ? 'সবার অভিভাবকের মোবাইল নম্বর আছে' : 'All students have guardian phones'
                     : rosterFilter === 'archived'
                       ? lang === 'bn' ? 'আর্কাইভে কোনো শিক্ষার্থী নেই' : 'No archived students'
                       : rosterFilter === 'existing'
@@ -1636,6 +1665,8 @@ export function StudentsAndMissingView({
                     ? lang === 'bn' ? 'এই নির্বাচনে নতুন ভর্তি কেউ নেই। পূর্ববর্তী শিক্ষার্থীরা “মোট তালিকা” বা “পূর্ববর্তী”-তে আছেন।' : 'No new admissions match this selection. Continuing students are under All Students / Previous.'
                     : rosterFilter === 'promoted'
                       ? lang === 'bn' ? 'বার্ষিক শ্রেণি প্রোমোশন সম্পন্ন হলে উত্তীর্ণ শিক্ষার্থীদের তালিকা, স্লিপ ও রোলব্যাক অপশন এখানে দেখা যাবে।' : 'Once annual class promotion is run, promoted students, slips, and rollback options appear here.'
+                      : rosterFilter === 'no_phone'
+                        ? lang === 'bn' ? 'বর্তমান তালিকার সব সক্রিয় শিক্ষার্থীর অভিভাবকের কার্যকর মোবাইল নম্বর সংরক্ষিত আছে।' : 'All active students in this view have a reachable guardian phone number.'
                       : rosterFilter === 'archived'
                         ? lang === 'bn' ? 'বিদায়/ছাড়পত্র নেওয়া কেউ আর্কাইভে নেই। সক্রিয় শিক্ষার্থীরা মূল তালিকাতেই আছেন।' : 'Nobody has been archived yet. Active students remain in the main list.'
                         : t.noStudentsDesc}

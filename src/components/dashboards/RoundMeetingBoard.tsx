@@ -13,6 +13,7 @@ import {
   toggleMeetingNoteStatus,
 } from '../../lib/workspaceService';
 import { ConfirmActionModal } from '../v2/ConfirmActionModal';
+import { computeMeetingTaskStats } from '../../lib/governance';
 import type {
   LangMode,
   MeetingNote,
@@ -66,7 +67,7 @@ export function RoundMeetingBoard({
   onNotify,
 }: RoundMeetingBoardProps) {
   const bn = lang === 'bn';
-  const [filterCat, setFilterCat] = useState<'all' | MeetingNoteCategory>('all');
+  const [filterCat, setFilterCat] = useState<'all' | 'open_tasks' | MeetingNoteCategory>('all');
   const [formOpen, setFormOpen] = useState(false);
   const [editingNote, setEditingNote] = useState<MeetingNote | null>(null);
   const [title, setTitle] = useState('');
@@ -79,9 +80,11 @@ export function RoundMeetingBoard({
 
   const visibleNotes = useMemo(() => {
     if (filterCat === 'all') return notes;
+    if (filterCat === 'open_tasks') return notes.filter((n) => n.category === 'task' && n.status !== 'done');
     return notes.filter((n) => n.category === filterCat);
   }, [notes, filterCat]);
 
+  const taskStats = useMemo(() => computeMeetingTaskStats(notes), [notes]);
   const openCount = useMemo(() => notes.filter((n) => n.status === 'open').length, [notes]);
 
   const openCreateForm = () => {
@@ -284,9 +287,28 @@ export function RoundMeetingBoard({
         </form>
       )}
 
+      {taskStats.totalTasks > 0 && (
+        <div className="rounded-lg bg-white/10 border border-white/15 px-3 py-2.5 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold">
+            <span className="text-emerald-100">
+              {bn
+                ? `মিটিংয়ের কাজের হিসাব: মোট ${taskStats.totalTasks} · সম্পন্ন ${taskStats.doneTasks} · বাকি ${taskStats.openTasks}`
+                : `Task Tracker: ${taskStats.totalTasks} total · ${taskStats.doneTasks} done · ${taskStats.openTasks} open`}
+            </span>
+            <span className="font-mono-tabular text-[#E5A913]">{taskStats.completionPercent}%</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#E5A913] transition-all"
+              style={{ width: `${taskStats.completionPercent}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {notes.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {(['all', 'discussion', 'decision', 'task'] as const).map((cat) => (
+          {(['all', 'open_tasks', 'discussion', 'decision', 'task'] as const).map((cat) => (
             <button
               key={cat}
               type="button"
@@ -301,9 +323,13 @@ export function RoundMeetingBoard({
                 ? bn
                   ? `সব (${notes.length})`
                   : `All (${notes.length})`
-                : bn
-                  ? CATEGORY_META[cat].bn
-                  : CATEGORY_META[cat].en}
+                : cat === 'open_tasks'
+                  ? bn
+                    ? `বাকি কাজ (${taskStats.openTasks})`
+                    : `Open Tasks (${taskStats.openTasks})`
+                  : bn
+                    ? CATEGORY_META[cat].bn
+                    : CATEGORY_META[cat].en}
             </button>
           ))}
         </div>

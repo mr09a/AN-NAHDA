@@ -1,14 +1,22 @@
 // এই ফাইলটি হোম ওভারভিউ ট্যাবে ড্যাশবোর্ড, আজকের হিকমাহ, মাদ্রাসার তথ্য, ফি চার্ট, ভর্তি তথ্য এবং অ্যাডমিনের ৭টি রোল প্রিভিউ সরাসরি খোলা কার্ড-গ্রিডে প্রদর্শন করে।
 import {
+  ArchiveRestore,
   Award,
   Banknote,
   ClipboardCheck,
+  Database,
   Eye,
   GraduationCap,
+  History,
+  PhoneOff,
   ShieldCheck,
   Users,
 } from 'lucide-react';
 import type { AppCtx } from '../../hooks/useAppController';
+import {
+  listArchivedStudents,
+  listStudentsMissingGuardianPhone,
+} from '../../lib/governance';
 import { formatNumber } from '../../lib/i18n';
 import { applyOutboxToExamResults } from '../../lib/v2/examMarksOutbox';
 import { saveBatchExistingStudents, type BatchExistingStudentInput } from '../../lib/workspaceService';
@@ -29,6 +37,7 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
     activeTab,
     activityLogs,
     authUser,
+    backupHealth,
     canAdmin,
     classes,
     dailyLogs,
@@ -41,6 +50,7 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
     guardianLinks,
     guardianMessages,
     guardianStudents,
+    handleDownloadFullBackup,
     handleOpenAddModal,
     handlePromoteAllClasses,
     handlePromoteStudents,
@@ -65,6 +75,12 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
   } = app;
 
   const bn = lang === 'bn';
+  const isExecutive = displayRole === 'admin' || displayRole === 'head_teacher';
+  const missingPhoneCount = isExecutive ? listStudentsMissingGuardianPhone(students).length : 0;
+  const archivedCount = isExecutive ? listArchivedStudents(students).length : 0;
+  const totalPendingAccountApprovals =
+    accessRequests.filter((r) => r.status === 'pending').length +
+    guardianLinks.filter((l) => l.status === 'pending').length;
 
   const rolePreviewOptions: Array<{
     id: ActivePortalRole;
@@ -230,6 +246,100 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
         activeTab === 'overview' ? (
           <div className="space-y-3">
             <MadrasaWisdomBanner solar={solar} lang={lang} />
+
+            {isExecutive && backupHealth?.isEmergencyDue && (
+              <div className="no-print rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Database className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-amber-950">
+                      {bn ? 'ব্যাকআপ নেওয়ার সময় হয়েছে' : 'Backup Reminder'}
+                    </p>
+                    <p className="text-[11px] sm:text-xs text-amber-900">
+                      {backupHealth.lastBackupAt && backupHealth.daysSinceBackup !== null
+                        ? bn
+                          ? `সর্বশেষ ব্যাকআপ ${formatNumber(backupHealth.daysSinceBackup, 'bn')} দিন আগে নেওয়া হয়েছিল — নিরাপদ রাখতে এখনই একটি কপি সংরক্ষণ করুন।`
+                          : `Last backup was ${backupHealth.daysSinceBackup} days ago — download a fresh copy now.`
+                        : bn
+                          ? 'এখনো কোনো পূর্ণ ব্যাকআপ ডাউনলোড করা হয়নি। নিরাপদ রাখতে দ্রুত একটি ব্যাকআপ নিন।'
+                          : 'No full backup has been downloaded yet. Save one now to stay protected.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadFullBackup()}
+                  className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#092C44] text-white text-xs font-bold hover:bg-[#0E3D5E] cursor-pointer shrink-0"
+                >
+                  {bn ? 'এখনই ব্যাকআপ নিন' : 'Backup Now'}
+                </button>
+              </div>
+            )}
+
+            {isExecutive && (
+              <div className="no-print grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('daily_log')}
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left hover:border-[#092C44] transition-colors cursor-pointer flex items-center gap-2.5"
+                >
+                  <History className="w-4 h-4 text-[#092C44] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-slate-500 truncate">{bn ? 'কে কী বদলাল' : 'Audit Trail'}</p>
+                    <p className="text-xs font-bold text-[#092C44] truncate">{bn ? 'পূর্ণ হিসাব দেখুন' : 'View Logs'}</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('change_requests')}
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left hover:border-[#136F46] transition-colors cursor-pointer flex items-center gap-2.5"
+                >
+                  <ClipboardCheck className="w-4 h-4 text-[#136F46] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-slate-500 truncate">{bn ? 'একীভূত অনুমোদন' : 'Unified Queue'}</p>
+                    <p className="text-xs font-bold text-[#136F46] truncate font-mono-tabular">
+                      {totalPendingAccountApprovals > 0
+                        ? bn
+                          ? `${formatNumber(totalPendingAccountApprovals, 'bn')}টি+ অপেক্ষমাণ`
+                          : `${totalPendingAccountApprovals}+ pending`
+                        : bn
+                          ? 'সব এক জায়গায়'
+                          : 'All queues'}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('students', { resetFilters: true })}
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left hover:border-amber-400 transition-colors cursor-pointer flex items-center gap-2.5"
+                >
+                  <PhoneOff className="w-4 h-4 text-amber-700 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-slate-500 truncate">{bn ? 'মোবাইল নম্বর নেই' : 'Missing Phone'}</p>
+                    <p className="text-xs font-bold text-amber-800 truncate font-mono-tabular">
+                      {bn ? `${formatNumber(missingPhoneCount, 'bn')} জন শিক্ষার্থী` : `${missingPhoneCount} students`}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('students', { resetFilters: true })}
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left hover:border-slate-400 transition-colors cursor-pointer flex items-center gap-2.5"
+                >
+                  <ArchiveRestore className="w-4 h-4 text-slate-700 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] text-slate-500 truncate">{bn ? 'মুছে ফেলা ফেরত' : 'Archive Restore'}</p>
+                    <p className="text-xs font-bold text-slate-800 truncate font-mono-tabular">
+                      {bn ? `${formatNumber(archivedCount, 'bn')} জন আর্কাইভে` : `${archivedCount} archived`}
+                    </p>
+                  </div>
+                </button>
+              </div>
+            )}
+
             {(displayRole === 'admin' ||
               displayRole === 'head_teacher' ||
               displayRole === 'class_teacher' ||

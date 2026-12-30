@@ -112,6 +112,7 @@ export async function saveExamResultsBatch(
     subjects?: ExamSubject[];
     changedSubjectIds?: string[];
     removedSubjectIds?: string[];
+    allowOverridePublished?: boolean;
     onChunkSaved?: (savedStudentIds: string[], chunkMerged: ExamResult[]) => void;
   }
 ): Promise<BatchExamSaveOutcome> {
@@ -314,6 +315,11 @@ export async function saveExamResultsBatch(
                 const serverData = snap.exists()
                   ? ({ id: snap.id, ...(snap.data() as Omit<ExamResult, 'id'>) } as ExamResult)
                   : null;
+                if (serverData?.published === true && !audit?.allowOverridePublished) {
+                  throw new Error(
+                    'প্রকাশিত ফলাফল তালাবদ্ধ আছে — পরিবর্তন করতে অ্যাডমিন বা প্রধান শিক্ষক আনলক করবেন।'
+                  );
+                }
                 const prevLocal = prevById.get(c.resultId) || null;
                 const mergedMarks = mergeSubjectMarksMap(
                   serverData?.marksBySubject,

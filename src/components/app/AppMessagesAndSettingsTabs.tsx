@@ -193,9 +193,12 @@ export function AppMessagesAndSettingsTabs({ app }: { app: AppCtx }) {
           currentUserUid={authUser?.uid || ''}
           currentUserName={activeMember?.displayName || verifiedEmail || ''}
           lang={lang}
+          pendingAccessCount={accessRequests.filter((r) => r.status === 'pending').length}
+          pendingGuardianLinkCount={guardianLinks.filter((l) => l.status === 'pending').length}
+          onOpenSettingsRolesTab={() => app.navigateTo('settings', { settingsSec: 'roles' })}
           onNotify={showToast}
           onRefreshData={() =>
-            refreshCachedCollections('students', 'routines', 'examResults', 'activityLogs-scope')
+            refreshCachedCollections('students', 'routines', 'examResults', 'feePayments', 'activityLogs-scope')
           }
         />
       )}

@@ -6,6 +6,7 @@ import { withPendingWriteTracking } from '../../lib/v2/offlineQueue';
 import { mergeExamResultRows } from '../../lib/examSync';
 import { deleteExamScheduleEntry, saveExamScheduleEntry } from '../../lib/v2/v2Service';
 import { formatNumber } from '../../lib/i18n';
+import { canDirectEditClass } from '../../lib/classChangeAccess';
 import {
   backfillExamResultTerms,
   logWorkspaceActivity,
@@ -14,6 +15,7 @@ import {
   saveExamResultsBatch,
   saveStudentAdmission,
   seedBoardSubjectsForClass,
+  submitClassChangeRequest,
   type BatchExamSaveOutcome,
 } from '../../lib/workspaceService';
 import type { StudentAdmission, StudentFormPayload } from '../../types/madrasa';
@@ -82,11 +84,9 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
       editableClassIds={
         displayRole === 'guardian' || displayRole === 'viewer'
           ? []
-          : displayRole === 'head_teacher' ||
-              displayRole === 'class_teacher' ||
-              displayRole === 'subject_teacher'
+          : displayRole === 'admin' || displayRole === 'head_teacher'
             ? null
-            : editableClassIds
+            : editableClassIds || []
       }
       defaultClassId={filterClassId !== 'all' ? filterClassId : undefined}
       canManageSubjects={
@@ -133,6 +133,34 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
               : 'Please sign in or unlock your account before saving.'
           );
         }
+        if (!canDirectEditClass(displayRole, editableClassIds, result.classId)) {
+          await submitClassChangeRequest(workspace.id, {
+            requestType: 'exam_result',
+            targetClassId: result.classId,
+            targetId: examResultId(
+              normalizeExamYear(result.examYear),
+              resultTerm(result),
+              result.studentId
+            ),
+            targetLabel: studentName,
+            reason:
+              lang === 'bn'
+                ? 'অন্য শ্রেণির ফলাফল/নম্বর পরিবর্তনের আবেদন'
+                : 'Cross-class exam mark change request',
+            changedFields: ['examResult'],
+            beforeSnapshot: {},
+            proposedPayload: { note: `${studentName} (${result.classId})` },
+            requestedByUid: authUser?.uid || '',
+            requestedByName: activeMember?.displayName || verifiedEmail || 'শিক্ষক',
+            requestedByRole: displayRole,
+          });
+          showToast(
+            lang === 'bn'
+              ? `${studentName}-এর নম্বরের পরিবর্তনের আবেদন পাঠানো হয়েছে — শ্রেণি শিক্ষক, প্রধান শিক্ষক বা অ্যাডমিন অনুমোদন করলে আপডেট হবে।`
+              : `Mark change request submitted for ${studentName}`
+          );
+          return;
+        }
         const rTerm = resultTerm(result);
         const rYear = normalizeExamYear(result.examYear);
         const rId = examResultId(rYear, rTerm, result.studentId);
@@ -160,6 +188,8 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
                 subjects: examSubjects,
                 changedSubjectIds: meta?.changedSubjectIds,
                 removedSubjectIds: meta?.removedSubjectIds,
+                allowOverridePublished:
+                  displayRole === 'admin' || displayRole === 'head_teacher',
               }
             )
         );
@@ -193,6 +223,16 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
               : 'Please sign in or unlock your account before saving.'
           );
         }
+        const blockedEntry = entries.find(
+          (entry) => !canDirectEditClass(displayRole, editableClassIds, entry.result.classId)
+        );
+        if (blockedEntry) {
+          throw new Error(
+            lang === 'bn'
+              ? 'অন্য শ্রেণির নম্বর সরাসরি বদলানো যাবে না। পরিবর্তনের আবেদন পেজ থেকে অনুমোদনের আবেদন করুন।'
+              : 'Cross-class marks cannot be edited directly. Submit a request from Change Requests.'
+          );
+        }
         const outcome = await withPendingWriteTracking(
           `একসাথে নম্বর (${entries.length} জন)`,
           `Batch marks (${entries.length} students)`,
@@ -206,6 +246,8 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
               {
                 previousResults: examResults,
                 subjects: examSubjects,
+                allowOverridePublished:
+                  displayRole === 'admin' || displayRole === 'head_teacher',
                 onChunkSaved: (savedIds, chunkMerged) => {
                   if (chunkMerged.length > 0) {
                     setExamResults((prev) =>
@@ -236,6 +278,29 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
       }}
       onQuickAddStudent={async (classId, nameBn) => {
         if (!verifyUnlockOrPrompt('নতুন ছাত্র যোগ')) return null;
+        if (!canDirectEditClass(displayRole, editableClassIds, classId)) {
+          await submitClassChangeRequest(workspace.id, {
+            requestType: 'student_add',
+            targetClassId: classId,
+            targetLabel: nameBn.trim() || 'শিক্ষার্থী',
+            reason:
+              lang === 'bn'
+                ? 'রেজাল্ট লিস্ট থেকে অন্য শ্রেণিতে নতুন শিক্ষার্থী যুক্তের আবেদন'
+                : 'Cross-class student addition request',
+            changedFields: ['nameBn', 'classId'],
+            beforeSnapshot: {},
+            proposedPayload: { classId, nameBn: nameBn.trim(), studentType: 'new', section: 'ক' },
+            requestedByUid: authUser?.uid || '',
+            requestedByName: activeMember?.displayName || verifiedEmail || 'শিক্ষক',
+            requestedByRole: displayRole,
+          });
+          showToast(
+            lang === 'bn'
+              ? 'অন্য শ্রেণির শিক্ষার্থী যুক্তের আবেদন পাঠানো হয়েছে — অনুমোদনের পর সবাই দেখতে পাবেন।'
+              : 'Student addition request submitted for approval.'
+          );
+          return null;
+        }
         const trimmedName = nameBn.trim();
         if (!trimmedName) return null;
         const clsObj = classes.find((c) => c.id === classId);
@@ -318,6 +383,24 @@ export function AppResultsTab({ app }: { app: AppCtx }) {
             lang === 'bn'
               ? 'ফলাফল প্রকাশ করতে আপনার অ্যাকাউন্ট আনলক বা লগইন করুন।'
               : 'Please sign in or unlock your account first.'
+          );
+        }
+        if (!canDirectEditClass(displayRole, editableClassIds, input.classId)) {
+          throw new Error(
+            lang === 'bn'
+              ? 'শুধু ওই শ্রেণির নির্ধারিত শ্রেণি শিক্ষক, প্রধান শিক্ষক বা অ্যাডমিন ফলাফল প্রকাশ করতে পারবেন।'
+              : 'Only the assigned class teacher, head teacher, or admin can publish this class.'
+          );
+        }
+        if (
+          !input.published &&
+          displayRole !== 'admin' &&
+          displayRole !== 'head_teacher'
+        ) {
+          throw new Error(
+            lang === 'bn'
+              ? 'প্রকাশিত ফলাফল তালাবদ্ধ আছে — শুধু অ্যাডমিন বা প্রধান শিক্ষক আনলক (অপ্রকাশ) করতে পারবেন।'
+              : 'Published results are locked. Only Admin or Head Teacher can unlock/unpublish them.'
           );
         }
         const outcome = await publishExamResults(

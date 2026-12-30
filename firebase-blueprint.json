@@ -550,6 +550,35 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["category", "subject", "message", "status", "adminReply", "dateKey", "repliedAt", "createdAt", "updatedAt"]
+    },
+    "FeeDiscountRequest": {
+      "title": "Fee Discount / Waiver Approval Request",
+      "description": "Fee discount or waiver request submitted by office/head teacher and approved strictly by admin.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "feeType": { "type": "string", "enum": ["monthly", "exam", "admission"] },
+        "periodKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "periodLabelBn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "periodLabelEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "baseAmount": { "type": "number" },
+        "requestedDiscount": { "type": "number" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "requestedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requestedByRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "approvedPaymentId": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "studentName", "classId", "feeType", "periodKey", "periodLabelBn", "periodLabelEn", "baseAmount", "requestedDiscount", "reason", "requestedByUid", "requestedByName", "requestedByRole", "status", "reviewedByUid", "reviewedByName", "reviewNote", "approvedPaymentId", "reviewedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -632,6 +661,10 @@
     "/workspaces/{workspaceId}/teacherComplaints/{complaintId}": {
       "schema": { "$ref": "#/entities/TeacherComplaint" },
       "description": "Strictly anonymous teacher complaint center with zero author identity fields."
+    },
+    "/workspaces/{workspaceId}/feeDiscountRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FeeDiscountRequest" },
+      "description": "Fee discount and waiver requests requiring explicit admin approval."
     }
   }
 }

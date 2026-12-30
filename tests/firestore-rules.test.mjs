@@ -516,4 +516,20 @@ check('teacherComplaints strictly forbids identity fields and limits replies to 
   assert.ok(/allow delete: if false;/.test(cmp));
 });
 
+check('examResults published lock and feeDiscountRequests admin-only approval', () => {
+  const results = block('match /examResults/{resultId}');
+  assert.ok(
+    results.includes("existing().get('published', false) != true"),
+    'teachers must be blocked from updating already-published exam results'
+  );
+  const fdr = block('match /feeDiscountRequests/{requestId}');
+  assert.ok(fdr.includes('isValidFeeDiscountRequest(incoming())'));
+  assert.ok(fdr.includes("incoming().status == 'pending'"));
+  assert.ok(fdr.includes("existing().status == 'pending'"));
+  assert.ok(fdr.includes("incoming().status in ['approved', 'rejected']"));
+  assert.ok(/allow update:[\s\S]*isAdmin\(workspaceId\)/.test(fdr));
+  assert.ok(!/allow update:[\s\S]*(isHeadTeacher|isModerator|isTeacher)\(workspaceId\)/.test(fdr));
+  assert.ok(/allow delete: if false;/.test(fdr));
+});
+
 console.log(`\n${passed} static rules checks passed.`);

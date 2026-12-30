@@ -80,19 +80,36 @@ export function BackupRestoreCard({ ctx }: { ctx: SettingsCtx }) {
 
       {backupHealth && (
         <div
-          className={`rounded-xl border p-3 text-xs ${
+          className={`rounded-xl border p-3 text-xs space-y-0.5 ${
             backupHealth.isEmergencyDue
               ? 'border-amber-300 bg-amber-50 text-amber-900'
               : 'border-emerald-200 bg-emerald-50 text-emerald-900'
           }`}
         >
-          {backupHealth.lastBackupAt
-            ? bn
-              ? `সর্বশেষ ব্যাকআপ: ${new Date(backupHealth.lastBackupAt).toLocaleDateString('bn-BD')}`
-              : `Last backup: ${new Date(backupHealth.lastBackupAt).toLocaleDateString('en-GB')}`
-            : bn
-              ? 'এখনো কোনো ব্যাকআপ ডাউনলোড করা হয়নি — দ্রুত একটি ব্যাকআপ নিন।'
-              : 'No backup downloaded yet.'}
+          <p className="font-semibold">
+            {backupHealth.lastBackupAt
+              ? bn
+                ? `সর্বশেষ ব্যাকআপ: ${new Date(backupHealth.lastBackupAt).toLocaleDateString('bn-BD')}${
+                    backupHealth.daysSinceBackup !== null
+                      ? ` (গত ${formatNumber(backupHealth.daysSinceBackup, 'bn')} দিন আগে)`
+                      : ''
+                  }`
+                : `Last backup: ${new Date(backupHealth.lastBackupAt).toLocaleDateString('en-GB')}${
+                    backupHealth.daysSinceBackup !== null
+                      ? ` (${backupHealth.daysSinceBackup} days ago)`
+                      : ''
+                  }`
+              : bn
+                ? 'এখনো কোনো ব্যাকআপ ডাউনলোড করা হয়নি — দ্রুত একটি ব্যাকআপ নিন।'
+                : 'No backup downloaded yet.'}
+          </p>
+          {backupHealth.isEmergencyDue && (
+            <p className="text-[11px] font-bold text-amber-800">
+              {bn
+                ? 'সতর্কতা: ৭ দিনের বেশি হয়েছে ব্যাকআপ নেওয়া হয়নি। নিচের বাটন থেকে নতুন ব্যাকআপ ডাউনলোড করুন।'
+                : 'Reminder: Backup is overdue (7+ days). Download a fresh copy below.'}
+            </p>
+          )}
         </div>
       )}
 

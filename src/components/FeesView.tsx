@@ -62,6 +62,7 @@ import {
 import { studentMonthlyDueNet } from '../lib/guardianMessages';
 import { formatReceiptNo } from '../lib/accounts';
 import { buildSmsReminderUrl, buildWhatsAppReminderUrl } from '../lib/v2/annualAudit';
+import { buildBulkDueReminderText, isMissingGuardianPhone } from '../lib/governance';
 import type {
   AcademicClass,
   ClassLevel,
@@ -102,6 +103,19 @@ interface FeesViewProps {
   onOpenAdminLogin: () => void;
   onPromptUnlock: () => void;
   onNotify?: (msg: string) => void;
+  pendingFeeDiscountCount?: number;
+  onOpenApprovalsTab?: () => void;
+  onRequestFeeDiscount?: (input: {
+    student: StudentAdmission;
+    classId: string;
+    feeType: 'monthly' | 'exam' | 'admission';
+    periodKey: string;
+    periodLabelBn: string;
+    periodLabelEn: string;
+    baseAmount: number;
+    requestedDiscount: number;
+    reason: string;
+  }) => Promise<void>;
 }
 
 const FEE_HEAD_OPTIONS: Array<{ key: CollectFeeKind; bn: string; en: string }> = [
@@ -195,6 +209,9 @@ export function FeesView({
   onOpenAdminLogin,
   onPromptUnlock,
   onNotify,
+  pendingFeeDiscountCount = 0,
+  onOpenApprovalsTab,
+  onRequestFeeDiscount,
 }: FeesViewProps) {
   const sortedClasses = useMemo(
     () => [...classes].sort((a, b) => a.order - b.order),
@@ -567,6 +584,14 @@ export function FeesView({
       return;
     }
     const waiverAmount = Math.max(0, parseInt(toLatinDigits(waiverDraft), 10) || 0);
+    if (waiverAmount > 0 && !canAdmin) {
+      setActionError(
+        lang === 'bn'
+          ? 'ফি ছাড় বা মওকুফ দিতে অ্যাডমিনের অনুমোদন লাগবে। নিচের "ফি ছাড়ের আবেদন" বাটন দিয়ে অনুমোদনের জন্য পাঠান।'
+          : 'Fee waivers require Admin approval. Use "Request Waiver Approval" below.'
+      );
+      return;
+    }
 
     setSavingPayment(true);
     setActionError(null);
@@ -1009,6 +1034,101 @@ export function FeesView({
               </p>
             </div>
           </section>
+
+          {/* Due Reminder & Fee Waiver Approval Quick Strip */}
+          {canCollectFees && (totals.dueCount > 0 || pendingFeeDiscountCount > 0) && (
+            <section className="no-print bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-start sm:items-center gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                  <MessageCircle className="w-5 h-5" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs sm:text-sm font-bold text-[#092C44]">
+                    {lang === 'bn'
+                      ? `বকেয়া অনুস্মারক: ${formatNumber(totals.dueCount, 'bn')} জন (মোট ৳${formatNumber(totals.due, 'bn')})`
+                      : `Due Reminders: ${totals.dueCount} students (Total BDT ${totals.due})`}
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    {(() => {
+                      const dueRows = studentFeeRows.filter((r) => r.dueAmount > 0);
+                      const noPhoneDue = dueRows.filter((r) => isMissingGuardianPhone(r.student)).length;
+                      return lang === 'bn'
+                        ? noPhoneDue > 0
+                          ? `${formatNumber(dueRows.length - noPhoneDue, 'bn')} জনের মোবাইল আছে • ${formatNumber(noPhoneDue, 'bn')} জনের অভিভাবকের মোবাইল নম্বর নেই`
+                          : 'সব বকেয়া শিক্ষার্থীর অভিভাবকের মোবাইল নম্বর যুক্ত আছে'
+                        : noPhoneDue > 0
+                          ? `${dueRows.length - noPhoneDue} reachable • ${noPhoneDue} missing guardian phone`
+                          : 'All due students have guardian mobile numbers';
+                    })()}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {totals.dueCount > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter('due')}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'শুধু বকেয়া দেখুন' : 'Show Due Only'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const dueRows = studentFeeRows.filter((r) => r.dueAmount > 0);
+                        const txt = buildBulkDueReminderText({
+                          madrasaName,
+                          periodLabelBn: activePeriod.periodLabelBn,
+                          items: dueRows.map((r) => ({
+                            nameBn: r.student.nameBn,
+                            classLabel:
+                              classMap.get(r.effectiveClassId)?.nameBn || r.effectiveClassId,
+                            roll: r.student.classRoll ?? 0,
+                            dueAmount: r.dueAmount,
+                            phone: r.student.guardianPhone || r.student.guardianPhone2 || '',
+                          })),
+                          lang,
+                        });
+                        try {
+                          await navigator.clipboard.writeText(txt);
+                          onNotify?.(
+                            lang === 'bn'
+                              ? 'বকেয়া অনুস্মারক তালিকা কপি হয়েছে'
+                              : 'Due reminder list copied'
+                          );
+                        } catch {
+                          onNotify?.(
+                            lang === 'bn' ? 'কপি করা যায়নি' : 'Could not copy'
+                          );
+                        }
+                      }}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#092C44] text-xs font-bold text-white hover:bg-[#0E3D5E] cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'বকেয়া তালিকা কপি' : 'Copy Due List'}</span>
+                    </button>
+                  </>
+                )}
+
+                {pendingFeeDiscountCount > 0 && onOpenApprovalsTab && (
+                  <button
+                    type="button"
+                    onClick={onOpenApprovalsTab}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 text-[#092C44] text-xs font-bold hover:bg-amber-400 cursor-pointer"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>
+                      {lang === 'bn'
+                        ? `ছাড় অনুমোদন বাকি (${formatNumber(pendingFeeDiscountCount, 'bn')})`
+                        : `Waivers Pending (${pendingFeeDiscountCount})`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* Student Fee List */}
           <section
@@ -2157,15 +2277,90 @@ export function FeesView({
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      {lang === 'bn' ? 'মওকুফ / ছাড়ের পরিমাণ (৳)' : 'Waiver Amount (৳)'}
+                      {canAdmin
+                        ? lang === 'bn'
+                          ? 'মওকুফ / ছাড়ের পরিমাণ (৳)'
+                          : 'Waiver Amount (৳)'
+                        : lang === 'bn'
+                          ? 'ছাড়ের আবেদন (৳ — অ্যাডমিন অনুমোদন)'
+                          : 'Waiver Request (৳ — Admin Approval)'}
                     </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={waiverDraft}
-                      onChange={(e) => setWaiverDraft(e.target.value)}
-                      className="w-full min-h-[48px] px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg"
-                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={waiverDraft}
+                        onChange={(e) => setWaiverDraft(e.target.value)}
+                        className="w-full min-h-[48px] px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-300 rounded-lg"
+                      />
+                      {!canAdmin && onRequestFeeDiscount && (
+                        <button
+                          type="button"
+                          disabled={savingPayment}
+                          onClick={async () => {
+                            const reqAmt = Math.max(
+                              0,
+                              parseInt(toLatinDigits(waiverDraft), 10) || 0
+                            );
+                            if (reqAmt <= 0) {
+                              setActionError(
+                                lang === 'bn'
+                                  ? 'আগে ছাড়ের পরিমাণ (৳) লিখুন।'
+                                  : 'Enter a waiver amount first.'
+                              );
+                              return;
+                            }
+                            const reason = notesDraft.trim();
+                            if (reason.length < 3) {
+                              setActionError(
+                                lang === 'bn'
+                                  ? 'নিচের মন্তব্যের ঘরে ছাড়ের কারণ (কমপক্ষে ৩ অক্ষর) লিখুন।'
+                                  : 'Enter a reason (at least 3 chars) in Notes.'
+                              );
+                              return;
+                            }
+                            setSavingPayment(true);
+                            setActionError(null);
+                            try {
+                              const effectiveClassId =
+                                studentDuesClassIdForYear(collectingStudent, academicYear) ||
+                                collectingStudent.classId;
+                              await onRequestFeeDiscount({
+                                student: collectingStudent,
+                                classId: effectiveClassId,
+                                feeType:
+                                  modalPeriod.firestoreFeeType === 'monthly' ||
+                                  modalPeriod.firestoreFeeType === 'exam' ||
+                                  modalPeriod.firestoreFeeType === 'admission'
+                                    ? modalPeriod.firestoreFeeType
+                                    : 'admission',
+                                periodKey: modalPeriod.periodKey,
+                                periodLabelBn: modalPeriod.periodLabelBn,
+                                periodLabelEn: modalPeriod.periodLabelEn,
+                                baseAmount,
+                                requestedDiscount: reqAmt,
+                                reason,
+                              });
+                              setWaiverDraft('0');
+                              setCollectingStudent(null);
+                            } catch (err) {
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : lang === 'bn'
+                                    ? 'আবেদন পাঠানো যায়নি।'
+                                    : 'Could not submit waiver request.'
+                              );
+                            } finally {
+                              setSavingPayment(false);
+                            }
+                          }}
+                          className="min-h-[48px] px-3 rounded-lg bg-amber-500 text-[#092C44] text-[11px] font-bold hover:bg-amber-400 shrink-0 cursor-pointer whitespace-nowrap"
+                        >
+                          {lang === 'bn' ? 'আবেদন' : 'Request'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">

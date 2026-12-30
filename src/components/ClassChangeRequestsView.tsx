@@ -1,24 +1,29 @@
-// শ্রেণিভিত্তিক পরিবর্তন আবেদন ও অনুমোদন কেন্দ্র।
-// অন্য শ্রেণির শিক্ষক নতুন শিক্ষার্থী, তথ্য সংশোধন, পরীক্ষার নম্বর বা রুটিন/নোট পরিবর্তনের আবেদন করবেন;
-// নির্ধারিত শ্রেণি শিক্ষক, প্রধান শিক্ষক বা অ্যাডমিন অনুমোদন করলে তাৎক্ষণিকভাবে মূল রেকর্ড আপডেট হয়ে সবার পর্দায় দেখাবে।
+// একীভূত অনুমোদন কেন্দ্র — শ্রেণি পরিবর্তন, ফি ছাড়/মওকুফ এবং স্টাফ/অভিভাবক আবেদন এক জায়গায়।
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Banknote,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   Plus,
   Send,
+  ShieldCheck,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
 import { useBackLayer } from '../lib/backNavigation';
 import { canReviewClassChangeRequest } from '../lib/classChangeAccess';
+import { canApproveFeeDiscount, canRequestFeeDiscount } from '../lib/governance';
 import {
   approveClassChangeRequest,
+  approveFeeDiscountRequest,
   rejectClassChangeRequest,
+  rejectFeeDiscountRequest,
   submitClassChangeRequest,
   subscribeClassChangeRequests,
+  subscribeFeeDiscountRequests,
 } from '../lib/workspaceService';
 import type {
   AcademicClass,
@@ -27,6 +32,7 @@ import type {
   ClassChangeRequestStatus,
   ClassChangeRequestType,
   DocumentType,
+  FeeDiscountRequest,
   LangMode,
   StudentAdmission,
 } from '../types/madrasa';
@@ -43,6 +49,9 @@ export interface ClassChangeRequestsViewProps {
   currentUserUid: string;
   currentUserName: string;
   lang: LangMode;
+  pendingAccessCount?: number;
+  pendingGuardianLinkCount?: number;
+  onOpenSettingsRolesTab?: () => void;
   onNotify?: (msg: string) => void;
   onRefreshData?: () => void;
 }
@@ -84,18 +93,33 @@ export function ClassChangeRequestsView({
   currentUserUid,
   currentUserName,
   lang,
+  pendingAccessCount = 0,
+  pendingGuardianLinkCount = 0,
+  onOpenSettingsRolesTab,
   onNotify,
   onRefreshData,
 }: ClassChangeRequestsViewProps) {
   const bn = lang === 'bn';
+  const canSeeFeeDiscounts = canRequestFeeDiscount(displayRole);
+  const canApproveDiscount = canApproveFeeDiscount(displayRole);
+  const canSeeAccountQueue =
+    displayRole === 'admin' || displayRole === 'head_teacher' || displayRole === 'moderator';
+
+  const [hubTab, setHubTab] = useState<'all' | 'class_change' | 'fee_discount' | 'accounts'>('all');
   const [requests, setRequests] = useState<ClassChangeRequest[]>([]);
+  const [feeRequests, setFeeRequests] = useState<FeeDiscountRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [feeLoading, setFeeLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | ClassChangeRequestStatus>('pending');
   const [typeFilter, setTypeFilter] = useState<'all' | ClassChangeRequestType>('all');
 
   // Review note per request
   const [reviewingReq, setReviewingReq] = useState<{
     req: ClassChangeRequest;
+    action: 'approve' | 'reject';
+  } | null>(null);
+  const [reviewingFeeReq, setReviewingFeeReq] = useState<{
+    req: FeeDiscountRequest;
     action: 'approve' | 'reject';
   } | null>(null);
   const [reviewNote, setReviewNote] = useState('');
@@ -115,6 +139,7 @@ export function ClassChangeRequestsView({
 
   useBackLayer(composeOpen && !submitting, 'ccr-compose', () => setComposeOpen(false));
   useBackLayer(Boolean(reviewingReq) && !reviewBusy, 'ccr-review', () => setReviewingReq(null));
+  useBackLayer(Boolean(reviewingFeeReq) && !reviewBusy, 'fdr-review', () => setReviewingFeeReq(null));
 
   useEffect(() => {
     if (!workspaceId || !currentUserUid) return;
@@ -132,6 +157,26 @@ export function ClassChangeRequestsView({
     };
   }, [workspaceId, currentUserUid]);
 
+  useEffect(() => {
+    if (!workspaceId || !currentUserUid || !canSeeFeeDiscounts) {
+      setFeeRequests([]);
+      setFeeLoading(false);
+      return;
+    }
+    setFeeLoading(true);
+    const unsub = subscribeFeeDiscountRequests(
+      workspaceId,
+      (rows) => {
+        setFeeRequests(rows);
+        setFeeLoading(false);
+      },
+      () => setFeeLoading(false)
+    );
+    return () => {
+      unsub();
+    };
+  }, [workspaceId, currentUserUid, canSeeFeeDiscounts]);
+
   const classMap = useMemo(
     () => new Map(classes.map((c) => [c.id, c])),
     [classes]
@@ -147,6 +192,17 @@ export function ClassChangeRequestsView({
     [requests]
   );
 
+  const pendingFeeCount = useMemo(
+    () => feeRequests.filter((r) => r.status === 'pending').length,
+    [feeRequests]
+  );
+
+  const totalAccountPending = canSeeAccountQueue
+    ? pendingAccessCount + pendingGuardianLinkCount
+    : 0;
+
+  const totalPendingAll = pendingCount + (canSeeFeeDiscounts ? pendingFeeCount : 0) + totalAccountPending;
+
   const filteredRequests = useMemo(() => {
     return requests.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
@@ -154,6 +210,10 @@ export function ClassChangeRequestsView({
       return true;
     });
   }, [requests, statusFilter, typeFilter]);
+
+  const filteredFeeRequests = useMemo(() => {
+    return feeRequests.filter((r) => statusFilter === 'all' || r.status === statusFilter);
+  }, [feeRequests, statusFilter]);
 
   const canCreateRequest =
     displayRole === 'admin' ||
@@ -312,6 +372,60 @@ export function ClassChangeRequestsView({
     }
   };
 
+  const handleConfirmFeeReview = async () => {
+    if (!reviewingFeeReq) return;
+    setReviewBusy(true);
+    try {
+      const { req, action } = reviewingFeeReq;
+      if (action === 'approve') {
+        await approveFeeDiscountRequest(
+          workspaceId,
+          req,
+          currentUserUid,
+          currentUserName || (bn ? 'অ্যাডমিন' : 'Admin'),
+          reviewNote,
+          hijriOffsetDays
+        );
+        onRefreshData?.();
+        onNotify?.(
+          bn
+            ? `“${req.studentName}”-এর ৳${req.requestedDiscount} ছাড় অনুমোদিত হয়েছে`
+            : `Approved BDT ${req.requestedDiscount} waiver for ${req.studentName}`
+        );
+      } else {
+        await rejectFeeDiscountRequest(
+          workspaceId,
+          req,
+          currentUserUid,
+          currentUserName || (bn ? 'অ্যাডমিন' : 'Admin'),
+          reviewNote,
+          hijriOffsetDays
+        );
+        onNotify?.(
+          bn
+            ? `“${req.studentName}”-এর ফি ছাড়ের আবেদন বাতিল হয়েছে`
+            : `Rejected waiver request for ${req.studentName}`
+        );
+      }
+      setReviewingFeeReq(null);
+      setReviewNote('');
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error
+          ? err.message
+          : bn
+            ? 'ফি ছাড়ের আবেদন প্রক্রিয়া করা যায়নি।'
+            : 'Could not process waiver request.'
+      );
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const showClassChanges = hubTab === 'all' || hubTab === 'class_change';
+  const showFeeDiscounts = canSeeFeeDiscounts && (hubTab === 'all' || hubTab === 'fee_discount');
+  const showAccountsCard = canSeeAccountQueue && (hubTab === 'all' || hubTab === 'accounts');
+
   return (
     <div className="space-y-5 max-w-6xl">
       {/* Header Banner */}
@@ -320,18 +434,18 @@ export function ClassChangeRequestsView({
           <div className="flex flex-wrap items-center gap-2">
             <ClipboardCheck className="w-5 h-5 text-[#E5A913]" />
             <h1 className="font-display text-lg sm:text-xl font-bold">
-              {bn ? 'শ্রেণিভিত্তিক পরিবর্তন আবেদন ও অনুমোদন' : 'Class Change Requests & Approvals'}
+              {bn ? 'একীভূত অনুমোদন কেন্দ্র' : 'Unified Approval Hub'}
             </h1>
-            {pendingCount > 0 && (
+            {totalPendingAll > 0 && (
               <span className="rounded-full bg-[#E5A913] text-[#092C44] px-2.5 py-0.5 text-xs font-bold font-mono-tabular">
-                {bn ? `${pendingCount}টি অপেক্ষমাণ` : `${pendingCount} pending`}
+                {bn ? `${totalPendingAll}টি অপেক্ষমাণ` : `${totalPendingAll} pending`}
               </span>
             )}
           </div>
           <p className="text-xs sm:text-sm text-emerald-100/90 leading-relaxed max-w-2xl">
             {bn
-              ? 'অন্য শ্রেণির শিক্ষক তথ্য, নতুন ভর্তি, নম্বর বা রুটিন পরিবর্তনের আবেদন করবেন। নির্ধারিত শ্রেণি শিক্ষক, প্রধান শিক্ষক বা অ্যাডমিন অনুমোদন করলে সাথে সাথে সবার পর্দায় আপডেট দেখাবে।'
-              : 'Teachers request changes for other classes. Once approved by the class teacher, head teacher, or admin, updates appear live for everyone.'}
+              ? 'শ্রেণি পরিবর্তন, ফি ছাড়/মওকুফ এবং স্টাফ ও অভিভাবক প্রবেশাধিকারের সব অনুমোদন এক জায়গা থেকে দ্রুত নিষ্পত্তি করুন।'
+              : 'Review class changes, fee waivers, and staff/guardian access approvals together in one queue.'}
           </p>
         </div>
         {canCreateRequest && (
@@ -346,58 +460,286 @@ export function ClassChangeRequestsView({
         )}
       </section>
 
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
-        <div className="flex flex-wrap gap-1.5">
-          {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                statusFilter === st
-                  ? 'bg-[#092C44] text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {st === 'all'
-                ? bn
-                  ? 'সব'
-                  : 'All'
-                : bn
-                  ? STATUS_LABELS[st].bn
-                  : STATUS_LABELS[st].en}
-            </button>
-          ))}
-        </div>
-
-        <select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value as 'all' | ClassChangeRequestType)}
-          className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+      {/* Unified Queue Category Switcher */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setHubTab('all')}
+          className={`rounded-xl border px-3.5 py-3 text-left transition-colors cursor-pointer ${
+            hubTab === 'all'
+              ? 'border-[#092C44] bg-[#092C44] text-white'
+              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+          }`}
         >
-          <option value="all">{bn ? 'সব ধরনের আবেদন' : 'All Types'}</option>
-          {(Object.keys(REQUEST_TYPE_LABELS) as ClassChangeRequestType[]).map((k) => (
-            <option key={k} value={k}>
-              {bn ? REQUEST_TYPE_LABELS[k].bn : REQUEST_TYPE_LABELS[k].en}
-            </option>
-          ))}
-        </select>
+          <p className={`text-[11px] font-semibold ${hubTab === 'all' ? 'text-emerald-200' : 'text-slate-500'}`}>
+            {bn ? 'সব অনুমোদন' : 'All Queues'}
+          </p>
+          <p className="text-lg font-bold font-mono-tabular mt-0.5">{totalPendingAll}</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setHubTab('class_change')}
+          className={`rounded-xl border px-3.5 py-3 text-left transition-colors cursor-pointer ${
+            hubTab === 'class_change'
+              ? 'border-[#092C44] bg-[#092C44] text-white'
+              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+          }`}
+        >
+          <p className={`text-[11px] font-semibold ${hubTab === 'class_change' ? 'text-emerald-200' : 'text-slate-500'}`}>
+            {bn ? 'শ্রেণি পরিবর্তন' : 'Class Changes'}
+          </p>
+          <p className="text-lg font-bold font-mono-tabular mt-0.5">{pendingCount}</p>
+        </button>
+
+        {canSeeFeeDiscounts && (
+          <button
+            type="button"
+            onClick={() => setHubTab('fee_discount')}
+            className={`rounded-xl border px-3.5 py-3 text-left transition-colors cursor-pointer ${
+              hubTab === 'fee_discount'
+                ? 'border-[#136F46] bg-[#136F46] text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+            }`}
+          >
+            <p className={`text-[11px] font-semibold ${hubTab === 'fee_discount' ? 'text-emerald-100' : 'text-slate-500'}`}>
+              {bn ? 'ফি ছাড় আবেদন' : 'Fee Waivers'}
+            </p>
+            <p className="text-lg font-bold font-mono-tabular mt-0.5">{pendingFeeCount}</p>
+          </button>
+        )}
+
+        {canSeeAccountQueue && (
+          <button
+            type="button"
+            onClick={() => setHubTab('accounts')}
+            className={`rounded-xl border px-3.5 py-3 text-left transition-colors cursor-pointer ${
+              hubTab === 'accounts'
+                ? 'border-[#C89411] bg-[#C89411] text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+            }`}
+          >
+            <p className={`text-[11px] font-semibold ${hubTab === 'accounts' ? 'text-amber-50' : 'text-slate-500'}`}>
+              {bn ? 'স্টাফ ও অভিভাবক' : 'Accounts & Links'}
+            </p>
+            <p className="text-lg font-bold font-mono-tabular mt-0.5">{totalAccountPending}</p>
+          </button>
+        )}
       </div>
 
-      {/* Request List */}
-      {loading ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
-          {bn ? 'আবেদন তালিকা লোড হচ্ছে…' : 'Loading requests…'}
+      {/* Filters */}
+      {(showClassChanges || showFeeDiscounts) && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  statusFilter === st
+                    ? 'bg-[#092C44] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {st === 'all'
+                  ? bn
+                    ? 'সব'
+                    : 'All'
+                  : bn
+                    ? STATUS_LABELS[st].bn
+                    : STATUS_LABELS[st].en}
+              </button>
+            ))}
+          </div>
+
+          {showClassChanges && (
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value as 'all' | ClassChangeRequestType)}
+              className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+            >
+              <option value="all">{bn ? 'সব ধরনের আবেদন' : 'All Types'}</option>
+              {(Object.keys(REQUEST_TYPE_LABELS) as ClassChangeRequestType[]).map((k) => (
+                <option key={k} value={k}>
+                  {bn ? REQUEST_TYPE_LABELS[k].bn : REQUEST_TYPE_LABELS[k].en}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
-      ) : filteredRequests.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
-          <Clock className="w-8 h-8 text-slate-300 mx-auto" />
-          <p className="text-sm font-semibold text-slate-700">
-            {bn ? 'এই তালিকায় কোনো আবেদন নেই।' : 'No requests match this filter.'}
-          </p>
-        </div>
-      ) : (
+      )}
+
+      {/* Staff & Guardian Account Approvals Card */}
+      {showAccountsCard && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 text-[#092C44] flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-sm font-bold text-[#092C44]">
+                {bn ? 'স্টাফ ও অভিভাবক প্রবেশাধিকার আবেদন' : 'Staff & Guardian Access Requests'}
+              </h2>
+              <p className="text-xs text-slate-700">
+                {bn
+                  ? `অপেক্ষমাণ স্টাফ আবেদন: ${pendingAccessCount}টি · অপেক্ষমাণ অভিভাবক লিংক: ${pendingGuardianLinkCount}টি`
+                  : `Pending staff requests: ${pendingAccessCount} · Pending guardian links: ${pendingGuardianLinkCount}`}
+              </p>
+            </div>
+          </div>
+          {onOpenSettingsRolesTab && (
+            <button
+              type="button"
+              onClick={onOpenSettingsRolesTab}
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#092C44] px-4 py-2 text-xs font-bold text-white hover:bg-[#0E3D5E] cursor-pointer shrink-0"
+            >
+              <ShieldCheck className="w-4 h-4 text-[#E5A913]" />
+              <span>{bn ? 'রোল ও অনুমোদন খুলুন' : 'Open Roles & Approvals'}</span>
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* Fee Discount Approval Queue */}
+      {showFeeDiscounts && (
+        <section className="space-y-3">
+          {hubTab === 'all' && (
+            <h2 className="text-sm font-bold text-[#092C44] flex items-center gap-2">
+              <Banknote className="w-4 h-4 text-[#136F46]" />
+              <span>{bn ? 'ফি ছাড় ও মওকুফ অনুমোদন' : 'Fee Discount / Waiver Queue'}</span>
+              {!canApproveDiscount && (
+                <span className="text-[11px] font-medium text-slate-500">
+                  ({bn ? 'শুধু অ্যাডমিন অনুমোদন করেন' : 'Admin approval only'})
+                </span>
+              )}
+            </h2>
+          )}
+          {feeLoading ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">
+              {bn ? 'ফি ছাড়ের আবেদন লোড হচ্ছে…' : 'Loading fee waiver requests…'}
+            </div>
+          ) : filteredFeeRequests.length === 0 ? (
+            hubTab === 'fee_discount' ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+                <Banknote className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700">
+                  {bn ? 'এই অবস্থায় কোনো ফি ছাড়ের আবেদন নেই।' : 'No fee waiver requests match this filter.'}
+                </p>
+              </div>
+            ) : null
+          ) : (
+            <div className="space-y-2.5">
+              {filteredFeeRequests.map((req) => {
+                const cls = classMap.get(req.classId);
+                const stMeta = STATUS_LABELS[req.status];
+                return (
+                  <article
+                    key={req.id}
+                    className="bg-white border border-emerald-200/80 rounded-2xl p-4 sm:p-5 space-y-2.5 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-emerald-50 text-[#136F46] px-2 py-0.5 text-[11px] font-bold">
+                            {bn ? 'ফি ছাড় আবেদন' : 'Fee Waiver'}
+                          </span>
+                          <span className="rounded-md bg-slate-100 text-slate-700 px-2 py-0.5 text-[11px] font-semibold">
+                            {cls ? (bn ? cls.nameBn : cls.nameEn) : req.classId}
+                          </span>
+                          <span className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${stMeta.cls}`}>
+                            {bn ? stMeta.bn : stMeta.en}
+                          </span>
+                        </div>
+                        <h3 className="text-sm sm:text-base font-bold text-[#092C44]">
+                          {req.studentName}{' '}
+                          <span className="font-mono-tabular text-[#136F46]">
+                            — ৳{req.requestedDiscount}
+                          </span>
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          {req.periodLabelBn} · {bn ? 'নির্ধারিত ফি:' : 'Base:'} ৳{req.baseAmount} ·{' '}
+                          {bn ? 'আবেদনকারী:' : 'By:'}{' '}
+                          <span className="font-semibold text-slate-700">{req.requestedByName}</span>
+                        </p>
+                      </div>
+
+                      {req.status === 'pending' && canApproveDiscount && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewNote('');
+                              setReviewingFeeReq({ req, action: 'approve' });
+                            }}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-[#136F46] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0F5A38] cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{bn ? 'অনুমোদন করুন' : 'Approve'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewNote('');
+                              setReviewingFeeReq({ req, action: 'reject' });
+                            }}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>{bn ? 'বাতিল' : 'Reject'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <p className="text-xs sm:text-sm text-slate-700 bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2">
+                      <span className="font-semibold text-[#092C44]">
+                        {bn ? 'কারণ: ' : 'Reason: '}
+                      </span>
+                      {req.reason}
+                    </p>
+
+                    {req.status !== 'pending' && req.reviewedByName && (
+                      <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                        {req.status === 'approved'
+                          ? bn
+                            ? `অনুমোদন করেছেন: ${req.reviewedByName}`
+                            : `Approved by: ${req.reviewedByName}`
+                          : bn
+                            ? `বাতিল করেছেন: ${req.reviewedByName}`
+                            : `Rejected by: ${req.reviewedByName}`}
+                        {req.reviewNote ? ` — “${req.reviewNote}”` : ''}
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Class Change Request List */}
+      {showClassChanges && (
+        <section className="space-y-3">
+          {hubTab === 'all' && (
+            <h2 className="text-sm font-bold text-[#092C44] flex items-center gap-2">
+              <ClipboardCheck className="w-4 h-4 text-[#092C44]" />
+              <span>{bn ? 'শ্রেণিভিত্তিক পরিবর্তন আবেদন' : 'Class Change Requests'}</span>
+            </h2>
+          )}
+          {loading ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
+              {bn ? 'আবেদন তালিকা লোড হচ্ছে…' : 'Loading requests…'}
+            </div>
+          ) : filteredRequests.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+              <Clock className="w-8 h-8 text-slate-300 mx-auto" />
+              <p className="text-sm font-semibold text-slate-700">
+                {bn ? 'এই তালিকায় কোনো শ্রেণি পরিবর্তনের আবেদন নেই।' : 'No class change requests match this filter.'}
+              </p>
+            </div>
+          ) : (
         <div className="space-y-3">
           {filteredRequests.map((req) => {
             const cls = classMap.get(req.targetClassId);
@@ -517,6 +859,8 @@ export function ClassChangeRequestsView({
             );
           })}
         </div>
+          )}
+        </section>
       )}
 
       {/* Compose New Request Modal */}
@@ -761,6 +1105,86 @@ export function ClassChangeRequestsView({
                     ? 'প্রক্রিয়াধীন…'
                     : 'Processing…'
                   : reviewingReq.action === 'approve'
+                    ? bn
+                      ? 'নিশ্চিত করে অনুমোদন করুন'
+                      : 'Confirm Approve'
+                    : bn
+                      ? 'নিশ্চিত করে বাতিল করুন'
+                      : 'Confirm Reject'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fee Discount Approve / Reject Confirm Modal */}
+      {reviewingFeeReq && (
+        <div
+          className="fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!reviewBusy) setReviewingFeeReq(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-5 space-y-4"
+          >
+            <h3 className="font-display text-base font-bold text-[#092C44]">
+              {reviewingFeeReq.action === 'approve'
+                ? bn
+                  ? 'ফি ছাড়ের আবেদন অনুমোদন করবেন?'
+                  : 'Approve this fee waiver?'
+                : bn
+                  ? 'ফি ছাড়ের আবেদন বাতিল করবেন?'
+                  : 'Reject this fee waiver?'}
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {reviewingFeeReq.action === 'approve'
+                ? bn
+                  ? `“${reviewingFeeReq.req.studentName}”-এর জন্য ৳${reviewingFeeReq.req.requestedDiscount} মওকুফ/ছাড় অনুমোদন করলে স্বয়ংক্রিয়ভাবে রসিদসহ লেজারে যুক্ত হবে।`
+                  : `Approving BDT ${reviewingFeeReq.req.requestedDiscount} waiver for “${reviewingFeeReq.req.studentName}” immediately writes an official waiver ledger entry.`
+                : bn
+                  ? `“${reviewingFeeReq.req.studentName}”-এর ৳${reviewingFeeReq.req.requestedDiscount} ছাড়ের আবেদনটি বাতিল হবে।`
+                  : `This waiver request will be marked as rejected.`}
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {bn ? 'মন্তব্য (ঐচ্ছিক)' : 'Review Note (optional)'}
+              </label>
+              <textarea
+                value={reviewNote}
+                onChange={(e) => setReviewNote(e.target.value)}
+                rows={2}
+                maxLength={300}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={reviewBusy}
+                onClick={() => setReviewingFeeReq(null)}
+                className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+              >
+                {bn ? 'ফিরে যান' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={reviewBusy}
+                onClick={() => void handleConfirmFeeReview()}
+                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-bold text-white cursor-pointer disabled:opacity-60 ${
+                  reviewingFeeReq.action === 'approve'
+                    ? 'bg-[#136F46] hover:bg-[#0F5A38]'
+                    : 'bg-red-700 hover:bg-red-800'
+                }`}
+              >
+                {reviewBusy
+                  ? bn
+                    ? 'প্রক্রিয়াধীন…'
+                    : 'Processing…'
+                  : reviewingFeeReq.action === 'approve'
                     ? bn
                       ? 'নিশ্চিত করে অনুমোদন করুন'
                       : 'Confirm Approve'

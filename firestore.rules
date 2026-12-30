@@ -991,6 +991,43 @@ service cloud.firestore {
         && (data.repliedAt == null || data.repliedAt is timestamp);
     }
 
+    // Fee discount / waiver requests: office & head_teacher submit, admin alone approves/rejects.
+    function isValidFeeDiscountRequest(data) {
+      return data.keys().hasAll([
+          'studentId', 'studentName', 'classId', 'feeType', 'periodKey',
+          'periodLabelBn', 'periodLabelEn', 'baseAmount', 'requestedDiscount',
+          'reason', 'requestedByUid', 'requestedByName', 'requestedByRole',
+          'status', 'reviewedByUid', 'reviewedByName', 'reviewNote',
+          'approvedPaymentId', 'reviewedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studentId', 'studentName', 'classId', 'feeType', 'periodKey',
+          'periodLabelBn', 'periodLabelEn', 'baseAmount', 'requestedDiscount',
+          'reason', 'requestedByUid', 'requestedByName', 'requestedByRole',
+          'status', 'reviewedByUid', 'reviewedByName', 'reviewNote',
+          'approvedPaymentId', 'reviewedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidId(data.classId)
+        && data.feeType in ['monthly', 'exam', 'admission']
+        && data.periodKey is string && data.periodKey.size() >= 1 && data.periodKey.size() <= 64
+        && data.periodLabelBn is string && data.periodLabelBn.size() >= 1 && data.periodLabelBn.size() <= 120
+        && data.periodLabelEn is string && data.periodLabelEn.size() >= 1 && data.periodLabelEn.size() <= 120
+        && data.baseAmount is number && data.baseAmount >= 0 && data.baseAmount <= 200000
+        && data.requestedDiscount is number && data.requestedDiscount >= 1 && data.requestedDiscount <= 200000
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 400
+        && isValidId(data.requestedByUid)
+        && data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 120
+        && data.requestedByRole is string && data.requestedByRole.size() >= 1 && data.requestedByRole.size() <= 40
+        && data.status in ['pending', 'approved', 'rejected']
+        && (data.reviewedByUid == '' || isValidId(data.reviewedByUid))
+        && data.reviewedByName is string && data.reviewedByName.size() <= 120
+        && data.reviewNote is string && data.reviewNote.size() <= 300
+        && data.approvedPaymentId is string && data.approvedPaymentId.size() <= 128
+        && (data.reviewedAt == null || data.reviewedAt is timestamp);
+    }
+
     function isValidGuardian(data) {
       return data.keys().hasAll([
           'uid', 'email', 'phone', 'displayName', 'status', 'createdAt', 'updatedAt'
@@ -1715,6 +1752,7 @@ service cloud.firestore {
           && (isAdmin(workspaceId)
               || isHeadTeacher(workspaceId)
               || (isTeacher(workspaceId)
+                  && existing().get('published', false) != true
                   && teacherAssignedTo(workspaceId, existing().get('classId', ''))
                   && teacherAssignedTo(workspaceId, incoming().classId)
                   && (incoming().classId == existing().get('classId', '')
@@ -2239,6 +2277,44 @@ service cloud.firestore {
           && incoming().message == existing().message
           && incoming().dateKey == existing().dateKey
           && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      // ---- fee discount / waiver approval requests (admin-only approve/reject) ----
+      match /feeDiscountRequests/{requestId} {
+        allow get: if isValidId(workspaceId) && isValidId(requestId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
+        allow create: if isValidId(workspaceId) && isValidId(requestId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
+          && isValidFeeDiscountRequest(incoming())
+          && incoming().requestedByUid == authUid()
+          && incoming().status == 'pending'
+          && incoming().reviewedByUid == ''
+          && incoming().reviewedByName == ''
+          && incoming().reviewNote == ''
+          && incoming().approvedPaymentId == ''
+          && incoming().reviewedAt == null
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(requestId)
+          && isAdmin(workspaceId)
+          && isValidFeeDiscountRequest(incoming())
+          && existing().status == 'pending'
+          && incoming().status in ['approved', 'rejected']
+          && incoming().studentId == existing().studentId
+          && incoming().classId == existing().classId
+          && incoming().feeType == existing().feeType
+          && incoming().periodKey == existing().periodKey
+          && incoming().baseAmount == existing().baseAmount
+          && incoming().requestedDiscount == existing().requestedDiscount
+          && incoming().reason == existing().reason
+          && incoming().requestedByUid == existing().requestedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().reviewedByUid == authUid()
+          && incoming().reviewedAt == request.time
           && incoming().updatedAt == request.time;
         allow delete: if false;
       }

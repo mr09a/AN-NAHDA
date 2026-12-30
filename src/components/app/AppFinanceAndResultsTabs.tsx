@@ -1,4 +1,5 @@
 // এই ফাইলটি ফি আদায়, আয়-ব্যয় হিসাব, রিপোর্ট এবং পরীক্ষা ও রেজাল্ট ট্যাবগুলো পরিচালনা করে।
+import { useEffect, useState } from 'react';
 import type { AppCtx } from '../../hooks/useAppController';
 import { withPendingWriteTracking } from '../../lib/v2/offlineQueue';
 import {
@@ -6,6 +7,8 @@ import {
   saveAccountCategory,
   saveAccountEntry,
   saveFeePayment,
+  submitFeeDiscountRequest,
+  subscribeFeeDiscountRequests,
   updateClassFeeStructure,
   voidAccountEntry,
 } from '../../lib/workspaceService';
@@ -33,6 +36,7 @@ export function AppFinanceAndResultsTabs({ app }: { app: AppCtx }) {
     hijriOffsetDays,
     lang,
     madrasaTitle,
+    navigateTo,
     openUnlockModal,
     refreshCachedCollections,
     showToast,
@@ -42,6 +46,29 @@ export function AppFinanceAndResultsTabs({ app }: { app: AppCtx }) {
     verifyUnlockOrPrompt,
     workspace,
   } = app;
+
+  const [pendingFeeDiscountCount, setPendingFeeDiscountCount] = useState(0);
+  useEffect(() => {
+    if (
+      activeTab !== 'fees' ||
+      !workspace.id ||
+      !authUser?.uid ||
+      !effectiveIsOfficeManager
+    ) {
+      setPendingFeeDiscountCount(0);
+      return;
+    }
+    const unsub = subscribeFeeDiscountRequests(
+      workspace.id,
+      (rows) => {
+        setPendingFeeDiscountCount(rows.filter((r) => r.status === 'pending').length);
+      },
+      () => setPendingFeeDiscountCount(0)
+    );
+    return () => {
+      unsub();
+    };
+  }, [activeTab, workspace.id, authUser?.uid, effectiveIsOfficeManager]);
 
   return (
     <>
@@ -112,6 +139,36 @@ export function AppFinanceAndResultsTabs({ app }: { app: AppCtx }) {
           onOpenAdminLogin={() => openUnlockModal('staff')}
           onPromptUnlock={() => openUnlockModal('staff')}
           onNotify={showToast}
+          pendingFeeDiscountCount={pendingFeeDiscountCount}
+          onOpenApprovalsTab={() => navigateTo('change_requests')}
+          onRequestFeeDiscount={async (input) => {
+            if (!authUser) throw new Error('লগইন করুন');
+            if (!verifyUnlockOrPrompt('ফি ছাড়ের আবেদন')) return;
+            await submitFeeDiscountRequest(
+              workspace.id,
+              {
+                studentId: input.student.id,
+                studentName: input.student.nameBn,
+                classId: input.classId,
+                feeType: input.feeType,
+                periodKey: input.periodKey,
+                periodLabelBn: input.periodLabelBn,
+                periodLabelEn: input.periodLabelEn,
+                baseAmount: input.baseAmount,
+                requestedDiscount: input.requestedDiscount,
+                reason: input.reason,
+                requestedByUid: authUser.uid,
+                requestedByName: activeMember?.displayName || verifiedEmail || 'স্টাফ',
+                requestedByRole: displayRole,
+              },
+              hijriOffsetDays
+            );
+            showToast(
+              lang === 'bn'
+                ? `${input.student.nameBn}-এর ৳${input.requestedDiscount} ছাড়ের আবেদন অ্যাডমিনের অনুমোদনের জন্য পাঠানো হয়েছে`
+                : `Submitted waiver request for ${input.student.nameBn}`
+            );
+          }}
         />
       )}
       {activeTab === 'accounts' && (

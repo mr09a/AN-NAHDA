@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBackLayer } from '../lib/backNavigation';
+import { computeComplaintResponseStats } from '../lib/governance';
 import {
   respondTeacherComplaint,
   submitAnonymousComplaint,
@@ -114,10 +115,8 @@ export function TeacherComplaintsView({
     });
   }, [complaints, categoryFilter, statusFilter]);
 
-  const openCount = useMemo(
-    () => complaints.filter((c) => c.status !== 'resolved').length,
-    [complaints]
-  );
+  const stats = useMemo(() => computeComplaintResponseStats(complaints), [complaints]);
+  const openCount = stats.openCount + stats.reviewingCount;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,6 +225,34 @@ export function TeacherComplaintsView({
           </p>
         </div>
       </div>
+
+      {/* Aggregate Zero-Identity Response Tracking Strip */}
+      <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+          <p className="text-[11px] font-semibold text-slate-500">{bn ? 'মোট অভিযোগ' : 'Total'}</p>
+          <p className="text-lg font-bold font-mono-tabular text-[#092C44]">{stats.total}</p>
+        </div>
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5">
+          <p className="text-[11px] font-semibold text-amber-800">{bn ? 'জবাব বাকি' : 'Awaiting Reply'}</p>
+          <p className="text-lg font-bold font-mono-tabular text-amber-900">{stats.awaitingReplyCount}</p>
+        </div>
+        <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5">
+          <p className="text-[11px] font-semibold text-sky-800">{bn ? 'পর্যালোচনায়' : 'Reviewing'}</p>
+          <p className="text-lg font-bold font-mono-tabular text-sky-900">{stats.reviewingCount}</p>
+        </div>
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5">
+          <p className="text-[11px] font-semibold text-[#136F46]">{bn ? 'উত্তর দেওয়া হয়েছে' : 'Replied'}</p>
+          <p className="text-lg font-bold font-mono-tabular text-[#136F46]">{stats.repliedCount}</p>
+        </div>
+        <div className="rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5">
+          <p className="text-[11px] font-semibold text-slate-500">{bn ? 'সমাধান হয়েছে' : 'Resolved'}</p>
+          <p className="text-lg font-bold font-mono-tabular text-[#136F46]">{stats.resolvedCount}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+          <p className="text-[11px] font-semibold text-slate-500">{bn ? 'সমাধানের হার' : 'Resolution %'}</p>
+          <p className="text-lg font-bold font-mono-tabular text-[#092C44]">{stats.resolutionPercent}%</p>
+        </div>
+      </section>
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
