@@ -178,6 +178,18 @@ export {
   deleteMeetingNote,
 } from './workspace/teacherPanel';
 export {
+  subscribeClassChangeRequests,
+  submitClassChangeRequest,
+  approveClassChangeRequest,
+  rejectClassChangeRequest,
+  type ApproveClassChangeContext,
+} from './workspace/classChangeRequests';
+export {
+  subscribeTeacherComplaints,
+  submitAnonymousComplaint,
+  respondTeacherComplaint,
+} from './workspace/teacherComplaints';
+export {
   saveHolidayEntry,
   deleteHolidayEntry,
   seedDefault2026Holidays,

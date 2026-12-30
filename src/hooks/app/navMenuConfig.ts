@@ -4,6 +4,7 @@ import {
   Banknote,
   Calendar,
   CalendarDays,
+  ClipboardCheck,
   Clock,
   FileText,
   FileWarning,
@@ -12,6 +13,7 @@ import {
   Mail,
   Scale,
   Settings,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { UI_TEXT } from '../../lib/i18n';
@@ -41,6 +43,8 @@ export function getAllowedTabsForRole(displayRole: ActivePortalRole): ActiveTab[
         'missing_docs',
         'results',
         'messages',
+        'change_requests',
+        'complaints',
         'settings',
       ];
     case 'moderator':
@@ -71,6 +75,8 @@ export function getAllowedTabsForRole(displayRole: ActivePortalRole): ActiveTab[
         'missing_docs',
         'results',
         'messages',
+        'change_requests',
+        'complaints',
         'settings',
       ];
     case 'class_teacher':
@@ -85,6 +91,8 @@ export function getAllowedTabsForRole(displayRole: ActivePortalRole): ActiveTab[
         'routine',
         'holidays',
         'daily_log',
+        'change_requests',
+        'complaints',
       ];
     case 'guardian':
       return ['overview', 'messages', 'fees', 'results', 'routine', 'holidays'];
@@ -179,6 +187,16 @@ export function buildAllNavItems(params: {
       label: lang === 'bn' ? 'অভিভাবক বার্তা' : 'Guardian Messages',
       icon: Mail,
       count: unreadMessageCount > 0 ? unreadMessageCount : undefined,
+    },
+    {
+      id: 'change_requests',
+      label: lang === 'bn' ? 'পরিবর্তন আবেদন' : 'Change Requests',
+      icon: ClipboardCheck,
+    },
+    {
+      id: 'complaints',
+      label: lang === 'bn' ? 'অভিযোগ কেন্দ্র (বেনামি)' : 'Anonymous Complaints',
+      icon: ShieldCheck,
     },
     {
       id: 'settings',

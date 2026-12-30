@@ -507,6 +507,49 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "body", "category", "status", "authorUid", "authorName", "createdAt", "updatedAt"]
+    },
+    "ClassChangeRequest": {
+      "title": "Class Change Request",
+      "description": "Cross-class change request for student add/edit, exam results, or routine/note updates requiring class teacher, head teacher, or admin approval.",
+      "type": "object",
+      "properties": {
+        "requestType": { "type": "string", "enum": ["student_add", "student_edit", "exam_result", "routine_note"] },
+        "targetClassId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "changedFields": { "type": "array" },
+        "beforeSnapshot": { "type": "object" },
+        "proposedPayload": { "type": "object" },
+        "requestedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requestedByRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 400 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestType", "targetClassId", "targetId", "targetLabel", "reason", "changedFields", "beforeSnapshot", "proposedPayload", "requestedByUid", "requestedByName", "requestedByRole", "status", "reviewedByUid", "reviewedByName", "reviewNote", "createdAt", "updatedAt"]
+    },
+    "TeacherComplaint": {
+      "title": "Anonymous Teacher Complaint",
+      "description": "Strictly zero-identity teacher complaint. No authorUid, authorName, authorEmail, createdBy, updatedBy, or repliedBy fields are permitted.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["academic", "admin", "behavior", "environment", "other"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "reviewing", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 1500 },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "repliedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "subject", "message", "status", "adminReply", "dateKey", "repliedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -581,6 +624,14 @@
     "/workspaces/{workspaceId}/meetingNotes/{noteId}": {
       "schema": { "$ref": "#/entities/MeetingNote" },
       "description": "Shared round-meeting discussion items, decisions, and tasks for active staff."
+    },
+    "/workspaces/{workspaceId}/classChangeRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ClassChangeRequest" },
+      "description": "Unified cross-class change request queue awaiting approval by assigned class teacher, head teacher, or admin."
+    },
+    "/workspaces/{workspaceId}/teacherComplaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/TeacherComplaint" },
+      "description": "Strictly anonymous teacher complaint center with zero author identity fields."
     }
   }
 }

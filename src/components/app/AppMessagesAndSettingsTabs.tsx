@@ -29,7 +29,12 @@ import {
   respondGuardianRequest,
   submitGuardianRequest,
 } from '../../lib/v2/v2Service';
-import { GuardianMessagesView, SettingsView } from './lazyViews';
+import {
+  ClassChangeRequestsView,
+  GuardianMessagesView,
+  SettingsView,
+  TeacherComplaintsView,
+} from './lazyViews';
 
 export function AppMessagesAndSettingsTabs({ app }: { app: AppCtx }) {
   const {
@@ -172,6 +177,36 @@ export function AppMessagesAndSettingsTabs({ app }: { app: AppCtx }) {
             await deleteGuardianRequest(workspace.id, request.id, request.subject);
             refreshCachedCollections('guardianRequests');
           }}
+        />
+      )}
+
+      {activeTab === 'change_requests' && (
+        <ClassChangeRequestsView
+          workspaceId={workspace.id}
+          classes={classes}
+          docTypes={docTypes}
+          students={students}
+          academicYear={workspace.academicYear}
+          hijriOffsetDays={hijriOffsetDays}
+          displayRole={displayRole}
+          assignedClassIds={editableClassIds || []}
+          currentUserUid={authUser?.uid || ''}
+          currentUserName={activeMember?.displayName || verifiedEmail || ''}
+          lang={lang}
+          onNotify={showToast}
+          onRefreshData={() =>
+            refreshCachedCollections('students', 'routines', 'examResults', 'activityLogs-scope')
+          }
+        />
+      )}
+
+      {activeTab === 'complaints' && (
+        <TeacherComplaintsView
+          workspaceId={workspace.id}
+          displayRole={displayRole}
+          currentUserUid={authUser?.uid || ''}
+          lang={lang}
+          onNotify={showToast}
         />
       )}
 

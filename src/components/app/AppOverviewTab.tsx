@@ -2,6 +2,7 @@
 import {
   Award,
   Banknote,
+  ClipboardCheck,
   Eye,
   GraduationCap,
   ShieldCheck,
@@ -227,7 +228,65 @@ export function AppOverviewTab({ app }: { app: AppCtx }) {
       }}
       beforeDashboardSlot={
         activeTab === 'overview' ? (
-          <MadrasaWisdomBanner solar={solar} lang={lang} />
+          <div className="space-y-3">
+            <MadrasaWisdomBanner solar={solar} lang={lang} />
+            {(displayRole === 'admin' ||
+              displayRole === 'head_teacher' ||
+              displayRole === 'class_teacher' ||
+              displayRole === 'subject_teacher') && (
+              <div className="no-print grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('change_requests')}
+                  className="min-h-[58px] rounded-xl border border-[#092C44]/15 bg-white px-4 py-3 flex items-center justify-between gap-3 text-left shadow-xs hover:border-[#092C44] hover:bg-slate-50 transition-all cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="h-10 w-10 rounded-xl bg-[#092C44] text-[#E5A913] flex items-center justify-center shrink-0">
+                      <ClipboardCheck className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-[#092C44] truncate">
+                        {bn ? 'পরিবর্তন আবেদন ও অনুমোদন' : 'Change Requests & Approvals'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {bn
+                          ? 'অন্য শ্রেণির তথ্য, ভর্তি বা নম্বরের আবেদন ও অনুমোদন'
+                          : 'Request & approve cross-class updates live'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-bold text-[#136F46] whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+                    {bn ? 'খুলুন →' : 'Open →'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('complaints')}
+                  className="min-h-[58px] rounded-xl border border-[#136F46]/25 bg-white px-4 py-3 flex items-center justify-between gap-3 text-left shadow-xs hover:border-[#136F46] hover:bg-emerald-50/40 transition-all cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="h-10 w-10 rounded-xl bg-[#136F46] text-white flex items-center justify-center shrink-0">
+                      <ShieldCheck className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-[#092C44] truncate">
+                        {bn ? 'শিক্ষক অভিযোগ কেন্দ্র (বেনামি)' : 'Anonymous Teacher Complaints'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {bn
+                          ? 'সম্পূর্ণ পরিচয় গোপন রেখে অভিযোগ জানান ও উত্তর দেখুন'
+                          : 'Zero-identity complaint center & responses'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-bold text-[#136F46] whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+                    {bn ? 'খুলুন →' : 'Open →'}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         ) : undefined
       }
       afterDashboardSlot={

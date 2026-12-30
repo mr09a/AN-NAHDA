@@ -399,11 +399,13 @@ check('moderator excess power removed: classes/routines/holidays/notices/documen
   assert.ok(!sessions.includes('isStaff(workspaceId)'));
 });
 
-check('teacher direct student update allowed across classes while archive/delete stay locked', () => {
+check('teacher student update scoped to assigned classes while archive/delete stay locked', () => {
   has('function canUpdateStudent(workspaceId)');
   const start = code.indexOf('function canUpdateStudent(workspaceId)');
   const helper = code.slice(start, code.indexOf('function isAnyMember', start));
   assert.ok(helper.includes("'teacher'") && helper.includes("'class_teacher'"));
+  assert.ok(helper.includes("teacherAssignedTo(workspaceId, existing().get('classId', ''))"));
+  assert.ok(helper.includes("teacherAssignedTo(workspaceId, incoming().get('classId', ''))"));
   assert.ok(
     helper.includes("incoming().get('enrollmentStatus', 'active') == existing().get('enrollmentStatus', 'active')"),
     'teachers must not archive or change enrollmentStatus directly'
@@ -480,6 +482,38 @@ check('teacherProfiles and meetingNotes enforce member-only reads and role-scope
   assert.ok(notes.includes("incoming().authorUid == authUid()"));
   assert.ok(notes.includes("incoming().status == 'open'"));
   assert.ok(notes.includes("existing().get('authorUid', '') == authUid()"));
+});
+
+check('classChangeRequests enforces pending-only creation and class_teacher/head/admin approval', () => {
+  const reqs = block('match /classChangeRequests/{requestId}');
+  assert.ok(reqs.includes('isValidClassChangeRequest(incoming())'));
+  assert.ok(reqs.includes("incoming().status == 'pending'"));
+  assert.ok(reqs.includes("existing().status == 'pending'"));
+  assert.ok(reqs.includes("incoming().status in ['approved', 'rejected']"));
+  assert.ok(reqs.includes('teacherAssignedTo(workspaceId, existing().targetClassId)'));
+  assert.ok(/allow delete: if false;/.test(reqs));
+});
+
+check('teacherComplaints strictly forbids identity fields and limits replies to admin/head', () => {
+  const vStart = code.indexOf('function isValidTeacherComplaint(data)');
+  const validator = code.slice(vStart, code.indexOf('function isValidGuardian(data)', vStart));
+  for (const forbidden of [
+    'authorUid',
+    'authorName',
+    'authorEmail',
+    'createdBy',
+    'updatedBy',
+    'repliedByUid',
+    'repliedByName',
+  ]) {
+    assert.ok(validator.includes(`!('${forbidden}' in data)`), `must forbid ${forbidden}`);
+  }
+  const cmp = block('match /teacherComplaints/{complaintId}');
+  assert.ok(cmp.includes('isValidTeacherComplaint(incoming())'));
+  assert.ok(/allow update:[\s\S]*isAdmin\(workspaceId\) \|\| isHeadTeacher\(workspaceId\)/.test(cmp));
+  assert.ok(cmp.includes('incoming().subject == existing().subject'));
+  assert.ok(cmp.includes('incoming().message == existing().message'));
+  assert.ok(/allow delete: if false;/.test(cmp));
 });
 
 console.log(`\n${passed} static rules checks passed.`);

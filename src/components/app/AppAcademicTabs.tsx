@@ -1,10 +1,12 @@
 // এই ফাইলটি শিক্ষার্থী তালিকা, অসম্পূর্ণ ডকুমেন্ট, রুটিন, ছুটি/নোটিশ এবং দৈনিক কার্যক্রম ট্যাবগুলো পরিচালনা করে।
 import type { AppCtx } from '../../hooks/useAppController';
+import { canDirectEditClass } from '../../lib/classChangeAccess';
 import {
   deleteAllRoutineEntriesBatch,
   deleteHolidayEntry,
   deleteNoticeEntry,
   deleteRoutineEntry,
+  diffStudentFormChanges,
   saveHolidayEntry,
   saveNoticeEntry,
   saveRoutineEntry,
@@ -12,6 +14,7 @@ import {
   seedDefaultHolidays,
   seedDefaultRoutineForClass,
   standardizeAllRoutineTimes,
+  submitClassChangeRequest,
 } from '../../lib/workspaceService';
 import {
   DailyLogView,
@@ -101,6 +104,41 @@ export function AppAcademicTabs({ app }: { app: AppCtx }) {
           onDirectSaveStudent={async ({ mode: editMode, existingStudent, payload }) => {
             if (!authUser?.uid) {
               throw new Error(lang === 'bn' ? 'তথ্য সেভ করতে লগইন করুন।' : 'Please sign in first.');
+            }
+            const targetClassId =
+              editMode === 'edit' && existingStudent ? existingStudent.classId : payload.classId;
+            const allowedDirect = canDirectEditClass(
+              displayRole,
+              editableClassIds,
+              targetClassId
+            );
+            if (!allowedDirect) {
+              const diff = diffStudentFormChanges(
+                editMode === 'edit' ? existingStudent : null,
+                payload
+              );
+              await submitClassChangeRequest(workspace.id, {
+                requestType: editMode === 'add' ? 'student_add' : 'student_edit',
+                targetClassId,
+                targetId: editMode === 'edit' && existingStudent ? existingStudent.id : '',
+                targetLabel: payload.nameBn || payload.nameEn || 'শিক্ষার্থী',
+                reason:
+                  lang === 'bn'
+                    ? 'অন্য শ্রেণির শিক্ষক কর্তৃক পরিবর্তনের আবেদন'
+                    : 'Cross-class teacher change request',
+                changedFields: diff.changedFields,
+                beforeSnapshot: diff.beforeSnapshot,
+                proposedPayload: diff.sanitizedProposed as unknown as Record<string, unknown>,
+                requestedByUid: authUser.uid,
+                requestedByName: activeMember?.displayName || verifiedEmail || 'শিক্ষক',
+                requestedByRole: displayRole,
+              });
+              showToast(
+                lang === 'bn'
+                  ? `“${payload.nameBn}”-এর পরিবর্তনের আবেদন পাঠানো হয়েছে — শ্রেণি শিক্ষক, প্রধান শিক্ষক বা অ্যাডমিন অনুমোদন করলে সাথে সাথে সবার পর্দায় দেখাবে।`
+                  : `Change request submitted for ${payload.nameEn || payload.nameBn}`
+              );
+              return;
             }
             await saveStudentAdmission(
               workspace.id,

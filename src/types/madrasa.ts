@@ -70,6 +70,8 @@ export type ActiveTab =
   | 'reports'
   | 'results'
   | 'messages'
+  | 'change_requests'
+  | 'complaints'
   | 'settings';
 
 export const FIELD_LIMITS = {
@@ -999,3 +1001,80 @@ export interface MeetingNotePayload {
   category: MeetingNoteCategory;
 }
 
+// ---------- Cross-Class Change Requests & Approvals ----------
+export type ClassChangeRequestType =
+  | 'student_add'
+  | 'student_edit'
+  | 'exam_result'
+  | 'routine_note';
+
+export type ClassChangeRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ClassChangeRequest {
+  id: string;
+  requestType: ClassChangeRequestType;
+  targetClassId: string;
+  targetId: string;
+  targetLabel: string;
+  reason: string;
+  changedFields: string[];
+  beforeSnapshot: Record<string, unknown>;
+  proposedPayload: Record<string, unknown>;
+  requestedByUid: string;
+  requestedByName: string;
+  requestedByRole: string;
+  status: ClassChangeRequestStatus;
+  reviewedByUid: string;
+  reviewedByName: string;
+  reviewNote: string;
+  reviewedAt: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface ClassChangeRequestPayload {
+  requestType: ClassChangeRequestType;
+  targetClassId: string;
+  targetId?: string;
+  targetLabel: string;
+  reason: string;
+  changedFields: string[];
+  beforeSnapshot: Record<string, unknown>;
+  proposedPayload: Record<string, unknown>;
+  requestedByUid: string;
+  requestedByName: string;
+  requestedByRole: string;
+}
+
+// ---------- Truly Anonymous Teacher Complaint Center ----------
+export type TeacherComplaintCategory =
+  | 'academic'
+  | 'admin'
+  | 'behavior'
+  | 'environment'
+  | 'other';
+
+export type TeacherComplaintStatus = 'open' | 'reviewing' | 'resolved';
+
+/**
+ * Strictly zero-identity model: NO authorUid, authorName, authorEmail,
+ * createdBy, updatedBy, or repliedBy fields are ever stored.
+ */
+export interface TeacherComplaint {
+  id: string;
+  category: TeacherComplaintCategory;
+  subject: string;
+  message: string;
+  status: TeacherComplaintStatus;
+  adminReply: string;
+  dateKey: string; // YYYY-MM-DD only
+  repliedAt: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface TeacherComplaintPayload {
+  category: TeacherComplaintCategory;
+  subject: string;
+  message: string;
+}

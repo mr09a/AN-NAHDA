@@ -227,25 +227,26 @@ service cloud.firestore {
       return role in ['admin', 'moderator'] || isWorkspaceOwner(workspaceId);
     }
 
-    // Student name entry (user rule 2026-12-20): admin, head teacher,
-    // accountant (moderator), subject teacher and class teacher may enter
-    // new students in any class; guardian/general never.
+    // Student name entry: admin, head teacher, and moderator may enter in any class;
+    // teachers/class_teachers enter directly only inside their assigned classes
+    // (other classes submit a classChangeRequests approval request).
     function canEnterStudentClass(workspaceId, classId) {
       let role = memberRole(workspaceId);
-      return role in ['admin', 'head_teacher', 'moderator', 'teacher', 'class_teacher']
-        || isWorkspaceOwner(workspaceId);
+      return role in ['admin', 'head_teacher', 'moderator']
+        || isWorkspaceOwner(workspaceId)
+        || (role in ['teacher', 'class_teacher'] && teacherAssignedTo(workspaceId, classId));
     }
 
-    // Student update scope (user rule 2026-12-28): all active staff and
-    // teachers (class_teacher and subject teacher) may directly edit full
-    // student records across all classes after the 2-step confirmation flow.
-    // Archive/status removal stays restricted to office/admin/head_teacher;
-    // hard delete remains permanently denied on /students.
+    // Student update scope: admin, head teacher, and moderator may update directly.
+    // Teachers/class_teachers may directly edit ONLY students in their assigned classes
+    // (archive/status changes remain restricted; other classes use classChangeRequests).
     function canUpdateStudent(workspaceId) {
       let role = memberRole(workspaceId);
       return role in ['admin', 'moderator', 'head_teacher']
         || isWorkspaceOwner(workspaceId)
         || (role in ['teacher', 'class_teacher']
+            && teacherAssignedTo(workspaceId, existing().get('classId', ''))
+            && teacherAssignedTo(workspaceId, incoming().get('classId', ''))
             && incoming().get('enrollmentStatus', 'active') == existing().get('enrollmentStatus', 'active'));
     }
 
@@ -930,6 +931,64 @@ service cloud.firestore {
         && data.status in ['open', 'done']
         && isValidId(data.authorUid)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120;
+    }
+
+    function isValidClassChangeRequest(data) {
+      return data.keys().hasAll([
+          'requestType', 'targetClassId', 'targetId', 'targetLabel', 'reason',
+          'changedFields', 'beforeSnapshot', 'proposedPayload',
+          'requestedByUid', 'requestedByName', 'requestedByRole',
+          'status', 'reviewedByUid', 'reviewedByName', 'reviewNote',
+          'reviewedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestType', 'targetClassId', 'targetId', 'targetLabel', 'reason',
+          'changedFields', 'beforeSnapshot', 'proposedPayload',
+          'requestedByUid', 'requestedByName', 'requestedByRole',
+          'status', 'reviewedByUid', 'reviewedByName', 'reviewNote',
+          'reviewedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.requestType in ['student_add', 'student_edit', 'exam_result', 'routine_note']
+        && isValidId(data.targetClassId)
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 160
+        && data.reason is string && data.reason.size() <= 500
+        && data.changedFields is list && data.changedFields.size() <= 40
+        && data.beforeSnapshot is map
+        && data.proposedPayload is map
+        && isValidId(data.requestedByUid)
+        && data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 120
+        && data.requestedByRole is string && data.requestedByRole.size() >= 1 && data.requestedByRole.size() <= 40
+        && data.status in ['pending', 'approved', 'rejected']
+        && (data.reviewedByUid == '' || isValidId(data.reviewedByUid))
+        && data.reviewedByName is string && data.reviewedByName.size() <= 120
+        && data.reviewNote is string && data.reviewNote.size() <= 400
+        && (data.reviewedAt == null || data.reviewedAt is timestamp);
+    }
+
+    // Strictly zero-identity anonymous complaint validator.
+    // Any identity field (authorUid, authorName, authorEmail, createdBy, updatedBy, repliedBy*) is rejected.
+    function isValidTeacherComplaint(data) {
+      return data.keys().hasAll([
+          'category', 'subject', 'message', 'status', 'adminReply', 'dateKey', 'repliedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'category', 'subject', 'message', 'status', 'adminReply', 'dateKey', 'repliedAt', 'createdAt', 'updatedAt'
+        ])
+        && !('authorUid' in data)
+        && !('authorName' in data)
+        && !('authorEmail' in data)
+        && !('createdBy' in data)
+        && !('updatedBy' in data)
+        && !('repliedByUid' in data)
+        && !('repliedByName' in data)
+        && data.category in ['academic', 'admin', 'behavior', 'environment', 'other']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.status in ['open', 'reviewing', 'resolved']
+        && data.adminReply is string && data.adminReply.size() <= 1500
+        && data.dateKey is string && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (data.repliedAt == null || data.repliedAt is timestamp);
     }
 
     function isValidGuardian(data) {
@@ -1646,6 +1705,7 @@ service cloud.firestore {
           && (isAdmin(workspaceId)
               || isHeadTeacher(workspaceId)
               || (isTeacher(workspaceId)
+                  && teacherAssignedTo(workspaceId, incoming().classId)
                   && studentInClass(workspaceId, incoming().studentId, incoming().classId)));
         allow update: if isValidId(workspaceId) && isValidId(resultId)
           && incoming().updatedAt == request.time
@@ -1655,6 +1715,8 @@ service cloud.firestore {
           && (isAdmin(workspaceId)
               || isHeadTeacher(workspaceId)
               || (isTeacher(workspaceId)
+                  && teacherAssignedTo(workspaceId, existing().get('classId', ''))
+                  && teacherAssignedTo(workspaceId, incoming().classId)
                   && (incoming().classId == existing().get('classId', '')
                       || studentInClass(workspaceId, incoming().studentId, incoming().classId))));
         allow delete: if isValidId(workspaceId) && isValidId(resultId)
@@ -2107,6 +2169,78 @@ service cloud.firestore {
             || isAdmin(workspaceId)
             || isHeadTeacher(workspaceId)
           );
+      }
+
+      // ---- cross-class change requests (assigned class teacher / head / admin approve) ----
+      match /classChangeRequests/{requestId} {
+        allow get: if isValidId(workspaceId) && isValidId(requestId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId) || isTeacher(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId) || isTeacher(workspaceId));
+        allow create: if isValidId(workspaceId) && isValidId(requestId)
+          && isAnyMember(workspaceId)
+          && isValidClassChangeRequest(incoming())
+          && incoming().requestedByUid == authUid()
+          && incoming().status == 'pending'
+          && incoming().reviewedByUid == ''
+          && incoming().reviewedByName == ''
+          && incoming().reviewNote == ''
+          && incoming().reviewedAt == null
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(requestId)
+          && isValidClassChangeRequest(incoming())
+          && existing().status == 'pending'
+          && incoming().status in ['approved', 'rejected']
+          && incoming().requestType == existing().requestType
+          && incoming().targetClassId == existing().targetClassId
+          && incoming().targetId == existing().targetId
+          && incoming().targetLabel == existing().targetLabel
+          && incoming().reason == existing().reason
+          && incoming().changedFields == existing().changedFields
+          && incoming().beforeSnapshot == existing().beforeSnapshot
+          && incoming().proposedPayload == existing().proposedPayload
+          && incoming().requestedByUid == existing().requestedByUid
+          && incoming().requestedByName == existing().requestedByName
+          && incoming().requestedByRole == existing().requestedByRole
+          && incoming().createdAt == existing().createdAt
+          && incoming().reviewedByUid == authUid()
+          && incoming().reviewedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin(workspaceId)
+            || isHeadTeacher(workspaceId)
+            || (isClassTeacher(workspaceId) && teacherAssignedTo(workspaceId, existing().targetClassId))
+          );
+        allow delete: if false;
+      }
+
+      // ---- strictly anonymous teacher complaint center ------------------------
+      // All active staff & teachers may read and submit WITHOUT any identity fields.
+      // Only admin and head_teacher may post official replies and update status.
+      match /teacherComplaints/{complaintId} {
+        allow get: if isValidId(workspaceId) && isValidId(complaintId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId) || isTeacher(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId) || isTeacher(workspaceId));
+        allow create: if isValidId(workspaceId) && isValidId(complaintId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId) || isTeacher(workspaceId))
+          && isValidTeacherComplaint(incoming())
+          && incoming().status == 'open'
+          && incoming().adminReply == ''
+          && incoming().repliedAt == null
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(complaintId)
+          && (isAdmin(workspaceId) || isHeadTeacher(workspaceId))
+          && isValidTeacherComplaint(incoming())
+          && incoming().category == existing().category
+          && incoming().subject == existing().subject
+          && incoming().message == existing().message
+          && incoming().dateKey == existing().dateKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
       }
 
     }

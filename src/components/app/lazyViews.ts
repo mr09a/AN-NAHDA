@@ -44,3 +44,11 @@ export const GuardianMessagesView = lazy(() =>
 export const SettingsView = lazy(() =>
   import('../SettingsView').then((m) => ({ default: m.SettingsView }))
 );
+
+export const ClassChangeRequestsView = lazy(() =>
+  import('../ClassChangeRequestsView').then((m) => ({ default: m.ClassChangeRequestsView }))
+);
+
+export const TeacherComplaintsView = lazy(() =>
+  import('../TeacherComplaintsView').then((m) => ({ default: m.TeacherComplaintsView }))
+);
