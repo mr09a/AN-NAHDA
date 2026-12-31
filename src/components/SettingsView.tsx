@@ -6,6 +6,7 @@ import { GeneralProfileCard } from './settings/GeneralProfileCard';
 import { AppUpdateCard } from './settings/AppUpdateCard';
 import { NotificationsStorageCard } from './settings/NotificationsStorageCard';
 import { BackupRestoreCard } from './settings/BackupRestoreCard';
+import { LaunchReadinessCard } from './settings/LaunchReadinessCard';
 import { RolesSection } from './settings/RolesSection';
 import { TeacherRosterManager } from './settings/TeacherRosterManager';
 import { DocumentsSection } from './settings/DocumentsSection';
@@ -147,6 +148,7 @@ export function SettingsView(props: SettingsViewProps) {
           <AppUpdateCard ctx={ctx} />
           <NotificationsStorageCard ctx={ctx} />
           <BackupRestoreCard ctx={ctx} />
+          <LaunchReadinessCard ctx={ctx} />
         </div>
       )}
 

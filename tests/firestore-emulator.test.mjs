@@ -1283,6 +1283,126 @@ try {
     }));
   await allow('claimed owner lists members as admin',
     getDocs(query(collection(legacyOwner, `${legacyPath}/members`), limit(20))));
+
+  // Governance & Safety suite: published result lock, feeDiscountRequests,
+  // classChangeRequests, and strictly zero-identity teacherComplaints.
+  await allow('admin edits published exam result',
+    updateDoc(doc(admin, path('examResults/2026_second_student-1')), {
+      published: true, publishedAt: serverTimestamp(), meritPosition: 2,
+      updatedBy: uids.admin, updatedAt: serverTimestamp(),
+    }));
+  await deny('teacher cannot overwrite published exam result',
+    updateDoc(doc(teacher, path('examResults/2026_second_student-1')), {
+      published: true, publishedAt: serverTimestamp(), meritPosition: 1,
+      updatedBy: uids.teacher, updatedAt: serverTimestamp(),
+    }));
+
+  const feeReq = (uid, extra = {}) => ({
+    studentId: 'student-1',
+    studentName: 'আব্দুল্লাহ',
+    classId: 'class-6',
+    feeType: 'monthly',
+    periodKey: '2026-12',
+    periodLabelBn: 'ডিসেম্বর ২০২৬',
+    periodLabelEn: 'December 2026',
+    baseAmount: 1000,
+    requestedDiscount: 300,
+    reason: 'আর্থিক সংকট',
+    requestedByUid: uid,
+    requestedByName: 'Office',
+    requestedByRole: 'moderator',
+    status: 'pending',
+    reviewedByUid: '',
+    reviewedByName: '',
+    reviewNote: '',
+    approvedPaymentId: '',
+    reviewedAt: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...extra,
+  });
+  await allow('moderator submits pending fee discount request',
+    setDoc(doc(moderator, path('feeDiscountRequests/fdr-emu-1')), feeReq(uids.moderator)));
+  await deny('teacher cannot submit fee discount request',
+    setDoc(doc(teacher, path('feeDiscountRequests/fdr-emu-2')), feeReq(uids.teacher)));
+  await deny('moderator cannot approve fee discount request',
+    updateDoc(doc(moderator, path('feeDiscountRequests/fdr-emu-1')), {
+      status: 'approved', reviewedByUid: uids.moderator, reviewedByName: 'Mod',
+      reviewNote: 'ok', approvedPaymentId: 'pay_fdr_1',
+      reviewedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('admin approves pending fee discount request',
+    updateDoc(doc(admin, path('feeDiscountRequests/fdr-emu-1')), {
+      status: 'approved', reviewedByUid: uids.admin, reviewedByName: 'Admin',
+      reviewNote: 'অনুমোদিত', approvedPaymentId: 'pay_fdr_1',
+      reviewedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await deny('fee discount request cannot be deleted',
+    deleteDoc(doc(admin, path('feeDiscountRequests/fdr-emu-1'))));
+
+  const changeReq = (uid, extra = {}) => ({
+    requestType: 'student_edit',
+    targetClassId: 'class-6',
+    targetId: 'student-1',
+    targetLabel: 'আব্দুল্লাহ',
+    reason: 'মোবাইল নম্বর সংশোধন',
+    changedFields: ['guardianPhone'],
+    beforeSnapshot: { guardianPhone: '01700000000' },
+    proposedPayload: { guardianPhone: '01711223344' },
+    requestedByUid: uid,
+    requestedByName: 'Teacher',
+    requestedByRole: 'subject_teacher',
+    status: 'pending',
+    reviewedByUid: '',
+    reviewedByName: '',
+    reviewNote: '',
+    reviewedAt: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...extra,
+  });
+  await allow('teacher submits cross-class change request',
+    setDoc(doc(teacher, path('classChangeRequests/ccr-emu-1')), changeReq(uids.teacher)));
+  await deny('guardian cannot submit class change request',
+    setDoc(doc(guardianDb, path('classChangeRequests/ccr-emu-2')), changeReq(uids.guardian)));
+  await deny('subject teacher cannot approve class change request',
+    updateDoc(doc(teacher, path('classChangeRequests/ccr-emu-1')), {
+      status: 'approved', reviewedByUid: uids.teacher, reviewedByName: 'T',
+      reviewNote: 'ok', reviewedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await allow('assigned class teacher approves class change request',
+    updateDoc(doc(classTeacher, path('classChangeRequests/ccr-emu-1')), {
+      status: 'approved', reviewedByUid: uids.classTeacher, reviewedByName: 'CT',
+      reviewNote: 'সঠিক', reviewedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  await deny('class change request cannot be deleted',
+    deleteDoc(doc(admin, path('classChangeRequests/ccr-emu-1'))));
+
+  const complaint = (extra = {}) => ({
+    category: 'academic',
+    subject: 'ক্লাসরুমে আলো কম',
+    message: 'বোর্ড পরিষ্কার দেখা যাচ্ছে না।',
+    status: 'open',
+    adminReply: '',
+    dateKey: '2026-12-30',
+    repliedAt: null,
+    ...extra,
+  });
+  await deny('complaint rejects authorUid identity field',
+    setDoc(doc(teacher, path('teacherComplaints/cmp-emu-bad')),
+      complaint({ authorUid: uids.teacher })));
+  await allow('teacher submits zero-identity anonymous complaint',
+    setDoc(doc(teacher, path('teacherComplaints/cmp-emu-1')), complaint()));
+  await deny('teacher cannot reply to complaint',
+    updateDoc(doc(teacher, path('teacherComplaints/cmp-emu-1')), {
+      status: 'resolved', adminReply: 'fixed', repliedAt: serverTimestamp(),
+    }));
+  await allow('admin replies to anonymous complaint without identity fields',
+    updateDoc(doc(admin, path('teacherComplaints/cmp-emu-1')), {
+      status: 'reviewing', adminReply: 'ব্যবস্থা নেওয়া হচ্ছে।', repliedAt: serverTimestamp(),
+    }));
+  await deny('anonymous complaint cannot be deleted',
+    deleteDoc(doc(admin, path('teacherComplaints/cmp-emu-1'))));
 } finally {
   await testEnv.cleanup();
 }

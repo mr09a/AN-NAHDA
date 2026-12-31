@@ -33,12 +33,18 @@ export async function saveFeePayment(
   studentName: string
 ): Promise<FeePaymentResult> {
   const path = `workspaces/${workspaceId}/feePayments`;
-  const cleanKey = sanitizeText(payload.idempotencyKey || '', 80).replace(/[^a-zA-Z0-9_-]/g, '');
-  const paymentId = cleanKey ? `fee_${cleanKey}` : generateCleanId('fee');
+  const rawKey = sanitizeText(payload.idempotencyKey || '', 80).replace(/[^a-zA-Z0-9_-]/g, '');
+  const cleanKey = rawKey.length >= 8 ? rawKey : generateCleanId('fp').slice(0, 64);
+  const paymentId = `pay_${cleanKey}`;
   const payRef = doc(db, path, paymentId);
   const counterRef = doc(db, 'workspaces', workspaceId, 'counters', 'feeReceipt');
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
   const cleanActor = sanitizeText(actorName || 'অফিস', 120);
+  const safeFeeType =
+    payload.feeType === 'monthly' || payload.feeType === 'exam' || payload.feeType === 'admission'
+      ? payload.feeType
+      : 'admission';
+  const currentUid = auth.currentUser?.uid || '';
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return {
@@ -72,15 +78,30 @@ export async function saveFeePayment(
           duplicate: true,
         };
       }
-      const nextNum = (cSnap.exists() ? Number(cSnap.data()?.nextNumber) || 1001 : 1001);
+      const existingNext = cSnap.exists()
+        ? Math.max(1, Number(cSnap.data()?.nextReceiptNumber ?? cSnap.data()?.nextNumber) || 1)
+        : 1;
+      const receiptNumber = cSnap.exists() ? existingNext + 1 : 1;
       const year = cal.dateKey.slice(0, 4);
-      const receiptNo = `AN-${year}-${String(nextNum).padStart(5, '0')}`;
-      tx.set(counterRef, { nextNumber: nextNum + 1, updatedAt: serverTimestamp() }, { merge: true });
+      const receiptNo = `AN-${year}-${String(receiptNumber).padStart(5, '0')}`;
+      if (!cSnap.exists()) {
+        tx.set(counterRef, {
+          nextReceiptNumber: 1,
+          updatedByUid: currentUid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(counterRef, {
+          nextReceiptNumber: receiptNumber,
+          updatedByUid: currentUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
       tx.set(payRef, {
         entryType: (payload.entryType || 'payment') as FeeEntryType,
         studentId: sanitizeText(payload.studentId, 128),
         classId: sanitizeText(payload.classId, 64),
-        feeType: payload.feeType,
+        feeType: safeFeeType,
         periodKey: sanitizeText(payload.periodKey, 64),
         periodLabelBn: sanitizeText(payload.periodLabelBn, 120),
         periodLabelEn: sanitizeText(payload.periodLabelEn || payload.periodLabelBn, 120),
@@ -90,9 +111,9 @@ export async function saveFeePayment(
         waiverAmount: Math.max(0, Math.round(Number(payload.waiverAmount) || 0)),
         paidAmount: Math.round(Number(payload.paidAmount) || 0),
         receiptNo,
-        receiptNumber: nextNum,
+        receiptNumber,
         paymentMethod: payload.paymentMethod || 'cash',
-        receivedByUid: auth.currentUser?.uid || '',
+        receivedByUid: currentUid,
         idempotencyKey: cleanKey,
         originalPaymentId: '',
         reason: '',
@@ -101,6 +122,7 @@ export async function saveFeePayment(
         collectedBy: cleanActor,
         notes: sanitizeText(payload.notes || '', 300),
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       recordUsageWrites(2);
       return { id: paymentId, receiptNo, duplicate: false };
@@ -148,26 +170,49 @@ export async function reverseFeePayment(
   studentName: string
 ): Promise<string> {
   const path = `workspaces/${workspaceId}/feePayments`;
-  const id = generateCleanId('rev');
+  const idempotencyKey = generateCleanId('rev').slice(0, 64);
+  const id = `pay_${idempotencyKey}`;
   const payRef = doc(db, path, id);
   const counterRef = doc(db, 'workspaces', workspaceId, 'counters', 'feeReceipt');
   const cal = getDualCalendarSnapshot(new Date(), hijriOffsetDays);
   const cleanAmount = Math.max(0, Math.round(Number(amount) || 0));
+  const cleanReason = sanitizeText(reason || 'অ্যাডমিন সমন্বয়', 300);
   if (cleanAmount <= 0) throw new Error('সঠিক টাকার পরিমাণ দিন।');
+  if (cleanReason.length < 3) throw new Error('সমন্বয়ের কারণ কমপক্ষে ৩ অক্ষরে লিখুন।');
+  const safeFeeType =
+    original.feeType === 'monthly' || original.feeType === 'exam' || original.feeType === 'admission'
+      ? original.feeType
+      : 'admission';
+  const currentUid = auth.currentUser?.uid || '';
 
   try {
     await fsRunTransaction(db, async (tx) => {
       const cSnap = await tx.get(counterRef);
       recordUsageReads(1);
-      const nextNum = cSnap.exists() ? Number(cSnap.data()?.nextNumber) || 1001 : 1001;
+      const existingNext = cSnap.exists()
+        ? Math.max(1, Number(cSnap.data()?.nextReceiptNumber ?? cSnap.data()?.nextNumber) || 1)
+        : 1;
+      const receiptNumber = cSnap.exists() ? existingNext + 1 : 1;
       const year = cal.dateKey.slice(0, 4);
-      const receiptNo = `AN-${year}-${String(nextNum).padStart(5, '0')}`;
-      tx.set(counterRef, { nextNumber: nextNum + 1, updatedAt: serverTimestamp() }, { merge: true });
+      const receiptNo = `AN-${year}-${String(receiptNumber).padStart(5, '0')}`;
+      if (!cSnap.exists()) {
+        tx.set(counterRef, {
+          nextReceiptNumber: 1,
+          updatedByUid: currentUid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(counterRef, {
+          nextReceiptNumber: receiptNumber,
+          updatedByUid: currentUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
       tx.set(payRef, {
         entryType,
         studentId: original.studentId,
         classId: original.classId,
-        feeType: original.feeType,
+        feeType: safeFeeType,
         periodKey: original.periodKey,
         periodLabelBn: original.periodLabelBn,
         periodLabelEn: original.periodLabelEn || original.periodLabelBn,
@@ -177,17 +222,18 @@ export async function reverseFeePayment(
         waiverAmount: entryType === 'waiver' ? cleanAmount : 0,
         paidAmount: entryType === 'waiver' ? 0 : -cleanAmount,
         receiptNo,
-        receiptNumber: nextNum,
+        receiptNumber,
         paymentMethod: original.paymentMethod || 'cash',
-        receivedByUid: auth.currentUser?.uid || '',
-        idempotencyKey: '',
+        receivedByUid: currentUid,
+        idempotencyKey,
         originalPaymentId: original.id,
-        reason: sanitizeText(reason || 'অ্যাডমিন সমন্বয়', 300),
+        reason: cleanReason,
         dateKey: cal.dateKey,
         hijriDateLabel: cal.hijri.fullBn,
         collectedBy: sanitizeText(actorName || 'অ্যাডমিন', 120),
-        notes: sanitizeText(reason || '', 300),
+        notes: cleanReason,
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       recordUsageWrites(2);
     });
@@ -200,7 +246,7 @@ export async function reverseFeePayment(
       classId: original.classId,
       targetId: id,
       targetLabel: studentName,
-      summaryBn: `${studentName} (${original.periodLabelBn}): ${entryType} ৳${cleanAmount} — ${reason}`,
+      summaryBn: `${studentName} (${original.periodLabelBn}): ${entryType} ৳${cleanAmount} — ${cleanReason}`,
       summaryEn: `Fee ${entryType} ${cleanAmount} for ${studentName}`,
       scope: 'office',
       actorName,
@@ -209,7 +255,7 @@ export async function reverseFeePayment(
     return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
-    return id;
+    throw err;
   }
 }
 

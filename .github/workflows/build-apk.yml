@@ -104,15 +104,18 @@ jobs:
           npm run lint
 
       - name: Build web app with version metadata
+        env:
+          REPO_FULL: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           export VITE_APP_VERSION="$APK_VERSION_NAME"
           export VITE_BUILD_NUMBER="$APK_BUILD_NUMBER"
           export VITE_VERSION_CODE="$APK_VERSION_CODE"
           export VITE_BUILD_EPOCH="$APK_COMMIT_EPOCH_MS"
-          export VITE_GITHUB_REPO="${{ github.repository }}"
+          export VITE_GITHUB_REPO="$REPO_FULL"
           export VITE_BUILD_DATE="$(git show -s --format=%cs HEAD)"
-          export VITE_GIT_SHA="${{ github.sha }}"
+          export VITE_GIT_SHA="$COMMIT_SHA"
           export VITE_APP_ID="com.annahda.madrasa.portal"
           export VITE_APK_CERT_SHA256="$APK_CERT_SHA256"
           npm run build

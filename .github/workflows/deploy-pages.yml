@@ -41,16 +41,20 @@ jobs:
         shell: bash
 
       - name: Run Vite production build for GitHub Pages
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+          REPO_FULL: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          export VITE_BASE_PATH="/${{ github.event.repository.name }}/"
+          export VITE_BASE_PATH="/${REPO_NAME}/"
           export VITE_APP_VERSION="$APK_VERSION_NAME"
           export VITE_BUILD_NUMBER="$APK_BUILD_NUMBER"
           export VITE_VERSION_CODE="$APK_VERSION_CODE"
           export VITE_BUILD_EPOCH="$WEB_COMMIT_EPOCH_MS"
-          export VITE_GITHUB_REPO="${{ github.repository }}"
+          export VITE_GITHUB_REPO="$REPO_FULL"
           export VITE_BUILD_DATE="$WEB_BUILD_DATE"
-          export VITE_GIT_SHA="${{ github.sha }}"
+          export VITE_GIT_SHA="$COMMIT_SHA"
           export VITE_APP_ID="com.annahda.madrasa.portal"
           npm run build
           cp dist/index.html dist/404.html
