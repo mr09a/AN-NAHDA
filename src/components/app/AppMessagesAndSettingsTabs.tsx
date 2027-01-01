@@ -34,6 +34,7 @@ import {
   GuardianMessagesView,
   SettingsView,
   TeacherComplaintsView,
+  VoiceAlertsView,
 } from './lazyViews';
 
 export function AppMessagesAndSettingsTabs({ app }: { app: AppCtx }) {
@@ -177,6 +178,27 @@ export function AppMessagesAndSettingsTabs({ app }: { app: AppCtx }) {
             await deleteGuardianRequest(workspace.id, request.id, request.subject);
             refreshCachedCollections('guardianRequests');
           }}
+        />
+      )}
+
+      {activeTab === 'voice_alerts' && (
+        <VoiceAlertsView
+          workspaceId={workspace.id}
+          madrasaNameBn={workspace.madrasaNameBn}
+          madrasaNameEn={workspace.madrasaNameEn}
+          academicYear={workspace.academicYear}
+          classes={classes}
+          students={students}
+          feePayments={feePayments}
+          displayRole={displayRole}
+          currentUserUid={authUser?.uid || ''}
+          currentUserName={activeMember?.displayName || verifiedEmail || 'মাদ্রাসা অফিস'}
+          currentUserEmail={verifiedEmail || ''}
+          hijriOffsetDays={hijriOffsetDays}
+          lang={lang}
+          initialCategory="due"
+          onOpenMissingPhoneTab={() => app.navigateTo('students')}
+          onNotify={showToast}
         />
       )}
 

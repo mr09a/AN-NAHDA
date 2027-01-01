@@ -1028,6 +1028,70 @@ service cloud.firestore {
         && (data.reviewedAt == null || data.reviewedAt is timestamp);
     }
 
+    // Automated voice call alert campaigns (Schoolbari-style dual mode).
+    function isValidVoiceAlertCampaign(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'language', 'templateText', 'voice', 'mode',
+          'status', 'totalCount', 'noPhoneCount', 'answeredCount', 'missedCount',
+          'busyCount', 'failedCount', 'queuedCount', 'createdByUid',
+          'createdByName', 'createdByRole', 'dateKey', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'language', 'templateText', 'voice', 'mode',
+          'status', 'totalCount', 'noPhoneCount', 'answeredCount', 'missedCount',
+          'busyCount', 'failedCount', 'queuedCount', 'createdByUid',
+          'createdByName', 'createdByRole', 'dateKey', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category in ['due', 'exam', 'holiday', 'absence', 'urgent']
+        && data.language in ['bn', 'en']
+        && data.templateText is string && data.templateText.size() >= 1 && data.templateText.size() <= 800
+        && data.voice in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']
+        && data.mode in ['manual_queue', 'gateway']
+        && data.status in ['draft', 'active', 'completed']
+        && data.totalCount is number && data.totalCount >= 0 && data.totalCount <= 1000
+        && data.noPhoneCount is number && data.noPhoneCount >= 0 && data.noPhoneCount <= 1000
+        && data.answeredCount is number && data.answeredCount >= 0 && data.answeredCount <= 1000
+        && data.missedCount is number && data.missedCount >= 0 && data.missedCount <= 1000
+        && data.busyCount is number && data.busyCount >= 0 && data.busyCount <= 1000
+        && data.failedCount is number && data.failedCount >= 0 && data.failedCount <= 1000
+        && data.queuedCount is number && data.queuedCount >= 0 && data.queuedCount <= 1000
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdByRole in ['admin', 'head_teacher', 'moderator']
+        && data.dateKey is string && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // Per-recipient voice alert queue and call outcome log.
+    function isValidVoiceAlertRecipient(data) {
+      return data.keys().hasAll([
+          'campaignId', 'studentId', 'studentName', 'classId', 'className',
+          'classRoll', 'guardianName', 'phone', 'dueAmount', 'finalMessage',
+          'status', 'attempts', 'providerCallId', 'lastNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'campaignId', 'studentId', 'studentName', 'classId', 'className',
+          'classRoll', 'guardianName', 'phone', 'dueAmount', 'finalMessage',
+          'status', 'attempts', 'providerCallId', 'lastNote', 'lastCalledAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.campaignId)
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidId(data.classId)
+        && data.className is string && data.className.size() <= 80
+        && data.classRoll is number && data.classRoll >= 0 && data.classRoll <= 5000
+        && data.guardianName is string && data.guardianName.size() <= 120
+        && data.phone is string && data.phone.size() <= 25
+        && data.dueAmount is number && data.dueAmount >= 0 && data.dueAmount <= 500000
+        && data.finalMessage is string && data.finalMessage.size() >= 1 && data.finalMessage.size() <= 800
+        && data.status in ['pending', 'queued', 'answered', 'missed', 'busy', 'failed', 'no_phone']
+        && data.attempts is number && data.attempts >= 0 && data.attempts <= 50
+        && data.providerCallId is string && data.providerCallId.size() <= 128
+        && data.lastNote is string && data.lastNote.size() <= 300
+        && (!('lastCalledAt' in data) || data.lastCalledAt == null || data.lastCalledAt is timestamp);
+    }
+
     function isValidGuardian(data) {
       return data.keys().hasAll([
           'uid', 'email', 'phone', 'displayName', 'status', 'createdAt', 'updatedAt'
@@ -2315,6 +2379,48 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().reviewedByUid == authUid()
           && incoming().reviewedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      // ---- automated voice call alert campaigns (staff & head teacher only) ----
+      match /voiceAlertCampaigns/{campaignId} {
+        allow get: if isValidId(workspaceId) && isValidId(campaignId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
+        allow create: if isValidId(workspaceId) && isValidId(campaignId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
+          && isValidVoiceAlertCampaign(incoming())
+          && incoming().createdByUid == authUid()
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(campaignId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
+          && isValidVoiceAlertCampaign(incoming())
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      // ---- voice alert per-recipient queue & call tracking ---------------------
+      match /voiceAlertRecipients/{recipientId} {
+        allow get: if isValidId(workspaceId) && isValidId(recipientId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
+        allow list: if isValidId(workspaceId) && listLimitOk()
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId));
+        allow create: if isValidId(workspaceId) && isValidId(recipientId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
+          && isValidVoiceAlertRecipient(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(recipientId)
+          && (isStaff(workspaceId) || isHeadTeacher(workspaceId))
+          && isValidVoiceAlertRecipient(incoming())
+          && incoming().campaignId == existing().campaignId
+          && incoming().studentId == existing().studentId
+          && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
         allow delete: if false;
       }

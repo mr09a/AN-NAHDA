@@ -52,3 +52,8 @@ export const ClassChangeRequestsView = lazy(() =>
 export const TeacherComplaintsView = lazy(() =>
   import('../TeacherComplaintsView').then((m) => ({ default: m.TeacherComplaintsView }))
 );
+
+export const VoiceAlertsView = lazy(() =>
+  import('../VoiceAlertsView').then((m) => ({ default: m.VoiceAlertsView }))
+);
+

@@ -31,6 +31,7 @@ export const TAB_REQUIRED_SCOPES: Record<ActiveTab, readonly DataScope[]> = {
   reports: ['public_core', 'students', 'fees', 'accounts', 'results'],
   results: ['public_core', 'students', 'results', 'exam_schedules'],
   messages: ['public_core', 'students', 'fees', 'results', 'messages', 'notices'],
+  voice_alerts: ['public_core', 'students', 'fees'],
   change_requests: ['public_core', 'students'],
   complaints: ['public_core'],
   settings: [

@@ -579,6 +579,59 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["studentId", "studentName", "classId", "feeType", "periodKey", "periodLabelBn", "periodLabelEn", "baseAmount", "requestedDiscount", "reason", "requestedByUid", "requestedByName", "requestedByRole", "status", "reviewedByUid", "reviewedByName", "reviewNote", "approvedPaymentId", "reviewedAt", "createdAt", "updatedAt"]
+    },
+    "VoiceAlertCampaign": {
+      "title": "Voice Alert Campaign",
+      "description": "Automated voice call alert campaign supporting free dialer queue and optional OBD/Twilio gateway dispatch.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["due", "exam", "holiday", "absence", "urgent"] },
+        "language": { "type": "string", "enum": ["bn", "en"] },
+        "templateText": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "voice": { "type": "string", "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"] },
+        "mode": { "type": "string", "enum": ["manual_queue", "gateway"] },
+        "status": { "type": "string", "enum": ["draft", "active", "completed"] },
+        "totalCount": { "type": "number" },
+        "noPhoneCount": { "type": "number" },
+        "answeredCount": { "type": "number" },
+        "missedCount": { "type": "number" },
+        "busyCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "queuedCount": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByRole": { "type": "string", "enum": ["admin", "head_teacher", "moderator"] },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "language", "templateText", "voice", "mode", "status", "totalCount", "noPhoneCount", "answeredCount", "missedCount", "busyCount", "failedCount", "queuedCount", "createdByUid", "createdByName", "createdByRole", "dateKey", "createdAt", "updatedAt"]
+    },
+    "VoiceAlertRecipient": {
+      "title": "Voice Alert Recipient",
+      "description": "Individual guardian recipient row and live call outcome tracking inside a voice alert campaign.",
+      "type": "object",
+      "properties": {
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "className": { "type": "string", "maxLength": 80 },
+        "classRoll": { "type": "number" },
+        "guardianName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 25 },
+        "dueAmount": { "type": "number" },
+        "finalMessage": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["pending", "queued", "answered", "missed", "busy", "failed", "no_phone"] },
+        "attempts": { "type": "number" },
+        "providerCallId": { "type": "string", "maxLength": 128 },
+        "lastNote": { "type": "string", "maxLength": 300 },
+        "lastCalledAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["campaignId", "studentId", "studentName", "classId", "className", "classRoll", "guardianName", "phone", "dueAmount", "finalMessage", "status", "attempts", "providerCallId", "lastNote", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -665,6 +718,14 @@
     "/workspaces/{workspaceId}/feeDiscountRequests/{requestId}": {
       "schema": { "$ref": "#/entities/FeeDiscountRequest" },
       "description": "Fee discount and waiver requests requiring explicit admin approval."
+    },
+    "/workspaces/{workspaceId}/voiceAlertCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/VoiceAlertCampaign" },
+      "description": "Automated voice call alert campaigns (admin, head_teacher, moderator only)."
+    },
+    "/workspaces/{workspaceId}/voiceAlertRecipients/{recipientId}": {
+      "schema": { "$ref": "#/entities/VoiceAlertRecipient" },
+      "description": "Per-recipient voice alert queue and call outcome records (admin, head_teacher, moderator only)."
     }
   }
 }

@@ -11,6 +11,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   Mail,
+  PhoneCall,
   Scale,
   Settings,
   ShieldCheck,
@@ -43,6 +44,7 @@ export function getAllowedTabsForRole(displayRole: ActivePortalRole): ActiveTab[
         'missing_docs',
         'results',
         'messages',
+        'voice_alerts',
         'change_requests',
         'complaints',
         'settings',
@@ -60,6 +62,7 @@ export function getAllowedTabsForRole(displayRole: ActivePortalRole): ActiveTab[
         'routine',
         'holidays',
         'messages',
+        'voice_alerts',
       ];
     case 'head_teacher':
       return [
@@ -75,6 +78,7 @@ export function getAllowedTabsForRole(displayRole: ActivePortalRole): ActiveTab[
         'missing_docs',
         'results',
         'messages',
+        'voice_alerts',
         'change_requests',
         'complaints',
         'settings',
@@ -187,6 +191,11 @@ export function buildAllNavItems(params: {
       label: lang === 'bn' ? 'অভিভাবক বার্তা' : 'Guardian Messages',
       icon: Mail,
       count: unreadMessageCount > 0 ? unreadMessageCount : undefined,
+    },
+    {
+      id: 'voice_alerts',
+      label: lang === 'bn' ? 'ভয়েস ট্রায়াল (আলাদা)' : 'Voice Trial (Lab)',
+      icon: PhoneCall,
     },
     {
       id: 'change_requests',

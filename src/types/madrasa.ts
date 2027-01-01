@@ -70,6 +70,7 @@ export type ActiveTab =
   | 'reports'
   | 'results'
   | 'messages'
+  | 'voice_alerts'
   | 'change_requests'
   | 'complaints'
   | 'settings';

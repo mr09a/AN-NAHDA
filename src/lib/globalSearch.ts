@@ -342,6 +342,9 @@ export function tabFromHash(hash: string): ActiveTab | null {
     'reports',
     'results',
     'messages',
+    'voice_alerts',
+    'change_requests',
+    'complaints',
     'settings',
   ];
   return tabs.includes(value as ActiveTab) ? (value as ActiveTab) : null;
